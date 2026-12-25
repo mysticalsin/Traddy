@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0.0",
+  "strategy_id": "icc-canonical-wave",
+  "strategy_version": "1.0.0",
+  "pine_script_path": "strategies/pine/icc_canonical_wave_v6.pine",
+  "rust_evaluator_path": "crates/strategy/src/ide.rs::evaluate_ir_parity",
+  "parity_invariants": {
+    "closed_bar_only": true,
+    "causal_pivot_confirmation_delay_bars": 2,
+    "wick_only_break_rejected": true,
+    "three_candle_fvg_rule": "bull: low > high[2]; bear: high < low[2]",
+    "session_windows_est": ["07:30-08:45", "09:00-12:00"],
+    "commission_pct": 0.015,
+    "slippage_ticks": 2,
+    "conservative_stop_before_target": true
+  },
+  "verification_status": {
+    "rust_deterministic_parity_test": "PASSED (strategy::tests::strategy_ide_compiles_valid_pine_v6_and_deterministic_parity)",
+    "tradingview_live_broker_emulator_export": "PENDING_USER_TRADINGVIEW_ACCOUNT_IMPORT"
+  }
+}

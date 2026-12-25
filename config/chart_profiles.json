@@ -1,0 +1,186 @@
+{
+  "schema_version": "1.0.0",
+  "note": "Chart colors are strictly independent of the luxury black-and-white workstation shell theme. Recovered profiles preserve exact hex values from user Drive assets; current live TradingView confirmation still pending.",
+  "default_profile_id": "tv_recovered_2021_provisional",
+  "profiles": [
+    {
+      "id": "tv_recovered_2021_provisional",
+      "name": "TradingView Markup (Recovered Sep 2021 \u2014 Provisional)",
+      "provenance": "Sampled from authorized Drive Notes/Markups.png (SHA-256 45991440...) & Fibonacci_settings.png (SHA-256 ce08b9c0...)",
+      "provisional": true,
+      "background": "#131722",
+      "surface_gradient_top": "#171B26",
+      "grid": "#1E222D",
+      "text": "#B2B5BE",
+      "crosshair": "#758696",
+      "candle_bull_body": "#26A69A",
+      "candle_bull_border": "#26A69A",
+      "candle_bull_wick": "#26A69A",
+      "candle_bear_body": "#EF5350",
+      "candle_bear_border": "#EF5350",
+      "candle_bear_wick": "#EF5350",
+      "level_resistance": "#EF5350",
+      "level_key_intermediate": "#FF9800",
+      "level_support": "#4CAF50",
+      "level_pivot": "#2962FF",
+      "ma_18": "#2196F3",
+      "ema_8": "#1E88E5",
+      "fvg_bull": "rgba(38, 166, 154, 0.16)",
+      "fvg_bear": "rgba(239, 83, 80, 0.16)",
+      "fib_levels": [
+        {
+          "ratio": 0.0,
+          "color": "#000000",
+          "enabled": true
+        },
+        {
+          "ratio": 0.236,
+          "color": "#000000",
+          "enabled": true
+        },
+        {
+          "ratio": 0.382,
+          "color": "#C9AE5D",
+          "enabled": true
+        },
+        {
+          "ratio": 0.5,
+          "color": "#000000",
+          "enabled": true
+        },
+        {
+          "ratio": 0.618,
+          "color": "#000000",
+          "enabled": true
+        },
+        {
+          "ratio": 0.786,
+          "color": "#000000",
+          "enabled": true
+        },
+        {
+          "ratio": 0.886,
+          "color": "#000000",
+          "enabled": true
+        },
+        {
+          "ratio": 1.0,
+          "color": "#000000",
+          "enabled": true
+        },
+        {
+          "ratio": 1.1,
+          "color": "#B83B1D",
+          "enabled": true
+        },
+        {
+          "ratio": 1.2,
+          "color": "#B83B1D",
+          "enabled": true
+        },
+        {
+          "ratio": -0.27,
+          "color": "#2E5E24",
+          "enabled": true
+        },
+        {
+          "ratio": -0.618,
+          "color": "#2E5E24",
+          "enabled": true
+        },
+        {
+          "ratio": 1.618,
+          "color": "#000000",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "cuefx5_mt4",
+      "name": "CueFX5 (Recovered MT4 Template)",
+      "provenance": "Parsed directly from Drive CueFX5.tpl (SHA-256 5a585025...)",
+      "provisional": false,
+      "background": "#C0C0C0",
+      "grid": "#696969",
+      "text": "#000000",
+      "crosshair": "#000000",
+      "candle_bull_body": "#1E90FF",
+      "candle_bull_border": "#000000",
+      "candle_bull_wick": "#000000",
+      "candle_bear_body": "#FFFFFF",
+      "candle_bear_border": "#000000",
+      "candle_bear_wick": "#000000",
+      "level_resistance": "#FF0000",
+      "level_key_intermediate": "#1E90FF",
+      "level_support": "#008000",
+      "level_pivot": "#000000",
+      "indicators": [
+        "daily_high_low",
+        "MM_ADR",
+        "Moving Average x2",
+        "support_and_resistance_auto_cue_mod",
+        "candle_time_end_and_spread"
+      ]
+    },
+    {
+      "id": "cuefx4_mt4",
+      "name": "CueFX4 (Recovered MT4 Template)",
+      "provenance": "Parsed directly from Drive CueFX4.tpl (SHA-256 e543a535...)",
+      "provisional": false,
+      "background": "#C0C0C0",
+      "grid": "#696969",
+      "text": "#000000",
+      "crosshair": "#000000",
+      "candle_bull_body": "#00BFFF",
+      "candle_bull_border": "#000000",
+      "candle_bull_wick": "#000000",
+      "candle_bear_body": "#FFD700",
+      "candle_bear_border": "#000000",
+      "candle_bear_wick": "#000000",
+      "level_resistance": "#FF0000",
+      "level_key_intermediate": "#1E90FF",
+      "level_support": "#008000",
+      "level_pivot": "#000000"
+    },
+    {
+      "id": "cuefx_classic_light",
+      "name": "CueFX Classic White (Recovered MT4 Template)",
+      "provenance": "Parsed directly from Drive CueFX.tpl (SHA-256 160353e5...)",
+      "provisional": false,
+      "background": "#FFFFFF",
+      "grid": "#DCDCDC",
+      "text": "#000000",
+      "crosshair": "#000000",
+      "candle_bull_body": "#228B22",
+      "candle_bull_border": "#000000",
+      "candle_bull_wick": "#000000",
+      "candle_bear_body": "#FF4500",
+      "candle_bear_border": "#000000",
+      "candle_bear_wick": "#000000",
+      "level_resistance": "#FF0000",
+      "level_key_intermediate": "#1E90FF",
+      "level_support": "#228B22",
+      "level_pivot": "#000000"
+    },
+    {
+      "id": "monochrome_provisional",
+      "name": "Monochrome Neutral (Provisional Fallback)",
+      "provenance": "Neutral V7/V8 luxury black-and-white fallback when user chooses shell-matched candles",
+      "provisional": true,
+      "background": "#101010",
+      "grid": "#242424",
+      "text": "#A3A3A3",
+      "crosshair": "#707070",
+      "candle_bull_body": "#F5F5F5",
+      "candle_bull_border": "#F5F5F5",
+      "candle_bull_wick": "#D4D4D4",
+      "candle_bear_body": "#303030",
+      "candle_bear_border": "#A3A3A3",
+      "candle_bear_wick": "#737373",
+      "level_resistance": "#E5E5E5",
+      "level_key_intermediate": "#8A8A8A",
+      "level_support": "#D4D4D4",
+      "level_pivot": "#FFFFFF"
+    }
+  ]
+}

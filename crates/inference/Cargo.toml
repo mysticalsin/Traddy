@@ -1,0 +1,16 @@
+[package]
+name = "traddy-inference"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+traddy-domain = { path = "../domain" }
+traddy-strategy = { path = "../strategy" }
+traddy-audit = { path = "../audit" }
+serde.workspace = true
+serde_json.workspace = true
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
+thiserror.workspace = true
+regex.workspace = true

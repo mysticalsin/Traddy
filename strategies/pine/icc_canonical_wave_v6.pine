@@ -1,0 +1,110 @@
+//@version=6
+// Neon Swarm V8 — Canonical ICC Wave Strategy & Overlay (TradingView Validation Artifact)
+// Source Provenance: ICC_MANUAL_FR (SHA-256 a8d40400dc901bfccd60f3a402b513a9ecf3c316e70a7d076ca54a4615a36fc5)
+// Parity Target: crates/strategy/src/ide.rs::evaluate_ir_parity (closed-bar confirmation only, zero repainting)
+// WARNING: Research, replay, and paper alert routing ONLY. Never wire alerts to unattended live execution.
+strategy("Neon Swarm ICC Canonical Wave [v1.0.0]", overlay=true, process_orders_on_close=false, calc_on_every_tick=false, commission_type=strategy.commission.percent, commission_value=0.015, slippage=2, initial_capital=100000)
+
+pivotLeft      = input.int(2, "Causal Pivot Left Bars", minval=1)
+pivotRight     = input.int(2, "Causal Pivot Right Bars", minval=1)
+requireBodyBos = input.bool(true, "Require 15M Body Close BOS (Reject Wick-Only)")
+requireFvg     = input.bool(true, "Require 3-Candle FVG / Discount Pullback")
+useSessions    = input.bool(true, "Enforce London (~08:00 EST) & NY (~09:30 EST) Windows")
+tp1RR          = input.float(1.5, "TP1 Partial Close R:R (60% + Move SL to BE)")
+tp2RR          = input.float(3.0, "TP2 Runner Target R:R (ICC Sec 4.2: 1:3-1:4)")
+
+// --- Strictly Causal Pivots (confirmed ONLY after pivotRight closed bars — zero lookahead) ---
+ph = ta.pivothigh(high, pivotLeft, pivotRight)
+pl = ta.pivotlow(low, pivotLeft, pivotRight)
+var float lastSwingHigh = na
+var float lastSwingLow  = na
+if not na(ph)
+    lastSwingHigh := ph
+if not na(pl)
+    lastSwingLow := pl
+
+// --- ICC Section 3.2 Exact 3-Candle Fair Value Gap (FVG) ---
+bullFvg = barstate.isconfirmed and (low > high[2])
+bearFvg = barstate.isconfirmed and (high < low[2])
+var float activeBullFvgLow  = na
+var float activeBullFvgHigh = na
+var float activeBearFvgLow  = na
+var float activeBearFvgHigh = na
+if bullFvg
+    activeBullFvgLow  := high[2]
+    activeBullFvgHigh := low
+if bearFvg
+    activeBearFvgLow  := high
+    activeBearFvgHigh := low[2]
+
+// --- ICC Section 3.1 Session Windows (America/New_York) ---
+inLondonWin = not na(time(timeframe.period, "0730-0845", "America/New_York"))
+inNyWin     = not na(time(timeframe.period, "0900-1200", "America/New_York"))
+sessionOk   = not useSessions or inLondonWin or inNyWin
+
+// --- Phase 1: Indication BOS (Body Close Only; Wick Sweeps Explicitly Rejected) ---
+wickSweepHigh = barstate.isconfirmed and not na(lastSwingHigh) and high > lastSwingHigh and close <= lastSwingHigh
+wickSweepLow  = barstate.isconfirmed and not na(lastSwingLow)  and low < lastSwingLow  and close >= lastSwingLow
+bullBos       = barstate.isconfirmed and not na(lastSwingHigh) and (requireBodyBos ? close > lastSwingHigh : high > lastSwingHigh)
+bearBos       = barstate.isconfirmed and not na(lastSwingLow)  and (requireBodyBos ? close < lastSwingLow  : low < lastSwingLow)
+
+var int   waveBias        = 0      // 0 = No-Trade Zone (WAIT), 1 = Bullish, -1 = Bearish
+var float originalCreator = na
+var bool  correctionSeen  = false
+var float localCreator    = na
+
+if bullBos
+    waveBias        := 1
+    originalCreator := lastSwingLow
+    correctionSeen  := false
+    localCreator    := na
+else if bearBos
+    waveBias        := -1
+    originalCreator := lastSwingHigh
+    correctionSeen  := false
+    localCreator    := na
+
+if waveBias == 1 and barstate.isconfirmed and not na(originalCreator) and close < originalCreator
+    waveBias := 0
+if waveBias == -1 and barstate.isconfirmed and not na(originalCreator) and close > originalCreator
+    waveBias := 0
+
+// --- Phase 2: Correction into FVG or BOS Retest ---
+bullInZone = waveBias == 1 and (not requireFvg or (not na(activeBullFvgHigh) and low <= activeBullFvgHigh) or low <= lastSwingHigh)
+bearInZone = waveBias == -1 and (not requireFvg or (not na(activeBearFvgLow) and high >= activeBearFvgLow) or high >= lastSwingLow)
+if bullInZone and barstate.isconfirmed
+    correctionSeen := true
+    localCreator   := na(localCreator) ? low : math.min(localCreator, low)
+if bearInZone and barstate.isconfirmed
+    correctionSeen := true
+    localCreator   := na(localCreator) ? high : math.max(localCreator, high)
+
+// --- Phase 3: Continuation Confirmation (Closed-Bar Reclaim) ---
+longSignal  = barstate.isconfirmed and waveBias == 1  and correctionSeen and sessionOk and close > open and close > high[1]
+shortSignal = barstate.isconfirmed and waveBias == -1 and correctionSeen and sessionOk and close < open and close < low[1]
+
+if longSignal and strategy.position_size == 0 and not na(localCreator)
+    sl   = localCreator - syminfo.mintick * 20
+    risk = math.max(close - sl, syminfo.mintick)
+    strategy.entry("ICC_LONG", strategy.long, comment="EVIDENCE:ICC-R05")
+    strategy.exit("ICC_L_TP1", "ICC_LONG", qty_percent=60, stop=sl, limit=close + risk * tp1RR)
+    strategy.exit("ICC_L_TP2", "ICC_LONG", qty_percent=40, stop=sl, limit=close + risk * tp2RR)
+    alert('{"event_id":"' + str.tostring(time_close) + '","symbol":"' + syminfo.ticker + '","side":"BUY","evidence_id":"ICC-R05","is_closed_bar":true,"mode":"PAPER_LEDGER_ONLY"}', alert.freq_once_per_bar_close)
+    waveBias := 0
+
+if shortSignal and strategy.position_size == 0 and not na(localCreator)
+    sl   = localCreator + syminfo.mintick * 20
+    risk = math.max(sl - close, syminfo.mintick)
+    strategy.entry("ICC_SHORT", strategy.short, comment="EVIDENCE:ICC-R05")
+    strategy.exit("ICC_S_TP1", "ICC_SHORT", qty_percent=60, stop=sl, limit=close - risk * tp1RR)
+    strategy.exit("ICC_S_TP2", "ICC_SHORT", qty_percent=40, stop=sl, limit=close - risk * tp2RR)
+    alert('{"event_id":"' + str.tostring(time_close) + '","symbol":"' + syminfo.ticker + '","side":"SELL","evidence_id":"ICC-R05","is_closed_bar":true,"mode":"PAPER_LEDGER_ONLY"}', alert.freq_once_per_bar_close)
+    waveBias := 0
+
+// --- Toggleable Overlays (Recovered TradingView Markup Level Colors: Red/Green/Orange) ---
+plot(lastSwingHigh, "Swing High Boss (Red)", color=color.new(#EF5350, 15), style=plot.style_stepline)
+plot(lastSwingLow,  "Swing Low Boss (Green)", color=color.new(#4CAF50, 15), style=plot.style_stepline)
+plotshape(wickSweepHigh, "Wick Sweep Rejected (H)", shape.xcross, location.abovebar, #FF9800, size=size.tiny)
+plotshape(wickSweepLow,  "Wick Sweep Rejected (L)", shape.xcross, location.belowbar, #FF9800, size=size.tiny)
+plotshape(longSignal,  "ICC Wave Confirmed Long",  shape.triangleup,   location.belowbar, #26A69A, size=size.small)
+plotshape(shortSignal, "ICC Wave Confirmed Short", shape.triangledown, location.abovebar, #EF5350, size=size.small)

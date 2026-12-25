@@ -1,0 +1,39 @@
+# Rust
+/target
+Cargo.lock.bak
+
+# Node / Web
+node_modules/
+dist/
+.vite/
+.wrangler/
+.dev.vars
+
+# Private licensed corpora, raw Drive exports, local DBs, secrets
+private_corpus/
+data/private/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.env
+.env.*
+*.key
+*.pem
+*.xlsx
+*.pdf
+*.tpl
+*.ex4
+*.mq4
+!adapters/metatrader/TraddyReadOnlyExporter.mq4
+*.tsbuildinfo
+*.png
+!docs/assets/*.png
+!evidence/screenshots/*.png
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

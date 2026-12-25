@@ -1,0 +1,222 @@
+//! Neon Swarm V8 Strategy Intelligence Crate.
+//!
+//! Combines:
+//! - Course-grounded `rules` registry (separate namespaces, SHA-256 provenance, zero fabrication)
+//! - Deterministic ICC `wave` state machine (15m body BOS, FVG correction, 5m CHoCH, wick-only rejection)
+//! - Independent-group `confluence` & `MarketStateEngine` (correlated signal deduplication, ablations)
+//! - Fundamental `news` event-study engine (Sami La Tempête/Le Calme hypotheses vs observed distributions)
+//! - Strategy `ide` typed IR -> Pine Script v6 & Rust parity compiler
+//! - Strategy `evolution` laboratory (purged walk-forward, sealed holdout, FDR, block Monte Carlo).
+
+pub mod confluence;
+pub mod evolution;
+pub mod ide;
+pub mod news;
+pub mod rules;
+pub mod wave;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+    use traddy_domain::{Candle, Timeframe, WaveConfig};
+    use traddy_market_data::{generate_synthetic_icc_dataset, resample_causal};
+
+    fn strict_wave_cfg() -> WaveConfig {
+        WaveConfig {
+            require_approved_rules: true,
+            require_closed_bars: true,
+            allow_wick_only_break: false,
+            indication_minutes: 15,
+            confirmation_minutes: 5,
+            enforce_session_windows: true,
+        }
+    }
+
+    #[test]
+    fn sci_and_cuebanks_have_zero_fabricated_executable_rules() {
+        let reg = rules::RuleRegistry::seeded_from_verified_manifest();
+        assert!(reg.has_approved_wave_rules());
+        assert_eq!(reg.approved_for(rules::InstructorNamespace::Sci).len(), 0);
+        assert_eq!(reg.approved_for(rules::InstructorNamespace::CueBanks).len(), 0);
+        assert!(reg.approved_for(rules::InstructorNamespace::Icc).len() >= 5);
+    }
+
+    #[test]
+    fn wave_machine_rejects_wick_only_breaks_and_unclosed_bars() {
+        let reg = rules::RuleRegistry::seeded_from_verified_manifest();
+        let m5 = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 192, 42);
+        let m15 = resample_causal(&m5, Timeframe::M15);
+
+        let mut fsm = wave::WaveStateMachine::new("XAUUSD", strict_wave_cfg());
+        // Feed an unclosed bar first -> must record UNCLOSED_BAR rejection
+        let mut unclosed = m15[0].clone();
+        unclosed.is_closed = false;
+        fsm.on_m15_bar(&unclosed, &reg);
+        assert!(fsm.rejected_setups.iter().any(|r| r.rejection_code == "UNCLOSED_BAR"));
+
+        // Feed full dataset synchronously by close_time_ms
+        let mut m15_idx = 0;
+        for b5 in &m5 {
+            while m15_idx < m15.len() && m15[m15_idx].close_time_ms <= b5.close_time_ms {
+                fsm.on_m15_bar(&m15[m15_idx], &reg);
+                m15_idx += 1;
+            }
+            fsm.on_m5_bar(b5, &reg);
+        }
+
+        // Must have rejected setups tracked (e.g. wick-only sweeps or off-session) AND genuine confirmed waves
+        assert!(
+            !fsm.transitions.is_empty(),
+            "wave FSM must record auditable transitions"
+        );
+        assert!(
+            !fsm.proposals.is_empty(),
+            "synthetic ICC dataset with clean 15m BOS + pullback + 5m CHoCH in London/NY window should yield >=1 paper candidate"
+        );
+    }
+
+    #[test]
+    fn confluence_deduplicates_correlated_signals_and_enforces_wait_without_wave() {
+        let signals = vec![
+            confluence::RawSignal {
+                id: "s1".into(),
+                group: confluence::EvidenceGroupKind::LevelReaction,
+                correlation_bucket: "oscillator_momentum".into(),
+                polarity: confluence::Polarity::Bullish,
+                strength: 0.8,
+                mandatory: false,
+                source_rule_id: "HYP-1".into(),
+                explanation: "RSI bullish".into(),
+            },
+            confluence::RawSignal {
+                id: "s2".into(),
+                group: confluence::EvidenceGroupKind::LevelReaction,
+                correlation_bucket: "oscillator_momentum".into(), // SAME correlated bucket!
+                polarity: confluence::Polarity::Bullish,
+                strength: 0.75,
+                mandatory: false,
+                source_rule_id: "HYP-2".into(),
+                explanation: "Stochastic bullish (correlated)".into(),
+            },
+        ];
+
+        // Without a genuine wave proposal, ConfluenceFull MUST return WAIT
+        let assess = confluence::ConfluenceEngine::evaluate(
+            &signals,
+            confluence::AblationMode::ConfluenceFull,
+            None,
+            true,
+        );
+        assert_eq!(assess.posture, confluence::DecisionPosture::Wait);
+        assert!(assess
+            .abstention_reasons
+            .iter()
+            .any(|r| r == "NO_GENUINE_CONFIRMED_WAVE_WAIT"));
+        let lvl_group = assess
+            .group_scores
+            .iter()
+            .find(|g| g.group == confluence::EvidenceGroupKind::LevelReaction)
+            .unwrap();
+        assert_eq!(lvl_group.raw_signal_count, 2);
+        assert_eq!(lvl_group.effective_independent_count, 1); // Correlated signals counted ONCE!
+    }
+
+    #[test]
+    fn news_vintage_never_leaks_future_releases() {
+        let news = news::NewsIntelligenceEngine::seeded();
+        let t0 = news.vintages[0].vintage_time_ms;
+        assert_eq!(news.events_as_of(t0 - 1).len(), 0);
+        assert_eq!(news.events_as_of(t0).len(), 1);
+        assert_eq!(news.vintages[0].sami_intensity(), Some(3)); // |0.1 - 0.3| / 0.12 = 1.67 => Intensity 3 (Fort)
+    }
+
+    #[test]
+    fn strategy_ide_compiles_valid_pine_v6_and_deterministic_parity() {
+        let ir = ide::StrategyIr::icc_canonical_v1();
+        let pine = ide::compile_to_pine_v6(&ir);
+        assert!(pine.starts_with("//@version=6"));
+        assert!(pine.contains("barstate.isconfirmed"));
+        assert!(pine.contains("ICC-R05"));
+
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 140, 42);
+        let m15 = resample_causal(&bars, Timeframe::M15);
+        let sig_a = ide::evaluate_ir_parity(&ir, &m15);
+        let sig_b = ide::evaluate_ir_parity(&ir, &m15);
+        assert_eq!(sig_a, sig_b);
+        assert!(!sig_a.is_empty());
+    }
+
+    #[test]
+    fn evolution_splits_keep_holdout_sealed_and_correct_multiple_testing() {
+        let plan = evolution::build_chronological_splits(1000, 3, 0.20, 10, 5);
+        assert!(plan.holdout_sealed);
+        for f in &plan.folds {
+            assert!(f.val_start >= f.train_end + 10);
+            assert!(f.val_end < plan.sealed_holdout_start);
+        }
+
+        let mut trials = vec![
+            evolution::TrialRecord {
+                trial_id: "T1".into(),
+                hypothesis_id: "H1".into(),
+                strategy_version: "1.0".into(),
+                strategy_hash: "abc".into(),
+                dataset_hash: "def".into(),
+                raw_p_value: 0.004,
+                bonferroni_p_value: 1.0,
+                bh_fdr_adjusted_p: 1.0,
+                survives_fdr_05: false,
+                net_expectancy_r: 0.35,
+                max_drawdown_pct: 4.2,
+                sample_size: 48,
+                status: "CHALLENGER".into(),
+            },
+            evolution::TrialRecord {
+                trial_id: "T2".into(),
+                hypothesis_id: "H2".into(),
+                strategy_version: "1.1".into(),
+                strategy_hash: "ghi".into(),
+                dataset_hash: "def".into(),
+                raw_p_value: 0.22,
+                bonferroni_p_value: 1.0,
+                bh_fdr_adjusted_p: 1.0,
+                survives_fdr_05: false,
+                net_expectancy_r: 0.02,
+                max_drawdown_pct: 9.1,
+                sample_size: 48,
+                status: "CHALLENGER".into(),
+            },
+        ];
+        evolution::apply_multiple_testing_correction(&mut trials);
+        assert!(trials[0].survives_fdr_05);
+        assert!(!trials[1].survives_fdr_05);
+
+        let mc = evolution::block_bootstrap_monte_carlo(&[1.5, -1.0, 2.8, -1.0, 1.2, 3.0, -1.0], 2, 200, 99);
+        assert!(mc.expectancy_p95_r >= mc.expectancy_p50_r);
+        assert!(mc.expectancy_p50_r >= mc.expectancy_p05_r);
+    }
+
+    #[test]
+    fn unapproved_empty_registry_blocks_wave_machine_fail_closed() {
+        let empty = rules::RuleRegistry { rules: vec![] };
+        let bar = Candle {
+            symbol: "XAUUSD".into(),
+            timeframe: Timeframe::M15,
+            open_time_ms: 0,
+            close_time_ms: 900_000,
+            open: dec!(2650),
+            high: dec!(2655),
+            low: dec!(2649),
+            close: dec!(2654),
+            volume: dec!(100),
+            spread_ticks: 10,
+            is_closed: true,
+            source: "TEST".into(),
+            is_synthetic: true,
+        };
+        let mut fsm = wave::WaveStateMachine::new("XAUUSD", strict_wave_cfg());
+        fsm.on_m15_bar(&bar, &empty);
+        assert_eq!(fsm.state, wave::WaveState::Abstain);
+    }
+}

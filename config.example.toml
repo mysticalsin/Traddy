@@ -1,0 +1,67 @@
+# Neon Swarm V8 — Trading Intelligence Configuration (Fail-Closed Defaults)
+# IMPORTANT: Risk limits are deliberately unset so execution fails closed until
+# reviewed and explicitly configured by the operator.
+
+[execution]
+mode = "paper"
+allow_live_proposals = false
+allow_automated_live_submission = false # Hard-locked false; never unattended live execution
+require_manual_live_review = true
+proposal_expiry_secs = 30
+
+[models]
+routing_mode = "local-only" # local-only | subscription-assisted | google-preferred | hybrid | paid-api-explicit
+network_inference = false
+incremental_api_budget_usd = 0.0
+allow_paid_api = false
+text_model = "UNSELECTED"
+vision_model = "UNSELECTED"
+google_subscription_tier = "UNVERIFIED" # free | pro | ultra | UNVERIFIED
+
+[memory]
+provider = "hindsight"
+upstream_url = "http://127.0.0.1:8888"
+local_sqlite_fallback = true
+local_only = true
+embedding_dim = 128
+
+[market]
+instruments = ["XAUUSD", "XAGUSD", "NASDAQ_UNRESOLVED"] # NASDAQ_UNRESOLVED intentionally fails closed until broker contract (MNQ/NQ/NAS100/QQQ) is selected
+
+[risk]
+# Missing limits MUST reject all trade proposals (fail-closed invariant).
+# Uncomment and review before enabling paper execution:
+# max_position_quantity = 1.0
+# max_risk_pct_per_trade = 0.5   # ICC Manual Sec 4.1: strictly 0.5% - 1.0%
+# max_trade_loss_usd = 500.0
+# max_daily_loss_pct = 3.0       # ICC Manual Sec 4.1: 3% daily loss lock
+# max_total_drawdown_pct = 8.0   # ICC Manual Sec 4.1: 8% max total drawdown
+# max_quote_age_ms = 5000
+# max_spread_ticks = 30
+# max_slippage_ticks = 15
+
+[cli]
+enabled = true
+external_provider_opt_in = false
+candidates = ["claude", "codex", "gemini", "ollama"]
+require_analysis_only = true
+block_course_exfiltration = true
+
+[wave]
+require_approved_rules = true
+require_closed_bars = true
+allow_wick_only_break = false
+indication_minutes = 15
+confirmation_minutes = 5
+enforce_session_windows = true # London ~08:00 EST, NY ~09:30 EST per ICC Manual Sec 3.1
+
+[rendering]
+target_fps = 240
+frame_budget_ms = 4.167
+adaptive_refresh = true
+chart_profile = "tv_recovered_2021_provisional" # Separate from monochrome shell theme
+
+[funded_accounts]
+fail_closed_on_unknown_policy = true
+allow_cross_firm_copy = false
+topstep_remote_order_trigger = false # Mandatory V4 Topstep override

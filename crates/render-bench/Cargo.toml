@@ -1,0 +1,17 @@
+[package]
+name = "traddy-render-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+traddy-domain = { path = "../domain" }
+traddy-market-data = { path = "../market-data" }
+traddy-indicators = { path = "../indicators" }
+traddy-replay = { path = "../replay" }
+traddy-strategy = { path = "../strategy" }
+serde.workspace = true
+serde_json.workspace = true
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
+rayon.workspace = true

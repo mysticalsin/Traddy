@@ -1,0 +1,519 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-25T06:53:39.831654+00:00",
+    "component": {
+      "name": "traddy-neon-swarm-v8",
+      "version": "0.8.0",
+      "type": "application"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "Lightweight Charts",
+      "version": "f095ffc36457",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/tradingview/lightweight-charts"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Charting"
+        },
+        {
+          "name": "repo",
+          "value": "tradingview/lightweight-charts"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "wgpu",
+      "version": "a0c9d51b7b2e",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/gfx-rs/wgpu"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Charting"
+        },
+        {
+          "name": "repo",
+          "value": "gfx-rs/wgpu"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Tauri",
+      "version": "3da58562fd5b",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/tauri-apps/tauri"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Charting"
+        },
+        {
+          "name": "repo",
+          "value": "tauri-apps/tauri"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Gemini CLI",
+      "version": "65067659da4d",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/google-gemini/gemini-cli"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Orchestration"
+        },
+        {
+          "name": "repo",
+          "value": "google-gemini/gemini-cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "OpenAI Codex CLI",
+      "version": "f8cc658d4616",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/openai/codex"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Orchestration"
+        },
+        {
+          "name": "repo",
+          "value": "openai/codex"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Claude Code",
+      "version": "49394378c543",
+      "licenses": [
+        {
+          "license": {
+            "id": "UNKNOWN"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/anthropics/claude-code"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Orchestration"
+        },
+        {
+          "name": "repo",
+          "value": "anthropics/claude-code"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Ollama",
+      "version": "74d2531df978",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/ollama/ollama"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Orchestration"
+        },
+        {
+          "name": "repo",
+          "value": "ollama/ollama"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "llama.cpp",
+      "version": "5090ef2882aa",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/ggml-org/llama.cpp"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Orchestration"
+        },
+        {
+          "name": "repo",
+          "value": "ggml-org/llama.cpp"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "MCP Rust SDK",
+      "version": "19201edde5c1",
+      "licenses": [
+        {
+          "license": {
+            "id": "NOASSERTION"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/modelcontextprotocol/rust-sdk"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Orchestration"
+        },
+        {
+          "name": "repo",
+          "value": "modelcontextprotocol/rust-sdk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Hindsight",
+      "version": "fc7ea87f381d",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/hindsightai/hindsight"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Memory/Graph"
+        },
+        {
+          "name": "repo",
+          "value": "hindsightai/hindsight"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "petgraph",
+      "version": "926546ca7a02",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/petgraph/petgraph"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Memory/Graph"
+        },
+        {
+          "name": "repo",
+          "value": "petgraph/petgraph"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Hover",
+      "version": "cfbc3a775b2f",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/promptadvisers/hover"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Computer Interaction"
+        },
+        {
+          "name": "repo",
+          "value": "promptadvisers/hover"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "NVIDIA NOCA",
+      "version": "0807956d52a0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/NVIDIA/NOCA"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Computer Interaction"
+        },
+        {
+          "name": "repo",
+          "value": "NVIDIA/NOCA"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Polars",
+      "version": "09801af683a1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/pola-rs/polars"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Data Infrastructure"
+        },
+        {
+          "name": "repo",
+          "value": "pola-rs/polars"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "DuckDB",
+      "version": "0a7e8df597f6",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/duckdb/duckdb"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Data Infrastructure"
+        },
+        {
+          "name": "repo",
+          "value": "duckdb/duckdb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Apache Arrow-rs",
+      "version": "1ab61900ff1c",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/apache/arrow-rs"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Data Infrastructure"
+        },
+        {
+          "name": "repo",
+          "value": "apache/arrow-rs"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "Rattler",
+      "version": "58c76cae6b07",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/conda/rattler"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Data Infrastructure"
+        },
+        {
+          "name": "repo",
+          "value": "conda/rattler"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "SQLite (rusqlite)",
+      "version": "6b558a67e04c",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/rusqlite/rusqlite"
+        }
+      ],
+      "properties": [
+        {
+          "name": "category",
+          "value": "Data Infrastructure"
+        },
+        {
+          "name": "repo",
+          "value": "rusqlite/rusqlite"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Traddy — Neon Swarm V8",
+  "version": "0.8.0",
+  "identifier": "com.neonswarm.traddy",
+  "build": {
+    "beforeDevCommand": "cd apps/workstation && pnpm dev",
+    "beforeBuildCommand": "cd apps/workstation && pnpm build",
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../apps/workstation/dist"
+  },
+  "app": {
+    "macOSPrivateApi": false,
+    "windows": [
+      {
+        "title": "Traddy — Neon Swarm V8 Workstation (Paper-Only)",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 700,
+        "resizable": true,
+        "decorations": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' http://127.0.0.1:8787; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["dmg", "app"],
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    }
+  }
+}

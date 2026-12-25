@@ -1,0 +1,31 @@
+[package]
+name = "traddy-supervisor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+traddy-domain = { path = "../domain" }
+traddy-market-data = { path = "../market-data" }
+traddy-indicators = { path = "../indicators" }
+traddy-strategy = { path = "../strategy" }
+traddy-risk = { path = "../risk" }
+traddy-replay = { path = "../replay" }
+traddy-paper-broker = { path = "../paper-broker" }
+traddy-memory = { path = "../memory" }
+traddy-inference = { path = "../inference" }
+traddy-observation = { path = "../observation" }
+traddy-adapter = { path = "../adapter" }
+traddy-audit = { path = "../audit" }
+traddy-render-bench = { path = "../render-bench" }
+traddy-desktop = { path = "../desktop" }
+serde.workspace = true
+serde_json.workspace = true
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
+tokio.workspace = true
+axum.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

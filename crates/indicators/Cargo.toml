@@ -1,0 +1,15 @@
+[package]
+name = "traddy-indicators"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+traddy-domain = { path = "../domain" }
+serde.workspace = true
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
+
+[dev-dependencies]
+traddy-market-data = { path = "../market-data" }
+proptest.workspace = true

@@ -1,0 +1,158 @@
+{
+  "schema_version": "1.0.0",
+  "recovered_at_utc": "2026-12-25T06:53:39.830722+00:00",
+  "storage_policy": "Original copyrighted/personal files downloaded ONLY to private local staging outside git repository; public repo stores immutable SHA-256 provenance, sanitized structural rule metadata, and explicit missing-source blockers.",
+  "recovered_sources": [
+    {
+      "id": "ICC_MANUAL_FR",
+      "namespace": "ICC",
+      "title": "MANUEL OP\u00c9RATIONNEL D'EX\u00c9CUTION INTRADAY : ARCHITECTURE ET D\u00c9PLOIEMENT DU MOD\u00c8LE ICC",
+      "drive_file_id": "1wYFUDPt7rDHJC4vfABLOvEW1_-dl3zqOSzU8C9kRLMQ",
+      "language": "fr",
+      "sha256_exported_md": "a8d40400dc901bfccd60f3a402b513a9ecf3c316e70a7d076ca54a4615a36fc5",
+      "bytes": 22478,
+      "status": "RECOVERED_VERIFIED",
+      "extracted_sections": [
+        "1.1 Pure Price Action & Higher Timeframe More Respect (D/4H/1H)",
+        "1.2 Canonical 3 Phases (Indication BOS, Correction FVG/Discount-Premium, Continuation CHoCH)",
+        "1.3 Bosses & Liquidity Traps/Sweeps",
+        "2.1 Daily & 4H Combo + Original Creator (Cr\u00e9ateur Originel)",
+        "2.2 1-3 Active Sessions & Body Closes vs Wicks",
+        "2.3 No-Trade Zone (strict abstention between Swing High & Swing Low prior to Indication)",
+        "3.1 Session Windows: London Open ~08:00 EST (14:00 CET), NY Open ~09:30 EST (15:30 CET)",
+        "3.2 BOS (15M body close), CHoCH (5M/1M), 3-candle Fair Value Gap (FVG)",
+        "3.3 ICC Inside ICC nested workflow + Structural Stop-Loss behind Local Creator",
+        "4.1 Risk First Command Center (0.5%-1.0% risk/trade, 3% max daily loss, 8% max total drawdown)",
+        "4.2 R:R 1:3-1:4, TP1 50%-70% partial at opposing liquidity + Break-Even + Runner",
+        "4.3 Prop Firm Readiness (30-day backtest log, pre-market 3% lock, immutable structural SL)"
+      ]
+    },
+    {
+      "id": "SAMI_CALENDAR_WB",
+      "namespace": "Sami",
+      "title": "Tony's Cheat Sheet - Analyse Calendrier.xlsx (Sam9y Forex folder)",
+      "drive_file_id": "1U8p0YsFYDgfDEei84Ko7diMHkWDuZ5Xa",
+      "language": "fr/en",
+      "sha256": "92f33230337781eba1d4c618459c6692ada5ca5490a46cf9251d67bffab923a3",
+      "status": "RECOVERED_PARTIAL_SHEETS_ONLY",
+      "notes": "Contains Part 1 'La Temp\u00eate' (Actual-Consensus) vs Part 2 'Le Calme' (Actual-Previous), intensity 1-3 vs Moyenne A-C, sheets for Unemployment Rate, Nonfarm Productivity, Unit Labour Costs, EIA Gasoline & Crude Oil."
+    },
+    {
+      "id": "SAMI_CALENDAR_ALT",
+      "namespace": "Sami",
+      "title": "Tony's Cheat Sheet - Analyse Calendrier.xlsx (Parent folder)",
+      "drive_file_id": "1hSU_U-d_odvxW1wBWHlVBBx53WYet8tH",
+      "language": "fr/en",
+      "sha256": "87a31d745d0f20457f7476e595cb0c984db76d1571991a399ff845935dbe484c",
+      "status": "RECOVERED_PARTIAL_SHEETS_ONLY",
+      "notes": "Additional CPI / Inflation sheets: Unemployment Rate, US CPI, Inflation Rate MoM, Core Inflation MoM, Core Inflation YoY, Inflation Rate YoY."
+    },
+    {
+      "id": "SAMI_HEADLINE_WB",
+      "namespace": "Sami",
+      "title": "Tony's Cheat Sheet - Headline News (Sac fondamental).xlsx",
+      "drive_file_id": "1V4YcwRrpI6-pJVy9h8b1kP9uV4uMk-p2",
+      "language": "fr",
+      "sha256": "944243f6656e42d8563b1fa050bdef61b73eddc80da3810a57a3a9a8537c0cc7",
+      "status": "RECOVERED_PARTIAL_SHEETS_ONLY",
+      "notes": "Monthly 'Id\u00e9e Fondamentale du March\u00e9' tracker for USD, Gas, Gold, US30."
+    },
+    {
+      "id": "FOREX_NEWS_SOURCES",
+      "namespace": "Sami",
+      "title": "Forex - News & Calendar Sources",
+      "drive_file_id": "17FYWaWpMJhPMace1MMMrkfCOakL7TQ4o-SHpt3qhmHE",
+      "sha256": "b3eadf569225e82cca13077023925cf1a12c63deff186d0a1d67c57c02d4e03d",
+      "status": "RECOVERED_VERIFIED",
+      "sources_listed": [
+        "forexlive.com/Orders",
+        "forexlive.com/SessionWraps",
+        "forexlive.com/technical-analysis",
+        "myfxbook.com/forex-economic-calendar",
+        "forexfactory.com"
+      ]
+    },
+    {
+      "id": "FOREX_FUNDAMENTAL_LOG",
+      "namespace": "Sami",
+      "title": "Forex - Fundamental Analysis",
+      "drive_file_id": "10Rc9x9SHDJPrdDEiqMf8U6Mpz648TvoUASHtHaTRZxE",
+      "sha256": "25ea3d137ddc2748d3aa670ff0e97128b072bbb64bf0eefea0c7c51a5cbc7b10",
+      "status": "RECOVERED_TEMPLATE_ONLY",
+      "notes": "Quarterly article sentiment/impact tracker template (Q1-Q4 + Yearly)."
+    },
+    {
+      "id": "NOTES_MARKUPS_TV",
+      "namespace": "CueBanks",
+      "title": "Notes/Markups.png (Published TradingView USD/JPY 30m chart, Sep 11, 2021)",
+      "drive_file_id": "1Ow3n6Y3LuNrmwltRQWdpCgrkyO2ZdshA",
+      "sha256": "459914403e05f5e3474c082f2413e14b3a97a42a0a199bee9dd4619bd90c5e12",
+      "status": "RECOVERED_HISTORICAL_TV_SCREENSHOT",
+      "notes": "Shows TradingView dark theme (#131722-#171B26 bg, #26A69A bull, #EF5350 bear), MA(18,close,0) + EMA(8,close,0), and Red/Orange/Green/Blue key level color coding."
+    },
+    {
+      "id": "NOTES_FIB_SETTINGS_TV",
+      "namespace": "CueBanks",
+      "title": "Fibonacci/242191987_2943569265890813_1259848493001545950_n.png",
+      "drive_file_id": "1R6tSnqcDxzMlUMn_YtxmXm66-JKv1B3H",
+      "sha256": "ce08b9c0a56db21fc0bd797a24d3da2c0e55aa7ba4b1111adc3164a2be37bd77",
+      "status": "RECOVERED_VERIFIED",
+      "notes": "Exact TradingView Fib Retracement settings: enabled [0, 0.236, 0.382(gold), 0.5, 0.618, 0.786, 0.886, 1, 1.1(red), 1.2(red), -0.27(green), -0.618(green), 1.618]."
+    },
+    {
+      "id": "NOTES_REVERSAL_PATTERNS",
+      "namespace": "CueBanks",
+      "title": "Notes/Reversal-Patterns.pdf",
+      "drive_file_id": "1cD6lklP65bkK4eQbVRDA8JW22pkagjA8",
+      "sha256": "b5e28ff863fa63095cc30da3969e274c8c2bf1dc5dd396a2f3873753b9a590c4",
+      "status": "RECOVERED_VERIFIED"
+    },
+    {
+      "id": "MT4_CUEFX_TEMPLATES",
+      "namespace": "CueBanks",
+      "title": "6 MetaTrader 4 Templates (CueFX, CueFX2, cuefx3, CueFX4, CueFX5, CUEFXNAKED) + 65 Indicator files",
+      "drive_file_id": "12l_XK2Ce8M9DiZEOBuGuF2m4OpG28Nc4",
+      "template_hashes": {
+        "CueFX.tpl": "160353e53f5d2d73b6777e7dfae20a2f5c0c2971d260b2d55565e31096c5e8a3",
+        "CueFX2.tpl": "62b0cf81af302ecaceb1e0ee04d9fe7c0f1273bac4d31e680cdf8a4ab00a3a9b",
+        "cuefx3.tpl": "ca5220d323ff47113bef98b11282d348be0573bd21da1c858ca9053909efe450",
+        "CueFX4.tpl": "e543a53559e88772e299a23a06e168e9f9c57b2ef0eb72976cff8b613cf14b0b",
+        "CueFX5.tpl": "5a58502555db4393193703ccb737e076353b94cf78f56e95c4cfa0e02e87e91f",
+        "CUEFXNAKED.tpl": "2389d42a7d66f6899bf8fb391c07fa15ec214cab172ba9570b6dc7d8263930b4"
+      },
+      "status": "RECOVERED_VERIFIED"
+    }
+  ],
+  "missing_sources_blockers": [
+    {
+      "namespace": "Sami",
+      "asset": "Original Sami / Sam9y Forex video recordings & full lesson transcripts",
+      "status": "MISSING_UNRECOVERED",
+      "impact": "Sami fundamental calendar/headline workbooks are recovered, but original course video explanations remain missing; directional mappings remain explicitly labeled HYPOTHESIS_USER_SUPPLIED."
+    },
+    {
+      "namespace": "SCI",
+      "asset": "Original SCI course materials, transcripts, and verified expansion of 'SCI'",
+      "status": "MISSING_UNRECOVERED",
+      "impact": "SCI namespace stays empty/UNVERIFIED; zero SCI rules fabricated or equated to ICC."
+    },
+    {
+      "namespace": "CueBanks",
+      "asset": "Wall Street Academy (app.wsatraining.com) authenticated course lessons & videos",
+      "status": "MISSING_UNRECOVERED_PORTAL_AUTH_REQUIRED",
+      "impact": "MT4 templates/indicators and Fib/markup notes are recovered, but full WSA lessons were NOT accessed (respecting access controls). Cue Banks confluence rules remain UNVERIFIED until authorized exports are supplied."
+    },
+    {
+      "namespace": "TradingView",
+      "asset": "Current 2026 personal TradingView workspace export, custom Pine scripts, and live chart color confirmation",
+      "status": "PARTIAL_HISTORICAL_ONLY",
+      "impact": "Historical Sep 2021 TradingView screenshot (Markups.png), Fib settings, and MT4 CueFX templates were recovered; current live TradingView settings/scripts still require user export or confirmation."
+    },
+    {
+      "namespace": "Journals",
+      "asset": "Google Drive folders Trades/, Wins/, Losses/, Videos/ are confirmed empty",
+      "status": "EMPTY_IN_DRIVE",
+      "impact": "Actual trade replay & AI coach use synthetic/paper fixtures until user imports broker fills or journals."
+    }
+  ]
+}

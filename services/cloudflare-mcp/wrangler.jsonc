@@ -1,0 +1,53 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "traddy-neon-swarm-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-25",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SESSION_COORDINATOR",
+        "class_name": "SessionCoordinator"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SessionCoordinator"]
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "TRADDY_META_DB",
+      "database_name": "traddy-metadata-dev",
+      "database_id": "CONFIGURE_BEFORE_DEPLOY"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "TRADDY_ARTIFACTS_R2",
+      "bucket_name": "traddy-private-artifacts-dev"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "INGESTION_QUEUE",
+        "queue": "traddy-ingestion-queue"
+      }
+    ]
+  },
+  "vars": {
+    "ENVIRONMENT": "local_unprovisioned",
+    "TOPSTEP_REMOTE_ORDER_TRIGGER_DENIED": "true",
+    "ALLOW_LIVE_ORDER_TOOLS": "false"
+  }
+}

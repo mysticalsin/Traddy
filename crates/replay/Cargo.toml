@@ -1,0 +1,17 @@
+[package]
+name = "traddy-replay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+traddy-domain = { path = "../domain" }
+traddy-market-data = { path = "../market-data" }
+traddy-indicators = { path = "../indicators" }
+traddy-strategy = { path = "../strategy" }
+traddy-risk = { path = "../risk" }
+serde.workspace = true
+serde_json.workspace = true
+rust_decimal.workspace = true
+rust_decimal_macros.workspace = true
+rayon.workspace = true
