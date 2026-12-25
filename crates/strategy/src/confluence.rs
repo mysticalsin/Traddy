@@ -74,6 +74,19 @@ pub enum DecisionPosture {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvidenceCard {
+    pub signal_id: String,
+    pub group: EvidenceGroupKind,
+    pub correlation_bucket: String,
+    pub polarity: Polarity,
+    pub strength: f64,
+    pub mandatory: bool,
+    pub deduplicated_kept: bool,
+    pub source_rule_id: String,
+    pub explanation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfluenceAssessment {
     pub mode: AblationMode,
     pub posture: DecisionPosture,
@@ -81,6 +94,8 @@ pub struct ConfluenceAssessment {
     pub diagnostic_score: f64, // Explicitly diagnostic, NOT probability
     pub independent_supporting_groups: usize,
     pub group_scores: Vec<GroupScore>,
+    #[serde(default)]
+    pub evidence_cards: Vec<EvidenceCard>,
     pub contrary_evidence: Vec<String>,
     pub abstention_reasons: Vec<String>,
     pub source_rule_ids: Vec<String>,
@@ -90,7 +105,8 @@ pub struct ConfluenceEngine;
 
 impl ConfluenceEngine {
     /// Evaluates raw signals strictly deduplicating correlated buckets within each group
-    /// so correlated indicators (e.g. RSI + Stoch + MACD or 3 overlapping MAs) count ONCE.
+    /// so correlated indicators (e.g. RSI + Stoch + MACD or 3 overlapping MAs) count ONCE,
+    /// AND strictly enforces every `mandatory: true` signal (unmet mandatory signal -> WAIT!).
     pub fn evaluate(
         signals: &[RawSignal],
         mode: AblationMode,
@@ -100,6 +116,7 @@ impl ConfluenceEngine {
         let mut abstention_reasons = Vec::new();
         let mut contrary_evidence = Vec::new();
         let mut rule_ids = Vec::new();
+        let mut evidence_cards = Vec::new();
 
         if !data_is_fresh {
             abstention_reasons.push("DATA_QUALITY_STALE_OR_CORRUPT".into());
@@ -120,6 +137,16 @@ impl ConfluenceEngine {
             if !rule_ids.contains(&s.source_rule_id) {
                 rule_ids.push(s.source_rule_id.clone());
             }
+            // Enforce mandatory signal presence/strength (e.g., mandatory HTF bias or DataQuality unmet => WAIT)
+            if s.mandatory {
+                let unmet = match s.group {
+                    EvidenceGroupKind::DataQuality => s.strength <= 0.0 || s.polarity == Polarity::Veto,
+                    _ => s.strength <= 0.0 || matches!(s.polarity, Polarity::Neutral | Polarity::Veto),
+                };
+                if unmet {
+                    abstention_reasons.push(format!("MANDATORY_SIGNAL_UNMET:{}", s.id));
+                }
+            }
         }
 
         let mut group_scores = Vec::new();
@@ -129,25 +156,50 @@ impl ConfluenceEngine {
         let mut score_sum = 0.0f64;
 
         for (group, items) in &grouped {
-            let mut buckets: HashMap<&str, (Polarity, f64, String)> = HashMap::new();
+            let mut buckets: HashMap<&str, (String, Polarity, f64, String)> = HashMap::new();
             for item in items {
                 if item.polarity == Polarity::Veto {
                     has_veto = true;
                     abstention_reasons.push(format!("{:?}: {}", group, item.explanation));
                 }
-                let entry = buckets
-                    .entry(item.correlation_bucket.as_str())
-                    .or_insert((item.polarity, 0.0, item.explanation.clone()));
-                if item.strength > entry.1 {
-                    *entry = (item.polarity, item.strength.clamp(0.0, 1.0), item.explanation.clone());
+                let entry = buckets.entry(item.correlation_bucket.as_str()).or_insert((
+                    item.id.clone(),
+                    item.polarity,
+                    -1.0,
+                    item.explanation.clone(),
+                ));
+                if item.strength > entry.2 {
+                    *entry = (
+                        item.id.clone(),
+                        item.polarity,
+                        item.strength.clamp(0.0, 1.0),
+                        item.explanation.clone(),
+                    );
                 }
+            }
+
+            for item in items {
+                let kept = buckets
+                    .get(item.correlation_bucket.as_str())
+                    .is_some_and(|(winner_id, _, _, _)| winner_id == &item.id);
+                evidence_cards.push(EvidenceCard {
+                    signal_id: item.id.clone(),
+                    group: item.group,
+                    correlation_bucket: item.correlation_bucket.clone(),
+                    polarity: item.polarity,
+                    strength: (item.strength.clamp(0.0, 1.0) * 100.0).round() / 100.0,
+                    mandatory: item.mandatory,
+                    deduplicated_kept: kept,
+                    source_rule_id: item.source_rule_id.clone(),
+                    explanation: item.explanation.clone(),
+                });
             }
 
             let effective_count = buckets.len();
             let mut bull_str = 0.0;
             let mut bear_str = 0.0;
             let mut explanations = Vec::new();
-            for (pol, st, exp) in buckets.values() {
+            for (_, pol, st, exp) in buckets.values() {
                 match pol {
                     Polarity::Bullish => bull_str += *st,
                     Polarity::Bearish => bear_str += *st,
@@ -263,11 +315,74 @@ impl ConfluenceEngine {
             diagnostic_score: ((score_sum / denom) * 100.0).round() / 100.0,
             independent_supporting_groups: supporting_groups,
             group_scores,
+            evidence_cards,
             contrary_evidence,
             abstention_reasons,
             source_rule_ids: rule_ids,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StructureState {
+    pub htf_trend: String,
+    pub ltf_trend: String,
+    pub in_no_trade_zone: bool,
+    pub active_fvg_count: usize,
+    pub active_swing_high: Option<Decimal>,
+    pub active_swing_low: Option<Decimal>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LiquidityState {
+    pub in_icc_volume_window: bool,
+    pub spread_ticks: i64,
+    pub spread_vs_median_ratio: f64,
+    pub volume_zscore: f64,
+    pub liquidity_regime: String, // "THIN" | "NORMAL" | "ELEVATED"
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VolatilityState {
+    pub atr_14: f64,
+    pub atr_bps: f64,
+    pub realized_vol_bps: f64,
+    pub vol_regime: String, // "COMPRESSED" | "NORMAL" | "EXPANDED"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrossAssetCorrelation {
+    pub peer_symbol: String,
+    pub window_bars: usize,
+    pub pearson_r: f64,
+    pub relationship: String, // "POSITIVE" | "INVERSE" | "UNCORRELATED"
+}
+
+/// Computes causal rolling Pearson correlation across two return series (zero lookahead).
+pub fn compute_pearson_correlation(xs: &[f64], ys: &[f64]) -> Option<f64> {
+    let n = xs.len().min(ys.len());
+    if n < 5 {
+        return None;
+    }
+    let x = &xs[xs.len() - n..];
+    let y = &ys[ys.len() - n..];
+    let mx = x.iter().sum::<f64>() / n as f64;
+    let my = y.iter().sum::<f64>() / n as f64;
+    let mut num = 0.0;
+    let mut dx2 = 0.0;
+    let mut dy2 = 0.0;
+    for i in 0..n {
+        let a = x[i] - mx;
+        let b = y[i] - my;
+        num += a * b;
+        dx2 += a * a;
+        dy2 += b * b;
+    }
+    let denom = (dx2 * dy2).sqrt();
+    if denom <= 1e-12 {
+        return Some(0.0);
+    }
+    Some(((num / denom).clamp(-1.0, 1.0) * 1000.0).round() / 1000.0)
 }
 
 /// Versioned Market State Engine snapshot (`MARKET_STATE_ENGINE.md`).
@@ -286,6 +401,14 @@ pub struct MarketStateSnapshot {
     pub session: SessionKind,
     pub htf_bias: Polarity,
     pub wave_state: WaveState,
+    #[serde(default)]
+    pub structure: StructureState,
+    #[serde(default)]
+    pub liquidity: LiquidityState,
+    #[serde(default)]
+    pub volatility: VolatilityState,
+    #[serde(default)]
+    pub correlations: Vec<CrossAssetCorrelation>,
     pub key_levels: Vec<KeyLevel>,
     pub recent_reactions: Vec<LevelReaction>,
     pub wave_quality: WaveQualityMetrics,

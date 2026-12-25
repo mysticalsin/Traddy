@@ -566,6 +566,9 @@ pub fn run_deterministic_backtest(
                 wick_sweep_count: 0,
                 invalidated: false,
                 source_rule_id: "ICC-R01-HTF-BIAS".into(),
+                lifecycle: traddy_indicators::LevelLifecycle::Untested,
+                broken_at_ms: None,
+                retest_count: 0,
             });
         }
         if let Some(sl) = m15_sl {
@@ -579,6 +582,9 @@ pub fn run_deterministic_backtest(
                 wick_sweep_count: 0,
                 invalidated: false,
                 source_rule_id: "ICC-R01-HTF-BIAS".into(),
+                lifecycle: traddy_indicators::LevelLifecycle::Untested,
+                broken_at_ms: None,
+                retest_count: 0,
             });
         }
         if let Some(pdh) = prior_day_high {
@@ -592,6 +598,9 @@ pub fn run_deterministic_backtest(
                 wick_sweep_count: 0,
                 invalidated: false,
                 source_rule_id: "CONFLUENCE-PRIOR-SESSION-LEVEL".into(),
+                lifecycle: traddy_indicators::LevelLifecycle::Untested,
+                broken_at_ms: None,
+                retest_count: 0,
             });
         }
         if let Some(pdl) = prior_day_low {
@@ -605,6 +614,9 @@ pub fn run_deterministic_backtest(
                 wick_sweep_count: 0,
                 invalidated: false,
                 source_rule_id: "CONFLUENCE-PRIOR-SESSION-LEVEL".into(),
+                lifecycle: traddy_indicators::LevelLifecycle::Untested,
+                broken_at_ms: None,
+                retest_count: 0,
             });
         }
 

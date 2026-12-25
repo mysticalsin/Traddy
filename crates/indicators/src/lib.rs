@@ -459,8 +459,21 @@ pub enum LevelReactionKind {
     Approach,
     WickSweep,
     Rejection,
+    Acceptance,
     BodyBreak,
     Retest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum LevelLifecycle {
+    Untested,
+    Approached,
+    Rejected,
+    Broken,
+    Accepted,
+    Retested,
+    Invalidated,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -474,6 +487,16 @@ pub struct KeyLevel {
     pub wick_sweep_count: u32,
     pub invalidated: bool,
     pub source_rule_id: String,
+    #[serde(default = "default_lifecycle")]
+    pub lifecycle: LevelLifecycle,
+    #[serde(default)]
+    pub broken_at_ms: Option<i64>,
+    #[serde(default)]
+    pub retest_count: u32,
+}
+
+fn default_lifecycle() -> LevelLifecycle {
+    LevelLifecycle::Untested
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -485,7 +508,8 @@ pub struct LevelReaction {
     pub observed_at_ms: i64,
 }
 
-/// Evaluates how a closed candle reacted to a confirmed key level (distinguishing wick sweeps from body breaks).
+/// Evaluates how a closed candle reacted to a confirmed key level (distinguishing wick sweeps from body breaks,
+/// post-break retests, and multi-bar acceptance beyond broken levels).
 pub fn classify_level_reaction(
     candle: &Candle,
     level: &KeyLevel,
@@ -497,6 +521,25 @@ pub fn classify_level_reaction(
     let body_hi = candle.body_high();
     let body_lo = candle.body_low();
     let is_resistance = matches!(level.kind, LevelKind::SwingHighBoss | LevelKind::PriorSessionHigh);
+
+    // Post-break lifecycle: detect Retest & Acceptance once a level has already been BodyBroken
+    if level.broken_at_ms.is_some() {
+        if is_resistance {
+            if candle.low <= level.price + approach_tolerance && candle.close > level.price {
+                return LevelReactionKind::Retest;
+            }
+            if candle.low > level.price && candle.close > level.price {
+                return LevelReactionKind::Acceptance;
+            }
+        } else {
+            if candle.high >= level.price - approach_tolerance && candle.close < level.price {
+                return LevelReactionKind::Retest;
+            }
+            if candle.high < level.price && candle.close < level.price {
+                return LevelReactionKind::Acceptance;
+            }
+        }
+    }
 
     if is_resistance {
         if candle.close > level.price && body_hi > level.price {
@@ -520,6 +563,91 @@ pub fn classify_level_reaction(
         LevelReactionKind::Approach
     } else {
         LevelReactionKind::None
+    }
+}
+
+/// Persistent multi-bar Key Level Map tracking Approach, Rejection, WickSweep, BodyBreak, Acceptance & Retest.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LevelMap {
+    levels: Vec<KeyLevel>,
+    max_levels: usize,
+}
+
+impl LevelMap {
+    pub fn new(max_levels: usize) -> Self {
+        Self {
+            levels: Vec::new(),
+            max_levels: max_levels.max(4),
+        }
+    }
+
+    pub fn upsert_level(&mut self, level: KeyLevel) {
+        if self.levels.iter().any(|l| l.id == level.id) {
+            return;
+        }
+        self.levels.push(level);
+        if self.levels.len() > self.max_levels {
+            let excess = self.levels.len() - self.max_levels;
+            self.levels.drain(0..excess);
+        }
+    }
+
+    pub fn update_bar(&mut self, candle: &Candle, tolerance: Decimal) -> Vec<LevelReaction> {
+        if !candle.is_closed {
+            return Vec::new();
+        }
+        let mut reactions = Vec::new();
+        for lvl in &mut self.levels {
+            if lvl.created_at_ms >= candle.close_time_ms {
+                continue;
+            }
+            let rx = classify_level_reaction(candle, lvl, tolerance);
+            if rx != LevelReactionKind::None {
+                match rx {
+                    LevelReactionKind::Approach => {
+                        lvl.touch_count += 1;
+                        if lvl.lifecycle == LevelLifecycle::Untested {
+                            lvl.lifecycle = LevelLifecycle::Approached;
+                        }
+                    }
+                    LevelReactionKind::WickSweep => {
+                        lvl.touch_count += 1;
+                        lvl.wick_sweep_count += 1;
+                        lvl.lifecycle = LevelLifecycle::Rejected;
+                    }
+                    LevelReactionKind::Rejection => {
+                        lvl.touch_count += 1;
+                        lvl.lifecycle = LevelLifecycle::Rejected;
+                    }
+                    LevelReactionKind::BodyBreak => {
+                        lvl.touch_count += 1;
+                        lvl.broken_at_ms = Some(candle.close_time_ms);
+                        lvl.lifecycle = LevelLifecycle::Broken;
+                    }
+                    LevelReactionKind::Acceptance => {
+                        lvl.lifecycle = LevelLifecycle::Accepted;
+                    }
+                    LevelReactionKind::Retest => {
+                        lvl.touch_count += 1;
+                        lvl.retest_count += 1;
+                        lvl.lifecycle = LevelLifecycle::Retested;
+                    }
+                    LevelReactionKind::None => {}
+                }
+                reactions.push(LevelReaction {
+                    level_id: lvl.id.clone(),
+                    level_price: lvl.price,
+                    level_kind: lvl.kind,
+                    reaction: rx,
+                    observed_at_ms: candle.close_time_ms,
+                });
+            }
+        }
+        reactions
+    }
+
+    pub fn levels(&self) -> &[KeyLevel] {
+        &self.levels
     }
 }
 
@@ -613,6 +741,9 @@ pub fn swing_to_level(swing: &ConfirmedSwing, rule_id: &str) -> KeyLevel {
         wick_sweep_count: 0,
         invalidated: false,
         source_rule_id: rule_id.to_string(),
+        lifecycle: LevelLifecycle::Untested,
+        broken_at_ms: None,
+        retest_count: 0,
     }
 }
 
@@ -664,6 +795,9 @@ mod tests {
             wick_sweep_count: 0,
             invalidated: false,
             source_rule_id: "ICC-2.2".into(),
+            lifecycle: LevelLifecycle::Untested,
+            broken_at_ms: None,
+            retest_count: 0,
         };
         let wick_sweep = Candle {
             symbol: "XAUUSD".into(),
@@ -687,12 +821,56 @@ mod tests {
 
         let body_break = Candle {
             close: dec!(2662.40), // Genuine body close above 2660!
-            ..wick_sweep
+            ..wick_sweep.clone()
         };
         assert_eq!(
             classify_level_reaction(&body_break, &level, dec!(0.50)),
             LevelReactionKind::BodyBreak
         );
+
+        // Persistent LevelMap tracks WickSweep -> BodyBreak -> Acceptance -> Retest!
+        let mut map = LevelMap::new(8);
+        map.upsert_level(level);
+        let r1 = map.update_bar(&wick_sweep, dec!(0.50));
+        assert_eq!(r1[0].reaction, LevelReactionKind::WickSweep);
+        assert_eq!(map.levels()[0].wick_sweep_count, 1);
+
+        let b2 = Candle {
+            open_time_ms: 902_000,
+            close_time_ms: 1_802_000,
+            close: dec!(2662.40),
+            ..wick_sweep.clone()
+        };
+        let r2 = map.update_bar(&b2, dec!(0.50));
+        assert_eq!(r2[0].reaction, LevelReactionKind::BodyBreak);
+        assert_eq!(map.levels()[0].lifecycle, LevelLifecycle::Broken);
+
+        let b3 = Candle {
+            open_time_ms: 1_802_000,
+            close_time_ms: 2_702_000,
+            open: dec!(2662.40),
+            high: dec!(2665.00),
+            low: dec!(2661.20),
+            close: dec!(2664.10),
+            ..wick_sweep.clone()
+        };
+        let r3 = map.update_bar(&b3, dec!(0.50));
+        assert_eq!(r3[0].reaction, LevelReactionKind::Acceptance);
+        assert_eq!(map.levels()[0].lifecycle, LevelLifecycle::Accepted);
+
+        let b4 = Candle {
+            open_time_ms: 2_702_000,
+            close_time_ms: 3_602_000,
+            open: dec!(2664.00),
+            high: dec!(2664.20),
+            low: dec!(2660.20), // Retests broken 2660.00 Boss within 0.50 tolerance and holds above!
+            close: dec!(2662.80),
+            ..wick_sweep
+        };
+        let r4 = map.update_bar(&b4, dec!(0.50));
+        assert_eq!(r4[0].reaction, LevelReactionKind::Retest);
+        assert_eq!(map.levels()[0].lifecycle, LevelLifecycle::Retested);
+        assert_eq!(map.levels()[0].retest_count, 1);
     }
 
     #[test]

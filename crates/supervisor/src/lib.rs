@@ -43,11 +43,11 @@ use traddy_desktop::{desktop_capabilities, DesktopShellCapabilities};
 use traddy_domain::{
     classify_session, is_us_dst_utc, CliConfig, ExecutionConfig, ExecutionMode,
     FundedAccountsConfig, InstrumentRegistry, MemoryConfig, ModelRoutingMode, PlatformConfig,
-    RenderingConfig, RiskLimitsConfig, Side, Timeframe, WaveConfig,
+    RenderingConfig, RiskLimitsConfig, SessionKind, Side, Timeframe, WaveConfig,
 };
 use traddy_indicators::{
-    classify_level_reaction, compute_wave_quality, default_tolerance, swing_to_level,
-    CausalSwingDetector, IncrementalAtr, LevelReaction, LevelReactionKind,
+    compute_wave_quality, default_tolerance, swing_to_level, CausalSwingDetector, IncrementalAtr,
+    LevelMap, LevelReactionKind,
 };
 use traddy_inference::{
     run_adversarial_calibration_suite, run_adversarial_panel_with_evidence,
@@ -81,7 +81,9 @@ use traddy_risk::{
 };
 use traddy_strategy::{
     confluence::{
-        AblationMode, ConfluenceEngine, EvidenceGroupKind, MarketStateSnapshot, Polarity, RawSignal,
+        compute_pearson_correlation, AblationMode, ConfluenceEngine, CrossAssetCorrelation,
+        EvidenceGroupKind, LiquidityState, MarketStateSnapshot, Polarity, RawSignal,
+        StructureState, VolatilityState,
     },
     evolution::{
         apply_multiple_testing_correction, block_bootstrap_monte_carlo,
@@ -95,7 +97,10 @@ use traddy_strategy::{
     },
     news::{EventStudySummary, NewsIntelligenceEngine},
     rules::RuleRegistry,
-    wave::{RejectedSetup, WaveSetupProposal, WaveState, WaveStateMachine, WaveTransition},
+    wave::{
+        run_wave_labeled_benchmark, RejectedSetup, WaveSetupProposal, WaveState, WaveStateMachine,
+        WaveTransition,
+    },
 };
 
 /// Durable SQLite WAL store for supervisor safety flags (`kill_switch_engaged`),
@@ -1787,29 +1792,21 @@ impl SupervisorEngine {
         let recent_slice = &m5_vis[m5_vis.len().saturating_sub(12)..];
         let wave_quality = compute_wave_quality(recent_slice, atr_val, inst.tick_size);
 
-        let key_levels: Vec<_> = m15_swings
-            .swings()
-            .iter()
-            .rev()
-            .take(6)
-            .map(|s| swing_to_level(s, "ICC-R01-HTF-BIAS"))
-            .collect();
-
-        let last_bar = m5_vis.last().unwrap();
         let tol = default_tolerance(atr_val);
+        let mut level_map = LevelMap::new(8);
+        for s in m15_swings.swings().iter().rev().take(8).rev() {
+            level_map.upsert_level(swing_to_level(s, "ICC-R01-HTF-BIAS"));
+        }
+        let level_window_start = m5_vis.len().saturating_sub(36);
         let mut recent_reactions = Vec::new();
-        for lvl in &key_levels {
-            let rx = classify_level_reaction(last_bar, lvl, tol);
-            if rx != LevelReactionKind::None {
-                recent_reactions.push(LevelReaction {
-                    level_id: lvl.id.clone(),
-                    level_price: lvl.price,
-                    level_kind: lvl.kind,
-                    reaction: rx,
-                    observed_at_ms: last_bar.close_time_ms,
-                });
+        for b5 in &m5_vis[level_window_start..] {
+            let bar_rxs = level_map.update_bar(b5, tol);
+            if !bar_rxs.is_empty() {
+                recent_reactions = bar_rxs;
             }
         }
+        let key_levels = level_map.levels().to_vec();
+        let last_bar = m5_vis.last().unwrap();
         let s2_us = t2.elapsed().as_micros() as u64;
 
         // Stage 3: WaveStateMachine deterministic progression
@@ -1908,7 +1905,10 @@ impl SupervisorEngine {
                 id: format!("SIG-LVL-{}", rx.level_id),
                 group: EvidenceGroupKind::LevelReaction,
                 correlation_bucket: "boss_level_reaction".into(),
-                polarity: if rx.reaction == LevelReactionKind::BodyBreak {
+                polarity: if matches!(
+                    rx.reaction,
+                    LevelReactionKind::BodyBreak | LevelReactionKind::Acceptance | LevelReactionKind::Retest
+                ) {
                     htf_bias
                 } else {
                     Polarity::Neutral
@@ -1986,10 +1986,161 @@ impl SupervisorEngine {
         });
         let s5_us = t5.elapsed().as_micros() as u64;
 
-        // Stage 6: Canonical MarketStateSnapshot emission + cache persist
+        // Stage 6: Canonical MarketStateSnapshot (Structure + Liquidity + Volatility + Cross-Asset Correlations)
         let t6 = Instant::now();
+        let (swing_hi, swing_lo) = fsm.latest_m15_swings();
+        let ltf_trend = if m5_vis.len() >= 6 {
+            let a = m5_vis[m5_vis.len() - 6].close;
+            let b = last_bar.close;
+            if b > a {
+                "BULLISH"
+            } else if b < a {
+                "BEARISH"
+            } else {
+                "NEUTRAL"
+            }
+        } else {
+            "NEUTRAL"
+        };
+        let structure = StructureState {
+            htf_trend: format!("{:?}", htf_bias).to_uppercase(),
+            ltf_trend: ltf_trend.to_string(),
+            in_no_trade_zone: matches!(
+                fsm.state,
+                WaveState::NoTradeZone | WaveState::LevelApproach | WaveState::RangeOrNoise
+            ),
+            active_fvg_count: fsm.active_fvgs().len(),
+            active_swing_high: swing_hi,
+            active_swing_low: swing_lo,
+        };
+
+        let liq_slice = &m5_vis[m5_vis.len().saturating_sub(24)..];
+        let mut spreads: Vec<i64> = liq_slice.iter().map(|b| b.spread_ticks.max(1)).collect();
+        spreads.sort_unstable();
+        let med_spread = spreads
+            .get(spreads.len() / 2)
+            .copied()
+            .unwrap_or(1)
+            .max(1) as f64;
+        let spread_vs_median_ratio =
+            ((last_bar.spread_ticks.max(1) as f64 / med_spread) * 100.0).round() / 100.0;
+        let vols: Vec<f64> = liq_slice
+            .iter()
+            .map(|b| b.volume.to_f64().unwrap_or(0.0))
+            .collect();
+        let mean_vol = vols.iter().sum::<f64>() / vols.len().max(1) as f64;
+        let std_vol = (vols
+            .iter()
+            .map(|v| (v - mean_vol).powi(2))
+            .sum::<f64>()
+            / vols.len().max(1) as f64)
+            .sqrt();
+        let last_vol = last_bar.volume.to_f64().unwrap_or(mean_vol);
+        let volume_zscore = if std_vol > 1e-6 {
+            (((last_vol - mean_vol) / std_vol) * 100.0).round() / 100.0
+        } else {
+            0.0
+        };
+        let in_vol_win = traddy_domain::is_icc_volume_window(session);
+        let liquidity_regime = if spread_vs_median_ratio > 1.5 || (!in_vol_win && volume_zscore < -0.5) {
+            "THIN"
+        } else if in_vol_win && volume_zscore >= 0.5 {
+            "ELEVATED"
+        } else {
+            "NORMAL"
+        };
+        let liquidity = LiquidityState {
+            in_icc_volume_window: in_vol_win,
+            spread_ticks: last_bar.spread_ticks,
+            spread_vs_median_ratio,
+            volume_zscore,
+            liquidity_regime: liquidity_regime.to_string(),
+        };
+
+        let last_px_f64 = last_bar.close.to_f64().unwrap_or(1.0).max(1e-9);
+        let atr_bps = ((atr_val / last_px_f64) * 10_000.0 * 10.0).round() / 10.0;
+        let ret_slice = &m5_vis[m5_vis.len().saturating_sub(13)..];
+        let bar_rets_bps: Vec<f64> = ret_slice
+            .windows(2)
+            .map(|w| {
+                let p0 = w[0].close.to_f64().unwrap_or(last_px_f64).max(1e-9);
+                let p1 = w[1].close.to_f64().unwrap_or(p0);
+                ((p1 - p0) / p0) * 10_000.0
+            })
+            .collect();
+        let mean_r = bar_rets_bps.iter().sum::<f64>() / bar_rets_bps.len().max(1) as f64;
+        let realized_vol_bps = ((bar_rets_bps
+            .iter()
+            .map(|r| (r - mean_r).powi(2))
+            .sum::<f64>()
+            / bar_rets_bps.len().max(1) as f64)
+            .sqrt()
+            * 10.0)
+            .round()
+            / 10.0;
+        let vol_regime = if atr_bps < 6.0 {
+            "COMPRESSED"
+        } else if atr_bps >= 20.0 {
+            "EXPANDED"
+        } else {
+            "NORMAL"
+        };
+        let volatility = VolatilityState {
+            atr_14: (atr_val * 10_000.0).round() / 10_000.0,
+            atr_bps,
+            realized_vol_bps,
+            vol_regime: vol_regime.to_string(),
+        };
+
+        // Causal rolling cross-asset correlations over sibling Digital Twins strictly <= virtual_clock_ms
+        let corr_window = 36usize;
+        let sym_rets: Vec<f64> = m5_vis[m5_vis.len().saturating_sub(corr_window + 1)..]
+            .windows(2)
+            .map(|w| {
+                let p0 = w[0].close.to_f64().unwrap_or(1.0).max(1e-9);
+                let p1 = w[1].close.to_f64().unwrap_or(p0);
+                (p1 - p0) / p0
+            })
+            .collect();
+        let mut peer_keys: Vec<&String> = self.twins.keys().filter(|k| k.as_str() != symbol).collect();
+        peer_keys.sort();
+        let mut correlations = Vec::new();
+        for peer in peer_keys {
+            if let Some(peer_twin) = self.twins.get(peer) {
+                let peer_vis: Vec<&traddy_domain::Candle> = peer_twin
+                    .all_m5_bars_for_sealed_audit()
+                    .iter()
+                    .filter(|b| b.is_closed && b.close_time_ms <= twin.virtual_clock_ms)
+                    .collect();
+                let peer_tail = &peer_vis[peer_vis.len().saturating_sub(corr_window + 1)..];
+                let peer_rets: Vec<f64> = peer_tail
+                    .windows(2)
+                    .map(|w| {
+                        let p0 = w[0].close.to_f64().unwrap_or(1.0).max(1e-9);
+                        let p1 = w[1].close.to_f64().unwrap_or(p0);
+                        (p1 - p0) / p0
+                    })
+                    .collect();
+                if let Some(r) = compute_pearson_correlation(&sym_rets, &peer_rets) {
+                    let relationship = if r >= 0.35 {
+                        "POSITIVE"
+                    } else if r <= -0.35 {
+                        "INVERSE"
+                    } else {
+                        "UNCORRELATED"
+                    };
+                    correlations.push(CrossAssetCorrelation {
+                        peer_symbol: peer.clone(),
+                        window_bars: sym_rets.len().min(peer_rets.len()),
+                        pearson_r: r,
+                        relationship: relationship.to_string(),
+                    });
+                }
+            }
+        }
+
         let snapshot = MarketStateSnapshot {
-            schema_version: "1.0.0".into(),
+            schema_version: "1.1.0".into(),
             snapshot_id: format!("SNAP-{}-{}", symbol, twin.cursor_index),
             symbol: symbol.into(),
             event_time_ms: twin.virtual_clock_ms,
@@ -2006,6 +2157,10 @@ impl SupervisorEngine {
             } else {
                 fsm.state
             },
+            structure,
+            liquidity,
+            volatility,
+            correlations,
             key_levels,
             recent_reactions,
             wave_quality,
@@ -2276,6 +2431,7 @@ async fn get_market(
         Err(err) => return err.into_response(),
     };
     let tf = match q.tf.as_deref().unwrap_or("M5").to_uppercase().as_str() {
+        "M1" | "1M" => Timeframe::M1,
         "M15" | "15M" => Timeframe::M15,
         "M30" | "30M" => Timeframe::M30,
         "H1" | "1H" => Timeframe::H1,
@@ -2291,6 +2447,11 @@ async fn get_market(
             .into_response();
     };
     let pipe = guard.evaluate_current_pipeline(&sym);
+    let bars = if tf == Timeframe::M1 {
+        twin.visible_m1_bars().unwrap_or_default()
+    } else {
+        twin.visible_bars(tf)
+    };
 
     Json(serde_json::json!({
         "symbol": sym,
@@ -2301,12 +2462,16 @@ async fn get_market(
         "hidden_future_bars": twin.total_bars().saturating_sub(twin.cursor_index + 1),
         "dataset_sha256": twin.dataset_sha256,
         "is_synthetic": pipe.snapshot.is_synthetic,
-        "bars": twin.visible_bars(tf),
+        "has_m1_bars": twin.has_m1_bars(),
+        "bars": bars,
         "m15_bars": twin.visible_bars(Timeframe::M15),
         "m30_bars": twin.visible_bars(Timeframe::M30),
         "h1_bars": twin.visible_bars(Timeframe::H1),
         "h4_bars": twin.visible_bars(Timeframe::H4),
         "quote": twin.current_quote(),
+        "session_calendar": MarketDigitalTwin::session_calendar(),
+        "rollover_schedule": twin.rollover_schedule(),
+        "current_bar_ticks": twin.current_bar_ticks(),
         "snapshot": pipe.snapshot,
         "fvgs": pipe.fvgs,
         "swings_m15": pipe.swings_m15,
@@ -2321,11 +2486,12 @@ async fn get_market(
 
 #[derive(Deserialize)]
 struct ReplayControlReq {
-    action: String, // step | seek | seek_timestamp | reset | pause | resume | checkpoint | restore | symbol | speed
+    action: String, // step | seek | seek_timestamp | seek_session | seek_next_news | reset | pause | resume | checkpoint | restore | symbol | speed
     symbol: Option<String>,
     steps: Option<usize>,
     index: Option<usize>,
     timestamp_ms: Option<i64>,
+    session: Option<String>,
     speed: Option<u32>,
 }
 
@@ -2344,6 +2510,12 @@ async fn post_replay_control(
     }
     let sym = guard.active_symbol.clone();
     let saved_cp = guard.saved_checkpoint.clone();
+    let news_release_times: Vec<i64> = guard
+        .news
+        .vintages
+        .iter()
+        .map(|v| v.release_time_ms)
+        .collect();
     let mut new_cp: Option<TwinCheckpoint> = None;
     let mut revealed_bars = Vec::new();
 
@@ -2366,6 +2538,27 @@ async fn post_replay_control(
                         twin.seek_index(idx.max(32));
                     }
                 }
+            }
+            "seek_session" => {
+                let target_sess = match req
+                    .session
+                    .as_deref()
+                    .unwrap_or("NEW_YORK")
+                    .to_uppercase()
+                    .as_str()
+                {
+                    "LONDON" | "LONDON_OPEN" => SessionKind::LondonOpen,
+                    "LONDON_MAIN" => SessionKind::LondonMain,
+                    "OVERLAP" | "LONDON_NY_OVERLAP" => SessionKind::LondonNyOverlap,
+                    "NEW_YORK_AFTERNOON" | "NY_PM" => SessionKind::NewYorkAfternoon,
+                    "ASIA" => SessionKind::Asia,
+                    "OFF_SESSION" => SessionKind::OffSession,
+                    _ => SessionKind::NewYorkOpen,
+                };
+                let _ = twin.seek_session(target_sess);
+            }
+            "seek_next_news" => {
+                let _ = twin.seek_next_news(&news_release_times);
             }
             "reset" => {
                 twin.seek_index(80);
@@ -3235,8 +3428,10 @@ async fn get_news(
                 .last()
                 .map(|b| b.close_time_ms)
                 .unwrap_or(twin.virtual_clock_ms);
-            let study = guard.news.compute_bar_driven_event_study(
+            let m1_vec = twin.visible_m1_bars();
+            let study = guard.news.compute_bar_driven_event_study_with_m1(
                 research,
+                m1_vec.as_deref(),
                 inst,
                 as_of,
                 &regime,
@@ -3268,12 +3463,65 @@ async fn get_news(
         "as_of_research_ms": active_as_of_ms,
         "sealed_holdout_excluded": true,
         "hypotheses": guard.news.hypotheses,
+        "sami_catalog": guard.news.sami_catalog,
         "vintages": point_in_time_vintages,
         "event_studies": summaries,
         "observations": active_observations,
-        "caveat": "All Sami directional mappings are explicitly labeled HYPOTHESIS_USER_SUPPLIED. Event-study returns & matched non-event control windows are computed directly from research bars (sealed holdout excluded). News provides regime/context only; genuine confirmed wave required for paper entries."
+        "caveat": "All Sami directional mappings are explicitly labeled HYPOTHESIS_USER_SUPPLIED. Event-study returns & matched non-event control windows are computed directly from research bars (sealed holdout excluded); ret_1m_bps is strictly null unless genuine M1 bars are loaded. News provides regime/context only; genuine confirmed wave required for paper entries."
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+struct ImportVintagesReq {
+    format: String, // "csv" | "json"
+    payload: String,
+}
+
+async fn post_news_import_vintages(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<ImportVintagesReq>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    let result = match req.format.to_lowercase().as_str() {
+        "csv" => Ok(guard.news.import_vintages_csv(&req.payload)),
+        "json" => guard.news.import_vintages_json(&req.payload),
+        other => Err(format!("Unsupported vintage import format '{other}'; use 'csv' or 'json'")),
+    };
+    match result {
+        Ok(report) => {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let audit_payload = serde_json::json!({
+                "format": req.format,
+                "imported_count": report.imported_count,
+                "skipped_count": report.skipped_count,
+                "total_vintages": report.total_vintages,
+            });
+            let _ = guard.audit.append(
+                now_ms,
+                "news_engine",
+                "NEWS_VINTAGES_IMPORTED",
+                "Imported point-in-time macro release vintages",
+                &audit_payload,
+            );
+            guard
+                .pipeline_cache
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
+            (StatusCode::OK, Json(serde_json::json!(report))).into_response()
+        }
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn get_wave_benchmark() -> impl IntoResponse {
+    let report = run_wave_labeled_benchmark();
+    Json(report)
 }
 
 #[derive(Serialize)]
@@ -5173,6 +5421,8 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/paper/position/modify", post(post_paper_position_modify))
         .route("/api/backtest", get(get_backtest))
         .route("/api/news", get(get_news))
+        .route("/api/news/import-vintages", post(post_news_import_vintages))
+        .route("/api/wave/benchmark", get(get_wave_benchmark))
         .route("/api/strategy-ide", get(get_strategy_ide))
         .route("/api/strategy-ide/compile", post(post_strategy_ide_compile))
         .route("/api/strategy-ide/nl-draft", post(post_strategy_ide_nl_draft))

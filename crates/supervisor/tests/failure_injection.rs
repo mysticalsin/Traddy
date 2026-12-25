@@ -1722,6 +1722,89 @@ async fn wave12_strategy_ide_indicator_nl_draft_and_watchdog_pipeline_cache_e2e(
     server.abort();
 }
 
+#[tokio::test]
+async fn wave14_market_state_wave_benchmark_news_catalog_and_twin_seek_e2e() {
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_offline_vertical_slice(&workspace_root).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // 1. /api/market returns full MarketStateSnapshot (structure, liquidity, volatility, correlations, evidence_cards) + calendar/rollover/ticks
+    let (code, mkt_body) = send_http_request(addr, "GET", "/api/market?symbol=XAUUSD&tf=M5", None).await;
+    assert_eq!(code, 200);
+    let mkt: serde_json::Value = serde_json::from_str(&mkt_body).unwrap();
+    assert_eq!(mkt["snapshot"]["schema_version"], "1.1.0");
+    assert!(mkt["snapshot"]["structure"]["htf_trend"].as_str().is_some());
+    assert!(mkt["snapshot"]["liquidity"]["liquidity_regime"].as_str().is_some());
+    assert!(mkt["snapshot"]["volatility"]["vol_regime"].as_str().is_some());
+    assert!(!mkt["snapshot"]["correlations"].as_array().unwrap().is_empty());
+    assert!(!mkt["snapshot"]["confluence"]["evidence_cards"].as_array().unwrap().is_empty());
+    assert!(!mkt["session_calendar"]["windows"].as_array().unwrap().is_empty());
+    assert!(mkt["rollover_schedule"]["daily_settlement_window_et"].as_str().is_some());
+    assert_eq!(mkt["current_bar_ticks"].as_array().unwrap().len(), 4);
+
+    // 2. /api/replay/control supports seek_session & seek_next_news
+    let seek_sess_req = serde_json::json!({
+        "action": "seek_session",
+        "symbol": "XAUUSD",
+        "session": "NEW_YORK"
+    })
+    .to_string();
+    let (code, sess_body) = send_http_request(addr, "POST", "/api/replay/control", Some(&seek_sess_req)).await;
+    assert_eq!(code, 200, "seek_session failed: {sess_body}");
+    let seek_news_req = serde_json::json!({
+        "action": "seek_next_news",
+        "symbol": "XAUUSD"
+    })
+    .to_string();
+    let (code, news_seek_body) = send_http_request(addr, "POST", "/api/replay/control", Some(&seek_news_req)).await;
+    assert_eq!(code, 200, "seek_next_news failed: {news_seek_body}");
+
+    // 3. /api/news returns 33+ Sami indicators, honest null ret_1m_bps on M5-only twin, and IS/OOS splits
+    let (code, news_body) = send_http_request(addr, "GET", "/api/news?symbol=XAUUSD", None).await;
+    assert_eq!(code, 200);
+    let news: serde_json::Value = serde_json::from_str(&news_body).unwrap();
+    assert!(news["sami_catalog"].as_array().unwrap().len() >= 33);
+    let obs = news["observations"].as_array().unwrap();
+    assert!(!obs.is_empty());
+    assert!(obs[0]["ret_1m_bps"].is_null(), "M5-only event study MUST NOT fabricate ret_1m_bps");
+    assert!(obs[0]["rate_regime"].as_str().is_some());
+    assert!(obs[0]["session"].as_str().is_some());
+    assert!(obs[0]["liquidity_regime"].as_str().is_some());
+
+    // 4. /api/news/import-vintages imports valid CSV vintage & rejects lookahead vintage
+    let imp_req = serde_json::json!({
+        "format": "csv",
+        "payload": "event_id,title,country,importance_stars,release_time_ms,vintage_time_ms,actual,forecast,prior,units,provider_color,is_speech,rate_regime,source_url\nEVT-IMP-1,US Retail Sales ***,USD,3,1793630000000,1793630000000,0.5,0.2,0.1,% MoM,GREEN,false,PAUSED,https://census.gov\nEVT-IMP-BAD,Leak,USD,3,1793630000000,1793620000000,0.5,0.2,0.1,% MoM,GREEN,false,PAUSED,https://bad.local"
+    })
+    .to_string();
+    let (code, imp_body) = send_http_request(addr, "POST", "/api/news/import-vintages", Some(&imp_req)).await;
+    assert_eq!(code, 200, "import-vintages failed: {imp_body}");
+    let imp: serde_json::Value = serde_json::from_str(&imp_body).unwrap();
+    assert_eq!(imp["imported_count"], 1);
+    assert_eq!(imp["skipped_count"], 1);
+
+    // 5. /api/wave/benchmark returns 100% precision/recall/F1 & 100% wick-sweep rejection
+    let (code, wb_body) = send_http_request(addr, "GET", "/api/wave/benchmark", None).await;
+    assert_eq!(code, 200);
+    let wb: serde_json::Value = serde_json::from_str(&wb_body).unwrap();
+    assert_eq!(wb["total_scenarios"], 8);
+    assert_eq!(wb["precision"], 1.0);
+    assert_eq!(wb["recall"], 1.0);
+    assert_eq!(wb["f1_score"], 1.0);
+    assert_eq!(wb["wick_sweep_rejection_rate"], 1.0);
+
+    server.abort();
+}
+
 
 
 

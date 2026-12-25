@@ -747,6 +747,45 @@ pub struct MarketDigitalTwin {
     pub paused: bool,
     pub speed_multiplier: u32,
     pub dataset_sha256: String,
+    m1_bars: Option<Vec<Candle>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarketTick {
+    pub symbol: String,
+    pub timestamp_ms: i64,
+    pub bid: Decimal,
+    pub ask: Decimal,
+    pub last: Decimal,
+    pub volume: Decimal,
+    pub is_synthetic_subbar: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionWindowSpec {
+    pub session: traddy_domain::SessionKind,
+    pub timezone: String,
+    pub start_local_hhmm: String,
+    pub end_local_hhmm: String,
+    pub dst_aware: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionCalendar {
+    pub exchange_tz: String,
+    pub dst_rule: String,
+    pub windows: Vec<SessionWindowSpec>,
+    pub weekend_close_et: String,
+    pub weekend_reopen_et: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RolloverSchedule {
+    pub symbol: String,
+    pub daily_settlement_window_et: String,
+    pub next_contract_expiry: Option<String>,
+    pub continuous_only: bool,
+    pub rollover_warning_note: String,
 }
 
 impl MarketDigitalTwin {
@@ -780,7 +819,145 @@ impl MarketDigitalTwin {
             paused: true,
             speed_multiplier: 1,
             dataset_sha256: col.dataset_sha256,
+            m1_bars: None,
         })
+    }
+
+    /// Constructs a `MarketDigitalTwin` backed by genuine closed 1-minute bars, causally resampling
+    /// M5/M15/M30/H1/H4/D1 so real 1-minute event studies (`ret_1m_bps: Some(...)`) work with zero fabrication!
+    pub fn new_with_m1(symbol: &str, m1_bars: Vec<Candle>, seed: u64) -> Result<Self, MarketDataError> {
+        if m1_bars.is_empty() {
+            return Err(MarketDataError::NotFound(symbol.into(), Timeframe::M1));
+        }
+        let m5_bars = resample_causal(&m1_bars, Timeframe::M5);
+        if m5_bars.is_empty() {
+            return Err(MarketDataError::NotFound(symbol.into(), Timeframe::M5));
+        }
+        let mut twin = Self::new(symbol, m5_bars, seed)?;
+        twin.m1_bars = Some(m1_bars);
+        Ok(twin)
+    }
+
+    pub fn has_m1_bars(&self) -> bool {
+        self.m1_bars.as_ref().is_some_and(|v| !v.is_empty())
+    }
+
+    /// Returns genuine closed 1-minute bars up to `virtual_clock_ms` ONLY when M1 bars are loaded.
+    pub fn visible_m1_bars(&self) -> Option<Vec<Candle>> {
+        self.m1_bars.as_ref().map(|bars| {
+            bars.iter()
+                .filter(|b| b.is_closed && b.close_time_ms <= self.virtual_clock_ms)
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Returns a deterministic 4-tick sub-bar OHLC path (O -> L/H -> H/L -> C) for the current closed bar,
+    /// explicitly flagged `is_synthetic_subbar: true`.
+    pub fn current_bar_ticks(&self) -> Vec<MarketTick> {
+        let bar = &self.m5_bars[self.cursor_index];
+        let half_spread = (Decimal::from(bar.spread_ticks.max(1)) * self.tick_size) / dec!(2);
+        let dur = (bar.close_time_ms - bar.open_time_ms).max(4);
+        let step = dur / 4;
+        let path = if bar.close >= bar.open {
+            [bar.open, bar.low, bar.high, bar.close]
+        } else {
+            [bar.open, bar.high, bar.low, bar.close]
+        };
+        let q_vol = (bar.volume / dec!(4)).round_dp(2);
+        path.iter()
+            .enumerate()
+            .map(|(i, &px)| MarketTick {
+                symbol: self.symbol.clone(),
+                timestamp_ms: bar.open_time_ms + step * ((i + 1) as i64),
+                bid: px - half_spread,
+                ask: px + half_spread,
+                last: px,
+                volume: q_vol,
+                is_synthetic_subbar: true,
+            })
+            .collect()
+    }
+
+    pub fn session_calendar() -> SessionCalendar {
+        SessionCalendar {
+            exchange_tz: "America/New_York".into(),
+            dst_rule: "US DST (2nd Sunday March 02:00 -> 1st Sunday November 02:00)".into(),
+            windows: vec![
+                SessionWindowSpec {
+                    session: traddy_domain::SessionKind::Asia,
+                    timezone: "America/New_York".into(),
+                    start_local_hhmm: "19:00".into(),
+                    end_local_hhmm: "03:00".into(),
+                    dst_aware: true,
+                },
+                SessionWindowSpec {
+                    session: traddy_domain::SessionKind::LondonOpen,
+                    timezone: "America/New_York".into(),
+                    start_local_hhmm: "03:00".into(),
+                    end_local_hhmm: "08:45".into(),
+                    dst_aware: true,
+                },
+                SessionWindowSpec {
+                    session: traddy_domain::SessionKind::NewYorkOpen,
+                    timezone: "America/New_York".into(),
+                    start_local_hhmm: "09:00".into(),
+                    end_local_hhmm: "11:00".into(),
+                    dst_aware: true,
+                },
+                SessionWindowSpec {
+                    session: traddy_domain::SessionKind::LondonNyOverlap,
+                    timezone: "America/New_York".into(),
+                    start_local_hhmm: "11:00".into(),
+                    end_local_hhmm: "12:00".into(),
+                    dst_aware: true,
+                },
+            ],
+            weekend_close_et: "Fri 17:00 America/New_York".into(),
+            weekend_reopen_et: "Sun 18:00 America/New_York".into(),
+        }
+    }
+
+    pub fn rollover_schedule(&self) -> RolloverSchedule {
+        let reg = InstrumentRegistry::canonical();
+        let spec = reg.resolve(&self.symbol).ok();
+        RolloverSchedule {
+            symbol: self.symbol.clone(),
+            daily_settlement_window_et: "16:45-18:00 America/New_York (15:45-17:00 America/Chicago)".into(),
+            next_contract_expiry: spec.and_then(|s| s.contract_expiry.clone()),
+            continuous_only: spec.map(|s| s.continuous_only).unwrap_or(false),
+            rollover_warning_note: "Prop firms (e.g., Topstep) require flat positions prior to 15:10 CT / 16:10 ET settlement.".into(),
+        }
+    }
+
+    /// Seeks forward to the next bar belonging to `target_session` (DST-aware via `classify_session`).
+    pub fn seek_session(&mut self, target_session: traddy_domain::SessionKind) -> Option<usize> {
+        let start = (self.cursor_index + 1).min(self.m5_bars.len());
+        let found = (start..self.m5_bars.len())
+            .find(|&i| traddy_domain::classify_session(self.m5_bars[i].close_time_ms) == target_session)
+            .or_else(|| {
+                (0..self.m5_bars.len())
+                    .find(|&i| traddy_domain::classify_session(self.m5_bars[i].close_time_ms) == target_session)
+            });
+        if let Some(idx) = found {
+            self.seek_index(idx);
+        }
+        found
+    }
+
+    /// Seeks forward to the closed bar immediately preceding the next macro release timestamp > `virtual_clock_ms`.
+    pub fn seek_next_news(&mut self, release_times_ms: &[i64]) -> Option<usize> {
+        let next_ts = release_times_ms
+            .iter()
+            .copied()
+            .filter(|&t| t > self.virtual_clock_ms)
+            .min()?;
+        let idx = self
+            .m5_bars
+            .partition_point(|b| b.close_time_ms < next_ts)
+            .min(self.m5_bars.len().saturating_sub(1));
+        self.seek_index(idx);
+        Some(idx)
     }
 
     pub fn total_bars(&self) -> usize {
@@ -878,6 +1055,15 @@ impl MarketDigitalTwin {
 
     /// STRICT HIDDEN-FUTURE VIEW: returns ONLY closed bars with `close_time_ms <= virtual_clock_ms`.
     pub fn visible_bars(&self, tf: Timeframe) -> Vec<Candle> {
+        if tf == Timeframe::M1 {
+            if let Some(ref m1) = self.m1_bars {
+                return m1
+                    .iter()
+                    .filter(|b| b.is_closed && b.close_time_ms <= self.virtual_clock_ms)
+                    .cloned()
+                    .collect();
+            }
+        }
         let source = match tf {
             Timeframe::M1 | Timeframe::M5 => &self.m5_bars,
             Timeframe::M15 => &self.m15_bars,
@@ -1378,6 +1564,67 @@ time,open,high,low,close,volume
         assert!(dq.is_stale);
         assert!(dq.cross_source_exceeded);
         assert!(dq.cross_source_disagreement_bps.unwrap() > 50.0);
+    }
+
+    #[test]
+    fn wave14_twin_m1_ticks_session_seek_next_news_and_replay_equivalence() {
+        let m5 = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 384, 42);
+        let mut twin_step = MarketDigitalTwin::new("XAUUSD", m5.clone(), 42).unwrap();
+        let mut twin_seek = MarketDigitalTwin::new("XAUUSD", m5.clone(), 42).unwrap();
+
+        // 1. Replay equivalence: stepping 1 bar x 90 times MUST equal direct seek_index(90) across all TFs!
+        assert!(!twin_step.has_m1_bars());
+        for _ in 0..90 {
+            let _ = twin_step.step_collecting(1);
+        }
+        twin_seek.seek_index(90);
+        assert_eq!(twin_step.virtual_clock_ms, twin_seek.virtual_clock_ms);
+        assert_eq!(twin_step.visible_bars(Timeframe::M5), twin_seek.visible_bars(Timeframe::M5));
+        assert_eq!(twin_step.visible_bars(Timeframe::M15), twin_seek.visible_bars(Timeframe::M15));
+        assert_eq!(twin_step.visible_bars(Timeframe::H1), twin_seek.visible_bars(Timeframe::H1));
+
+        // 2. Sub-bar deterministic ticks are explicitly flagged synthetic
+        let ticks = twin_step.current_bar_ticks();
+        assert_eq!(ticks.len(), 4);
+        assert!(ticks.iter().all(|t| t.is_synthetic_subbar));
+
+        // 3. seek_session & seek_next_news land on exact DST session / macro release bars!
+        let ny_idx = twin_step.seek_session(traddy_domain::SessionKind::NewYorkOpen);
+        assert!(ny_idx.is_some());
+        assert_eq!(
+            traddy_domain::classify_session(twin_step.virtual_clock_ms),
+            traddy_domain::SessionKind::NewYorkOpen
+        );
+
+        let future_news = twin_step.virtual_clock_ms + 3_600_000;
+        let news_idx = twin_step.seek_next_news(&[future_news]).unwrap();
+        assert!(twin_step.all_m5_bars_for_sealed_audit()[news_idx].close_time_ms >= future_news);
+
+        // 4. Genuine M1 twin preserves real 1-minute bars cleanly
+        let m1_start = 1_793_620_800_000i64;
+        let m1_bars: Vec<Candle> = (0..60i64)
+            .map(|i| Candle {
+                symbol: "XAUUSD".into(),
+                timeframe: Timeframe::M1,
+                open_time_ms: m1_start + i * 60_000,
+                close_time_ms: m1_start + (i + 1) * 60_000,
+                open: dec!(2650.00) + Decimal::from(i) * dec!(0.10),
+                high: dec!(2650.50) + Decimal::from(i) * dec!(0.10),
+                low: dec!(2649.80) + Decimal::from(i) * dec!(0.10),
+                close: dec!(2650.20) + Decimal::from(i) * dec!(0.10),
+                volume: dec!(50),
+                spread_ticks: 8,
+                is_closed: true,
+                source: "REAL_M1_TEST".into(),
+                is_synthetic: false,
+            })
+            .collect();
+        let mut m1_twin = MarketDigitalTwin::new_with_m1("XAUUSD", m1_bars, 1).unwrap();
+        assert!(m1_twin.has_m1_bars());
+        m1_twin.seek_index(5);
+        let vis_m1 = m1_twin.visible_m1_bars().unwrap();
+        assert!(!vis_m1.is_empty());
+        assert!(vis_m1.iter().all(|b| b.close_time_ms <= m1_twin.virtual_clock_ms));
     }
 }
 

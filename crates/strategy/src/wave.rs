@@ -24,6 +24,8 @@ pub enum WaveState {
     Unknown,
     RangeOrNoise,
     NoTradeZone,
+    LevelApproach,
+    Reaction,
     IndicationCandidate,
     IndicationConfirmed,
     CorrectionPending,
@@ -97,6 +99,8 @@ pub struct WaveStateMachine {
     m5_swings: CausalSwingDetector,
     m15_fvg: FvgDetector,
     active: Option<ActiveIndication>,
+    last_m15_close_ms: Option<i64>,
+    last_m5_close_ms: Option<i64>,
     pub transitions: Vec<WaveTransition>,
     pub rejected_setups: Vec<RejectedSetup>,
     pub proposals: Vec<WaveSetupProposal>,
@@ -113,6 +117,8 @@ impl WaveStateMachine {
             m5_swings: CausalSwingDetector::new(2, 2),
             m15_fvg: FvgDetector::default(),
             active: None,
+            last_m15_close_ms: None,
+            last_m5_close_ms: None,
             transitions: Vec::new(),
             rejected_setups: Vec::new(),
             proposals: Vec::new(),
@@ -197,6 +203,38 @@ impl WaveStateMachine {
             );
             return;
         }
+        if let Some(prev_ts) = self.last_m15_close_ms {
+            if bar.close_time_ms <= prev_ts {
+                self.record_rejection(
+                    bar.close_time_ms,
+                    None,
+                    "DUPLICATE_OR_OUT_OF_ORDER_BAR",
+                    format!("15m bar close_time_ms {} <= previous {}", bar.close_time_ms, prev_ts),
+                    "DATA_INFRASTRUCTURE.md",
+                    bar.close,
+                );
+                return;
+            }
+            // Severe data gap (> 4 x 15m = 1 hour) voids stale in-flight wave state fail-closed
+            if bar.close_time_ms - prev_ts > Timeframe::M15.duration_ms() * 4 && self.active.is_some() {
+                let s = self.active.take().map(|a| a.side);
+                self.transition(
+                    bar.close_time_ms,
+                    WaveState::Expired,
+                    "Active indication reset on >60m 15m data gap",
+                    "DATA_INFRASTRUCTURE.md",
+                );
+                self.record_rejection(
+                    bar.close_time_ms,
+                    s,
+                    "DATA_GAP_RESET",
+                    format!("Gap of {}ms voided pending indication", bar.close_time_ms - prev_ts),
+                    "DATA_INFRASTRUCTURE.md",
+                    bar.close,
+                );
+            }
+        }
+        self.last_m15_close_ms = Some(bar.close_time_ms);
 
         // Snapshot latest confirmed swings BEFORE pushing current bar (causal!)
         let prev_high = self.m15_swings.latest_high().cloned();
@@ -286,6 +324,12 @@ impl WaveStateMachine {
             );
             self.transition(
                 bar.close_time_ms,
+                WaveState::Reaction,
+                "Wick-only liquidity sweep reaction observed at swing high boundary",
+                "ICC-R03-15M-BODY-BOS",
+            );
+            self.transition(
+                bar.close_time_ms,
                 WaveState::NoTradeZone,
                 "Wick-only sweep above swing high rejected; remains in No-Trade Zone",
                 "ICC-R03-15M-BODY-BOS",
@@ -305,6 +349,12 @@ impl WaveStateMachine {
                 ),
                 "ICC-R03-15M-BODY-BOS",
                 bar.close,
+            );
+            self.transition(
+                bar.close_time_ms,
+                WaveState::Reaction,
+                "Wick-only liquidity sweep reaction observed at swing low boundary",
+                "ICC-R03-15M-BODY-BOS",
             );
             self.transition(
                 bar.close_time_ms,
@@ -371,6 +421,24 @@ impl WaveStateMachine {
             return;
         }
 
+        // Check boundary approach inside No-Trade Zone (within 12% of structural range)
+        let span = (sh.price - sl.price).abs();
+        let approach_band = span * dec!(0.12);
+        if span > Decimal::ZERO
+            && ((sh.price - bar.high).abs() <= approach_band || (bar.low - sl.price).abs() <= approach_band)
+        {
+            self.transition(
+                bar.close_time_ms,
+                WaveState::LevelApproach,
+                format!(
+                    "Price {} approaching confirmed swing boundary [{}, {}] — awaiting genuine body close BOS",
+                    bar.close, sl.price, sh.price
+                ),
+                "ICC-R02-NO-TRADE-ZONE",
+            );
+            return;
+        }
+
         // Inside Swing High / Swing Low => strict No-Trade Zone
         self.transition(
             bar.close_time_ms,
@@ -396,6 +464,20 @@ impl WaveStateMachine {
             );
             return None;
         }
+        if let Some(prev_ts) = self.last_m5_close_ms {
+            if bar.close_time_ms <= prev_ts {
+                self.record_rejection(
+                    bar.close_time_ms,
+                    None,
+                    "DUPLICATE_OR_OUT_OF_ORDER_5M_BAR",
+                    format!("5m bar close_time_ms {} <= previous {}", bar.close_time_ms, prev_ts),
+                    "DATA_INFRASTRUCTURE.md",
+                    bar.close,
+                );
+                return None;
+            }
+        }
+        self.last_m5_close_ms = Some(bar.close_time_ms);
 
         let prev_m5_high = self.m5_swings.latest_high().cloned();
         let prev_m5_low = self.m5_swings.latest_low().cloned();
@@ -614,6 +696,341 @@ impl WaveStateMachine {
         }
 
         None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WaveBenchmarkScenarioResult {
+    pub scenario_id: String,
+    pub expected_wave: bool,
+    pub detected_wave: bool,
+    pub expected_rejection_code: Option<String>,
+    pub observed_rejection_codes: Vec<String>,
+    pub passed: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WaveBenchmarkReport {
+    pub total_scenarios: usize,
+    pub true_positives: usize,
+    pub false_positives: usize,
+    pub true_negatives: usize,
+    pub false_negatives: usize,
+    pub precision: f64,
+    pub recall: f64,
+    pub f1_score: f64,
+    pub wick_sweep_rejection_rate: f64,
+    pub scenarios: Vec<WaveBenchmarkScenarioResult>,
+}
+
+/// Deterministic labeled wave recognition benchmark (`CLI_AND_WAVE_SPEC.md` + `QUALITY_SCORECARD.md`).
+/// Evaluates precision, recall, F1, wick-only rejection, No-Trade Zone abstention,
+/// off-session filtering, duplicate/unclosed bar guards, and Original Creator invalidation.
+pub fn run_wave_labeled_benchmark() -> WaveBenchmarkReport {
+    let reg = RuleRegistry::seeded_from_verified_manifest();
+    let cfg = WaveConfig {
+        require_approved_rules: true,
+        require_closed_bars: true,
+        allow_wick_only_break: false,
+        indication_minutes: 15,
+        confirmation_minutes: 5,
+        enforce_session_windows: true,
+    };
+
+    let make_bar = |tf: Timeframe, open_ms: i64, o: Decimal, h: Decimal, l: Decimal, c: Decimal, closed: bool| Candle {
+        symbol: "XAUUSD".into(),
+        timeframe: tf,
+        open_time_ms: open_ms,
+        close_time_ms: open_ms + tf.duration_ms(),
+        open: o,
+        high: h,
+        low: l,
+        close: c,
+        volume: dec!(250),
+        spread_ticks: 10,
+        is_closed: closed,
+        source: "WAVE_BENCHMARK_FIXTURE".into(),
+        is_synthetic: true,
+    };
+
+    // Base timestamp: 2026-11-02 12:30 UTC (07:30 EST -> inside ICC London/NY window; 14:30 UTC = 09:30 EST)
+    let ny_base: i64 = 1_793_622_600_000;
+    // Helper creating 10 baseline M15 bars establishing swing low = 2640.00 (idx 2) and swing high = 2655.00 (idx 7)
+    let seed_swings = |start_ms: i64| -> Vec<Candle> {
+        let pts = [
+            (dec!(2648), dec!(2650), dec!(2646), dec!(2647)),
+            (dec!(2647), dec!(2648), dec!(2643), dec!(2644)),
+            (dec!(2644), dec!(2645), dec!(2640), dec!(2643)), // Swing Low = 2640
+            (dec!(2643), dec!(2648), dec!(2642), dec!(2647)),
+            (dec!(2647), dec!(2651), dec!(2646), dec!(2650)), // confirms SL=2640
+            (dec!(2650), dec!(2653), dec!(2649), dec!(2652)),
+            (dec!(2652), dec!(2654), dec!(2650), dec!(2653)),
+            (dec!(2653), dec!(2655), dec!(2651), dec!(2652)), // Swing High = 2655
+            (dec!(2652), dec!(2653), dec!(2648), dec!(2649)),
+            (dec!(2649), dec!(2651), dec!(2647), dec!(2650)), // confirms SH=2655
+        ];
+        pts.iter()
+            .enumerate()
+            .map(|(i, &(o, h, l, c))| make_bar(Timeframe::M15, start_ms + (i as i64) * 900_000, o, h, l, c, true))
+            .collect()
+    };
+
+    let mut scenarios = Vec::new();
+    let mut wick_scenarios_total = 0usize;
+    let mut wick_scenarios_rejected = 0usize;
+
+    // 1. Clean Bullish ICC Wave (15m body BOS > 2655 + 5m pullback into discount + 5m CHoCH in NY session)
+    {
+        let mut fsm = WaveStateMachine::new("XAUUSD", cfg.clone());
+        let mut m15 = seed_swings(ny_base);
+        let bos_open = ny_base + 10 * 900_000; // 15:00 UTC (10:00 EST -> NY window!)
+        m15.push(make_bar(Timeframe::M15, bos_open, dec!(2650), dec!(2662), dec!(2649), dec!(2660), true));
+        for b in &m15 {
+            fsm.on_m15_bar(b, &reg);
+        }
+        let m5_start = bos_open + 900_000;
+        let m5_bars = [
+            make_bar(Timeframe::M5, m5_start, dec!(2660), dec!(2660.5), dec!(2652), dec!(2653), true), // pullback into discount (<2655)
+            make_bar(Timeframe::M5, m5_start + 300_000, dec!(2653), dec!(2654), dec!(2649.5), dec!(2650.5), true), // lower high trigger = 2654
+            make_bar(Timeframe::M5, m5_start + 600_000, dec!(2650.5), dec!(2657), dec!(2650), dec!(2656.5), true), // bullish 5m CHoCH > 2654!
+        ];
+        for b in &m5_bars {
+            fsm.on_m5_bar(b, &reg);
+        }
+        let detected = !fsm.proposals.is_empty() && fsm.proposals[0].side == Side::Buy;
+        scenarios.push(WaveBenchmarkScenarioResult {
+            scenario_id: "BENCH-01-BULL-ICC-WAVE".into(),
+            expected_wave: true,
+            detected_wave: detected,
+            expected_rejection_code: None,
+            observed_rejection_codes: fsm.rejected_setups.iter().map(|r| r.rejection_code.clone()).collect(),
+            passed: detected,
+            detail: "Clean bullish 15m body BOS > 2655, discount pullback, and 5m CHoCH in NY session".into(),
+        });
+    }
+
+    // 2. Clean Bearish ICC Wave (15m body BOS < 2640 + 5m premium pullback + 5m bearish CHoCH in NY session)
+    {
+        let mut fsm = WaveStateMachine::new("XAUUSD", cfg.clone());
+        let mut m15 = seed_swings(ny_base);
+        let bos_open = ny_base + 10 * 900_000;
+        m15.push(make_bar(Timeframe::M15, bos_open, dec!(2648), dec!(2649), dec!(2632), dec!(2634), true));
+        for b in &m15 {
+            fsm.on_m15_bar(b, &reg);
+        }
+        let m5_start = bos_open + 900_000;
+        let m5_bars = [
+            make_bar(Timeframe::M5, m5_start, dec!(2634), dec!(2643), dec!(2633.5), dec!(2642), true), // pullback into premium (>2640)
+            make_bar(Timeframe::M5, m5_start + 300_000, dec!(2642), dec!(2645), dec!(2641), dec!(2644), true), // higher low trigger = 2641
+            make_bar(Timeframe::M5, m5_start + 600_000, dec!(2644), dec!(2644.5), dec!(2637), dec!(2638), true), // bearish 5m CHoCH < 2641!
+        ];
+        for b in &m5_bars {
+            fsm.on_m5_bar(b, &reg);
+        }
+        let detected = !fsm.proposals.is_empty() && fsm.proposals[0].side == Side::Sell;
+        scenarios.push(WaveBenchmarkScenarioResult {
+            scenario_id: "BENCH-02-BEAR-ICC-WAVE".into(),
+            expected_wave: true,
+            detected_wave: detected,
+            expected_rejection_code: None,
+            observed_rejection_codes: fsm.rejected_setups.iter().map(|r| r.rejection_code.clone()).collect(),
+            passed: detected,
+            detail: "Clean bearish 15m body BOS < 2640, premium pullback, and 5m CHoCH in NY session".into(),
+        });
+    }
+
+    // 3. Bullish Wick-Only Sweep (high 2659 > 2655, close 2654 <= 2655) -> MUST REJECT!
+    {
+        wick_scenarios_total += 1;
+        let mut fsm = WaveStateMachine::new("XAUUSD", cfg.clone());
+        let mut m15 = seed_swings(ny_base);
+        let sweep_open = ny_base + 10 * 900_000;
+        m15.push(make_bar(Timeframe::M15, sweep_open, dec!(2651), dec!(2659), dec!(2650), dec!(2654), true));
+        for b in &m15 {
+            fsm.on_m15_bar(b, &reg);
+        }
+        let rej: Vec<String> = fsm.rejected_setups.iter().map(|r| r.rejection_code.clone()).collect();
+        let has_wick_rej = rej.iter().any(|c| c == "WICK_ONLY_BREAK");
+        if has_wick_rej && fsm.proposals.is_empty() {
+            wick_scenarios_rejected += 1;
+        }
+        scenarios.push(WaveBenchmarkScenarioResult {
+            scenario_id: "BENCH-03-WICK-SWEEP-HIGH".into(),
+            expected_wave: false,
+            detected_wave: !fsm.proposals.is_empty(),
+            expected_rejection_code: Some("WICK_ONLY_BREAK".into()),
+            observed_rejection_codes: rej,
+            passed: fsm.proposals.is_empty() && has_wick_rej,
+            detail: "15m upper wick sweeps swing high without body close; must reject as WICK_ONLY_BREAK".into(),
+        });
+    }
+
+    // 4. Bearish Wick-Only Sweep (low 2636 < 2640, close 2641 >= 2640) -> MUST REJECT!
+    {
+        wick_scenarios_total += 1;
+        let mut fsm = WaveStateMachine::new("XAUUSD", cfg.clone());
+        let mut m15 = seed_swings(ny_base);
+        let sweep_open = ny_base + 10 * 900_000;
+        m15.push(make_bar(Timeframe::M15, sweep_open, dec!(2643), dec!(2644), dec!(2636), dec!(2641), true));
+        for b in &m15 {
+            fsm.on_m15_bar(b, &reg);
+        }
+        let rej: Vec<String> = fsm.rejected_setups.iter().map(|r| r.rejection_code.clone()).collect();
+        let has_wick_rej = rej.iter().any(|c| c == "WICK_ONLY_BREAK");
+        if has_wick_rej && fsm.proposals.is_empty() {
+            wick_scenarios_rejected += 1;
+        }
+        scenarios.push(WaveBenchmarkScenarioResult {
+            scenario_id: "BENCH-04-WICK-SWEEP-LOW".into(),
+            expected_wave: false,
+            detected_wave: !fsm.proposals.is_empty(),
+            expected_rejection_code: Some("WICK_ONLY_BREAK".into()),
+            observed_rejection_codes: rej,
+            passed: fsm.proposals.is_empty() && has_wick_rej,
+            detail: "15m lower wick sweeps swing low without body close; must reject as WICK_ONLY_BREAK".into(),
+        });
+    }
+
+    // 5. No-Trade Zone Chop strictly inside [2640, 2655] -> 0 proposals!
+    {
+        let mut fsm = WaveStateMachine::new("XAUUSD", cfg.clone());
+        let mut m15 = seed_swings(ny_base);
+        for k in 0..4 {
+            let open = ny_base + (10 + k) * 900_000;
+            m15.push(make_bar(Timeframe::M15, open, dec!(2647), dec!(2650), dec!(2645), dec!(2648), true));
+        }
+        for b in &m15 {
+            fsm.on_m15_bar(b, &reg);
+        }
+        scenarios.push(WaveBenchmarkScenarioResult {
+            scenario_id: "BENCH-05-NO-TRADE-ZONE".into(),
+            expected_wave: false,
+            detected_wave: !fsm.proposals.is_empty(),
+            expected_rejection_code: None,
+            observed_rejection_codes: fsm.rejected_setups.iter().map(|r| r.rejection_code.clone()).collect(),
+            passed: fsm.proposals.is_empty() && fsm.state == WaveState::NoTradeZone,
+            detail: "Price oscillating inside swing bounds stays in NoTradeZone with zero signals".into(),
+        });
+    }
+
+    // 6. Off-session (Asia dead zone 02:30 UTC) 5m CHoCH -> MUST reject OUTSIDE_SESSION_WINDOW!
+    {
+        let asia_base: i64 = 1_793_583_000_000; // 2026-11-02 01:30 UTC -> BOS at 04:00 UTC (Asia)
+        let mut fsm = WaveStateMachine::new("XAUUSD", cfg.clone());
+        let mut m15 = seed_swings(asia_base);
+        let bos_open = asia_base + 10 * 900_000;
+        m15.push(make_bar(Timeframe::M15, bos_open, dec!(2650), dec!(2662), dec!(2649), dec!(2660), true));
+        for b in &m15 {
+            fsm.on_m15_bar(b, &reg);
+        }
+        let m5_start = bos_open + 900_000;
+        let m5_bars = [
+            make_bar(Timeframe::M5, m5_start, dec!(2660), dec!(2660.5), dec!(2652), dec!(2653), true),
+            make_bar(Timeframe::M5, m5_start + 300_000, dec!(2653), dec!(2654), dec!(2649.5), dec!(2650.5), true),
+            make_bar(Timeframe::M5, m5_start + 600_000, dec!(2650.5), dec!(2657), dec!(2650), dec!(2656.5), true),
+        ];
+        for b in &m5_bars {
+            fsm.on_m5_bar(b, &reg);
+        }
+        let rej: Vec<String> = fsm.rejected_setups.iter().map(|r| r.rejection_code.clone()).collect();
+        let has_sess_rej = rej.iter().any(|c| c == "OUTSIDE_SESSION_WINDOW");
+        scenarios.push(WaveBenchmarkScenarioResult {
+            scenario_id: "BENCH-06-OFF-SESSION-FILTER".into(),
+            expected_wave: false,
+            detected_wave: !fsm.proposals.is_empty(),
+            expected_rejection_code: Some("OUTSIDE_SESSION_WINDOW".into()),
+            observed_rejection_codes: rej,
+            passed: fsm.proposals.is_empty() && has_sess_rej,
+            detail: "5m CHoCH outside London/NY liquidity windows is rejected as OUTSIDE_SESSION_WINDOW".into(),
+        });
+    }
+
+    // 7. Original Creator Invalidation after BOS -> WaveState::Invalidated + ORIGINAL_CREATOR_BROKEN
+    {
+        let mut fsm = WaveStateMachine::new("XAUUSD", cfg.clone());
+        let mut m15 = seed_swings(ny_base);
+        let bos_open = ny_base + 10 * 900_000;
+        m15.push(make_bar(Timeframe::M15, bos_open, dec!(2650), dec!(2662), dec!(2649), dec!(2660), true));
+        // Next 15m bar breaks below Original Creator 2640!
+        m15.push(make_bar(Timeframe::M15, bos_open + 900_000, dec!(2660), dec!(2660), dec!(2635), dec!(2636), true));
+        for b in &m15 {
+            fsm.on_m15_bar(b, &reg);
+        }
+        let rej: Vec<String> = fsm.rejected_setups.iter().map(|r| r.rejection_code.clone()).collect();
+        let has_oc = rej.iter().any(|c| c == "ORIGINAL_CREATOR_BROKEN");
+        scenarios.push(WaveBenchmarkScenarioResult {
+            scenario_id: "BENCH-07-ORIGINAL-CREATOR-INVALIDATION".into(),
+            expected_wave: false,
+            detected_wave: !fsm.proposals.is_empty(),
+            expected_rejection_code: Some("ORIGINAL_CREATOR_BROKEN".into()),
+            observed_rejection_codes: rej,
+            passed: fsm.proposals.is_empty() && has_oc && fsm.state == WaveState::Invalidated,
+            detail: "15m close past Original Creator invalidates pending wave with zero false trigger".into(),
+        });
+    }
+
+    // 8. Duplicate/out-of-order + unclosed bar guard
+    {
+        let mut fsm = WaveStateMachine::new("XAUUSD", cfg);
+        let m15 = seed_swings(ny_base);
+        for b in &m15 {
+            fsm.on_m15_bar(b, &reg);
+        }
+        // Re-inject duplicate bar + unclosed breakout bar
+        fsm.on_m15_bar(m15.last().unwrap(), &reg);
+        let unclosed_bos = make_bar(Timeframe::M15, ny_base + 10 * 900_000, dec!(2650), dec!(2665), dec!(2649), dec!(2664), false);
+        fsm.on_m15_bar(&unclosed_bos, &reg);
+        let rej: Vec<String> = fsm.rejected_setups.iter().map(|r| r.rejection_code.clone()).collect();
+        let has_dup = rej.iter().any(|c| c == "DUPLICATE_OR_OUT_OF_ORDER_BAR");
+        let has_unclosed = rej.iter().any(|c| c == "UNCLOSED_BAR");
+        scenarios.push(WaveBenchmarkScenarioResult {
+            scenario_id: "BENCH-08-DATA-INTEGRITY-GUARDS".into(),
+            expected_wave: false,
+            detected_wave: !fsm.proposals.is_empty(),
+            expected_rejection_code: Some("DUPLICATE_OR_OUT_OF_ORDER_BAR".into()),
+            observed_rejection_codes: rej,
+            passed: fsm.proposals.is_empty() && has_dup && has_unclosed,
+            detail: "Duplicate timestamps and unclosed bars are rejected fail-closed".into(),
+        });
+    }
+
+    let mut tp = 0usize;
+    let mut fp = 0usize;
+    let mut tn = 0usize;
+    let mut fn_ = 0usize;
+    for s in &scenarios {
+        match (s.expected_wave, s.detected_wave) {
+            (true, true) => tp += 1,
+            (false, true) => fp += 1,
+            (false, false) => tn += 1,
+            (true, false) => fn_ += 1,
+        }
+    }
+    let precision = if tp + fp > 0 { tp as f64 / (tp + fp) as f64 } else { 1.0 };
+    let recall = if tp + fn_ > 0 { tp as f64 / (tp + fn_) as f64 } else { 1.0 };
+    let f1_score = if precision + recall > 0.0 {
+        (2.0 * precision * recall / (precision + recall) * 1000.0).round() / 1000.0
+    } else {
+        0.0
+    };
+    let wick_sweep_rejection_rate = if wick_scenarios_total > 0 {
+        wick_scenarios_rejected as f64 / wick_scenarios_total as f64
+    } else {
+        1.0
+    };
+
+    WaveBenchmarkReport {
+        total_scenarios: scenarios.len(),
+        true_positives: tp,
+        false_positives: fp,
+        true_negatives: tn,
+        false_negatives: fn_,
+        precision: (precision * 1000.0).round() / 1000.0,
+        recall: (recall * 1000.0).round() / 1000.0,
+        f1_score,
+        wick_sweep_rejection_rate,
+        scenarios,
     }
 }
 

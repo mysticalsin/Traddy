@@ -543,6 +543,178 @@ mod tests {
         );
         assert!(draft.pine_v6_indicator_preview.contains("indicator("));
     }
+
+    #[test]
+    fn wave14_wave_benchmark_news_honesty_sami_catalog_and_vintages_import() {
+        // 1. Labeled wave benchmark achieves 100% precision, recall, F1, and wick-sweep rejection
+        let bench = wave::run_wave_labeled_benchmark();
+        assert_eq!(bench.total_scenarios, 8);
+        for s in &bench.scenarios {
+            assert!(
+                s.passed,
+                "wave benchmark scenario {} failed: {} (obs={:?})",
+                s.scenario_id, s.detail, s.observed_rejection_codes
+            );
+        }
+        assert_eq!(bench.precision, 1.0);
+        assert_eq!(bench.recall, 1.0);
+        assert_eq!(bench.f1_score, 1.0);
+        assert_eq!(bench.wick_sweep_rejection_rate, 1.0);
+
+        // 2. Sami ~33-indicator catalog & honest Option<f64> M1 return separation
+        let mut engine = news::NewsIntelligenceEngine::seeded();
+        assert!(engine.sami_catalog.len() >= 33);
+        assert!(engine.sami_catalog.iter().all(|s| s.label == "HYPOTHESIS_USER_SUPPLIED"));
+        assert!(engine
+            .sami_catalog
+            .iter()
+            .any(|s| s.name.contains("Federal Budget Balance") && s.inverted_interpretation));
+
+        let m5_bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 1152, 42);
+        let as_of_end = m5_bars.last().unwrap().close_time_ms;
+
+        // M5-only study MUST NOT fabricate ret_1m_bps!
+        let m5_only = engine.compute_bar_driven_event_study(&m5_bars, "XAUUSD", as_of_end, "ALL", "ALL");
+        assert!(!m5_only.summary.m1_bars_available);
+        assert!(m5_only.summary.mean_ret_1m_bps.is_none());
+        assert!(m5_only.observations.iter().all(|o| o.ret_1m_bps.is_none()));
+        assert!(m5_only.summary.is_sample_size > 0);
+        assert!(m5_only.summary.oos_sample_size > 0);
+        assert!(m5_only.observations.iter().all(|o| !o.rate_regime.is_empty() && !o.session.is_empty() && !o.liquidity_regime.is_empty()));
+
+        // Synthesize genuine M1 bars from M5 timestamps around first event to test real M1 calculation
+        let t0 = engine.vintages[0].release_time_ms;
+        let m1_bars = vec![
+            Candle {
+                symbol: "XAUUSD".into(),
+                timeframe: Timeframe::M1,
+                open_time_ms: t0 - 60_000,
+                close_time_ms: t0,
+                open: dec!(2650.00),
+                high: dec!(2651.00),
+                low: dec!(2649.50),
+                close: dec!(2650.00),
+                volume: dec!(100),
+                spread_ticks: 8,
+                is_closed: true,
+                source: "M1_TEST".into(),
+                is_synthetic: true,
+            },
+            Candle {
+                symbol: "XAUUSD".into(),
+                timeframe: Timeframe::M1,
+                open_time_ms: t0,
+                close_time_ms: t0 + 60_000,
+                open: dec!(2650.00),
+                high: dec!(2654.00),
+                low: dec!(2649.80),
+                close: dec!(2652.65), // exactly +10.0 bps!
+                volume: dec!(220),
+                spread_ticks: 14,
+                is_closed: true,
+                source: "M1_TEST".into(),
+                is_synthetic: true,
+            },
+        ];
+        let with_m1 = engine.compute_bar_driven_event_study_with_m1(
+            &m5_bars,
+            Some(&m1_bars),
+            "XAUUSD",
+            as_of_end,
+            "ALL",
+            "ALL",
+        );
+        assert!(with_m1.summary.m1_bars_available);
+        assert_eq!(with_m1.summary.mean_ret_1m_bps, Some(10.0));
+        let cpi_obs = with_m1
+            .observations
+            .iter()
+            .find(|o| o.event_id == "EVT-US-CPI-2026-11-02")
+            .unwrap();
+        assert_eq!(cpi_obs.ret_1m_bps, Some(10.0));
+
+        // 3. CSV & JSON vintage importers enforce point-in-time honesty (reject vintage_time < release_time)
+        let csv = format!(
+            "event_id,title,country,importance_stars,release_time_ms,vintage_time_ms,actual,forecast,prior,units,provider_color,is_speech,rate_regime,source_url\n\
+             EVT-CSV-OK,US Retail Sales ***,USD,3,{t},{t},0.6,0.3,0.2,% MoM,GREEN,false,PAUSED,https://census.gov\n\
+             EVT-CSV-LEAK,Lookahead Event,USD,3,{t},{t_bad},0.5,0.2,0.1,% MoM,GREEN,false,PAUSED,https://bad.local\n",
+            t = t0 + 300_000,
+            t_bad = t0 + 200_000
+        );
+        let csv_rep = engine.import_vintages_csv(&csv);
+        assert_eq!(csv_rep.imported_count, 1);
+        assert_eq!(csv_rep.skipped_count, 1);
+        assert!(csv_rep.overlapping_count >= 3); // overlaps with CPI/Core CPI!
+
+        let json_payload = serde_json::json!([{
+            "event_id": "EVT-JSON-OK",
+            "title": "US Core PCE m/m ***",
+            "country": "USD",
+            "importance_stars": 3,
+            "release_time_ms": t0 + 50_000_000,
+            "vintage_time_ms": t0 + 50_000_000,
+            "source_url": "https://bea.gov",
+            "actual": 0.2,
+            "forecast": 0.3,
+            "prior": 0.3,
+            "revised_prior": null,
+            "units": "% MoM",
+            "provider_color": "RED",
+            "historical_mean_abs_ac": 0.08,
+            "is_speech": false,
+            "transcript_segment": null,
+            "rate_regime": "CUTTING",
+            "is_synthetic_fixture": false
+        }])
+        .to_string();
+        let json_rep = engine.import_vintages_json(&json_payload).unwrap();
+        assert_eq!(json_rep.imported_count, 1);
+
+        // 4. Confluence mandatory unmet veto + evidence cards + Pearson correlation
+        let unmet_signals = vec![confluence::RawSignal {
+            id: "SIG-MANDATORY-FAIL".into(),
+            group: confluence::EvidenceGroupKind::HigherTfStructure,
+            correlation_bucket: "htf".into(),
+            polarity: confluence::Polarity::Neutral,
+            strength: 0.0,
+            mandatory: true,
+            source_rule_id: "ICC-R01-HTF-BIAS".into(),
+            explanation: "HTF bias flat/unmet".into(),
+        }];
+        let wave_dummy = wave::WaveSetupProposal {
+            id: "W1".into(),
+            symbol: "XAUUSD".into(),
+            timestamp_ms: t0,
+            side: traddy_domain::Side::Buy,
+            entry_price: dec!(2650),
+            structural_stop_loss: dec!(2645),
+            tp1_price: dec!(2657.5),
+            tp2_runner_target: dec!(2665),
+            rr_ratio_tp2: dec!(3.0),
+            indication_bos_level: dec!(2652),
+            original_creator_level: dec!(2640),
+            local_creator_level: dec!(2645.2),
+            fvg_id: None,
+            source_rule_ids: vec!["ICC-R03-15M-BODY-BOS".into()],
+        };
+        let assess = confluence::ConfluenceEngine::evaluate(
+            &unmet_signals,
+            confluence::AblationMode::ConfluenceFull,
+            Some(&wave_dummy),
+            true,
+        );
+        assert_eq!(assess.posture, confluence::DecisionPosture::Wait);
+        assert!(assess
+            .abstention_reasons
+            .iter()
+            .any(|r| r == "MANDATORY_SIGNAL_UNMET:SIG-MANDATORY-FAIL"));
+        assert!(!assess.evidence_cards.is_empty());
+
+        let r_pos = confluence::compute_pearson_correlation(&[1.0, 2.0, 3.0, 4.0, 5.0], &[2.0, 4.0, 6.0, 8.0, 10.0]);
+        let r_neg = confluence::compute_pearson_correlation(&[1.0, 2.0, 3.0, 4.0, 5.0], &[-1.0, -2.0, -3.0, -4.0, -5.0]);
+        assert_eq!(r_pos, Some(1.0));
+        assert_eq!(r_neg, Some(-1.0));
+    }
 }
 
 
