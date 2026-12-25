@@ -1510,6 +1510,146 @@ async fn iteration8_tradezella_journal_wal_blind_practice_coach_and_settings_api
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[tokio::test]
+async fn wave11_multi_account_partial_close_stop_modify_and_funded_simulator_e2e() {
+    let tmp = unique_temp_dir("wave11-e2e");
+    let data_dir = tmp.to_string_lossy().to_string();
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // 1. Default config disables manual_live_proposal (fail-closed!)
+    let (code, mkt_body) = send_http_request(addr, "GET", "/api/market?symbol=XAUUSD&tf=M5", None).await;
+    assert_eq!(code, 200);
+    let mkt: serde_json::Value = serde_json::from_str(&mkt_body).unwrap();
+    let ask: f64 = mkt["quote"]["ask"].as_str().unwrap().parse().unwrap();
+
+    let live_prop = serde_json::json!({
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "stop_loss": format!("{:.2}", ask - 5.0),
+        "take_profit": format!("{:.2}", ask + 15.0),
+        "risk_pct": "0.5",
+        "mode": "manual_live_proposal"
+    })
+    .to_string();
+    let (code, body) = send_http_request(addr, "POST", "/api/paper/order", Some(&live_prop)).await;
+    assert_eq!(code, 403, "default config must disable live proposals fail-closed: {body}");
+
+    // 2. Open a market position on LOCAL-PAPER-01, test stop-widening veto, tighten stop, then partial close 50% + BE
+    let mkt_ord = serde_json::json!({
+        "account_id": "LOCAL-PAPER-01",
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "order_type": "MARKET",
+        "stop_loss": format!("{:.2}", ask - 6.0),
+        "take_profit": format!("{:.2}", ask + 20.0),
+        "risk_pct": "0.5",
+        "idempotency_key": "w11-mkt-1"
+    })
+    .to_string();
+    let (code, body) = send_http_request(addr, "POST", "/api/paper/order", Some(&mkt_ord)).await;
+    assert_eq!(code, 200, "w11 market order failed: {body}");
+    let fill_json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let pos_id = fill_json["position"]["position_id"].as_str().unwrap().to_string();
+
+    // Widening SL past initial_stop_loss MUST fail 422 (ICC Sec 4.3)!
+    let bad_mod = serde_json::json!({
+        "position_id": pos_id,
+        "stop_loss": format!("{:.2}", ask - 10.0)
+    })
+    .to_string();
+    let (code, bad_mod_body) = send_http_request(addr, "POST", "/api/paper/position/modify", Some(&bad_mod)).await;
+    assert_eq!(code, 422, "widening SL must fail 422: {bad_mod_body}");
+
+    // Tightening SL succeeds!
+    let good_mod = serde_json::json!({
+        "position_id": pos_id,
+        "stop_loss": format!("{:.2}", ask - 3.0),
+        "take_profit": format!("{:.2}", ask + 24.0)
+    })
+    .to_string();
+    let (code, good_mod_body) = send_http_request(addr, "POST", "/api/paper/position/modify", Some(&good_mod)).await;
+    assert_eq!(code, 200, "tightening SL failed: {good_mod_body}");
+
+    // Partial close 50% + shift SL to Break-Even
+    let part_req = serde_json::json!({
+        "position_id": pos_id,
+        "close_fraction": "0.50",
+        "move_sl_to_be": true,
+        "reason": "Wave 11 50% scale-out"
+    })
+    .to_string();
+    let (code, part_body) =
+        send_http_request(addr, "POST", "/api/paper/position/partial-close", Some(&part_req)).await;
+    assert_eq!(code, 200, "partial close failed: {part_body}");
+    let part_json: serde_json::Value = serde_json::from_str(&part_body).unwrap();
+    assert_eq!(part_json["status"], "PARTIAL_CLOSED");
+
+    // Verify closed paper trade appears in /api/journal/paper-trades!
+    let (code, pt_body) = send_http_request(addr, "GET", "/api/journal/paper-trades", None).await;
+    assert_eq!(code, 200);
+    let pt: serde_json::Value = serde_json::from_str(&pt_body).unwrap();
+    assert_eq!(pt["provenance"], "LOCAL_PAPER_BROKER");
+    assert!(pt["count"].as_u64().unwrap() >= 1);
+
+    // 3. Switch active account to TOPSTEPX-COMBINE-RO -> verify isolated $100,000 balance (zero bleed from LOCAL-PAPER-01!)
+    let sw_req = serde_json::json!({ "account_id": "TOPSTEPX-COMBINE-RO" }).to_string();
+    let (code, sw_body) = send_http_request(addr, "POST", "/api/active-account", Some(&sw_req)).await;
+    assert_eq!(code, 200, "active-account switch failed: {sw_body}");
+    let sw: serde_json::Value = serde_json::from_str(&sw_body).unwrap();
+    assert_eq!(sw["active_account_id"], "TOPSTEPX-COMBINE-RO");
+    let isolated_cash: Decimal = sw["paper_metrics"]["cash_usd"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(isolated_cash, dec!(100000));
+
+    // 4. Funded What-If Simulator enforces consistency & breach projection
+    let sim_req = serde_json::json!({
+        "account_id": "TOPSTEPX-COMBINE-RO",
+        "starting_equity_usd": "50000",
+        "daily_pnls_usd": ["800", "-1200", "400"],
+        "worst_intraday_floating_dd_usd": "300"
+    })
+    .to_string();
+    let (code, sim_body) =
+        send_http_request(addr, "POST", "/api/funded-accounts/simulate", Some(&sim_req)).await;
+    assert_eq!(code, 200, "funded simulator failed: {sim_body}");
+    let sim: serde_json::Value = serde_json::from_str(&sim_body).unwrap();
+    assert_eq!(sim["result"]["account_id"], "TOPSTEPX-COMBINE-RO");
+    assert_eq!(sim["result"]["winning_days_count"], 2);
+    assert_eq!(sim["result"]["payout_eligible"], false);
+
+    // Consistency breach test: 1 massive day ($2600) + 1 small day ($400) -> best_day_share_pct = 86.67% > 50%!
+    let sim_cons = serde_json::json!({
+        "account_id": "TOPSTEPX-COMBINE-RO",
+        "starting_equity_usd": "50000",
+        "daily_pnls_usd": ["2600", "400"],
+        "worst_intraday_floating_dd_usd": "0"
+    })
+    .to_string();
+    let (code, cons_body) =
+        send_http_request(addr, "POST", "/api/funded-accounts/simulate", Some(&sim_cons)).await;
+    assert_eq!(code, 200, "consistency simulation failed: {cons_body}");
+    let cons: serde_json::Value = serde_json::from_str(&cons_body).unwrap();
+    assert_eq!(cons["result"]["consistency_breached"], true);
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+
 
 
 

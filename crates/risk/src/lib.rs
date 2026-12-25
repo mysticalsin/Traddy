@@ -52,6 +52,19 @@ pub enum DrawdownMode {
     TrailingIntradayUnrealized,
 }
 
+fn default_policy_version() -> u32 {
+    1
+}
+fn default_restrictions() -> String {
+    "Personal device only; no prohibited HFT/copy-trading bots".into()
+}
+fn default_data_licensing() -> String {
+    "User-authorized broker/exchange data feed required".into()
+}
+fn default_location() -> String {
+    "Verify provider permitted-jurisdiction list before funded trading".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderPolicy {
     pub account_id: String,
@@ -62,6 +75,8 @@ pub struct ProviderPolicy {
     pub jurisdiction: String,
     pub policy_source_url: String,
     pub verified_date: String,
+    #[serde(default = "default_policy_version")]
+    pub policy_version: u32,
     pub review_status: PolicyReviewStatus,
     pub personal_device_required: bool,
     pub remote_mcp_order_trigger_allowed: bool,
@@ -69,6 +84,8 @@ pub struct ProviderPolicy {
     pub cross_firm_copy_allowed: bool,          // ALWAYS false in Neon Swarm V8
     pub news_trading_restricted: bool,
     pub overnight_holding_allowed: bool,
+    #[serde(default)]
+    pub weekend_holding_allowed: bool,
     pub daily_loss_limit_usd: Option<Decimal>,
     pub trailing_drawdown_limit_usd: Option<Decimal>,
     #[serde(default)]
@@ -82,6 +99,12 @@ pub struct ProviderPolicy {
     #[serde(default)]
     pub min_winning_days_for_payout: Option<u32>,
     pub reset_timezone: String,
+    #[serde(default = "default_restrictions")]
+    pub third_party_software_restrictions: String,
+    #[serde(default = "default_data_licensing")]
+    pub data_licensing: String,
+    #[serde(default = "default_location")]
+    pub permitted_location: String,
     pub notes: String,
 }
 
@@ -129,6 +152,7 @@ impl FundedAccountRegistry {
                 jurisdiction: "Local".into(),
                 policy_source_url: "local://config.example.toml".into(),
                 verified_date: "2026-12-25".into(),
+                policy_version: 1,
                 review_status: PolicyReviewStatus::VerifiedUserSigned,
                 personal_device_required: true,
                 remote_mcp_order_trigger_allowed: false,
@@ -136,6 +160,7 @@ impl FundedAccountRegistry {
                 cross_firm_copy_allowed: false,
                 news_trading_restricted: false,
                 overnight_holding_allowed: true,
+                weekend_holding_allowed: true,
                 daily_loss_limit_usd: Some(dec!(3000)),
                 trailing_drawdown_limit_usd: Some(dec!(8000)),
                 drawdown_mode: DrawdownMode::TrailingEod,
@@ -145,6 +170,9 @@ impl FundedAccountRegistry {
                 payout_profit_target_usd: None,
                 min_winning_days_for_payout: None,
                 reset_timezone: "America/New_York".into(),
+                third_party_software_restrictions: "Local paper sandbox only".into(),
+                data_licensing: "Synthetic Digital Twin / user-imported OHLCV CSV".into(),
+                permitted_location: "Local machine".into(),
                 notes: "Default local simulator — zero real-money risk, ICC 3%/8% limits enforced.".into(),
             },
             ProviderPolicy {
@@ -156,6 +184,7 @@ impl FundedAccountRegistry {
                 jurisdiction: "US / Futures".into(),
                 policy_source_url: "https://help.topstep.com/en/articles/11187768-topstepx-api-access".into(),
                 verified_date: "2026-12-25".into(),
+                policy_version: 1,
                 review_status: PolicyReviewStatus::VerifiedUserSigned,
                 personal_device_required: true,
                 remote_mcp_order_trigger_allowed: false, // MANDATORY V4 TOPSTEP OVERRIDE
@@ -163,6 +192,7 @@ impl FundedAccountRegistry {
                 cross_firm_copy_allowed: false,
                 news_trading_restricted: false,
                 overnight_holding_allowed: false,
+                weekend_holding_allowed: false,
                 daily_loss_limit_usd: None, // Deliberately unset until user configures exact account tier
                 trailing_drawdown_limit_usd: None,
                 drawdown_mode: DrawdownMode::TrailingEod,
@@ -172,6 +202,9 @@ impl FundedAccountRegistry {
                 payout_profit_target_usd: Some(dec!(3000)),
                 min_winning_days_for_payout: Some(5),
                 reset_timezone: "America/Chicago".into(),
+                third_party_software_restrictions: "Personal device only; no VPS/remote MCP order triggers; ProjectX separately billed for simulated accounts only".into(),
+                data_licensing: "CME Group market data via TopstepX/ProjectX".into(),
+                permitted_location: "Topstep permitted jurisdictions (personal device)".into(),
                 notes: "ProjectX API separately billed & simulated-eligible only (never Live Funded). Personal device only; remote Cloudflare/GrokBot order triggers HARD DENIED.".into(),
             },
             ProviderPolicy {
@@ -183,6 +216,7 @@ impl FundedAccountRegistry {
                 jurisdiction: "US / Futures".into(),
                 policy_source_url: "https://help.topstep.com/en/articles/11187768-topstepx-api-access".into(),
                 verified_date: "2026-12-25".into(),
+                policy_version: 1,
                 review_status: PolicyReviewStatus::VerifiedUserSigned,
                 personal_device_required: true,
                 remote_mcp_order_trigger_allowed: false,
@@ -190,6 +224,7 @@ impl FundedAccountRegistry {
                 cross_firm_copy_allowed: false,
                 news_trading_restricted: true,
                 overnight_holding_allowed: false,
+                weekend_holding_allowed: false,
                 daily_loss_limit_usd: None,
                 trailing_drawdown_limit_usd: None,
                 drawdown_mode: DrawdownMode::TrailingEod,
@@ -199,6 +234,9 @@ impl FundedAccountRegistry {
                 payout_profit_target_usd: Some(dec!(5000)),
                 min_winning_days_for_payout: Some(5),
                 reset_timezone: "America/Chicago".into(),
+                third_party_software_restrictions: "ProjectX API INELIGIBLE for Live Funded; manual personal-device execution only".into(),
+                data_licensing: "CME professional/non-pro subscriber feed via TopstepX".into(),
+                permitted_location: "Topstep permitted jurisdictions (personal device)".into(),
                 notes: "ProjectX API ineligible for Live Funded; observation & manual proposal review only.".into(),
             },
             ProviderPolicy {
@@ -210,6 +248,7 @@ impl FundedAccountRegistry {
                 jurisdiction: "User-Specified".into(),
                 policy_source_url: "UNVERIFIED".into(),
                 verified_date: "UNVERIFIED".into(),
+                policy_version: 1,
                 review_status: PolicyReviewStatus::PendingVerification, // Degrades to ObservationOnly!
                 personal_device_required: true,
                 remote_mcp_order_trigger_allowed: false,
@@ -217,6 +256,7 @@ impl FundedAccountRegistry {
                 cross_firm_copy_allowed: false,
                 news_trading_restricted: false,
                 overnight_holding_allowed: true,
+                weekend_holding_allowed: true,
                 daily_loss_limit_usd: None,
                 trailing_drawdown_limit_usd: None,
                 drawdown_mode: DrawdownMode::Static,
@@ -226,6 +266,9 @@ impl FundedAccountRegistry {
                 payout_profit_target_usd: None,
                 min_winning_days_for_payout: None,
                 reset_timezone: "UTC".into(),
+                third_party_software_restrictions: "Read-only MQL5 exporter verified (0 live order APIs)".into(),
+                data_licensing: "Broker demo feed".into(),
+                permitted_location: "User jurisdiction".into(),
                 notes: "Unknown/unverified policy automatically locks to ObservationOnly until user verifies & signs.".into(),
             },
             ProviderPolicy {
@@ -237,6 +280,7 @@ impl FundedAccountRegistry {
                 jurisdiction: "EU / CFD".into(),
                 policy_source_url: "https://ftmo.com/en/trading-objectives/".into(),
                 verified_date: "UNVERIFIED".into(),
+                policy_version: 1,
                 review_status: PolicyReviewStatus::PendingVerification,
                 personal_device_required: true,
                 remote_mcp_order_trigger_allowed: false,
@@ -244,6 +288,7 @@ impl FundedAccountRegistry {
                 cross_firm_copy_allowed: false,
                 news_trading_restricted: true,
                 overnight_holding_allowed: false,
+                weekend_holding_allowed: false,
                 daily_loss_limit_usd: None,
                 trailing_drawdown_limit_usd: None,
                 drawdown_mode: DrawdownMode::TrailingIntradayUnrealized,
@@ -253,6 +298,9 @@ impl FundedAccountRegistry {
                 payout_profit_target_usd: None,
                 min_winning_days_for_payout: Some(4),
                 reset_timezone: "Europe/Prague".into(),
+                third_party_software_restrictions: "No third-party copy trading or latency arbitrage; verify EA rules before sign-off".into(),
+                data_licensing: "FTMO broker demo CFD feed".into(),
+                permitted_location: "FTMO permitted jurisdictions".into(),
                 notes: "Unverified policy -> ObservationOnly. Never hardcode generic prop limits without signed account confirmation.".into(),
             },
         ];
@@ -278,6 +326,11 @@ impl FundedAccountRegistry {
         policy.cross_firm_copy_allowed = false;
         if policy.is_topstep() {
             policy.remote_mcp_order_trigger_allowed = false;
+        }
+        if let Some(prev) = self.policies.get(&policy.account_id) {
+            policy.policy_version = prev.policy_version.saturating_add(1).max(policy.policy_version);
+        } else if policy.policy_version == 0 {
+            policy.policy_version = 1;
         }
         self.policies.insert(policy.account_id.clone(), policy);
     }
@@ -305,6 +358,8 @@ pub struct AccountState {
     pub is_news_blackout_active: bool,
     #[serde(default)]
     pub is_overnight_window: bool,
+    #[serde(default)]
+    pub is_weekend_window: bool,
 }
 
 impl AccountState {
@@ -330,6 +385,7 @@ impl AccountState {
             winning_days_count: 0,
             is_news_blackout_active: false,
             is_overnight_window: false,
+            is_weekend_window: false,
         }
     }
 
@@ -638,6 +694,15 @@ impl RiskGate {
                         ),
                     });
                 }
+                if !p.weekend_holding_allowed && account.is_weekend_window {
+                    vetoes.push(RiskVeto {
+                        code: "PROVIDER_WEEKEND_HOLDING_DENIED".into(),
+                        reason: format!(
+                            "Account {} prohibits weekend holding",
+                            p.account_id
+                        ),
+                    });
+                }
                 let eff = p.effective_capability();
                 if eff == EffectiveCapability::ObservationOnly {
                     vetoes.push(RiskVeto {
@@ -705,6 +770,19 @@ impl RiskGate {
                 eff
             }
         };
+
+        if let Some(ref allowed) = limits.allowed_instruments {
+            let sym_up = instrument.symbol.to_uppercase();
+            if !allowed.iter().any(|s| s.trim().eq_ignore_ascii_case(&sym_up)) {
+                vetoes.push(RiskVeto {
+                    code: "INSTRUMENT_NOT_ALLOWED".into(),
+                    reason: format!(
+                        "Instrument '{}' is not in risk.allowed_instruments allowlist",
+                        instrument.symbol
+                    ),
+                });
+            }
+        }
 
         if instrument.continuous_only {
             vetoes.push(RiskVeto {
@@ -796,7 +874,7 @@ impl RiskGate {
             return RiskDecision::Vetoed(vetoes);
         }
 
-        // Exact ICC Section 4.1 lot sizing + realistic spread/slippage buffer, rounded strictly DOWN
+        // Exact ICC Section 4.1 lot sizing + spread + stop slippage + gap buffer + round-trip fees, rounded strictly DOWN
         let max_risk_pct = limits.max_risk_pct_per_trade.unwrap();
         let eff_risk_pct = intent.requested_risk_pct.min(max_risk_pct).max(Decimal::ZERO);
         let max_trade_loss_usd = limits.max_trade_loss_usd.unwrap();
@@ -804,8 +882,14 @@ impl RiskGate {
 
         let slippage_ticks = limits.max_slippage_ticks.unwrap().max(0);
         let slippage_price = Decimal::from(slippage_ticks) * instrument.tick_size;
-        let effective_stop_dist = (intent.entry_price - intent.stop_loss).abs() + quote.spread() + slippage_price;
-        let risk_per_unit = (effective_stop_dist / instrument.tick_size) * instrument.tick_value_usd;
+        let gap_buffer_ticks = (slippage_ticks / 2).max(1);
+        let gap_buffer_price = Decimal::from(gap_buffer_ticks) * instrument.tick_size;
+        let effective_stop_dist =
+            (intent.entry_price - intent.stop_loss).abs() + quote.spread() + slippage_price + gap_buffer_price;
+        let unit_notional = instrument.notional_usd(intent.entry_price, Decimal::ONE);
+        let round_trip_fee_per_unit = (unit_notional * dec!(3.0)) / dec!(10000); // 1.5 bps entry + 1.5 bps exit
+        let risk_per_unit =
+            (effective_stop_dist / instrument.tick_size) * instrument.tick_value_usd + round_trip_fee_per_unit;
 
         if risk_per_unit <= Decimal::ZERO {
             return RiskDecision::Vetoed(vec![RiskVeto {
@@ -828,22 +912,24 @@ impl RiskGate {
             }]);
         }
 
-        // Enforce open exposure + proposed notional against provider leverage ceiling
-        let max_leverage = policy
-            .and_then(|p| p.max_exposure_leverage)
-            .unwrap_or(dec!(20));
+        // Enforce open exposure + proposed notional against BOTH user max_exposure_usd AND fail-closed leverage cap
+        let mut max_leverage = limits.max_leverage.unwrap();
+        if let Some(p_lev) = policy.and_then(|p| p.max_exposure_leverage) {
+            max_leverage = max_leverage.min(p_lev);
+        }
         let proposed_notional = instrument.notional_usd(intent.entry_price, qty);
-        let max_exposure_usd = account.equity_usd * max_leverage;
+        let max_exposure_by_lev = account.equity_usd * max_leverage;
+        let max_exposure_usd = max_exposure_by_lev.min(limits.max_exposure_usd.unwrap());
         if account.open_exposure_usd + proposed_notional > max_exposure_usd {
             return RiskDecision::Vetoed(vec![RiskVeto {
                 code: "EXPOSURE_LEVERAGE_LIMIT_EXCEEDED".into(),
                 reason: format!(
-                    "Projected exposure ${:.2} (open ${:.2} + new ${:.2}) exceeds {:.1}x leverage cap ${:.2}",
+                    "Projected exposure ${:.2} (open ${:.2} + new ${:.2}) exceeds cap ${:.2} ({:.1}x leverage / max_exposure_usd)",
                     account.open_exposure_usd + proposed_notional,
                     account.open_exposure_usd,
                     proposed_notional,
-                    max_leverage,
-                    max_exposure_usd
+                    max_exposure_usd,
+                    max_leverage
                 ),
             }]);
         }
@@ -851,6 +937,7 @@ impl RiskGate {
         let est_risk = instrument.dollar_risk(intent.entry_price, intent.stop_loss, qty);
         let est_spread = (quote.spread() / instrument.tick_size) * instrument.tick_value_usd * qty;
         let est_slip = Decimal::from(slippage_ticks) * instrument.tick_value_usd * qty;
+        let est_fees = (proposed_notional * dec!(3.0)) / dec!(10000);
         let reward_dist = (intent.take_profit - intent.entry_price).abs();
         let stop_dist = (intent.entry_price - intent.stop_loss).abs();
         let rr = if stop_dist > Decimal::ZERO {
@@ -861,12 +948,159 @@ impl RiskGate {
 
         RiskDecision::Approved(ApprovedSizing {
             quantity: qty,
-            estimated_risk_usd: (est_risk + est_spread + est_slip).round_dp(2),
+            estimated_risk_usd: (est_risk + est_spread + est_slip + est_fees).round_dp(2),
             estimated_spread_cost_usd: est_spread.round_dp(2),
             estimated_slippage_cost_usd: est_slip.round_dp(2),
             rr_ratio: rr,
             capability: cap,
         })
+    }
+}
+
+/// Request payload for deterministic Funded Account What-If Rules & Payout Simulator.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FundedWhatIfRequest {
+    pub account_id: String,
+    pub starting_equity_usd: Decimal,
+    /// Ordered sequence of simulated daily realized PnLs in USD.
+    pub daily_pnls_usd: Vec<Decimal>,
+    /// Optional intraday floating drawdown excursion tested against TrailingIntradayUnrealized.
+    #[serde(default)]
+    pub worst_intraday_floating_dd_usd: Decimal,
+    #[serde(default)]
+    pub override_drawdown_mode: Option<DrawdownMode>,
+}
+
+/// Deterministic day-by-day funded account simulation verdict (breach, consistency & payout eligibility).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FundedWhatIfResult {
+    pub account_id: String,
+    pub drawdown_mode: DrawdownMode,
+    pub final_equity_usd: Decimal,
+    pub total_net_profit_usd: Decimal,
+    pub max_drawdown_usd: Decimal,
+    pub daily_loss_breached: bool,
+    pub trailing_dd_breached: bool,
+    pub consistency_breached: bool,
+    pub best_day_share_pct: Option<Decimal>,
+    pub winning_days_count: u32,
+    pub payout_eligible: bool,
+    pub verdict: String,
+    pub reasons: Vec<String>,
+}
+
+pub fn simulate_funded_account_what_if(
+    policy: &ProviderPolicy,
+    req: &FundedWhatIfRequest,
+) -> FundedWhatIfResult {
+    let mode = req.override_drawdown_mode.unwrap_or(policy.drawdown_mode);
+    let mut equity = req.starting_equity_usd;
+    let mut peak = equity;
+    let mut eod_hwm = equity;
+    let mut best_day = Decimal::ZERO;
+    let mut max_dd = Decimal::ZERO;
+    let mut winning_days = 0u32;
+    let mut daily_breached = false;
+    let mut dd_breached = false;
+    let mut reasons = Vec::new();
+
+    for (idx, &day_pnl) in req.daily_pnls_usd.iter().enumerate() {
+        if let Some(lim) = policy.daily_loss_limit_usd {
+            if day_pnl < Decimal::ZERO && day_pnl.abs() >= lim {
+                daily_breached = true;
+                reasons.push(format!(
+                    "Day {} loss ${:.2} breached daily loss cap ${:.2}",
+                    idx + 1,
+                    day_pnl.abs(),
+                    lim
+                ));
+            }
+        }
+        equity += day_pnl;
+        if day_pnl > Decimal::ZERO {
+            winning_days += 1;
+            if day_pnl > best_day {
+                best_day = day_pnl;
+            }
+        }
+        if equity > peak {
+            peak = equity;
+        }
+        let mut st = AccountState::simple(&policy.account_id, equity, peak, day_pnl, Decimal::ZERO, false);
+        st.eod_high_water_mark_usd = eod_hwm;
+        st.unrealized_pnl_usd = -req.worst_intraday_floating_dd_usd.abs();
+        let day_dd = st.effective_drawdown_usd(mode);
+        if day_dd > max_dd {
+            max_dd = day_dd;
+        }
+        if let Some(dd_lim) = policy.trailing_drawdown_limit_usd {
+            if day_dd >= dd_lim {
+                dd_breached = true;
+                reasons.push(format!(
+                    "Day {} drawdown ({:?}) ${:.2} breached limit ${:.2}",
+                    idx + 1,
+                    mode,
+                    day_dd,
+                    dd_lim
+                ));
+            }
+        }
+        if equity > eod_hwm {
+            eod_hwm = equity;
+        }
+    }
+
+    let total_profit = (equity - req.starting_equity_usd).max(Decimal::ZERO);
+    let best_day_share_pct = if total_profit > Decimal::ZERO {
+        Some(((best_day / total_profit) * dec!(100)).round_dp(2))
+    } else {
+        None
+    };
+    let consistency_breached = match (policy.consistency_max_day_pct, best_day_share_pct) {
+        (Some(cap), Some(share)) if share > cap => {
+            reasons.push(format!(
+                "Best day share {:.2}% exceeds consistency cap {:.2}%",
+                share, cap
+            ));
+            true
+        }
+        _ => false,
+    };
+
+    let target_ok = policy
+        .payout_profit_target_usd
+        .map(|t| total_profit >= t)
+        .unwrap_or(total_profit > Decimal::ZERO);
+    let days_ok = policy
+        .min_winning_days_for_payout
+        .map(|m| winning_days >= m)
+        .unwrap_or(true);
+    let payout_eligible = !daily_breached && !dd_breached && !consistency_breached && target_ok && days_ok;
+
+    let verdict = if daily_breached || dd_breached {
+        "ACCOUNT_BREACHED".into()
+    } else if consistency_breached {
+        "CONSISTENCY_HOLD".into()
+    } else if payout_eligible {
+        "PAYOUT_ELIGIBLE".into()
+    } else {
+        "IN_PROGRESS_COMPLIANT".into()
+    };
+
+    FundedWhatIfResult {
+        account_id: policy.account_id.clone(),
+        drawdown_mode: mode,
+        final_equity_usd: equity.round_dp(2),
+        total_net_profit_usd: total_profit.round_dp(2),
+        max_drawdown_usd: max_dd.round_dp(2),
+        daily_loss_breached: daily_breached,
+        trailing_dd_breached: dd_breached,
+        consistency_breached,
+        best_day_share_pct,
+        winning_days_count: winning_days,
+        payout_eligible,
+        verdict,
+        reasons,
     }
 }
 
@@ -1150,6 +1384,84 @@ mod tests {
         );
         // 0.15 lots USDJPY = $15,000 USD notional (well inside 20x leverage on $100k = $2M), must NOT falsely veto!
         assert!(matches!(dec, RiskDecision::Approved(_)), "Expected Approved for USDJPY, got {dec:?}");
+    }
+
+    #[test]
+    fn allowed_instruments_weekend_and_what_if_simulator_enforce_rules() {
+        let reg = InstrumentRegistry::canonical();
+        let xau = reg.resolve("XAUUSD").unwrap();
+        let policies = FundedAccountRegistry::default_verified_templates();
+        let mut limits = RiskLimitsConfig::icc_paper_sandbox();
+        limits.allowed_instruments = Some(vec!["MNQ".into()]);
+        let vetoed = RiskGate::evaluate(
+            &sample_intent(),
+            xau,
+            &sample_quote(10_000),
+            10_000,
+            &sample_account(),
+            &limits,
+            policies.get("LOCAL-PAPER-01"),
+            false,
+        );
+        match vetoed {
+            RiskDecision::Vetoed(vs) => assert!(vs.iter().any(|v| v.code == "INSTRUMENT_NOT_ALLOWED")),
+            other => panic!("expected INSTRUMENT_NOT_ALLOWED veto, got {other:?}"),
+        }
+
+        // Weekend holding denied on Topstep policy
+        let mut ts = policies.get("TOPSTEPX-COMBINE-RO").unwrap().clone();
+        ts.daily_loss_limit_usd = Some(dec!(2000));
+        ts.trailing_drawdown_limit_usd = Some(dec!(3000));
+        ts.max_contracts = Some(dec!(5));
+        let mut wk_acc = sample_account();
+        wk_acc.account_id = ts.account_id.clone();
+        wk_acc.is_weekend_window = true;
+        let mut wk_intent = sample_intent();
+        wk_intent.account_id = ts.account_id.clone();
+        let wk_dec = RiskGate::evaluate(
+            &wk_intent,
+            xau,
+            &sample_quote(10_000),
+            10_000,
+            &wk_acc,
+            &RiskLimitsConfig::icc_paper_sandbox(),
+            Some(&ts),
+            false,
+        );
+        match wk_dec {
+            RiskDecision::Vetoed(vs) => assert!(vs.iter().any(|v| v.code == "PROVIDER_WEEKEND_HOLDING_DENIED")),
+            other => panic!("expected PROVIDER_WEEKEND_HOLDING_DENIED, got {other:?}"),
+        }
+
+        // What-if simulator: consistency breach when single day > 50% of total profit
+        let sim_cons = simulate_funded_account_what_if(
+            &ts,
+            &FundedWhatIfRequest {
+                account_id: ts.account_id.clone(),
+                starting_equity_usd: dec!(50000),
+                daily_pnls_usd: vec![dec!(2400), dec!(200), dec!(200), dec!(200), dec!(200)],
+                worst_intraday_floating_dd_usd: dec!(300),
+                override_drawdown_mode: None,
+            },
+        );
+        assert!(sim_cons.consistency_breached);
+        assert_eq!(sim_cons.verdict, "CONSISTENCY_HOLD");
+        assert!(!sim_cons.payout_eligible);
+
+        // Balanced 5 winning days >= $3000 target -> PAYOUT_ELIGIBLE
+        let sim_ok = simulate_funded_account_what_if(
+            &ts,
+            &FundedWhatIfRequest {
+                account_id: ts.account_id.clone(),
+                starting_equity_usd: dec!(50000),
+                daily_pnls_usd: vec![dec!(700), dec!(650), dec!(600), dec!(550), dec!(600)],
+                worst_intraday_floating_dd_usd: dec!(200),
+                override_drawdown_mode: None,
+            },
+        );
+        assert!(!sim_ok.consistency_breached);
+        assert!(sim_ok.payout_eligible);
+        assert_eq!(sim_ok.verdict, "PAYOUT_ELIGIBLE");
     }
 
     proptest! {

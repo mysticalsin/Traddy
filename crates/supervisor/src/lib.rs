@@ -41,8 +41,9 @@ use traddy_adapter::{
 use traddy_audit::AuditLedger;
 use traddy_desktop::{desktop_capabilities, DesktopShellCapabilities};
 use traddy_domain::{
-    classify_session, ExecutionConfig, ExecutionMode, InstrumentRegistry, ModelRoutingMode,
-    PlatformConfig, RiskLimitsConfig, Side, Timeframe, WaveConfig,
+    classify_session, is_us_dst_utc, CliConfig, ExecutionConfig, ExecutionMode,
+    FundedAccountsConfig, InstrumentRegistry, MemoryConfig, ModelRoutingMode, PlatformConfig,
+    RenderingConfig, RiskLimitsConfig, Side, Timeframe, WaveConfig,
 };
 use traddy_indicators::{
     classify_level_reaction, compute_wave_quality, default_tolerance, swing_to_level,
@@ -74,8 +75,9 @@ use traddy_replay::{
     SimulationCostModel,
 };
 use traddy_risk::{
-    evaluate_funded_account_health, AccountState, FundedAccountRegistry, ProviderPolicy,
-    RiskDecision, RiskGate, TradeIntent,
+    evaluate_funded_account_health, simulate_funded_account_what_if, AccountState,
+    FundedAccountRegistry, FundedWhatIfRequest, ProviderPolicy, RiskDecision, RiskGate,
+    TradeIntent,
 };
 use traddy_strategy::{
     confluence::{
@@ -580,6 +582,10 @@ pub struct SupervisorEngine {
     pub execution_config: ExecutionConfig,
     pub risk_limits: RiskLimitsConfig,
     pub wave_config: WaveConfig,
+    pub memory_config: MemoryConfig,
+    pub cli_config: CliConfig,
+    pub rendering_config: RenderingConfig,
+    pub funded_accounts_config: FundedAccountsConfig,
     pub twins: HashMap<String, MarketDigitalTwin>,
     pub paper_broker: PaperBroker,
     pub audit: AuditLedger,
@@ -672,6 +678,11 @@ impl SupervisorEngine {
         let execution_config = platform_cfg.execution;
         let risk_limits = platform_cfg.risk;
         let wave_config = platform_cfg.wave;
+        let memory_config = platform_cfg.memory;
+        let cli_config = platform_cfg.cli;
+        let rendering_config = platform_cfg.rendering;
+        let funded_accounts_config = platform_cfg.funded_accounts;
+        let upstream_hindsight_url = memory_config.upstream_url.clone();
 
         // Build deterministic multi-symbol Digital Twins (explicitly synthetic)
         let mut twins = HashMap::new();
@@ -705,7 +716,7 @@ impl SupervisorEngine {
                 .map_err(|e| e.to_string())?;
                 let hm = HindsightMemory::open_sqlite_wal(
                     base.join("hindsight_memory.db").to_str().unwrap_or("hindsight_memory.db"),
-                    "http://127.0.0.1:8888",
+                    &upstream_hindsight_url,
                 )
                 .map_err(|e| e.to_string())?;
                 let ss = SupervisorStateStore::open_sqlite_wal(
@@ -717,7 +728,7 @@ impl SupervisorEngine {
             } else {
                 let pb = PaperBroker::open_in_memory(dec!(100000)).map_err(|e| e.to_string())?;
                 let al = AuditLedger::open_in_memory().map_err(|e| e.to_string())?;
-                let hm = HindsightMemory::open_in_memory("http://127.0.0.1:8888")
+                let hm = HindsightMemory::open_in_memory(&upstream_hindsight_url)
                     .map_err(|e| e.to_string())?;
                 let ss = SupervisorStateStore::open_in_memory()?;
                 (pb, al, hm, ss, "IN_MEMORY".to_string())
@@ -740,6 +751,19 @@ impl SupervisorEngine {
             ModelRouter::discover_local_environment(platform_cfg.models.routing_mode);
         model_router.incremental_api_budget_usd = platform_cfg.models.incremental_api_budget_usd;
         model_router.allow_paid_api = platform_cfg.models.allow_paid_api;
+        model_router.block_course_exfiltration = cli_config.block_course_exfiltration;
+        let cfg_google_tier = match platform_cfg
+            .models
+            .google_subscription_tier
+            .trim()
+            .to_uppercase()
+            .as_str()
+        {
+            "AI_ULTRA_2000" | "ULTRA" | "GOOGLE_AI_ULTRA" => GoogleSubscriptionTier::AiUltra2000,
+            "FREE_1000" | "FREE" => GoogleSubscriptionTier::Free1000,
+            _ => GoogleSubscriptionTier::AiPro1500,
+        };
+        model_router.configure_google_tier(cfg_google_tier);
 
         let seed_ts = 1_793_620_000_000i64;
         let memory_empty = memory.bank_counts().values().sum::<usize>() == 0;
@@ -951,7 +975,7 @@ impl SupervisorEngine {
             playbooks = defaults;
         }
         let blind_practice_history = state_store.load_blind_practice_sessions();
-        let mut google_tier = GoogleSubscriptionTier::AiPro1500;
+        let mut google_tier = cfg_google_tier;
         let mut chart_profiles_json = read_json("config/chart_profiles.json");
         if let Some(saved_settings) = state_store.load_runtime_settings() {
             model_router.mode = saved_settings.model_routing_mode;
@@ -977,6 +1001,10 @@ impl SupervisorEngine {
             execution_config,
             risk_limits,
             wave_config,
+            memory_config,
+            cli_config,
+            rendering_config,
+            funded_accounts_config,
             twins,
             paper_broker,
             audit,
@@ -1883,8 +1911,33 @@ struct SymbolQuery {
     tf: Option<String>,
 }
 
+/// Computes DST-aware `(is_overnight_window, is_weekend_window)` relative to NY/CME settlement hours.
+/// - Weekend window: Friday >= 17:00 ET through Sunday < 18:00 ET.
+/// - Overnight/rollover window: Weekend OR daily CME/FX settlement flat window 16:45-18:00 ET (15:45-17:00 CT).
+fn compute_rollover_and_weekend_flags(now_ms: i64) -> (bool, bool) {
+    use chrono::{Datelike, Timelike};
+    let Some(dt_utc) = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(now_ms) else {
+        return (false, false);
+    };
+    let ny_offset_secs = if is_us_dst_utc(dt_utc) {
+        -4 * 3600
+    } else {
+        -5 * 3600
+    };
+    let dt_ny = dt_utc + chrono::Duration::seconds(ny_offset_secs);
+    let mins = dt_ny.hour() * 60 + dt_ny.minute();
+    let is_weekend = match dt_ny.weekday() {
+        chrono::Weekday::Fri => mins >= 17 * 60,
+        chrono::Weekday::Sat => true,
+        chrono::Weekday::Sun => mins < 18 * 60,
+        _ => false,
+    };
+    let is_overnight = is_weekend || (16 * 60 + 45..18 * 60).contains(&mins);
+    (is_overnight, is_weekend)
+}
+
 fn build_live_account_state(guard: &SupervisorEngine, account_id: &str, now_ms: i64) -> AccountState {
-    let metrics = guard.paper_broker.account_metrics();
+    let metrics = guard.paper_broker.account_metrics_for(account_id);
     let unrealized = guard.paper_broker.total_unrealized_pnl_usd(account_id);
     let open_exp = guard
         .paper_broker
@@ -1895,6 +1948,7 @@ fn build_live_account_state(guard: &SupervisorEngine, account_id: &str, now_ms: 
         .vintages
         .iter()
         .any(|v| v.importance_stars >= 3 && (v.release_time_ms - now_ms).abs() <= 300_000);
+    let (is_overnight, is_weekend) = compute_rollover_and_weekend_flags(now_ms);
     let mut acc = AccountState::simple(
         account_id,
         metrics.cash_usd,
@@ -1909,6 +1963,8 @@ fn build_live_account_state(guard: &SupervisorEngine, account_id: &str, now_ms: 
     acc.best_day_pnl_usd = metrics.best_day_pnl_usd;
     acc.winning_days_count = metrics.winning_days_count;
     acc.is_news_blackout_active = news_blackout;
+    acc.is_overnight_window = is_overnight;
+    acc.is_weekend_window = is_weekend;
     acc
 }
 
@@ -1932,7 +1988,7 @@ async fn get_overview(
     let recent_audit = guard.audit.recent(15).unwrap_or_default();
     let orders = guard.paper_broker.list_orders();
     let positions = guard.paper_broker.list_positions();
-    let paper_metrics = guard.paper_broker.account_metrics();
+    let paper_metrics = guard.paper_broker.account_metrics_for(&guard.active_account_id);
     let active_acc = build_live_account_state(&guard, &guard.active_account_id, twin.virtual_clock_ms);
     let active_health = guard
         .funded_accounts
@@ -1945,10 +2001,11 @@ async fn get_overview(
 
     Json(serde_json::json!({
         "active_symbol": sym,
+        "active_account_id": guard.active_account_id,
         "kill_switch_engaged": guard.kill_switch_engaged,
         "execution_mode": "PAPER_ONLY",
         "allow_automated_live_submission": false,
-        "paper_cash_usd": guard.paper_broker.cash_usd,
+        "paper_cash_usd": paper_metrics.cash_usd,
         "paper_orders": orders,
         "paper_positions": positions,
         "paper_metrics": paper_metrics,
@@ -2157,7 +2214,7 @@ async fn post_replay_control(
         "execution_events": exec_events,
         "paper_positions": guard.paper_broker.list_positions(),
         "paper_orders": guard.paper_broker.list_orders(),
-        "paper_metrics": guard.paper_broker.account_metrics(),
+        "paper_metrics": guard.paper_broker.account_metrics_for(&guard.active_account_id),
     }))
     .into_response()
 }
@@ -2267,16 +2324,39 @@ async fn post_paper_order(
         guard.kill_switch_engaged,
     ) {
         RiskDecision::Vetoed(vetoes) => {
+            let veto_summary = vetoes
+                .iter()
+                .map(|v| format!("{:?}: {}", v.code, v.reason))
+                .collect::<Vec<_>>()
+                .join("; ");
+            let idem = req
+                .idempotency_key
+                .unwrap_or_else(|| format!("veto-{}", uuid::Uuid::new_v4().simple()));
+            let rejected_ord = guard
+                .paper_broker
+                .record_rejected_order(
+                    &idem,
+                    &acc_id,
+                    &inst.symbol,
+                    req.side,
+                    order_type,
+                    req.limit_or_stop_price,
+                    req.stop_loss,
+                    req.take_profit,
+                    &veto_summary,
+                    now_ms,
+                )
+                .ok();
             let _ = guard.audit.append(
                 now_ms,
                 "risk-gate",
                 "RISK_VETO",
                 &format!("Order vetoed on {} ({})", inst.symbol, acc_id),
-                &serde_json::json!({"vetoes": vetoes}),
+                &serde_json::json!({"vetoes": vetoes, "rejected_order_id": rejected_ord.as_ref().map(|o| &o.order_id)}),
             );
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({"status": "VETOED", "vetoes": vetoes})),
+                Json(serde_json::json!({"status": "VETOED", "vetoes": vetoes, "rejected_order": rejected_ord})),
             )
         }
         RiskDecision::Approved(sizing) => {
@@ -2498,7 +2578,7 @@ async fn post_paper_position_close(
                     "reason": reason,
                     "event": ev,
                     "paper_positions": guard.paper_broker.list_positions(),
-                    "paper_metrics": guard.paper_broker.account_metrics(),
+                    "paper_metrics": guard.paper_broker.account_metrics_for(&guard.active_account_id),
                 })),
             )
         }
@@ -2507,6 +2587,217 @@ async fn post_paper_position_close(
             Json(serde_json::json!({"status": "REJECTED", "error": e.to_string()})),
         ),
     }
+}
+
+#[derive(Deserialize)]
+struct ActiveAccountReq {
+    account_id: String,
+}
+
+async fn post_active_account(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<ActiveAccountReq>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    let target = req.account_id.trim().to_string();
+    let Some(policy) = guard.funded_accounts.get(&target).cloned() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({
+                "status": "REJECTED",
+                "error": format!("Unknown account_id '{target}' (fail-closed)")
+            })),
+        );
+    };
+    guard.active_account_id = target.clone();
+    let now_ms = guard
+        .twins
+        .get(&guard.active_symbol)
+        .map(|t| t.virtual_clock_ms)
+        .unwrap_or(0);
+    let acc = build_live_account_state(&guard, &target, now_ms);
+    let health = evaluate_funded_account_health(&acc, &policy);
+    let metrics = guard.paper_broker.account_metrics_for(&target);
+    let _ = guard.audit.append(
+        now_ms,
+        "operator",
+        "ACTIVE_ACCOUNT_SWITCHED",
+        &format!("Active paper/monitoring account switched to {target} ({})", policy.account_alias),
+        &serde_json::json!({"account_id": target, "capability": health.effective_capability}),
+    );
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "status": "ACTIVE_ACCOUNT_UPDATED",
+            "active_account_id": target,
+            "paper_metrics": metrics,
+            "health": health,
+        })),
+    )
+}
+
+#[derive(Deserialize)]
+struct PartialClosePositionReq {
+    position_id: String,
+    close_fraction: Option<Decimal>,
+    move_sl_to_be: Option<bool>,
+    reason: Option<String>,
+}
+
+async fn post_paper_position_partial_close(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<PartialClosePositionReq>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    let frac = req.close_fraction.unwrap_or(dec!(0.50));
+    let move_be = req.move_sl_to_be.unwrap_or(true);
+    let reason = req
+        .reason
+        .unwrap_or_else(|| "Manual partial scale-out".into());
+    let (sym, acct_id) = match guard
+        .paper_broker
+        .list_positions()
+        .into_iter()
+        .find(|p| p.position_id == req.position_id)
+    {
+        Some(p) => (p.symbol, p.account_id),
+        None => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"status": "REJECTED", "error": "Position not found"})),
+            );
+        }
+    };
+    let inst = match guard.instruments.resolve(&sym) {
+        Ok(i) => i.clone(),
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"status": "REJECTED", "error": e.to_string()})),
+            );
+        }
+    };
+    let (quote, now_ms) = match guard.twins.get(&sym) {
+        Some(t) => (t.current_quote_with_spec(&inst), t.virtual_clock_ms + 5),
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"status": "REJECTED", "error": "No twin for symbol"})),
+            );
+        }
+    };
+    let cost = SimulationCostModel::default();
+    match guard.paper_broker.close_position_partial(
+        &req.position_id,
+        frac,
+        move_be,
+        &quote,
+        &inst,
+        cost.exit_commission_bps,
+        cost.slippage_ticks,
+        now_ms,
+    ) {
+        Ok((ev, rem_pos)) => {
+            let _ = guard.audit.append(
+                now_ms,
+                "paper-broker",
+                "MANUAL_PARTIAL_CLOSE",
+                &format!("{} ({})", ev.detail, reason),
+                &serde_json::json!({"event": &ev, "remaining_position": &rem_pos, "reason": reason}),
+            );
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "PARTIAL_CLOSED",
+                    "reason": reason,
+                    "event": ev,
+                    "remaining_position": rem_pos,
+                    "paper_positions": guard.paper_broker.list_positions(),
+                    "paper_metrics": guard.paper_broker.account_metrics_for(&acct_id),
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"status": "REJECTED", "error": e.to_string()})),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct ModifyPositionReq {
+    position_id: String,
+    stop_loss: Option<Decimal>,
+    take_profit: Option<Decimal>,
+    reason: Option<String>,
+}
+
+async fn post_paper_position_modify(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<ModifyPositionReq>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    let now_ms = guard
+        .twins
+        .get(&guard.active_symbol)
+        .map(|t| t.virtual_clock_ms + 5)
+        .unwrap_or(0);
+    let reason = req
+        .reason
+        .unwrap_or_else(|| "Operator modified paper position stops".into());
+    match guard
+        .paper_broker
+        .modify_position_stops(&req.position_id, req.stop_loss, req.take_profit, now_ms)
+    {
+        Ok(pos) => {
+            let _ = guard.audit.append(
+                now_ms,
+                "paper-broker",
+                "POSITION_MODIFIED",
+                &format!(
+                    "Modified {} SL={} TP={} ({})",
+                    pos.position_id, pos.stop_loss, pos.take_profit, reason
+                ),
+                &serde_json::json!({"position": &pos, "reason": reason}),
+            );
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "MODIFIED",
+                    "position": pos,
+                    "paper_positions": guard.paper_broker.list_positions(),
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"status": "REJECTED", "error": e.to_string()})),
+        ),
+    }
+}
+
+async fn get_journal_paper_trades(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = lock_state(&st);
+    let trades = guard.paper_broker.list_closed_trades();
+    let total_net: Decimal = trades.iter().map(|t| t.net_pnl_usd).sum();
+    let total_comm: Decimal = trades.iter().map(|t| t.costs_usd).sum();
+    let wins = trades.iter().filter(|t| t.net_pnl_usd > Decimal::ZERO).count();
+    let losses = trades.iter().filter(|t| t.net_pnl_usd < Decimal::ZERO).count();
+    let win_rate_pct = if trades.is_empty() {
+        0.0
+    } else {
+        (wins as f64 / trades.len() as f64) * 100.0
+    };
+    Json(serde_json::json!({
+        "provenance": "LOCAL_PAPER_BROKER",
+        "count": trades.len(),
+        "total_net_pnl_usd": total_net.round_dp(2),
+        "total_costs_usd": total_comm.round_dp(2),
+        "win_count": wins,
+        "loss_count": losses,
+        "win_rate_pct": (win_rate_pct * 10.0).round() / 10.0,
+        "trades": trades,
+    }))
 }
 
 #[derive(Serialize)]
@@ -3151,6 +3442,7 @@ async fn get_funded_accounts(State(st): State<SharedSupervisor>) -> impl IntoRes
         })
         .collect();
     Json(serde_json::json!({
+        "active_account_id": guard.active_account_id,
         "policies": policies,
         "funded_health": health,
         "adapters": guard.adapter_descriptors,
@@ -3187,22 +3479,58 @@ async fn post_funded_account_policy(
         .map(|t| t.virtual_clock_ms)
         .unwrap_or(0);
     guard.funded_accounts.upsert(policy.clone());
-    guard.state_store.save_provider_policy(&policy);
-    let acc = build_live_account_state(&guard, &policy.account_id, now_ms);
-    let health = evaluate_funded_account_health(&acc, &policy);
+    let saved_policy = guard
+        .funded_accounts
+        .get(&policy.account_id)
+        .cloned()
+        .unwrap_or(policy);
+    guard.state_store.save_provider_policy(&saved_policy);
+    let acc = build_live_account_state(&guard, &saved_policy.account_id, now_ms);
+    let health = evaluate_funded_account_health(&acc, &saved_policy);
     let _ = guard.audit.append(
         now_ms,
         "funded-account-center",
         "POLICY_UPDATED_WAL",
-        &format!("Signed/updated provider policy {} ({:?})", policy.account_id, policy.review_status),
-        &serde_json::json!({"account_id": policy.account_id, "capability": health.effective_capability}),
+        &format!(
+            "Signed/updated provider policy {} v{} ({:?})",
+            saved_policy.account_id, saved_policy.policy_version, saved_policy.review_status
+        ),
+        &serde_json::json!({
+            "account_id": saved_policy.account_id,
+            "policy_version": saved_policy.policy_version,
+            "capability": health.effective_capability
+        }),
     );
     (
         StatusCode::OK,
         Json(serde_json::json!({
             "status": "POLICY_PERSISTED_WAL",
-            "policy": policy,
+            "policy": saved_policy,
             "health": health
+        })),
+    )
+}
+
+async fn post_funded_account_simulate(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<FundedWhatIfRequest>,
+) -> impl IntoResponse {
+    let guard = lock_state(&st);
+    let Some(policy) = guard.funded_accounts.get(&req.account_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({
+                "status": "REJECTED",
+                "error": format!("No funded-account policy found for '{}'", req.account_id)
+            })),
+        );
+    };
+    let result = simulate_funded_account_what_if(policy, &req);
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "status": "SIMULATED",
+            "result": result,
         })),
     )
 }
@@ -4546,9 +4874,12 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/market/export-parquet", get(get_market_export_parquet))
         .route("/api/market/data-quality", get(get_market_data_quality))
         .route("/api/replay/control", post(post_replay_control))
+        .route("/api/active-account", post(post_active_account))
         .route("/api/paper/order", post(post_paper_order))
         .route("/api/paper/order/cancel", post(post_paper_order_cancel))
         .route("/api/paper/position/close", post(post_paper_position_close))
+        .route("/api/paper/position/partial-close", post(post_paper_position_partial_close))
+        .route("/api/paper/position/modify", post(post_paper_position_modify))
         .route("/api/backtest", get(get_backtest))
         .route("/api/news", get(get_news))
         .route("/api/strategy-ide", get(get_strategy_ide))
@@ -4559,6 +4890,7 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/evolution/lifecycle", post(post_evolution_lifecycle))
         .route("/api/funded-accounts", get(get_funded_accounts))
         .route("/api/funded-accounts/policy", post(post_funded_account_policy))
+        .route("/api/funded-accounts/simulate", post(post_funded_account_simulate))
         .route("/api/adapter/status", get(get_adapter_status))
         .route("/api/adapter/tv-alert", post(post_adapter_tv_alert))
         .route("/api/adapter/mt-snapshot", post(post_adapter_mt_snapshot))
@@ -4577,6 +4909,7 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/experiments", get(get_experiments))
         .route("/api/journal/import-csv", post(post_journal_import_csv))
         .route("/api/journal/actual-fills", get(get_journal_actual_fills))
+        .route("/api/journal/paper-trades", get(get_journal_paper_trades))
         .route("/api/journal/annotations", get(get_journal_annotations).post(post_journal_annotations))
         .route("/api/journal/playbooks", get(get_journal_playbooks).post(post_journal_playbooks))
         .route("/api/coach/blind-practice", get(get_blind_practice))

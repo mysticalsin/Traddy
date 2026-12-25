@@ -663,15 +663,21 @@ pub struct RiskLimitsConfig {
     pub max_position_quantity: Option<Decimal>,
     #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
     pub max_risk_pct_per_trade: Option<Decimal>,
-    #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
+    #[serde(default, alias = "max_trade_loss", deserialize_with = "de_opt_decimal_flexible")]
     pub max_trade_loss_usd: Option<Decimal>,
-    #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
+    #[serde(default, alias = "max_daily_loss", deserialize_with = "de_opt_decimal_flexible")]
     pub max_daily_loss_pct: Option<Decimal>,
     #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
     pub max_total_drawdown_pct: Option<Decimal>,
+    #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
+    pub max_exposure_usd: Option<Decimal>,
+    #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
+    pub max_leverage: Option<Decimal>,
     pub max_quote_age_ms: Option<i64>,
     pub max_spread_ticks: Option<i64>,
     pub max_slippage_ticks: Option<i64>,
+    #[serde(default)]
+    pub allowed_instruments: Option<Vec<String>>,
 }
 
 impl RiskLimitsConfig {
@@ -693,6 +699,12 @@ impl RiskLimitsConfig {
         if self.max_total_drawdown_pct.is_none() {
             missing.push("max_total_drawdown_pct");
         }
+        if self.max_exposure_usd.is_none() {
+            missing.push("max_exposure_usd");
+        }
+        if self.max_leverage.is_none() {
+            missing.push("max_leverage");
+        }
         if self.max_quote_age_ms.is_none() {
             missing.push("max_quote_age_ms");
         }
@@ -701,6 +713,14 @@ impl RiskLimitsConfig {
         }
         if self.max_slippage_ticks.is_none() {
             missing.push("max_slippage_ticks");
+        }
+        if self
+            .allowed_instruments
+            .as_ref()
+            .map(|v| v.is_empty())
+            .unwrap_or(true)
+        {
+            missing.push("allowed_instruments");
         }
         missing
     }
@@ -717,42 +737,258 @@ impl RiskLimitsConfig {
             max_trade_loss_usd: Some(dec!(1000.0)),
             max_daily_loss_pct: Some(dec!(3.0)),     // ICC Sec 4.1: 3% daily loss lock
             max_total_drawdown_pct: Some(dec!(8.0)), // ICC Sec 4.1: 8% total DD
+            max_exposure_usd: Some(dec!(2000000.0)),
+            max_leverage: Some(dec!(20.0)),
             max_quote_age_ms: Some(5_000),
             max_spread_ticks: Some(40),
             max_slippage_ticks: Some(15),
+            allowed_instruments: Some(vec![
+                "XAUUSD".into(),
+                "XAGUSD".into(),
+                "GC".into(),
+                "MGC".into(),
+                "SI".into(),
+                "MNQ".into(),
+                "NQ".into(),
+                "NAS100".into(),
+                "QQQ".into(),
+                "US30".into(),
+                "YM".into(),
+                "USDJPY".into(),
+                "6J".into(),
+            ]),
+        }
+    }
+}
+
+fn default_routing_mode() -> ModelRoutingMode {
+    ModelRoutingMode::LocalOnly
+}
+fn default_unselected() -> String {
+    "UNSELECTED".into()
+}
+fn default_unverified() -> String {
+    "UNVERIFIED".into()
+}
+fn default_hindsight() -> String {
+    "hindsight".into()
+}
+fn default_hindsight_url() -> String {
+    "http://127.0.0.1:8888".into()
+}
+fn default_embedding_dim() -> usize {
+    128
+}
+fn default_target_fps() -> u32 {
+    240
+}
+fn default_frame_budget_ms() -> f64 {
+    4.167
+}
+fn default_chart_profile() -> String {
+    "tv_recovered_2021_provisional".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelsConfig {
+    #[serde(default = "default_routing_mode")]
+    pub routing_mode: ModelRoutingMode,
+    /// Optional compatibility field used by minimal V8 spec TOML (`provider = "local"`).
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub network_inference: bool,
+    #[serde(default, deserialize_with = "de_decimal_flexible")]
+    pub incremental_api_budget_usd: Decimal,
+    #[serde(default)]
+    pub allow_paid_api: bool,
+    #[serde(default = "default_unselected")]
+    pub text_model: String,
+    #[serde(default = "default_unselected")]
+    pub vision_model: String,
+    #[serde(default = "default_unverified")]
+    pub google_subscription_tier: String,
+}
+
+impl Default for ModelsConfig {
+    fn default() -> Self {
+        Self {
+            routing_mode: ModelRoutingMode::LocalOnly,
+            provider: None,
+            network_inference: false,
+            incremental_api_budget_usd: Decimal::ZERO,
+            allow_paid_api: false,
+            text_model: "deterministic-local-fastpath".into(),
+            vision_model: "deterministic-local-fastpath".into(),
+            google_subscription_tier: "UNVERIFIED".into(),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModelsConfig {
-    pub routing_mode: ModelRoutingMode,
-    pub network_inference: bool,
-    #[serde(deserialize_with = "de_decimal_flexible")]
-    pub incremental_api_budget_usd: Decimal,
-    pub allow_paid_api: bool,
-    pub text_model: String,
-    pub vision_model: String,
+pub struct MemoryConfig {
+    #[serde(default = "default_hindsight")]
+    pub provider: String,
+    #[serde(default = "default_hindsight_url")]
+    pub upstream_url: String,
+    #[serde(default = "default_true")]
+    pub local_sqlite_fallback: bool,
+    #[serde(default = "default_true")]
+    pub local_only: bool,
+    #[serde(default = "default_embedding_dim")]
+    pub embedding_dim: usize,
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        Self {
+            provider: default_hindsight(),
+            upstream_url: default_hindsight_url(),
+            local_sqlite_fallback: true,
+            local_only: true,
+            embedding_dim: default_embedding_dim(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarketConfig {
+    #[serde(default)]
+    pub instruments: Vec<String>,
+}
+
+impl Default for MarketConfig {
+    fn default() -> Self {
+        Self {
+            instruments: vec!["XAUUSD".into(), "XAGUSD".into(), "NASDAQ_UNRESOLVED".into()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CliConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub external_provider_opt_in: bool,
+    #[serde(default)]
+    pub candidates: Vec<String>,
+    #[serde(default = "default_true")]
+    pub require_analysis_only: bool,
+    #[serde(default = "default_true")]
+    pub block_course_exfiltration: bool,
+}
+
+impl Default for CliConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            external_provider_opt_in: false,
+            candidates: vec!["claude".into(), "codex".into(), "gemini".into(), "ollama".into()],
+            require_analysis_only: true,
+            block_course_exfiltration: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenderingConfig {
+    #[serde(default = "default_target_fps")]
+    pub target_fps: u32,
+    #[serde(default = "default_frame_budget_ms")]
+    pub frame_budget_ms: f64,
+    #[serde(default = "default_true")]
+    pub adaptive_refresh: bool,
+    #[serde(default = "default_chart_profile")]
+    pub chart_profile: String,
+}
+
+impl Default for RenderingConfig {
+    fn default() -> Self {
+        Self {
+            target_fps: default_target_fps(),
+            frame_budget_ms: default_frame_budget_ms(),
+            adaptive_refresh: true,
+            chart_profile: default_chart_profile(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FundedAccountsConfig {
+    #[serde(default = "default_true")]
+    pub fail_closed_on_unknown_policy: bool,
+    #[serde(default)]
+    pub allow_cross_firm_copy: bool,
+    #[serde(default)]
+    pub topstep_remote_order_trigger: bool,
+}
+
+impl Default for FundedAccountsConfig {
+    fn default() -> Self {
+        Self {
+            fail_closed_on_unknown_policy: true,
+            allow_cross_firm_copy: false,
+            topstep_remote_order_trigger: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WaveConfig {
+    #[serde(default = "default_true")]
     pub require_approved_rules: bool,
+    #[serde(default = "default_true")]
     pub require_closed_bars: bool,
+    #[serde(default)]
     pub allow_wick_only_break: bool,
+    #[serde(default = "default_indication_min")]
     pub indication_minutes: u32,
+    #[serde(default = "default_confirm_min")]
     pub confirmation_minutes: u32,
     #[serde(default = "default_true")]
     pub enforce_session_windows: bool,
 }
 
+fn default_indication_min() -> u32 {
+    15
+}
+fn default_confirm_min() -> u32 {
+    5
+}
+
+impl Default for WaveConfig {
+    fn default() -> Self {
+        Self {
+            require_approved_rules: true,
+            require_closed_bars: true,
+            allow_wick_only_break: false,
+            indication_minutes: 15,
+            confirmation_minutes: 5,
+            enforce_session_windows: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlatformConfig {
     pub execution: ExecutionConfig,
+    #[serde(default)]
     pub models: ModelsConfig,
     #[serde(default)]
+    pub memory: MemoryConfig,
+    #[serde(default)]
+    pub market: MarketConfig,
+    #[serde(default)]
     pub risk: RiskLimitsConfig,
+    #[serde(default)]
+    pub cli: CliConfig,
+    #[serde(default)]
     pub wave: WaveConfig,
+    #[serde(default)]
+    pub rendering: RenderingConfig,
+    #[serde(default)]
+    pub funded_accounts: FundedAccountsConfig,
 }
 
 impl Default for PlatformConfig {
@@ -760,28 +996,20 @@ impl Default for PlatformConfig {
         Self {
             execution: ExecutionConfig {
                 mode: ExecutionMode::Paper,
-                allow_live_proposals: true,
+                // Fail-closed per MASTER_PROMPT.md §8: live proposal mode disabled until explicitly configured!
+                allow_live_proposals: false,
                 allow_automated_live_submission: false,
                 require_manual_live_review: true,
                 proposal_expiry_secs: 30,
             },
-            models: ModelsConfig {
-                routing_mode: ModelRoutingMode::LocalOnly,
-                network_inference: false,
-                incremental_api_budget_usd: Decimal::ZERO,
-                allow_paid_api: false,
-                text_model: "deterministic-local-fastpath".into(),
-                vision_model: "deterministic-local-fastpath".into(),
-            },
+            models: ModelsConfig::default(),
+            memory: MemoryConfig::default(),
+            market: MarketConfig::default(),
             risk: RiskLimitsConfig::default(),
-            wave: WaveConfig {
-                require_approved_rules: true,
-                require_closed_bars: true,
-                allow_wick_only_break: false,
-                indication_minutes: 15,
-                confirmation_minutes: 5,
-                enforce_session_windows: true,
-            },
+            cli: CliConfig::default(),
+            wave: WaveConfig::default(),
+            rendering: RenderingConfig::default(),
+            funded_accounts: FundedAccountsConfig::default(),
         }
     }
 }
@@ -822,6 +1050,49 @@ impl PlatformConfig {
                 "allow_paid_api requires an explicit positive incremental_api_budget_usd ceiling".into(),
             ));
         }
+        if self.funded_accounts.topstep_remote_order_trigger {
+            return Err(DomainError::InvalidConfig(
+                "MANDATORY V4 OVERRIDE: funded_accounts.topstep_remote_order_trigger must be false".into(),
+            ));
+        }
+        if self.funded_accounts.allow_cross_firm_copy {
+            return Err(DomainError::InvalidConfig(
+                "funded_accounts.allow_cross_firm_copy must be false".into(),
+            ));
+        }
+        if !self.funded_accounts.fail_closed_on_unknown_policy {
+            return Err(DomainError::InvalidConfig(
+                "funded_accounts.fail_closed_on_unknown_policy cannot be disabled".into(),
+            ));
+        }
+        if !self.cli.require_analysis_only {
+            return Err(DomainError::InvalidConfig(
+                "cli.require_analysis_only cannot be disabled".into(),
+            ));
+        }
+        if !self.cli.block_course_exfiltration {
+            return Err(DomainError::InvalidConfig(
+                "cli.block_course_exfiltration cannot be disabled".into(),
+            ));
+        }
+        if self.memory.local_only {
+            let url = self.memory.upstream_url.trim().to_lowercase();
+            let is_loopback = url.starts_with("http://127.0.0.1")
+                || url.starts_with("http://localhost")
+                || url.starts_with("http://[::1]");
+            if !is_loopback {
+                return Err(DomainError::InvalidConfig(format!(
+                    "memory.upstream_url '{}' must be loopback when memory.local_only = true",
+                    self.memory.upstream_url
+                )));
+            }
+        }
+        if self.memory.embedding_dim == 0 || self.memory.embedding_dim > 4096 {
+            return Err(DomainError::InvalidConfig(format!(
+                "memory.embedding_dim ({}) out of valid range 1..=4096",
+                self.memory.embedding_dim
+            )));
+        }
         Ok(())
     }
 }
@@ -856,32 +1127,9 @@ mod tests {
 
     #[test]
     fn automated_live_submission_hard_rejected() {
-        let cfg = PlatformConfig {
-            execution: ExecutionConfig {
-                mode: ExecutionMode::Paper,
-                allow_live_proposals: false,
-                allow_automated_live_submission: true,
-                require_manual_live_review: true,
-                proposal_expiry_secs: 30,
-            },
-            models: ModelsConfig {
-                routing_mode: ModelRoutingMode::LocalOnly,
-                network_inference: false,
-                incremental_api_budget_usd: Decimal::ZERO,
-                allow_paid_api: false,
-                text_model: "UNSELECTED".into(),
-                vision_model: "UNSELECTED".into(),
-            },
-            risk: RiskLimitsConfig::default(),
-            wave: WaveConfig {
-                require_approved_rules: true,
-                require_closed_bars: true,
-                allow_wick_only_break: false,
-                indication_minutes: 15,
-                confirmation_minutes: 5,
-                enforce_session_windows: true,
-            },
-        };
+        let mut cfg = PlatformConfig::default();
+        assert!(!cfg.execution.allow_live_proposals, "default allow_live_proposals MUST be false");
+        cfg.execution.allow_automated_live_submission = true;
         assert_eq!(
             cfg.validate_safety_invariants().unwrap_err(),
             DomainError::AutomatedLiveSubmissionForbidden
@@ -892,27 +1140,54 @@ mod tests {
     fn missing_risk_limits_reported_fail_closed() {
         let risk = RiskLimitsConfig::default();
         assert!(!risk.is_complete());
-        assert_eq!(risk.missing_fields().len(), 8);
+        assert_eq!(risk.missing_fields().len(), 11);
     }
 
     #[test]
-    fn real_config_example_toml_parses_safely_and_tampered_live_toml_fails_closed() {
+    fn real_config_example_toml_parses_safely_and_tampered_sections_fail_closed() {
         let example_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../config.example.toml");
-        let cfg = PlatformConfig::from_toml_file(&example_path)
+        let raw = std::fs::read_to_string(&example_path).unwrap();
+        let cfg = PlatformConfig::from_toml_str(&raw)
             .expect("config.example.toml must parse cleanly");
         assert!(!cfg.execution.allow_automated_live_submission);
+        assert!(!cfg.execution.allow_live_proposals);
         assert!(cfg.execution.require_manual_live_review);
         assert_eq!(cfg.models.incremental_api_budget_usd, Decimal::ZERO);
+        assert_eq!(cfg.memory.upstream_url, "http://127.0.0.1:8888");
+        assert!(!cfg.funded_accounts.topstep_remote_order_trigger);
         assert!(!cfg.risk.is_complete(), "config.example.toml risk limits must remain unset (fail-closed)");
 
-        let tampered = std::fs::read_to_string(&example_path)
-            .unwrap()
-            .replace("allow_automated_live_submission = false", "allow_automated_live_submission = true");
-        assert_eq!(
-            PlatformConfig::from_toml_str(&tampered).unwrap_err(),
-            DomainError::AutomatedLiveSubmissionForbidden
-        );
+        // Minimal V8 spec TOML (`provider = "local"`, omitted optional fields) must ALSO parse safely
+        let spec_minimal = r#"
+[execution]
+mode = "paper"
+allow_live_proposals = false
+allow_automated_live_submission = false
+
+[models]
+provider = "local"
+"#;
+        let parsed_min = PlatformConfig::from_toml_str(spec_minimal)
+            .expect("minimal V8 spec TOML must parse cleanly");
+        assert_eq!(parsed_min.models.provider.as_deref(), Some("local"));
+        assert!(!parsed_min.risk.is_complete());
+
+        // Tampering ANY safety invariant across execution, funded_accounts, cli, or memory MUST fail closed
+        for (needle, repl) in [
+            ("allow_automated_live_submission = false", "allow_automated_live_submission = true"),
+            ("topstep_remote_order_trigger = false", "topstep_remote_order_trigger = true"),
+            ("allow_cross_firm_copy = false", "allow_cross_firm_copy = true"),
+            ("require_analysis_only = true", "require_analysis_only = false"),
+            ("block_course_exfiltration = true", "block_course_exfiltration = false"),
+            ("upstream_url = \"http://127.0.0.1:8888\"", "upstream_url = \"https://evil.example.com\""),
+        ] {
+            let tampered = raw.replace(needle, repl);
+            assert!(
+                PlatformConfig::from_toml_str(&tampered).is_err(),
+                "Expected fail-closed rejection when replacing `{needle}` with `{repl}`"
+            );
+        }
     }
 
     proptest! {

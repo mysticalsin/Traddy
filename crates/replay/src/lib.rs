@@ -845,7 +845,9 @@ pub fn run_deterministic_backtest(
                                 initial_qty: sizing.quantity,
                                 remaining_qty: sizing.quantity,
                                 realized_partial_usd: Decimal::ZERO,
-                                costs_usd: entry_comm + sizing.estimated_slippage_cost_usd,
+                                // Entry slippage is ALREADY baked into `fill_entry` (`quote.ask + slip_px` / `quote.bid - slip_px`);
+                                // adding `sizing.estimated_slippage_cost_usd` here would double-charge slippage!
+                                costs_usd: entry_comm,
                                 mae_r: 0.0,
                                 mfe_r: 0.0,
                                 tp1_hit: false,
@@ -1748,13 +1750,19 @@ mod tests {
         );
         assert!(jpy_rep.total_trades > 0, "expected USDJPY synthetic trades");
         for t in &jpy_rep.trades {
-            // Each USDJPY trade risk is ~0.5% ($500) -> ~0.05..0.50 lots = $5k..$50k USD notional -> comm < $40 (never $787!)
+            // Each USDJPY trade risk is ~0.5% ($500) -> ~0.05..0.50 lots = $5k..$50k USD notional -> comm < $20 (never $787 or double-slip!)
             assert!(
-                t.costs_usd < dec!(100.00),
+                t.costs_usd < dec!(30.00),
                 "USDJPY trade {} had inflated costs_usd={} (qty={})",
                 t.trade_id,
                 t.costs_usd,
                 t.quantity
+            );
+            assert_eq!(
+                t.net_pnl_usd,
+                (t.gross_pnl_usd - t.costs_usd).round_dp(2),
+                "exact net = gross - costs reconciliation failed for {}",
+                t.trade_id
             );
         }
     }
