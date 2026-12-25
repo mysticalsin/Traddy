@@ -1,37 +1,37 @@
 {
   "schema_version": "1.0.0",
-  "generated_at_utc": "2026-12-25T11:34:00Z",
+  "generated_at_utc": "2026-12-25T12:04:00Z",
   "platform": "Traddy — Neon Swarm V8 Ultimate Edition",
-  "release_candidate_status": "ITERATION_3_INDEPENDENT_AUDIT_PASSED_TERMINATION_GATE_REACHED",
+  "release_candidate_status": "ITERATION_4_PASS_2_CLEAN_ZERO_DEFECTS_TERMINATION_GATE_REACHED",
   "independent_audits": {
-    "code_test_security_protocol_audit_iter3": {
+    "code_test_security_performance_audit_iter4_pass2": {
       "verdict": "PASS",
       "critical_defects": 0,
       "high_defects": 0,
       "medium_defects": 0,
-      "low_defects_non_blocking": 4,
+      "low_defects": 0,
       "report_path": "evidence/QA_AUDIT_REPORT.md"
     },
-    "visual_browser_qa_audit_iter3": {
+    "visual_browser_qa_audit_iter4_pass2": {
       "verdict": "PASS",
       "viewports_verified": ["1440x900 (Dark)", "1024x768 (Light)"],
       "app_console_errors": 0,
-      "websocket_verified": "WS LIVE · #2/#5",
-      "ohlcv_csv_import_provenance_flip_verified": true,
-      "ralph_loop_anti_stagnation_ui_verified": true,
-      "hindsight_upstream_wal_fallback_probe_verified": true,
-      "knowledge_graph_5col_fit_zero_overlap": true
+      "websocket_verified": "WS LIVE · #2/#5 (via resolveSupervisorEndpoints)",
+      "trdycol2_columnar_ui_verified": true,
+      "sample_csv_synthetic_honesty_verified": true,
+      "tv_alert_and_mt5_snapshot_bridge_ui_verified": true
     }
   },
   "automated_verification_suites": {
+    "total_tests_passed": 75,
+    "total_tests_failed": 0,
     "rust_workspace_tests": {
       "command": "cargo test --workspace",
-      "passed": 51,
+      "passed": 59,
       "failed": 0,
       "crates": 15,
-      "includes_failure_injection_suite": true,
-      "includes_pine_rust_parity_test": true,
-      "includes_ralph_wal_anti_stagnation_test": true
+      "unit_tests": 47,
+      "failure_injection_integration_tests": 12
     },
     "rust_strict_clippy": {
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
@@ -46,9 +46,21 @@
     },
     "workstation_ui_tests_and_build": {
       "command": "npm --prefix apps/workstation run build && npm --prefix apps/workstation test",
-      "passed": 9,
+      "passed": 12,
       "failed": 0,
-      "bundle_gzip_kb": 72.05
+      "bundle_gzip_kb": 73.62
+    },
+    "preflight_inventory": {
+      "command": "./preflight.sh",
+      "exit_code": 0
+    },
+    "karpathy_iter4_perf_lab": {
+      "command": "target/release/perf_lab_iter4",
+      "exp_011_rayon_speedup_x": 2.22,
+      "exp_011_bit_identical": true,
+      "exp_012b_trdycol2_decode_speedup_x": 5.42,
+      "exp_012b_trdycol2_decode_mb_s": 1077.67,
+      "exp_012b_size_reduction_pct": 18.96
     },
     "ralph_cli_orchestrator_verification": {
       "command": "target/release/traddy_ralph --root . --max-iters 3",
@@ -87,14 +99,17 @@
     "pine_script_v6_canonical": "strategies/pine/icc_canonical_wave_v6.pine",
     "pine_rust_parity_fixture": "tests/fixtures/pine_rust_parity.json",
     "mt4_readonly_exporter": "adapters/metatrader/TraddyReadOnlyExporter.mq4",
+    "mt5_readonly_exporter": "adapters/metatrader/TraddyReadOnlyExporter.mq5",
     "cloudflare_mcp_worker": "services/cloudflare-mcp/src/index.ts",
-    "tauri_macos_config": "src-tauri/tauri.conf.json"
+    "tauri_macos_config": "src-tauri/tauri.conf.json",
+    "tauri_macos_entrypoint": "src-tauri/src/main.rs"
   },
   "safety_and_hygiene_guarantees": {
     "allow_automated_live_submission": false,
     "topstep_remote_mcp_orders_hard_denied": true,
     "topstep_live_funded_projectx_api_denied": true,
     "default_incremental_api_budget_usd": 0.0,
+    "hindsight_loopback_ssrf_guard": true,
     "sci_fabricated_rules_count": 0,
     "cuebanks_fabricated_rules_count": 0,
     "forbidden_private_files_in_repo": 0,

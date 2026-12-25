@@ -350,8 +350,77 @@ export const JournalWorkspace: React.FC<{
 };
 
 /* ==================== 9. FUNDED ACCOUNT CENTER ==================== */
-export const FundedAccountsWorkspace: React.FC<{ funded: any }> = ({ funded }) => {
+export const FundedAccountsWorkspace: React.FC<{
+  funded: any;
+  adapterStatus: any;
+  onRefreshAdapterStatus: () => void;
+}> = ({ funded, adapterStatus, onRefreshAdapterStatus }) => {
+  const [bridgeMsg, setBridgeMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
   if (!funded) return <div className="panel">Loading Funded Account Center...</div>;
+
+  const sendSampleTvAlert = async () => {
+    setBusy(true);
+    setBridgeMsg("");
+    try {
+      const now = Date.now();
+      const res = await api.sendTvAlert({
+        event_id: `TV-UI-${now}`,
+        bar_time_ms: now - 400,
+        arrival_time_ms: now,
+        strategy_hash: "icc-canonical-v1",
+        symbol: "XAUUSD",
+        feed: "OANDA",
+        side: "BUY",
+        signal_price: "2654.20",
+        stop_loss: "2649.00",
+        take_profit: "2669.80",
+        evidence_id: "ICC-R05",
+        is_closed_bar: true,
+      });
+      setBridgeMsg(
+        `TV FORWARD-PAPER ALERT ACCEPTED (${res.alert?.event_id}) · Mode: PAPER_LEDGER_ONLY · Total accepted: ${res.accepted_count}`,
+      );
+      onRefreshAdapterStatus();
+    } catch (e: any) {
+      setBridgeMsg(`TV Alert Rejected: ${e?.message || "invalid"}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendSampleMt5Snapshot = async () => {
+    setBusy(true);
+    setBridgeMsg("");
+    try {
+      const res = await api.sendMtSnapshot({
+        adapter: "mt5-mql5-readonly",
+        timestamp_utc: Math.floor(Date.now() / 1000),
+        account_type: "BROKER_DEMO",
+        currency: "USD",
+        symbol: "XAUUSD",
+        bid: "2654.00",
+        ask: "2654.20",
+        balance: "100000.00",
+        equity: "100184.50",
+        open_orders: 0,
+        read_only: true,
+      });
+      setBridgeMsg(
+        `MT5 READ-ONLY SNAPSHOT RECORDED (${res.snapshot?.adapter} · ${res.snapshot?.account_type} · Equity ${formatUsdSigned(res.snapshot?.equity)}) · Total WAL snapshots: ${res.total_snapshots}`,
+      );
+      onRefreshAdapterStatus();
+    } catch (e: any) {
+      setBridgeMsg(`MT5 Snapshot Rejected: ${e?.message || "invalid"}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const tvAlerts = adapterStatus?.forward_tv_alerts?.accepted || [];
+  const mtSnaps = adapterStatus?.mt_readonly_snapshots?.recent || [];
+
   return (
     <div className="stack">
       <div className="page-header">
@@ -368,6 +437,58 @@ export const FundedAccountsWorkspace: React.FC<{ funded: any }> = ({ funded }) =
         <div className="mono" style={{ fontSize: 12 }}>
           <strong>MANDATORY V4 TOPSTEP COMPLIANCE OVERRIDE</strong> — Source verified 2026-12-25:{" "}
           {funded.topstep_mandatory_override?.source_url} · ProjectX API is separately billed and simulated-eligible only (never Live Funded). Personal device required: Cloudflare & GrokBot MCP strictly block order routing/triggering.
+        </div>
+      </div>
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">Live Forward-Paper TV Alert & MT4/MT5 Read-Only Bridge (SQLite WAL)</h2>
+          <div className="row">
+            <button className="btn small" disabled={busy} onClick={sendSampleTvAlert}>
+              Test Closed-Bar TV Paper Alert
+            </button>
+            <button className="btn small primary" disabled={busy} onClick={sendSampleMt5Snapshot}>
+              Test MT5 Read-Only Snapshot
+            </button>
+          </div>
+        </div>
+        {bridgeMsg && (
+          <div className="panel mono text-pos" style={{ padding: 8, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+            {bridgeMsg}
+          </div>
+        )}
+        <div className="grid-2" style={{ marginBottom: 0 }}>
+          <div className="panel" style={{ padding: 10, background: "var(--surface-subtle)" }}>
+            <div className="kpi-label">TradingView Forward Paper Ledger</div>
+            <div className="kpi-value mono" style={{ fontSize: 18 }}>
+              {adapterStatus?.forward_tv_alerts?.accepted_count ?? 0} accepted /{" "}
+              {adapterStatus?.forward_tv_alerts?.rejected_count ?? 0} rejected
+            </div>
+            <div className="kpi-meta">
+              POST /api/adapter/tv-alert · Closed-bar + deduplicated · Paper-only
+            </div>
+            {tvAlerts.length > 0 && (
+              <div className="mono" style={{ marginTop: 8, fontSize: 11 }}>
+                Latest: {tvAlerts[tvAlerts.length - 1].event_id} · {tvAlerts[tvAlerts.length - 1].side}{" "}
+                {tvAlerts[tvAlerts.length - 1].symbol} @ {tvAlerts[tvAlerts.length - 1].signal_price}
+              </div>
+            )}
+          </div>
+          <div className="panel" style={{ padding: 10, background: "var(--surface-subtle)" }}>
+            <div className="kpi-label">MetaTrader 4/5 Read-Only Snapshots</div>
+            <div className="kpi-value mono" style={{ fontSize: 18 }}>
+              {adapterStatus?.mt_readonly_snapshots?.count ?? 0} persisted
+            </div>
+            <div className="kpi-meta">
+              POST /api/adapter/mt-snapshot · TraddyReadOnlyExporter.mq4 / .mq5 (read_only=true enforced)
+            </div>
+            {mtSnaps.length > 0 && (
+              <div className="mono" style={{ marginTop: 8, fontSize: 11 }}>
+                Latest: {mtSnaps[0].adapter} · {mtSnaps[0].symbol} · Balance {formatUsdSigned(mtSnaps[0].balance)} · Equity{" "}
+                {formatUsdSigned(mtSnaps[0].equity)}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

@@ -1759,6 +1759,7 @@ version = "0.8.0"
 dependencies = [
  "axum",
  "chrono",
+ "rayon",
  "rusqlite",
  "rust_decimal",
  "rust_decimal_macros",

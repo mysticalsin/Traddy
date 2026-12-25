@@ -5,6 +5,8 @@ import {
   buildSampleTvOhlcvCsv,
   contrastRatio,
   formatUsdSigned,
+  isSampleFixtureSourceLabel,
+  resolveSupervisorEndpoints,
   validateOhlcvCsvPreview,
 } from "../utils/format";
 import {
@@ -141,4 +143,50 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
       expect(stats.malformedRows).toBe(0);
     }
   });
+
+  it("keeps format-test sample CSV labels synthetic while allowing real user export labels", () => {
+    expect(isSampleFixtureSourceLabel("FORMAT_TEST_SAMPLE")).toBe(true);
+    expect(isSampleFixtureSourceLabel("sample_fixture_tv")).toBe(true);
+    expect(isSampleFixtureSourceLabel("TRADINGVIEW_OHLCV_EXPORT")).toBe(false);
+    expect(isSampleFixtureSourceLabel("OANDA_XAUUSD_M5_REAL")).toBe(false);
+  });
+
+  it("verifies both MT4 and MT5 exporters contain zero live order submission calls", () => {
+    const repoRoot = path.resolve(__dirname, "../../../..");
+    for (const file of [
+      "adapters/metatrader/TraddyReadOnlyExporter.mq4",
+      "adapters/metatrader/TraddyReadOnlyExporter.mq5",
+    ]) {
+      const src = fs.readFileSync(path.join(repoRoot, file), "utf8");
+      const codeLines = src
+        .split(/\r?\n/)
+        .filter((l) => !l.trim().startsWith("//"))
+        .join("\n");
+      expect(codeLines).toContain('\\"read_only\\":true');
+      for (const forbidden of ["OrderSend(", "OrderModify(", "OrderClose(", "PositionOpen(", "CTrade"]) {
+        expect(codeLines).not.toContain(forbidden);
+      }
+    }
+  });
+
+  it("routes Tauri desktop WebView origins to loopback 127.0.0.1:8787 while keeping relative web URLs", () => {
+    expect(resolveSupervisorEndpoints({ protocol: "tauri:", host: "localhost" })).toEqual({
+      apiBase: "http://127.0.0.1:8787",
+      wsUrl: "ws://127.0.0.1:8787/ws/stream",
+    });
+    expect(resolveSupervisorEndpoints({ protocol: "http:", host: "tauri.localhost" })).toEqual({
+      apiBase: "http://127.0.0.1:8787",
+      wsUrl: "ws://127.0.0.1:8787/ws/stream",
+    });
+    expect(resolveSupervisorEndpoints({ protocol: "http:", host: "127.0.0.1:8787" }, false)).toEqual({
+      apiBase: "",
+      wsUrl: "ws://127.0.0.1:8787/ws/stream",
+    });
+    expect(resolveSupervisorEndpoints({ protocol: "https:", host: "traddy.local" }, false)).toEqual({
+      apiBase: "",
+      wsUrl: "wss://traddy.local/ws/stream",
+    });
+  });
 });
+
+

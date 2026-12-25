@@ -17,6 +17,7 @@ import {
   Sun,
 } from "lucide-react";
 import { api } from "./api";
+import { resolveSupervisorEndpoints } from "./utils/format";
 import { CommandPalette, type NavItemDef, type PaletteCommand } from "./components/CommandPalette";
 import {
   BacktestWorkspace,
@@ -104,6 +105,7 @@ export const App: React.FC = () => {
   const [news, setNews] = useState<any>(null);
   const [ideData, setIdeData] = useState<any>(null);
   const [funded, setFunded] = useState<any>(null);
+  const [adapterStatus, setAdapterStatus] = useState<any>(null);
   const [library, setLibrary] = useState<any>(null);
   const [swarm, setSwarm] = useState<any>(null);
   const [orchestrator, setOrchestrator] = useState<any>(null);
@@ -124,8 +126,11 @@ export const App: React.FC = () => {
     let closed = false;
     let ws: WebSocket | null = null;
     try {
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      ws = new WebSocket(`${proto}//${window.location.host}/ws/stream`);
+      const { wsUrl } = resolveSupervisorEndpoints(
+        window.location,
+        "__TAURI_INTERNALS__" in window,
+      );
+      ws = new WebSocket(wsUrl);
       ws.onopen = () => {
         if (!closed) setWsStatus("live");
       };
@@ -188,6 +193,7 @@ export const App: React.FC = () => {
       api.strategyIde().then((d) => { setIdeData(d); setErrorBanner(""); }).catch(fail("Strategy IDE"));
     } else if (workspace === "funded-accounts") {
       api.fundedAccounts().then((d) => { setFunded(d); setErrorBanner(""); }).catch(fail("Funded Accounts"));
+      api.adapterStatus().then(setAdapterStatus).catch(fail("Adapter Bridge"));
     } else if (workspace === "library") {
       api.library().then((d) => { setLibrary(d); setErrorBanner(""); }).catch(fail("Course Library"));
     } else if (workspace === "swarm") {
@@ -403,7 +409,15 @@ export const App: React.FC = () => {
             onRefreshActualFills={() => api.actualFills().then(setActualFills).catch(() => {})}
           />
         )}
-        {workspace === "funded-accounts" && <FundedAccountsWorkspace funded={funded} />}
+        {workspace === "funded-accounts" && (
+          <FundedAccountsWorkspace
+            funded={funded}
+            adapterStatus={adapterStatus}
+            onRefreshAdapterStatus={() =>
+              api.adapterStatus().then(setAdapterStatus).catch(() => {})
+            }
+          />
+        )}
         {workspace === "library" && <LibraryWorkspace library={library} />}
         {workspace === "swarm" && (
           <SwarmWorkspace

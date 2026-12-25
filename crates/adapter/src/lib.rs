@@ -177,6 +177,64 @@ impl ForwardPaperLedger {
         self.accepted.push(alert);
         Ok(())
     }
+
+    pub fn restore_accepted(&mut self, alerts: Vec<TradingViewPaperAlert>) {
+        for a in alerts {
+            self.seen_event_ids.insert(a.event_id.clone());
+            self.accepted.push(a);
+        }
+    }
+}
+
+/// Strictly read-only MetaTrader 4 / MetaTrader 5 account & quote snapshot emitted by
+/// `adapters/metatrader/TraddyReadOnlyExporter.mq4` or `TraddyReadOnlyExporter.mq5`.
+/// Fails closed if `read_only != true`, adapter is unrecognized, or prices/balances are invalid.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MtReadOnlySnapshot {
+    pub adapter: String,
+    pub timestamp_utc: i64,
+    pub account_type: String,
+    pub currency: String,
+    pub symbol: String,
+    pub bid: Decimal,
+    pub ask: Decimal,
+    pub balance: Decimal,
+    pub equity: Decimal,
+    pub open_orders: u32,
+    pub read_only: bool,
+}
+
+impl MtReadOnlySnapshot {
+    pub fn validate(&self) -> Result<(), AdapterError> {
+        if !self.read_only {
+            return Err(AdapterError::LiveExecutionForbidden(self.adapter.clone()));
+        }
+        if !matches!(
+            self.adapter.as_str(),
+            "mt4-mql4-readonly" | "mt5-mql5-readonly"
+        ) {
+            return Err(AdapterError::MalformedAlert(format!(
+                "unsupported MetaTrader adapter '{}'",
+                self.adapter
+            )));
+        }
+        if self.symbol.trim().is_empty() || self.currency.trim().is_empty() {
+            return Err(AdapterError::MalformedAlert(
+                "symbol and currency are required".into(),
+            ));
+        }
+        if self.bid <= Decimal::ZERO || self.ask < self.bid {
+            return Err(AdapterError::MalformedAlert(
+                "invalid bid/ask quote in MT snapshot".into(),
+            ));
+        }
+        if self.balance < Decimal::ZERO || self.equity < Decimal::ZERO {
+            return Err(AdapterError::MalformedAlert(
+                "negative balance/equity in MT snapshot".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -223,4 +281,30 @@ mod tests {
             Err(AdapterError::StaleAlert { .. })
         ));
     }
+
+    #[test]
+    fn metatrader_snapshot_enforces_strict_readonly_flag() {
+        let good = MtReadOnlySnapshot {
+            adapter: "mt5-mql5-readonly".into(),
+            timestamp_utc: 1_798_200_000,
+            account_type: "BROKER_DEMO".into(),
+            currency: "USD".into(),
+            symbol: "XAUUSD".into(),
+            bid: dec!(2650.10),
+            ask: dec!(2650.30),
+            balance: dec!(100000.00),
+            equity: dec!(100125.50),
+            open_orders: 1,
+            read_only: true,
+        };
+        assert!(good.validate().is_ok());
+
+        let mut bad_live = good.clone();
+        bad_live.read_only = false;
+        assert_eq!(
+            bad_live.validate().unwrap_err(),
+            AdapterError::LiveExecutionForbidden("mt5-mql5-readonly".into())
+        );
+    }
 }
+

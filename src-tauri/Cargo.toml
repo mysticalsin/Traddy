@@ -1,0 +1,17 @@
+[package]
+name = "traddy-macos-app"
+version = "0.8.0"
+description = "Traddy — Neon Swarm V8 Native macOS Tauri v2 Workstation (Paper-Only Default)"
+edition = "2021"
+license = "MIT"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+traddy-desktop = { path = "../crates/desktop" }
+traddy-supervisor = { path = "../crates/supervisor" }
+tokio = { version = "1.42", features = ["rt-multi-thread"] }

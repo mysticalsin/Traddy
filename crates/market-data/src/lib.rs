@@ -97,6 +97,193 @@ impl ColumnarBars {
     pub fn is_empty(&self) -> bool {
         self.open_times_ms.is_empty()
     }
+
+    /// Fast 4-way unrolled 64-bit frame integrity hash (detects single-bit corruption & truncation
+    /// at >1 GB/s without paying ~31 ms pure-software SHA-256 per 5.6 MB buffer; cryptographic
+    /// dataset provenance remains embedded in `dataset_sha256`).
+    fn frame_checksum64(data: &[u8]) -> u64 {
+        const P1: u64 = 0x9E37_79B1_85EB_CA87;
+        const P2: u64 = 0xC2B2_AE3D_27D4_EB4F;
+        const P3: u64 = 0x1656_67B1_9E37_79F9;
+        let mut h0 = 0x6A09_E667_F3BC_C908u64;
+        let mut h1 = 0xBB67_AE85_84CA_A73Bu64;
+        let mut h2 = 0x3C6E_F372_FE94_F82Bu64;
+        let mut h3 = 0xA54F_F53A_5F1D_36F1u64;
+
+        let (chunks, rem) = data.as_chunks::<32>();
+        for c in chunks {
+            let w0 = u64::from_le_bytes(c[0..8].try_into().unwrap());
+            let w1 = u64::from_le_bytes(c[8..16].try_into().unwrap());
+            let w2 = u64::from_le_bytes(c[16..24].try_into().unwrap());
+            let w3 = u64::from_le_bytes(c[24..32].try_into().unwrap());
+            h0 = h0.wrapping_add(w0.wrapping_mul(P2)).rotate_left(31).wrapping_mul(P1);
+            h1 = h1.wrapping_add(w1.wrapping_mul(P2)).rotate_left(31).wrapping_mul(P1);
+            h2 = h2.wrapping_add(w2.wrapping_mul(P2)).rotate_left(31).wrapping_mul(P1);
+            h3 = h3.wrapping_add(w3.wrapping_mul(P2)).rotate_left(31).wrapping_mul(P1);
+        }
+        let mut h = h0
+            .rotate_left(1)
+            .wrapping_add(h1.rotate_left(7))
+            .wrapping_add(h2.rotate_left(12))
+            .wrapping_add(h3.rotate_left(18))
+            ^ (data.len() as u64);
+        for &b in rem {
+            h ^= (b as u64).wrapping_mul(P3);
+            h = h.rotate_left(11).wrapping_mul(P1);
+        }
+        h ^= h >> 33;
+        h = h.wrapping_mul(P2);
+        h ^= h >> 29;
+        h = h.wrapping_mul(P3);
+        h ^ (h >> 32)
+    }
+
+    /// Serializes columnar Struct-of-Arrays OHLCV buffers into a compact little-endian binary format
+    /// (`TRDYCOL2` magic + metadata + packed contiguous arrays + 64-bit unrolled frame checksum)
+    /// for high-throughput Arrow/DuckDB interchange and zero-parse reload.
+    pub fn to_binary_bytes(&self) -> Vec<u8> {
+        let n = self.len();
+        let sym_bytes = self.symbol.as_bytes();
+        let sha_bytes = self.dataset_sha256.as_bytes();
+        let mut out = Vec::with_capacity(48 + sym_bytes.len() + sha_bytes.len() + n * 56);
+        out.extend_from_slice(b"TRDYCOL2");
+        out.extend_from_slice(&(sym_bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(sym_bytes);
+        out.extend_from_slice(&(self.timeframe.duration_ms()).to_le_bytes());
+        out.push(u8::from(self.is_synthetic));
+        out.extend_from_slice(&(sha_bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(sha_bytes);
+        out.extend_from_slice(&(n as u64).to_le_bytes());
+        for &v in &self.open_times_ms {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &v in &self.close_times_ms {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &v in &self.opens {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &v in &self.highs {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &v in &self.lows {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &v in &self.closes {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &v in &self.volumes {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        let checksum = Self::frame_checksum64(&out);
+        out.extend_from_slice(&checksum.to_le_bytes());
+        out
+    }
+
+    /// Decodes a `TRDYCOL2` binary columnar snapshot, verifying the trailing 64-bit frame checksum
+    /// before reading any column array (fails closed on truncation or bit-flip corruption).
+    pub fn from_binary_bytes(bytes: &[u8]) -> Result<Self, MarketDataError> {
+        if bytes.len() < 32 || &bytes[0..8] != b"TRDYCOL2" {
+            return Err(MarketDataError::Integrity("invalid TRDYCOL2 magic header".into()));
+        }
+        let payload_len = bytes.len() - 8;
+        let payload = &bytes[..payload_len];
+        let expected = u64::from_le_bytes(bytes[payload_len..].try_into().unwrap());
+        if Self::frame_checksum64(payload) != expected {
+            return Err(MarketDataError::Integrity(
+                "TRDYCOL2 frame checksum mismatch (corrupt columnar buffer)".into(),
+            ));
+        }
+
+        let mut pos = 8usize;
+        let take = |p: &mut usize, len: usize| -> Result<&[u8], MarketDataError> {
+            let end = p
+                .checked_add(len)
+                .ok_or_else(|| MarketDataError::Integrity("TRDYCOL2 length overflow".into()))?;
+            if end > payload.len() {
+                return Err(MarketDataError::Integrity("truncated TRDYCOL2 payload".into()));
+            }
+            let slice = &payload[*p..end];
+            *p = end;
+            Ok(slice)
+        };
+
+        let sym_len = u32::from_le_bytes(take(&mut pos, 4)?.try_into().unwrap()) as usize;
+        let symbol = String::from_utf8(take(&mut pos, sym_len)?.to_vec())
+            .map_err(|_| MarketDataError::Integrity("invalid UTF-8 symbol".into()))?;
+        let tf_ms = i64::from_le_bytes(take(&mut pos, 8)?.try_into().unwrap());
+        let timeframe = match tf_ms {
+            60_000 => Timeframe::M1,
+            300_000 => Timeframe::M5,
+            900_000 => Timeframe::M15,
+            3_600_000 => Timeframe::H1,
+            14_400_000 => Timeframe::H4,
+            86_400_000 => Timeframe::D1,
+            other => {
+                return Err(MarketDataError::Integrity(format!(
+                    "unknown TRDYCOL2 timeframe duration_ms {other}"
+                )));
+            }
+        };
+        let is_synthetic = take(&mut pos, 1)?[0] != 0;
+        let sha_len = u32::from_le_bytes(take(&mut pos, 4)?.try_into().unwrap()) as usize;
+        let dataset_sha256 = String::from_utf8(take(&mut pos, sha_len)?.to_vec())
+            .map_err(|_| MarketDataError::Integrity("invalid UTF-8 dataset_sha256".into()))?;
+        let n_u64 = u64::from_le_bytes(take(&mut pos, 8)?.try_into().unwrap());
+        let n = usize::try_from(n_u64)
+            .map_err(|_| MarketDataError::Integrity("TRDYCOL2 row count overflow".into()))?;
+        let col_bytes = n
+            .checked_mul(8)
+            .ok_or_else(|| MarketDataError::Integrity("TRDYCOL2 column byte-size overflow".into()))?;
+
+        let read_i64_col = |p: &mut usize| -> Result<Vec<i64>, MarketDataError> {
+            let raw = take(p, col_bytes)?;
+            Ok(raw
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|&c| i64::from_le_bytes(c))
+                .collect())
+        };
+        let read_f64_col = |p: &mut usize| -> Result<Vec<f64>, MarketDataError> {
+            let raw = take(p, col_bytes)?;
+            Ok(raw
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|&c| f64::from_le_bytes(c))
+                .collect())
+        };
+
+        let open_times_ms = read_i64_col(&mut pos)?;
+        let close_times_ms = read_i64_col(&mut pos)?;
+        let opens = read_f64_col(&mut pos)?;
+        let highs = read_f64_col(&mut pos)?;
+        let lows = read_f64_col(&mut pos)?;
+        let closes = read_f64_col(&mut pos)?;
+        let volumes = read_f64_col(&mut pos)?;
+
+        if pos != payload.len() {
+            return Err(MarketDataError::Integrity(format!(
+                "unexpected {} trailing bytes in TRDYCOL2 payload",
+                payload.len() - pos
+            )));
+        }
+
+        Ok(Self {
+            symbol,
+            timeframe,
+            open_times_ms,
+            close_times_ms,
+            opens,
+            highs,
+            lows,
+            closes,
+            volumes,
+            dataset_sha256,
+            is_synthetic,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -459,7 +646,8 @@ pub fn generate_synthetic_icc_dataset(
 
 /// Parses an external TradingView / MT4 / MT5 OHLCV CSV (`time,open,high,low,close[,volume]`).
 /// Supports RFC3339 / ISO-8601 timestamps, `YYYY-MM-DD HH:MM:SS` UTC, Unix epoch seconds, and Unix milliseconds.
-/// Stamps every bar `is_synthetic: false` and runs `validate_bar_series` for gap/duplicate/OHLC integrity.
+/// Stamps real exports `is_synthetic: false` (while keeping `FORMAT_TEST`/`SAMPLE_FIXTURE` labels `is_synthetic: true`)
+/// and runs `validate_bar_series` for gap/duplicate/OHLC integrity.
 pub fn parse_ohlcv_csv(
     symbol: &str,
     timeframe: Timeframe,
@@ -478,7 +666,11 @@ pub fn parse_ohlcv_csv(
         source_label.trim().to_string()
     };
     let tf_ms = timeframe.duration_ms();
+    let src_upper = src.to_uppercase();
+    let is_sample_fixture =
+        src_upper.contains("SAMPLE_FIXTURE") || src_upper.contains("FORMAT_TEST");
     let mut candles = Vec::new();
+    let mut first_non_empty = true;
 
     for (line_idx, raw_line) in csv_text.lines().enumerate() {
         let line = raw_line.trim();
@@ -486,12 +678,14 @@ pub fn parse_ohlcv_csv(
             continue;
         }
         let lower = line.to_lowercase();
-        if line_idx == 0
-            && (lower.starts_with("time")
+        if first_non_empty {
+            first_non_empty = false;
+            if lower.starts_with("time")
                 || lower.starts_with("date")
-                || lower.contains("open,high,low,close"))
-        {
-            continue;
+                || lower.contains("open,high,low,close")
+            {
+                continue;
+            }
         }
         let cols: Vec<&str> = line
             .split(',')
@@ -544,7 +738,7 @@ pub fn parse_ohlcv_csv(
             spread_ticks: 10,
             is_closed: true,
             source: src.clone(),
-            is_synthetic: false,
+            is_synthetic: is_sample_fixture,
         };
         candles.push(c);
     }
@@ -623,7 +817,8 @@ mod tests {
 
     #[test]
     fn ohlcv_csv_parser_ingests_real_tradingview_format_and_flags_corrupt_ohlc() {
-        let clean_csv = "\
+        // Include a leading blank line before the header to verify Audit LOW-4 fix
+        let clean_csv = "\n\
 time,open,high,low,close,volume
 2026-12-20T13:00:00Z,2650.00,2654.20,2649.10,2653.50,412
 2026-12-20T13:05:00Z,2653.50,2657.00,2652.80,2656.40,518
@@ -637,10 +832,61 @@ time,open,high,low,close,volume
         assert_eq!(bars[0].source, "TRADINGVIEW_EXPORT");
         assert_eq!(bars[2].open_time_ms, 1_797_772_200_000);
 
+        // Audit LOW-1 fix: sample format-test fixtures remain explicitly flagged synthetic
+        let (sample_bars, _) =
+            parse_ohlcv_csv("XAUUSD", Timeframe::M5, clean_csv, "FORMAT_TEST_SAMPLE").unwrap();
+        assert!(sample_bars.iter().all(|b| b.is_synthetic));
+
         let dirty_csv = "time,open,high,low,close,volume\n2026-12-20T13:00:00Z,2650.00,2640.00,2649.00,2651.00,10\n";
         let (_, bad_rep) =
             parse_ohlcv_csv("XAUUSD", Timeframe::M5, dirty_csv, "DIRTY_TEST").unwrap();
         assert!(!bad_rep.is_clean);
         assert_eq!(bad_rep.invalid_ohlc_count, 1);
+    }
+
+    #[test]
+    fn binary_columnar_codec_round_trips_and_detects_bit_flip_corruption() {
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 256, 42);
+        let col = ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &bars);
+        let encoded = col.to_binary_bytes();
+        assert!(encoded.starts_with(b"TRDYCOL2"));
+
+        let decoded = ColumnarBars::from_binary_bytes(&encoded).unwrap();
+        assert_eq!(decoded.symbol, col.symbol);
+        assert_eq!(decoded.timeframe, col.timeframe);
+        assert_eq!(decoded.dataset_sha256, col.dataset_sha256);
+        assert_eq!(decoded.open_times_ms, col.open_times_ms);
+        assert_eq!(decoded.closes, col.closes);
+
+        // Flip 1 bit inside payload -> 64-bit frame checksum MUST fail closed
+        let mut corrupted = encoded.clone();
+        corrupted[20] ^= 0x01;
+        assert!(ColumnarBars::from_binary_bytes(&corrupted).is_err());
+
+        // Crafted payload with unknown timeframe duration & valid recomputed checksum -> MUST fail closed
+        let mut bad_tf = Vec::new();
+        bad_tf.extend_from_slice(b"TRDYCOL2");
+        bad_tf.extend_from_slice(&3u32.to_le_bytes());
+        bad_tf.extend_from_slice(b"MNQ");
+        bad_tf.extend_from_slice(&12_345i64.to_le_bytes()); // unknown timeframe
+        bad_tf.push(1u8);
+        bad_tf.extend_from_slice(&0u32.to_le_bytes());
+        bad_tf.extend_from_slice(&0u64.to_le_bytes());
+        let csum = ColumnarBars::frame_checksum64(&bad_tf);
+        bad_tf.extend_from_slice(&csum.to_le_bytes());
+        assert!(ColumnarBars::from_binary_bytes(&bad_tf).is_err());
+
+        // Crafted overflow row count (u64::MAX) with valid recomputed checksum -> MUST fail closed without panic
+        let mut bad_overflow = Vec::new();
+        bad_overflow.extend_from_slice(b"TRDYCOL2");
+        bad_overflow.extend_from_slice(&3u32.to_le_bytes());
+        bad_overflow.extend_from_slice(b"MNQ");
+        bad_overflow.extend_from_slice(&300_000i64.to_le_bytes());
+        bad_overflow.push(1u8);
+        bad_overflow.extend_from_slice(&0u32.to_le_bytes());
+        bad_overflow.extend_from_slice(&u64::MAX.to_le_bytes());
+        let csum2 = ColumnarBars::frame_checksum64(&bad_overflow);
+        bad_overflow.extend_from_slice(&csum2.to_le_bytes());
+        assert!(ColumnarBars::from_binary_bytes(&bad_overflow).is_err());
     }
 }

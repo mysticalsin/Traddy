@@ -127,3 +127,37 @@ export function buildSampleTvOhlcvCsv(symbol: string, barCount = 40): string {
   }
   return rows.join("\n");
 }
+
+/** Matches Rust parse_ohlcv_csv provenance honesty rule: format-test samples stay explicitly synthetic. */
+export function isSampleFixtureSourceLabel(label: string): boolean {
+  const upper = label.trim().toUpperCase();
+  return upper.includes("SAMPLE_FIXTURE") || upper.includes("FORMAT_TEST");
+}
+
+/**
+ * Resolves HTTP API base URL and WebSocket stream URL for both browser/Vite mode and native
+ * macOS Tauri v2 WebView (`tauri://localhost` / `http://tauri.localhost` -> `127.0.0.1:8787`).
+ */
+export function resolveSupervisorEndpoints(
+  loc: { protocol: string; host: string },
+  hasTauriInternals = false,
+): { apiBase: string; wsUrl: string } {
+  const isTauri =
+    hasTauriInternals ||
+    loc.protocol === "tauri:" ||
+    loc.host === "tauri.localhost" ||
+    loc.protocol === "file:";
+  if (isTauri) {
+    return {
+      apiBase: "http://127.0.0.1:8787",
+      wsUrl: "ws://127.0.0.1:8787/ws/stream",
+    };
+  }
+  const wsProto = loc.protocol === "https:" ? "wss:" : "ws:";
+  return {
+    apiBase: "",
+    wsUrl: `${wsProto}//${loc.host}/ws/stream`,
+  };
+}
+
+

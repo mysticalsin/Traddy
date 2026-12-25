@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' http://127.0.0.1:8787; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;"
+      "csp": "default-src 'self' http://127.0.0.1:8787; connect-src 'self' http://127.0.0.1:8787 ws://127.0.0.1:8787; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;"
     }
   },
   "bundle": {

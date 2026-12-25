@@ -684,3 +684,331 @@ fn ralph_loop_orchestrator_persists_wal_checkpoints_and_triggers_anti_stagnation
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn toml_config_wires_wave_and_models_sections_end_to_end() {
+    let tmp = unique_temp_dir("toml-full-wire");
+    let cfg_path = tmp.join("custom.toml");
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    std::fs::write(
+        &cfg_path,
+        r#"
+[execution]
+mode = "paper"
+allow_live_proposals = true
+allow_automated_live_submission = false
+require_manual_live_review = true
+proposal_expiry_secs = 30
+
+[models]
+routing_mode = "hybrid"
+network_inference = false
+incremental_api_budget_usd = 0.0
+allow_paid_api = false
+text_model = "deterministic-local-fastpath"
+vision_model = "deterministic-local-fastpath"
+
+[risk]
+max_position_quantity = 2.0
+max_risk_pct_per_trade = 0.5
+max_trade_loss_usd = 500.0
+max_daily_loss_pct = 2.0
+max_total_drawdown_pct = 5.0
+max_quote_age_ms = 5000
+max_spread_ticks = 25
+max_slippage_ticks = 8
+
+[wave]
+require_approved_rules = true
+require_closed_bars = true
+allow_wick_only_break = false
+indication_minutes = 15
+confirmation_minutes = 5
+enforce_session_windows = false
+"#,
+    )
+    .unwrap();
+
+    let engine = SupervisorEngine::bootstrap_with_config_file(
+        &workspace_root,
+        None,
+        Some(cfg_path.to_str().unwrap()),
+    )
+    .unwrap();
+    assert!(engine.config_source.starts_with("TOML:"));
+    assert_eq!(engine.model_router.mode, traddy_domain::ModelRoutingMode::Hybrid);
+    assert_eq!(engine.model_router.incremental_api_budget_usd, Decimal::ZERO);
+    assert!(!engine.wave_config.enforce_session_windows);
+    assert_eq!(engine.risk_limits.max_trade_loss_usd, Some(dec!(500.0)));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn ohlcv_sample_fixture_stays_synthetic_and_columnar_export_round_trips() {
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_offline_vertical_slice(&workspace_root).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    // Leading blank line + FORMAT_TEST_SAMPLE label -> MUST stay is_synthetic = true (Audit LOW-1 & LOW-4)
+    let sample_csv = "\n\
+time,open,high,low,close,volume
+1766500200,2650.00,2651.20,2649.40,2650.80,150
+1766500500,2650.80,2652.00,2650.10,2651.50,180
+";
+    let payload = serde_json::json!({
+        "symbol": "XAUUSD",
+        "timeframe": "M5",
+        "source_label": "FORMAT_TEST_SAMPLE",
+        "csv_text": sample_csv
+    })
+    .to_string();
+    let (code, body) = send_http_request(addr, "POST", "/api/market/import-csv", Some(&payload)).await;
+    assert_eq!(code, 200, "got {code}: {body}");
+    let resp: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(resp["status"], "IMPORTED_FORMAT_SAMPLE");
+    assert_eq!(resp["is_synthetic"], true);
+
+    // Verify TRDYCOL2 columnar export endpoint
+    let (code, col_body) =
+        send_http_request(addr, "GET", "/api/market/export-columnar?symbol=XAGUSD", None).await;
+    assert_eq!(code, 200);
+    let col: serde_json::Value = serde_json::from_str(&col_body).unwrap();
+    assert_eq!(col["magic"], "TRDYCOL2");
+    assert_eq!(col["round_trip_verified"], true);
+    assert!(col["binary_bytes"].as_u64().unwrap() < col["json_bytes"].as_u64().unwrap());
+
+    server_handle.abort();
+}
+
+#[tokio::test]
+async fn tv_forward_alert_and_mt_readonly_snapshot_persist_across_wal_crash_and_enforce_safety() {
+    let tmp = unique_temp_dir("adapter-wal");
+    let data_dir = tmp.to_str().unwrap().to_string();
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    // Phase 1: Boot with disk WAL, ingest TV forward alert + MT5 readonly snapshot, reject intrabar/live
+    {
+        let engine = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+        let app = build_router(Arc::new(Mutex::new(engine)));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let good_tv = serde_json::json!({
+            "event_id": "TV-WAL-001",
+            "bar_time_ms": 1798200000000i64,
+            "arrival_time_ms": 1798200000600i64,
+            "strategy_hash": "icc-canonical-v1",
+            "symbol": "XAUUSD",
+            "feed": "OANDA",
+            "side": "BUY",
+            "signal_price": "2652.50",
+            "stop_loss": "2647.50",
+            "take_profit": "2667.50",
+            "evidence_id": "ICC-R05",
+            "is_closed_bar": true
+        })
+        .to_string();
+        let (code, body) = send_http_request(addr, "POST", "/api/adapter/tv-alert", Some(&good_tv)).await;
+        assert_eq!(code, 200, "expected 200 on closed-bar TV alert, got {code}: {body}");
+        assert!(body.contains("ACCEPTED_PAPER_ONLY"));
+
+        // Intrabar alert MUST reject with HTTP 400
+        let intrabar = good_tv
+            .replace("TV-WAL-001", "TV-WAL-INTRABAR")
+            .replace(r#""is_closed_bar":true"#, r#""is_closed_bar":false"#);
+        let (code, _) = send_http_request(addr, "POST", "/api/adapter/tv-alert", Some(&intrabar)).await;
+        assert_eq!(code, 400);
+
+        // Valid MT5 read-only snapshot -> HTTP 200
+        let good_mt = serde_json::json!({
+            "adapter": "mt5-mql5-readonly",
+            "timestamp_utc": 1798200000i64,
+            "account_type": "BROKER_DEMO",
+            "currency": "USD",
+            "symbol": "XAUUSD",
+            "bid": "2652.30",
+            "ask": "2652.50",
+            "balance": "100000.00",
+            "equity": "100240.00",
+            "open_orders": 1,
+            "read_only": true
+        })
+        .to_string();
+        let (code, body) = send_http_request(addr, "POST", "/api/adapter/mt-snapshot", Some(&good_mt)).await;
+        assert_eq!(code, 200, "expected 200 on read-only MT5 snapshot, got {code}: {body}");
+        assert!(body.contains("SNAPSHOT_RECORDED_READONLY"));
+
+        // Non-readonly MT snapshot -> MUST fail closed with HTTP 400
+        let bad_mt = good_mt.replace(r#""read_only":true"#, r#""read_only":false"#);
+        let (code, _) = send_http_request(addr, "POST", "/api/adapter/mt-snapshot", Some(&bad_mt)).await;
+        assert_eq!(code, 400);
+
+        server_handle.abort();
+    }
+
+    // Phase 2: Cold restart from SQLite WAL -> verify alert + MT5 snapshot restored AND dup event_id still blocked!
+    {
+        let mut recovered =
+            SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+        assert_eq!(recovered.forward_ledger.accepted.len(), 1);
+        assert_eq!(recovered.forward_ledger.accepted[0].event_id, "TV-WAL-001");
+        assert_eq!(recovered.mt_snapshots.len(), 1);
+        assert_eq!(recovered.mt_snapshots[0].adapter, "mt5-mql5-readonly");
+
+        let dup_alert = recovered.forward_ledger.accepted[0].clone();
+        let err = recovered.ingest_tv_paper_alert(dup_alert, 15_000).unwrap_err();
+        assert!(err.contains("duplicate"), "expected duplicate error after WAL recovery, got {err}");
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn execution_toml_enforces_read_only_mode_and_live_proposal_disable_at_runtime() {
+    let tmp = unique_temp_dir("exec-toml-runtime");
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    // Case 1: mode = "paper", allow_live_proposals = false, proposal_expiry_secs = 15
+    let no_live_prop_path = tmp.join("no_live_proposals.toml");
+    std::fs::write(
+        &no_live_prop_path,
+        r#"
+[execution]
+mode = "paper"
+allow_live_proposals = false
+allow_automated_live_submission = false
+require_manual_live_review = true
+proposal_expiry_secs = 15
+
+[models]
+routing_mode = "local-only"
+network_inference = false
+incremental_api_budget_usd = 0.0
+allow_paid_api = false
+text_model = "deterministic-local-fastpath"
+vision_model = "deterministic-local-fastpath"
+
+[risk]
+max_position_quantity = 5.0
+max_risk_pct_per_trade = 1.0
+max_trade_loss_usd = 1000.0
+max_daily_loss_pct = 3.0
+max_total_drawdown_pct = 8.0
+max_quote_age_ms = 5000
+max_spread_ticks = 40
+max_slippage_ticks = 15
+
+[wave]
+require_approved_rules = true
+require_closed_bars = true
+allow_wick_only_break = false
+indication_minutes = 15
+confirmation_minutes = 5
+enforce_session_windows = true
+"#,
+    )
+    .unwrap();
+
+    let engine = SupervisorEngine::bootstrap_with_config_file(
+        &workspace_root,
+        None,
+        Some(no_live_prop_path.to_str().unwrap()),
+    )
+    .unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let (code, health_body) = send_http_request(addr, "GET", "/api/health", None).await;
+    assert_eq!(code, 200);
+    let h: serde_json::Value = serde_json::from_str(&health_body).unwrap();
+    assert_eq!(h["execution_config"]["allow_live_proposals"], false);
+    assert_eq!(h["execution_config"]["proposal_expiry_secs"], 15);
+
+    let (code, mkt_body) = send_http_request(addr, "GET", "/api/market?symbol=XAUUSD&tf=M5", None).await;
+    assert_eq!(code, 200);
+    let mkt: serde_json::Value = serde_json::from_str(&mkt_body).unwrap();
+    let ask: f64 = mkt["quote"]["ask"].as_str().unwrap().parse().unwrap();
+
+    let live_prop_req = serde_json::json!({
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "stop_loss": format!("{:.2}", ask - 5.0),
+        "take_profit": format!("{:.2}", ask + 15.0),
+        "risk_pct": "0.5",
+        "mode": "manual_live_proposal"
+    })
+    .to_string();
+    let (code, body) = send_http_request(addr, "POST", "/api/paper/order", Some(&live_prop_req)).await;
+    assert_eq!(code, 403, "allow_live_proposals=false must reject manual_live_proposal with 403, got {code}: {body}");
+    assert!(body.contains("LIVE_PROPOSALS_DISABLED_BY_CONFIG"));
+    server.abort();
+
+    // Case 2: mode = "read_only" must reject even paper order submissions with HTTP 403
+    let ro_path = tmp.join("read_only.toml");
+    let ro_toml = std::fs::read_to_string(&no_live_prop_path)
+        .unwrap()
+        .replace(r#"mode = "paper""#, r#"mode = "read_only""#);
+    std::fs::write(&ro_path, ro_toml).unwrap();
+
+    let ro_engine = SupervisorEngine::bootstrap_with_config_file(
+        &workspace_root,
+        None,
+        Some(ro_path.to_str().unwrap()),
+    )
+    .unwrap();
+    let ro_app = build_router(Arc::new(Mutex::new(ro_engine)));
+    let ro_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ro_addr = ro_listener.local_addr().unwrap();
+    let ro_server = tokio::spawn(async move { axum::serve(ro_listener, ro_app).await.unwrap() });
+
+    let paper_req = serde_json::json!({
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "stop_loss": format!("{:.2}", ask - 5.0),
+        "take_profit": format!("{:.2}", ask + 15.0),
+        "risk_pct": "0.5",
+        "mode": "paper"
+    })
+    .to_string();
+    let (code, body) = send_http_request(ro_addr, "POST", "/api/paper/order", Some(&paper_req)).await;
+    assert_eq!(code, 403, "mode=read_only must reject order submission with 403, got {code}: {body}");
+    assert!(body.contains("EXECUTION_MODE_READ_ONLY"));
+    ro_server.abort();
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+
+

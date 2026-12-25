@@ -145,9 +145,8 @@ pub fn scan_durable_memory(workspace_root: &str) -> (Vec<DurableMemoryFileStatus
     (files, verified_req, total_req, logged_experiments, external_blockers)
 }
 
-/// Runs a deterministic cross-asset ICC canonical validation sweep across all loaded twins
-/// with exact two-sided randomization/t-test p-values and Benjamini-Hochberg FDR across all symbols.
-pub fn run_cross_asset_sweep(
+/// Runs a deterministic cross-asset ICC canonical validation sweep sequentially (baseline for Karpathy EXP-011).
+pub fn run_cross_asset_sweep_sequential(
     twins: &std::collections::HashMap<String, traddy_market_data::MarketDigitalTwin>,
     cfg: &WaveConfig,
 ) -> Vec<CrossAssetResult> {
@@ -155,44 +154,81 @@ pub fn run_cross_asset_sweep(
     symbols.sort();
     let cost = SimulationCostModel::default();
 
-    let mut raw_rows = Vec::new();
-    let mut trials = Vec::new();
+    let evals: Vec<_> = symbols
+        .iter()
+        .filter_map(|sym| evaluate_single_twin(sym, twins.get(sym)?, &cost, cfg))
+        .collect();
+    finalize_cross_asset_results(evals)
+}
 
-    for sym in &symbols {
-        let Some(twin) = twins.get(sym) else { continue };
-        let bars = twin.all_m5_bars_for_sealed_audit();
-        let is_syn = bars.first().map(|b| b.is_synthetic).unwrap_or(true);
-        // Evaluate strictly on first 80% research split (20% holdout remains sealed)
-        let research_len = ((bars.len() as f64) * 0.80).floor() as usize;
-        let research_slice = &bars[..research_len.max(1).min(bars.len())];
+/// Runs a deterministic cross-asset ICC canonical validation sweep in parallel across CPU cores via Rayon,
+/// with exact two-sided randomization/t-test p-values and Benjamini-Hochberg FDR across all symbols.
+pub fn run_cross_asset_sweep(
+    twins: &std::collections::HashMap<String, traddy_market_data::MarketDigitalTwin>,
+    cfg: &WaveConfig,
+) -> Vec<CrossAssetResult> {
+    use rayon::prelude::*;
 
-        let rep = run_deterministic_backtest(
-            sym,
-            research_slice,
-            dec!(100000),
-            &cost,
-            AblationMode::ConfluenceFull,
-            cfg.clone(),
-        );
-        let r_vals: Vec<f64> = rep.trades.iter().map(|t| t.r_multiple).collect();
-        let raw_p = compute_exact_two_sided_p_value(&r_vals);
+    let mut symbols: Vec<String> = twins.keys().cloned().collect();
+    symbols.sort();
+    let cost = SimulationCostModel::default();
 
-        trials.push(TrialRecord {
-            trial_id: format!("CROSS-ASSET-{sym}"),
-            hypothesis_id: "H-ICC-CROSS-ASSET".into(),
-            strategy_version: "1.0.0".into(),
-            strategy_hash: "icc-canonical".into(),
-            dataset_hash: rep.dataset_sha256[..12].to_string(),
-            raw_p_value: raw_p,
-            bonferroni_p_value: 1.0,
-            bh_fdr_adjusted_p: 1.0,
-            survives_fdr_05: false,
-            net_expectancy_r: rep.expectancy_r,
-            max_drawdown_pct: rep.max_drawdown_pct,
-            sample_size: rep.total_trades,
-            status: "CROSS_ASSET_EVAL".into(),
-        });
-        raw_rows.push((sym.clone(), is_syn, research_slice.len(), rep));
+    let evals: Vec<_> = symbols
+        .par_iter()
+        .filter_map(|sym| evaluate_single_twin(sym, twins.get(sym)?, &cost, cfg))
+        .collect();
+    finalize_cross_asset_results(evals)
+}
+
+fn evaluate_single_twin(
+    sym: &str,
+    twin: &traddy_market_data::MarketDigitalTwin,
+    cost: &SimulationCostModel,
+    cfg: &WaveConfig,
+) -> Option<(String, bool, usize, traddy_replay::BacktestReport, TrialRecord)> {
+    let bars = twin.all_m5_bars_for_sealed_audit();
+    let is_syn = bars.first().map(|b| b.is_synthetic).unwrap_or(true);
+    // Evaluate strictly on first 80% research split (20% holdout remains sealed)
+    let research_len = ((bars.len() as f64) * 0.80).floor() as usize;
+    let research_slice = &bars[..research_len.max(1).min(bars.len())];
+
+    let rep = run_deterministic_backtest(
+        sym,
+        research_slice,
+        dec!(100000),
+        cost,
+        AblationMode::ConfluenceFull,
+        cfg.clone(),
+    );
+    let r_vals: Vec<f64> = rep.trades.iter().map(|t| t.r_multiple).collect();
+    let raw_p = compute_exact_two_sided_p_value(&r_vals);
+
+    let trial = TrialRecord {
+        trial_id: format!("CROSS-ASSET-{sym}"),
+        hypothesis_id: "H-ICC-CROSS-ASSET".into(),
+        strategy_version: "1.0.0".into(),
+        strategy_hash: "icc-canonical".into(),
+        dataset_hash: rep.dataset_sha256[..12].to_string(),
+        raw_p_value: raw_p,
+        bonferroni_p_value: 1.0,
+        bh_fdr_adjusted_p: 1.0,
+        survives_fdr_05: false,
+        net_expectancy_r: rep.expectancy_r,
+        max_drawdown_pct: rep.max_drawdown_pct,
+        sample_size: rep.total_trades,
+        status: "CROSS_ASSET_EVAL".into(),
+    };
+    Some((sym.to_string(), is_syn, research_slice.len(), rep, trial))
+}
+
+fn finalize_cross_asset_results(
+    evals: Vec<(String, bool, usize, traddy_replay::BacktestReport, TrialRecord)>,
+) -> Vec<CrossAssetResult> {
+    let mut raw_rows = Vec::with_capacity(evals.len());
+    let mut trials = Vec::with_capacity(evals.len());
+    for (sym, is_syn, len, rep, tr) in evals {
+        raw_rows.push((sym, is_syn, len, rep));
+        trials.push(tr);
     }
 
     apply_multiple_testing_correction(&mut trials);
@@ -216,3 +252,35 @@ pub fn run_cross_asset_sweep(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use traddy_market_data::{generate_synthetic_icc_dataset, MarketDigitalTwin};
+
+    #[test]
+    fn parallel_and_sequential_cross_asset_sweeps_are_bit_identical() {
+        let mut twins = HashMap::new();
+        for (sym, px, seed) in [
+            ("XAUUSD", dec!(2650), 42u64),
+            ("MNQ", dec!(21150), 108u64),
+            ("USDJPY", dec!(153.4), 309u64),
+        ] {
+            let bars = generate_synthetic_icc_dataset(sym, px, 240, seed);
+            twins.insert(sym.to_string(), MarketDigitalTwin::new(sym, bars, seed).unwrap());
+        }
+        let cfg = WaveConfig {
+            require_approved_rules: true,
+            require_closed_bars: true,
+            allow_wick_only_break: false,
+            indication_minutes: 15,
+            confirmation_minutes: 5,
+            enforce_session_windows: true,
+        };
+        let seq = run_cross_asset_sweep_sequential(&twins, &cfg);
+        let par = run_cross_asset_sweep(&twins, &cfg);
+        assert_eq!(serde_json::to_string(&seq).unwrap(), serde_json::to_string(&par).unwrap());
+    }
+}
+

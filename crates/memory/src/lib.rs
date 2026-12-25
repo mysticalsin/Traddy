@@ -290,6 +290,9 @@ impl HindsightMemory {
     /// Hindsight verb 1: `retain` — stores a redacted, provenance-tagged record in an explicit bank.
     pub fn retain(&mut self, mut record: MemoryRecord) -> Result<MemoryRecord, MemoryError> {
         record.content = redact_secrets(&record.content);
+        for t in &mut record.tags {
+            *t = redact_secrets(t);
+        }
         let json = serde_json::to_string(&record).map_err(|e| MemoryError::Storage(e.to_string()))?;
         self.conn
             .execute(
@@ -484,6 +487,7 @@ impl HindsightMemory {
     /// Automatically fails over to embedded SQLite WAL (`local_fallback_active = true`) if unreachable.
     pub fn try_sync_retain_upstream(&mut self, record: &MemoryRecord) -> HindsightSyncReport {
         let url = self.upstream_contract.retain_url(record.bank);
+        let safe_tags: Vec<String> = record.tags.iter().map(|t| redact_secrets(t)).collect();
         let payload = serde_json::json!({
             "items": [{
                 "content": redact_secrets(&record.content),
@@ -501,7 +505,7 @@ impl HindsightMemory {
                     "record_id": record.id,
                     "outcome_available_at_ms": record.outcome_available_at_ms,
                     "confidence": record.confidence,
-                    "tags": record.tags,
+                    "tags": safe_tags,
                 }
             }]
         })
@@ -547,6 +551,22 @@ impl HindsightMemory {
                 };
             }
         };
+
+        // Defense-in-depth SSRF guard: upstream Hindsight sync is restricted to local loopback only.
+        if !addr.ip().is_loopback() {
+            self.local_fallback_active = true;
+            return HindsightSyncReport {
+                attempted_upstream: true,
+                upstream_reachable: false,
+                http_status: None,
+                endpoint_url: full_url.to_string(),
+                fallback_used: true,
+                error: Some(format!(
+                    "SSRF_GUARD_BLOCKED: non-loopback upstream address '{}' denied",
+                    addr.ip()
+                )),
+            };
+        }
 
         let mut stream = match TcpStream::connect_timeout(&addr, timeout) {
             Ok(s) => s,
@@ -872,4 +892,36 @@ mod tests {
         assert!(fail_sync.fallback_used);
         assert!(offline_mem.local_fallback_active);
     }
+
+    #[test]
+    fn non_loopback_upstream_blocked_by_ssrf_guard_and_tags_redacted() {
+        let mut mem = HindsightMemory::open_in_memory("http://169.254.169.254:80").unwrap();
+        let rec = mem
+            .retain(MemoryRecord {
+                id: "MEM-SSRF-TAG-01".into(),
+                bank: MemoryBank::ModelErrors,
+                instrument: Some("XAUUSD".into()),
+                timeframe: None,
+                regime: None,
+                strategy_version: "1.0.0".into(),
+                source_hash: "test".into(),
+                event_time_ms: 10_000,
+                outcome_available_at_ms: 10_000,
+                confidence: 0.5,
+                content: "Check tag redaction".into(),
+                tags: vec!["tag_key=sk-ant-tagsecret999999".into()],
+            })
+            .unwrap();
+        assert!(rec.tags.iter().all(|t| !t.contains("sk-ant-tagsecret")));
+
+        let rep = mem.probe_upstream_stats(MemoryBank::ModelErrors);
+        assert!(!rep.upstream_reachable);
+        assert!(rep.fallback_used);
+        assert!(rep
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("SSRF_GUARD_BLOCKED"));
+    }
 }
+

@@ -1,9 +1,9 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 3,
+  "version": 4,
   "metadata": {
-    "timestamp": "2026-12-25T11:28:39.586333+00:00",
+    "timestamp": "2026-12-25T11:51:34.095378+00:00",
     "component": {
       "type": "application",
       "name": "traddy-neon-swarm-v8",
@@ -19,7 +19,7 @@
     "properties": [
       {
         "name": "traddy:generation_method",
-        "value": "Generated directly from compiled cargo metadata --locked + npm package.json manifests"
+        "value": "Generated directly from compiled cargo metadata --locked + apps/workstation + services/cloudflare-mcp manifests"
       },
       {
         "name": "traddy:oss_research_scorecard",
@@ -3522,60 +3522,6 @@
     },
     {
       "type": "library",
-      "name": "lucide-react",
-      "version": "0.468.0",
-      "purl": "pkg:npm/lucide-react@0.468.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "expression": "See package manifest"
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "npm:apps/workstation/package.json"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "react",
-      "version": "18.3.1",
-      "purl": "pkg:npm/react@18.3.1",
-      "scope": "required",
-      "licenses": [
-        {
-          "expression": "See package manifest"
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "npm:apps/workstation/package.json"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "react-dom",
-      "version": "18.3.1",
-      "purl": "pkg:npm/react-dom@18.3.1",
-      "scope": "required",
-      "licenses": [
-        {
-          "expression": "See package manifest"
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "npm:apps/workstation/package.json"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "@types/react",
       "version": "18.3.18",
       "purl": "pkg:npm/@types/react@18.3.18",
@@ -3630,6 +3576,60 @@
     },
     {
       "type": "library",
+      "name": "lucide-react",
+      "version": "0.468.0",
+      "purl": "pkg:npm/lucide-react@0.468.0",
+      "scope": "required",
+      "licenses": [
+        {
+          "expression": "See package manifest"
+        }
+      ],
+      "properties": [
+        {
+          "name": "traddy:ecosystem",
+          "value": "npm:apps/workstation/package.json"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "react",
+      "version": "18.3.1",
+      "purl": "pkg:npm/react@18.3.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "expression": "See package manifest"
+        }
+      ],
+      "properties": [
+        {
+          "name": "traddy:ecosystem",
+          "value": "npm:apps/workstation/package.json"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "react-dom",
+      "version": "18.3.1",
+      "purl": "pkg:npm/react-dom@18.3.1",
+      "scope": "required",
+      "licenses": [
+        {
+          "expression": "See package manifest"
+        }
+      ],
+      "properties": [
+        {
+          "name": "traddy:ecosystem",
+          "value": "npm:apps/workstation/package.json"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "typescript",
       "version": "5.7.2",
       "purl": "pkg:npm/typescript@5.7.2",
@@ -3643,6 +3643,10 @@
         {
           "name": "traddy:ecosystem",
           "value": "npm:apps/workstation/package.json"
+        },
+        {
+          "name": "traddy:ecosystem",
+          "value": "npm:services/cloudflare-mcp/package.json"
         }
       ]
     },

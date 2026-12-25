@@ -26,7 +26,7 @@
     {
       "file": "BACKLOG.json",
       "present": true,
-      "bytes": 2739
+      "bytes": 3017
     },
     {
       "file": "AGENT_ASSIGNMENTS.json",
@@ -36,12 +36,12 @@
     {
       "file": "PROGRESS.md",
       "present": true,
-      "bytes": 6223
+      "bytes": 9758
     },
     {
       "file": "EXPERIMENTS.jsonl",
       "present": true,
-      "bytes": 8553
+      "bytes": 11064
     },
     {
       "file": "BENCHMARKS.json",
@@ -61,39 +61,39 @@
     {
       "file": "FAILURES.md",
       "present": true,
-      "bytes": 3449
+      "bytes": 5086
     },
     {
       "file": "EVIDENCE_MANIFEST.json",
       "present": true,
-      "bytes": 3884
+      "bytes": 4412
     },
     {
       "file": "QUALITY_SCORECARD.json",
       "present": true,
-      "bytes": 4177
+      "bytes": 4385
     },
     {
       "file": "NEXT_ITERATION.md",
       "present": true,
-      "bytes": 2443
+      "bytes": 2327
     }
   ],
   "verified_requirements": 18,
   "total_requirements": 18,
-  "logged_experiments": 11,
+  "logged_experiments": 14,
   "external_blockers": [
     "Sami private course videos & PDFs (only Drive sheets recovered)",
     "SCI original course materials (0 files in Drive; 0 fabricated rules)",
     "Cue Banks WallStreet Academy portal content (not accessed; 0 fabricated rules)",
     "2026 live TradingView configuration confirmation (Sep 2021 Drive markup recovered provisionally)",
     "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification",
-    "Licensed live historical & real-time market data feeds (current datasets explicitly tagged synthetic; OHLCV CSV importer ready for real user exports)"
+    "Licensed live historical & real-time market data feeds (current datasets explicitly tagged synthetic; OHLCV CSV importer & MT4/MT5 read-only exporters ready)"
   ],
   "history": [
     {
       "iteration_num": 1,
-      "timestamp_utc": "2026-12-25T11:34:10.424246087+00:00",
+      "timestamp_utc": "2026-12-25T12:05:22.537478030+00:00",
       "phase_outcome": "MEANINGFUL_EXPERIMENT_COMPLETED",
       "meaningful_progress": true,
       "cross_asset_results": [
@@ -172,7 +172,7 @@
     },
     {
       "iteration_num": 2,
-      "timestamp_utc": "2026-12-25T11:34:10.442181720+00:00",
+      "timestamp_utc": "2026-12-25T12:05:22.555492976+00:00",
       "phase_outcome": "HALTED_ANTI_STAGNATION_EXTERNAL_BLOCKERS",
       "meaningful_progress": false,
       "cross_asset_results": [

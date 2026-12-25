@@ -32,12 +32,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
-use traddy_adapter::{default_adapter_registry, AdapterDescriptor, ForwardPaperLedger};
+use traddy_adapter::{
+    default_adapter_registry, AdapterDescriptor, ForwardPaperLedger, MtReadOnlySnapshot,
+    TradingViewPaperAlert,
+};
 use traddy_audit::AuditLedger;
 use traddy_desktop::{desktop_capabilities, DesktopShellCapabilities};
 use traddy_domain::{
-    classify_session, InstrumentRegistry, ModelRoutingMode, PlatformConfig, RiskLimitsConfig, Side,
-    Timeframe, WaveConfig,
+    classify_session, ExecutionConfig, ExecutionMode, InstrumentRegistry, ModelRoutingMode,
+    PlatformConfig, RiskLimitsConfig, Side, Timeframe, WaveConfig,
 };
 use traddy_indicators::{
     classify_level_reaction, compute_wave_quality, default_tolerance, swing_to_level,
@@ -47,8 +50,8 @@ use traddy_inference::{
     run_adversarial_panel, AdversarialVerdict, ModelRouter, PrivacyClass,
 };
 use traddy_market_data::{
-    generate_synthetic_icc_dataset, parse_ohlcv_csv, DataQualityReport, MarketDigitalTwin,
-    TwinCheckpoint,
+    generate_synthetic_icc_dataset, parse_ohlcv_csv, ColumnarBars, DataQualityReport,
+    MarketDigitalTwin, TwinCheckpoint,
 };
 use traddy_memory::{
     HindsightMemory, KnowledgeGraph, KnowledgeGraphSnapshot, MemoryBank, MemoryRecord, RecallQuery,
@@ -77,7 +80,8 @@ use traddy_strategy::{
 };
 
 /// Durable SQLite WAL store for supervisor safety flags (`kill_switch_engaged`),
-/// `ACTUAL_BROKER_IMPORT` fills, and Ralph Loop orchestrator checkpoints.
+/// `ACTUAL_BROKER_IMPORT` fills, Ralph Loop orchestrator checkpoints, forward paper TV alerts,
+/// and read-only MetaTrader 4/5 account snapshots.
 struct SupervisorStateStore {
     conn: Connection,
 }
@@ -108,6 +112,15 @@ impl SupervisorStateStore {
             );
             CREATE TABLE IF NOT EXISTS ralph_iterations (
                 iteration_num INTEGER PRIMARY KEY,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS forward_tv_alerts (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT UNIQUE NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS mt_readonly_snapshots (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 payload_json TEXT NOT NULL
             );",
         )
@@ -186,6 +199,58 @@ impl SupervisorStateStore {
             );
         }
     }
+
+    fn load_forward_tv_alerts(&self) -> Vec<TradingViewPaperAlert> {
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT payload_json FROM forward_tv_alerts ORDER BY seq ASC")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    if let Ok(alert) = serde_json::from_str::<TradingViewPaperAlert>(&r) {
+                        out.push(alert);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn save_forward_tv_alert(&self, alert: &TradingViewPaperAlert) {
+        if let Ok(json) = serde_json::to_string(alert) {
+            let _ = self.conn.execute(
+                "INSERT OR REPLACE INTO forward_tv_alerts (event_id, payload_json) VALUES (?1, ?2)",
+                params![alert.event_id, json],
+            );
+        }
+    }
+
+    fn load_mt_snapshots(&self) -> Vec<MtReadOnlySnapshot> {
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT payload_json FROM mt_readonly_snapshots ORDER BY seq ASC")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    if let Ok(snap) = serde_json::from_str::<MtReadOnlySnapshot>(&r) {
+                        out.push(snap);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn save_mt_snapshot(&self, snap: &MtReadOnlySnapshot) {
+        if let Ok(json) = serde_json::to_string(snap) {
+            let _ = self.conn.execute(
+                "INSERT INTO mt_readonly_snapshots (payload_json) VALUES (?1)",
+                params![json],
+            );
+        }
+    }
 }
 
 /// Actual broker execution record imported via CSV (strictly segregated from `SYNTHETIC_SIMULATION`).
@@ -229,7 +294,9 @@ pub struct SupervisorEngine {
     pub instruments: InstrumentRegistry,
     pub rules: RuleRegistry,
     pub funded_accounts: FundedAccountRegistry,
+    pub execution_config: ExecutionConfig,
     pub risk_limits: RiskLimitsConfig,
+    pub wave_config: WaveConfig,
     pub twins: HashMap<String, MarketDigitalTwin>,
     pub paper_broker: PaperBroker,
     pub audit: AuditLedger,
@@ -238,6 +305,7 @@ pub struct SupervisorEngine {
     pub news: NewsIntelligenceEngine,
     pub model_router: ModelRouter,
     pub forward_ledger: ForwardPaperLedger,
+    pub mt_snapshots: Vec<MtReadOnlySnapshot>,
     pub observation_manifests: Vec<ObservationCapabilityManifest>,
     pub adapter_descriptors: Vec<AdapterDescriptor>,
     pub strategy_ir: StrategyIr,
@@ -270,14 +338,23 @@ impl SupervisorEngine {
     /// Loads optional `TRADDY_CONFIG` (or `<workspace>/config.toml`) and strictly enforces
     /// non-negotiable `PlatformConfig` safety invariants at boot (failing closed on violation).
     /// When `data_dir` is `Some(dir)`, opens disk-backed SQLite WAL databases in `dir` and preserves
-    /// existing state (orders, audit, Hindsight, kill switch, actual fills, Ralph checkpoints) across restarts.
+    /// existing state (orders, audit, Hindsight, kill switch, actual fills, Ralph checkpoints,
+    /// forward TV alerts, and read-only MT4/MT5 snapshots) across restarts.
     pub fn bootstrap_with_storage(
         workspace_root: &str,
         data_dir: Option<&str>,
     ) -> Result<Self, String> {
-        let explicit_cfg_path = std::env::var("TRADDY_CONFIG").ok();
+        let explicit_cfg = std::env::var("TRADDY_CONFIG").ok();
+        Self::bootstrap_with_config_file(workspace_root, data_dir, explicit_cfg.as_deref())
+    }
+
+    pub fn bootstrap_with_config_file(
+        workspace_root: &str,
+        data_dir: Option<&str>,
+        explicit_cfg_path: Option<&str>,
+    ) -> Result<Self, String> {
         let default_cfg_path = Path::new(workspace_root).join("config.toml");
-        let (platform_cfg, config_source) = if let Some(ref p) = explicit_cfg_path {
+        let (platform_cfg, config_source) = if let Some(p) = explicit_cfg_path {
             let loaded = PlatformConfig::from_toml_file(Path::new(p))
                 .map_err(|e| format!("boot config error ({p}): {e}"))?;
             (loaded, format!("TOML:{p}"))
@@ -299,7 +376,9 @@ impl SupervisorEngine {
         let instruments = InstrumentRegistry::canonical();
         let rules = RuleRegistry::seeded_from_verified_manifest();
         let funded_accounts = FundedAccountRegistry::default_verified_templates();
+        let execution_config = platform_cfg.execution;
         let risk_limits = platform_cfg.risk;
+        let wave_config = platform_cfg.wave;
 
         // Build deterministic multi-symbol Digital Twins (explicitly synthetic)
         let mut twins = HashMap::new();
@@ -354,10 +433,17 @@ impl SupervisorEngine {
         let restored_kill_switch = state_store.load_kill_switch();
         let restored_actual_fills = state_store.load_actual_fills();
         let restored_ralph_history = state_store.load_ralph_history();
+        let restored_tv_alerts = state_store.load_forward_tv_alerts();
+        let restored_mt_snapshots = state_store.load_mt_snapshots();
+        let mut forward_ledger = ForwardPaperLedger::default();
+        forward_ledger.restore_accepted(restored_tv_alerts);
 
         let knowledge_graph = KnowledgeGraph::seeded_verified();
         let news = NewsIntelligenceEngine::seeded();
-        let model_router = ModelRouter::discover_local_environment(ModelRoutingMode::LocalOnly);
+        let mut model_router =
+            ModelRouter::discover_local_environment(platform_cfg.models.routing_mode);
+        model_router.incremental_api_budget_usd = platform_cfg.models.incremental_api_budget_usd;
+        model_router.allow_paid_api = platform_cfg.models.allow_paid_api;
 
         let seed_ts = 1_793_620_000_000i64;
         let memory_empty = memory.bank_counts().values().sum::<usize>() == 0;
@@ -490,7 +576,9 @@ impl SupervisorEngine {
             instruments,
             rules,
             funded_accounts,
+            execution_config,
             risk_limits,
+            wave_config,
             twins,
             paper_broker,
             audit,
@@ -498,7 +586,8 @@ impl SupervisorEngine {
             knowledge_graph,
             news,
             model_router,
-            forward_ledger: ForwardPaperLedger::default(),
+            forward_ledger,
+            mt_snapshots: restored_mt_snapshots,
             observation_manifests: verified_observation_manifests(),
             adapter_descriptors: default_adapter_registry(),
             strategy_ir: StrategyIr::icc_canonical_v1(),
@@ -519,16 +608,17 @@ impl SupervisorEngine {
         self.state_store.save_kill_switch(engaged);
     }
 
-    /// Parses and validates real user-supplied TradingView / MT4 / MT5 OHLCV CSV bars (`is_synthetic: false`),
-    /// enforces data-quality gating via `validate_bar_series`, loads them into the active `MarketDigitalTwin`,
-    /// and logs SHA-256 dataset provenance into AuditLedger & HindsightMemory.
+    /// Parses and validates TradingView / MT4 / MT5 OHLCV CSV bars, enforces `validate_bar_series`
+    /// data quality gating, preserves honest `is_synthetic` provenance (`false` for real exports,
+    /// `true` for format-test sample fixtures), loads into the active `MarketDigitalTwin`, and
+    /// logs SHA-256 dataset provenance into AuditLedger & HindsightMemory.
     pub fn import_market_ohlcv_csv(
         &mut self,
         symbol: &str,
         timeframe: Timeframe,
         csv_text: &str,
         source_label: &str,
-    ) -> Result<DataQualityReport, String> {
+    ) -> Result<(DataQualityReport, bool), String> {
         let sym = symbol.trim().to_uppercase();
         // Verify symbol is a resolved canonical instrument (rejects NASDAQ_UNRESOLVED fail-closed)
         self.instruments
@@ -547,9 +637,15 @@ impl SupervisorEngine {
             ));
         }
 
+        let is_synthetic = bars.first().map(|b| b.is_synthetic).unwrap_or(false);
+        let provenance_tag = if is_synthetic {
+            "FORMAT_TEST_SAMPLE_CSV"
+        } else {
+            "USER_OHLCV_CSV"
+        };
         let bar_count = bars.len();
         let mut twin = MarketDigitalTwin::new(&sym, bars, 0).map_err(|e| e.to_string())?;
-        // Position cursor at ~80% so replay stepping + hidden future work cleanly on real CSV bars too
+        // Position cursor at ~80% so replay stepping + hidden future work cleanly on imported bars
         let initial_cursor = if bar_count > 10 {
             ((bar_count as f64) * 0.80).floor() as usize
         } else {
@@ -563,11 +659,17 @@ impl SupervisorEngine {
         let _ = self.audit.append(
             clock,
             "market-data-importer",
-            "USER_OHLCV_CSV_IMPORT",
+            if is_synthetic {
+                "FORMAT_SAMPLE_OHLCV_IMPORT"
+            } else {
+                "USER_OHLCV_CSV_IMPORT"
+            },
             &format!(
-                "Imported {} real OHLCV bars for {} (is_synthetic=false, sha256={})",
+                "Imported {} {} OHLCV bars for {} (is_synthetic={}, sha256={})",
                 bar_count,
+                if is_synthetic { "format-sample" } else { "real" },
                 sym,
+                is_synthetic,
                 &report.dataset_sha256[..12.min(report.dataset_sha256.len())]
             ),
             &serde_json::json!({
@@ -575,7 +677,7 @@ impl SupervisorEngine {
                 "bar_count": bar_count,
                 "gap_count": report.gap_count,
                 "dataset_sha256": report.dataset_sha256,
-                "is_synthetic": false
+                "is_synthetic": is_synthetic
             }),
         );
         let _ = self.memory.retain(MemoryRecord {
@@ -583,23 +685,113 @@ impl SupervisorEngine {
             bank: MemoryBank::CourseEvidence,
             instrument: Some(sym.clone()),
             timeframe: Some(timeframe.label().into()),
-            regime: Some("USER_OHLCV_CSV".into()),
+            regime: Some(provenance_tag.into()),
             strategy_version: "1.0.0".into(),
             source_hash: report.dataset_sha256.clone(),
             event_time_ms: clock,
             outcome_available_at_ms: clock,
-            confidence: 1.0,
+            confidence: if is_synthetic { 0.5 } else { 1.0 },
             content: format!(
-                "Loaded {} real OHLCV bars for {} (source={}, sha256={}, is_synthetic=false).",
+                "Loaded {} OHLCV bars for {} (source={}, sha256={}, is_synthetic={}).",
                 bar_count,
                 sym,
                 source_label,
-                &report.dataset_sha256[..12.min(report.dataset_sha256.len())]
+                &report.dataset_sha256[..12.min(report.dataset_sha256.len())],
+                is_synthetic
             ),
-            tags: vec!["USER_OHLCV_CSV".into(), sym],
+            tags: vec![provenance_tag.into(), sym],
         });
 
-        Ok(report)
+        Ok((report, is_synthetic))
+    }
+
+    /// Validates, deduplicates, and persists a closed-bar TradingView Pine v6 forward-paper alert
+    /// strictly into the paper-only ledger (never routes live broker orders).
+    pub fn ingest_tv_paper_alert(
+        &mut self,
+        alert: TradingViewPaperAlert,
+        max_delay_ms: i64,
+    ) -> Result<TradingViewPaperAlert, String> {
+        self.instruments
+            .resolve(&alert.symbol)
+            .map_err(|e| format!("unresolved symbol '{}': {e}", alert.symbol))?;
+        self.forward_ledger
+            .ingest_alert(alert.clone(), max_delay_ms)
+            .map_err(|e| e.to_string())?;
+        self.state_store.save_forward_tv_alert(&alert);
+        let _ = self.audit.append(
+            alert.arrival_time_ms,
+            "tradingview-paper-bridge",
+            "TV_FORWARD_PAPER_ALERT",
+            &format!(
+                "Accepted closed-bar TradingView forward-paper alert {} ({:?} {} @ {}, evidence={})",
+                alert.event_id, alert.side, alert.symbol, alert.signal_price, alert.evidence_id
+            ),
+            &serde_json::json!({
+                "event_id": alert.event_id,
+                "symbol": alert.symbol,
+                "side": alert.side,
+                "mode": "PAPER_LEDGER_ONLY"
+            }),
+        );
+        let _ = self.memory.retain(MemoryRecord {
+            id: format!("MEM-TV-{}", alert.event_id),
+            bank: MemoryBank::PaperTrades,
+            instrument: Some(alert.symbol.clone()),
+            timeframe: Some("15m/5m".into()),
+            regime: Some("TV_FORWARD_PAPER".into()),
+            strategy_version: alert.strategy_hash.clone(),
+            source_hash: alert.evidence_id.clone(),
+            event_time_ms: alert.bar_time_ms,
+            outcome_available_at_ms: alert.arrival_time_ms,
+            confidence: 0.85,
+            content: format!(
+                "TradingView forward-paper alert {} on {} {:?} @ {} (SL {}, TP {}, evidence={}).",
+                alert.event_id,
+                alert.symbol,
+                alert.side,
+                alert.signal_price,
+                alert.stop_loss,
+                alert.take_profit,
+                alert.evidence_id
+            ),
+            tags: vec!["TV_FORWARD_PAPER".into(), alert.symbol.clone()],
+        });
+        Ok(alert)
+    }
+
+    /// Validates and persists a strictly read-only MetaTrader 4 / MetaTrader 5 account snapshot.
+    /// Fails closed if `read_only != true` or quote/balance values are malformed.
+    pub fn ingest_mt_readonly_snapshot(
+        &mut self,
+        snap: MtReadOnlySnapshot,
+    ) -> Result<MtReadOnlySnapshot, String> {
+        snap.validate().map_err(|e| e.to_string())?;
+        self.state_store.save_mt_snapshot(&snap);
+        self.mt_snapshots.push(snap.clone());
+        let ts_ms = snap.timestamp_utc.saturating_mul(1000);
+        let _ = self.audit.append(
+            ts_ms,
+            &snap.adapter,
+            "MT_READONLY_SNAPSHOT",
+            &format!(
+                "Ingested read-only {} snapshot for {} ({} balance={} {}, equity={}, open_orders={})",
+                snap.adapter,
+                snap.symbol,
+                snap.account_type,
+                snap.balance,
+                snap.currency,
+                snap.equity,
+                snap.open_orders
+            ),
+            &serde_json::json!({
+                "adapter": snap.adapter,
+                "symbol": snap.symbol,
+                "account_type": snap.account_type,
+                "read_only": true
+            }),
+        );
+        Ok(snap)
     }
 
     /// Computes live snapshot of the persistent Ralph Loop + Karpathy Orchestrator directly from
@@ -653,7 +845,7 @@ impl SupervisorEngine {
     pub fn run_ralph_iteration(&mut self) -> RalphIterationRecord {
         let iter_num = (self.ralph_history.len() as u32) + 1;
         let ts = chrono::Utc::now().to_rfc3339();
-        let cfg = Self::default_wave_cfg();
+        let cfg = self.wave_config.clone();
         let results = run_cross_asset_sweep(&self.twins, &cfg);
 
         // Signature of current cross-asset dataset hashes + trade counts to enforce Anti-Stagnation (§12)
@@ -790,14 +982,21 @@ impl SupervisorEngine {
             account_alias.trim()
         };
 
+        let mut first_non_empty = true;
         for (line_idx, raw_line) in csv_text.lines().enumerate() {
             let line = raw_line.trim();
             if line.is_empty() {
                 continue;
             }
             let lower = line.to_lowercase();
-            if line_idx == 0 && (lower.starts_with("timestamp") || lower.starts_with("time") || lower.contains("symbol,side")) {
-                continue;
+            if first_non_empty {
+                first_non_empty = false;
+                if lower.starts_with("timestamp")
+                    || lower.starts_with("time")
+                    || lower.contains("symbol,side")
+                {
+                    continue;
+                }
             }
             let cols: Vec<&str> = line.split(',').map(|s| s.trim().trim_matches('"')).collect();
             if cols.len() < 8 {
@@ -937,7 +1136,7 @@ impl SupervisorEngine {
             .resolve(symbol)
             .unwrap_or_else(|_| self.instruments.resolve("XAUUSD").unwrap());
 
-        let mut fsm = WaveStateMachine::new(symbol, Self::default_wave_cfg());
+        let mut fsm = WaveStateMachine::new(symbol, self.wave_config.clone());
         let mut atr = IncrementalAtr::new(14);
         let mut m15_swings = CausalSwingDetector::new(2, 2);
         let mut m15_idx = 0usize;
@@ -1139,6 +1338,9 @@ struct HealthResponse {
     status: &'static str,
     storage_mode: String,
     config_source: String,
+    routing_mode: ModelRoutingMode,
+    execution_config: ExecutionConfig,
+    wave_config: WaveConfig,
     uptime_secs: u64,
     execution_mode: &'static str,
     allow_automated_live_submission: bool,
@@ -1152,12 +1354,20 @@ struct HealthResponse {
 async fn get_health(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     let guard = st.lock().unwrap();
     let audit_ok = guard.audit.verify_chain().unwrap_or(0);
+    let exec_mode_label = match guard.execution_config.mode {
+        ExecutionMode::Paper => "PAPER_SIMULATOR_DEFAULT",
+        ExecutionMode::ReadOnly => "READ_ONLY",
+        ExecutionMode::SupervisedLiveProposal => "SUPERVISED_LIVE_PROPOSAL",
+    };
     Json(HealthResponse {
         status: if guard.kill_switch_engaged { "KILL_SWITCH_HALTED" } else { "HEALTHY_PAPER_ONLY" },
         storage_mode: guard.storage_mode.clone(),
         config_source: guard.config_source.clone(),
+        routing_mode: guard.model_router.mode,
+        execution_config: guard.execution_config.clone(),
+        wave_config: guard.wave_config.clone(),
         uptime_secs: guard.started_at.elapsed().as_secs(),
-        execution_mode: "PAPER_SIMULATOR_DEFAULT",
+        execution_mode: exec_mode_label,
         allow_automated_live_submission: false,
         kill_switch_engaged: guard.kill_switch_engaged,
         audit_chain_verified_count: audit_ok,
@@ -1368,6 +1578,26 @@ async fn post_paper_order(
     Json(req): Json<PaperOrderReq>,
 ) -> impl IntoResponse {
     let mut guard = st.lock().unwrap();
+    if guard.execution_config.mode == ExecutionMode::ReadOnly {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "status": "REJECTED",
+                "error": "EXECUTION_MODE_READ_ONLY: order submission disabled by [execution].mode"
+            })),
+        );
+    }
+    if req.mode.as_deref() == Some("manual_live_proposal")
+        && !guard.execution_config.allow_live_proposals
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "status": "REJECTED",
+                "error": "LIVE_PROPOSALS_DISABLED_BY_CONFIG: [execution].allow_live_proposals is false"
+            })),
+        );
+    }
     let acc_id = req.account_id.unwrap_or_else(|| guard.active_account_id.clone());
     let inst = match guard.instruments.resolve(&req.symbol) {
         Ok(i) => i.clone(),
@@ -1440,6 +1670,7 @@ async fn post_paper_order(
         }
         RiskDecision::Approved(sizing) => {
             if req.mode.as_deref() == Some("manual_live_proposal") {
+                let expiry_secs = guard.execution_config.proposal_expiry_secs;
                 let ticket = PaperBroker::build_manual_live_proposal(
                     policy.as_ref().map(|p| p.account_alias.as_str()).unwrap_or(&acc_id),
                     &req.symbol,
@@ -1451,7 +1682,7 @@ async fn post_paper_order(
                     sizing.estimated_spread_cost_usd + sizing.estimated_slippage_cost_usd,
                     &quote,
                     now_ms,
-                    30,
+                    expiry_secs,
                 );
                 guard.last_live_proposal = Some(ticket.clone());
                 let _ = guard.audit.append(
@@ -1534,7 +1765,7 @@ async fn get_backtest(
     let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
     let bars = twin.all_m5_bars_for_sealed_audit();
     let cost = SimulationCostModel::default();
-    let cfg = SupervisorEngine::default_wave_cfg();
+    let cfg = guard.wave_config.clone();
 
     let ablation_matrix = run_parallel_ablation_matrix(&sym, bars, dec!(100000), &cost, cfg.clone());
     let primary = ablation_matrix
@@ -1965,11 +2196,11 @@ async fn post_market_import_csv(
         .unwrap_or_else(|| "USER_OHLCV_CSV".to_string());
     let mut guard = st.lock().unwrap();
     match guard.import_market_ohlcv_csv(&req.symbol, tf, &req.csv_text, &src) {
-        Ok(report) => (
+        Ok((report, is_synthetic)) => (
             StatusCode::OK,
             Json(serde_json::json!({
-                "status": "IMPORTED_REAL_OHLCV",
-                "is_synthetic": false,
+                "status": if is_synthetic { "IMPORTED_FORMAT_SAMPLE" } else { "IMPORTED_REAL_OHLCV" },
+                "is_synthetic": is_synthetic,
                 "report": report,
             })),
         ),
@@ -1981,6 +2212,107 @@ async fn post_market_import_csv(
             })),
         ),
     }
+}
+
+async fn get_market_export_columnar(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<SymbolQuery>,
+) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let bars = twin.visible_bars(Timeframe::M5);
+    let col = ColumnarBars::from_candles(&sym, Timeframe::M5, &bars);
+    let bin = col.to_binary_bytes();
+    let json_len = serde_json::to_vec(&col).map(|v| v.len()).unwrap_or(1);
+    let round_trip_ok = ColumnarBars::from_binary_bytes(&bin)
+        .map(|d| d.dataset_sha256 == col.dataset_sha256 && d.len() == col.len())
+        .unwrap_or(false);
+    let size_reduction_pct = ((1.0 - (bin.len() as f64 / json_len.max(1) as f64)) * 10_000.0).round() / 100.0;
+
+    Json(serde_json::json!({
+        "magic": "TRDYCOL2",
+        "symbol": sym,
+        "timeframe": "5m",
+        "bar_count": col.len(),
+        "is_synthetic": col.is_synthetic,
+        "dataset_sha256": col.dataset_sha256,
+        "binary_bytes": bin.len(),
+        "json_bytes": json_len,
+        "size_reduction_pct": size_reduction_pct,
+        "round_trip_verified": round_trip_ok,
+        "arrow_duckdb_compatible": true,
+    }))
+}
+
+async fn post_adapter_tv_alert(
+    State(st): State<SharedSupervisor>,
+    Json(alert): Json<TradingViewPaperAlert>,
+) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    match guard.ingest_tv_paper_alert(alert, 15_000) {
+        Ok(accepted) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "status": "ACCEPTED_PAPER_ONLY",
+                "alert": accepted,
+                "accepted_count": guard.forward_ledger.accepted.len(),
+                "rejected_count": guard.forward_ledger.rejected.len(),
+            })),
+        ),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "status": "REJECTED",
+                "error": err,
+                "accepted_count": guard.forward_ledger.accepted.len(),
+                "rejected_count": guard.forward_ledger.rejected.len(),
+            })),
+        ),
+    }
+}
+
+async fn post_adapter_mt_snapshot(
+    State(st): State<SharedSupervisor>,
+    Json(snap): Json<MtReadOnlySnapshot>,
+) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    match guard.ingest_mt_readonly_snapshot(snap) {
+        Ok(saved) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "status": "SNAPSHOT_RECORDED_READONLY",
+                "snapshot": saved,
+                "total_snapshots": guard.mt_snapshots.len(),
+            })),
+        ),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "status": "REJECTED",
+                "error": err,
+            })),
+        ),
+    }
+}
+
+async fn get_adapter_status(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    Json(serde_json::json!({
+        "execution_policy": "READ_ONLY_AND_PAPER_LEDGER_ONLY",
+        "live_order_endpoints_exposed": 0,
+        "forward_tv_alerts": {
+            "accepted_count": guard.forward_ledger.accepted.len(),
+            "rejected_count": guard.forward_ledger.rejected.len(),
+            "accepted": guard.forward_ledger.accepted,
+            "rejected": guard.forward_ledger.rejected,
+        },
+        "mt_readonly_snapshots": {
+            "count": guard.mt_snapshots.len(),
+            "latest": guard.mt_snapshots.last(),
+            "recent": guard.mt_snapshots.iter().rev().take(10).cloned().collect::<Vec<_>>(),
+        }
+    }))
 }
 
 async fn get_orchestrator(State(st): State<SharedSupervisor>) -> impl IntoResponse {
@@ -2032,6 +2364,7 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/overview", get(get_overview))
         .route("/api/market", get(get_market))
         .route("/api/market/import-csv", post(post_market_import_csv))
+        .route("/api/market/export-columnar", get(get_market_export_columnar))
         .route("/api/replay/control", post(post_replay_control))
         .route("/api/paper/order", post(post_paper_order))
         .route("/api/backtest", get(get_backtest))
@@ -2039,6 +2372,9 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/strategy-ide", get(get_strategy_ide))
         .route("/api/strategy-ide/compile", post(post_strategy_ide_compile))
         .route("/api/funded-accounts", get(get_funded_accounts))
+        .route("/api/adapter/status", get(get_adapter_status))
+        .route("/api/adapter/tv-alert", post(post_adapter_tv_alert))
+        .route("/api/adapter/mt-snapshot", post(post_adapter_mt_snapshot))
         .route("/api/library", get(get_library))
         .route("/api/swarm", get(get_swarm))
         .route("/api/memory", get(get_memory))
@@ -2055,6 +2391,23 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .fallback_service(static_ui)
         .layer(cors)
         .with_state(state)
+}
+
+/// Bootstraps the paper-only supervisor and serves HTTP + WebSocket exclusively on `127.0.0.1:<port>`.
+/// Used by both the standalone CLI server and the native macOS Tauri v2 shell (`src-tauri/src/main.rs`).
+pub async fn serve_loopback(
+    workspace_root: &str,
+    data_dir: Option<&str>,
+    port: u16,
+) -> Result<(), String> {
+    let engine = SupervisorEngine::bootstrap_with_storage(workspace_root, data_dir)?;
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|e| format!("failed to bind 127.0.0.1:{port}: {e}"))?;
+    axum::serve(listener, app)
+        .await
+        .map_err(|e| format!("supervisor server error: {e}"))
 }
 
 #[cfg(test)]

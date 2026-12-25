@@ -1,11 +1,16 @@
-const API_BASE = "";
+import { resolveSupervisorEndpoints } from "./utils/format";
+
+function getApiBase(): string {
+  if (typeof window === "undefined") return "";
+  return resolveSupervisorEndpoints(window.location, "__TAURI_INTERNALS__" in window).apiBase;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {};
   if (init?.body) {
     headers["content-type"] = "application/json";
   }
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${getApiBase()}${path}`, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   });
@@ -93,5 +98,19 @@ export const api = {
     request<any>("/api/memory/sync-upstream", {
       method: "POST",
     }),
+  exportColumnar: (symbol: string) =>
+    request<any>(`/api/market/export-columnar?symbol=${encodeURIComponent(symbol)}`),
+  adapterStatus: () => request<any>("/api/adapter/status"),
+  sendTvAlert: (payload: Record<string, unknown>) =>
+    request<any>("/api/adapter/tv-alert", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  sendMtSnapshot: (payload: Record<string, unknown>) =>
+    request<any>("/api/adapter/mt-snapshot", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
+
 

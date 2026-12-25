@@ -423,6 +423,7 @@ export const MarketWorkspace: React.FC<{
   const [importMsg, setImportMsg] = useState("");
   const [importErr, setImportErr] = useState("");
   const [importing, setImporting] = useState(false);
+  const [columnarInfo, setColumnarInfo] = useState<any>(null);
 
   if (!market) return <div className="panel">Loading Market State Engine...</div>;
   const s = market.snapshot;
@@ -436,14 +437,25 @@ export const MarketWorkspace: React.FC<{
     try {
       const res = await api.importMarketCsv(symbol, "M5", csvText, sourceLabel);
       const rep = res.report;
+      const modeTag = res.is_synthetic ? "FORMAT_TEST_SAMPLE (is_synthetic=true)" : "REAL OHLCV (is_synthetic=false)";
       setImportMsg(
-        `IMPORTED ${rep.bar_count} REAL M5 BARS for ${rep.symbol} (is_synthetic=false, clean=${rep.is_clean}, gaps=${rep.gap_count}, SHA-256 ${String(rep.dataset_sha256).slice(0, 12)})`,
+        `IMPORTED ${rep.bar_count} M5 BARS for ${rep.symbol} — ${modeTag}, clean=${rep.is_clean}, gaps=${rep.gap_count}, SHA-256 ${String(rep.dataset_sha256).slice(0, 12)}`,
       );
       onRefresh();
     } catch (e: any) {
       setImportErr(`OHLCV CSV Rejected: ${e?.message || "invalid format"}`);
     } finally {
       setImporting(false);
+    }
+  };
+
+  const verifyColumnar = async () => {
+    try {
+      const info = await api.exportColumnar(symbol);
+      setColumnarInfo(info);
+      setImportErr("");
+    } catch (e: any) {
+      setImportErr(`Columnar Export Error: ${e?.message || "failed"}`);
     }
   };
 
@@ -457,12 +469,24 @@ export const MarketWorkspace: React.FC<{
           </p>
         </div>
         <div className="row">
+          <button className="btn small" onClick={verifyColumnar}>
+            Verify TRDYCOL2 Columnar
+          </button>
           <span className={`tag mono ${s.is_synthetic ? "warn" : "ok"}`}>
             {s.is_synthetic ? "SYNTHETIC_SEED" : "USER_OHLCV_CSV (REAL)"}
           </span>
           <span className="tag mono">Snapshot {s.snapshot_id} · Feed Age {s.feed_age_ms}ms</span>
         </div>
       </div>
+
+      {columnarInfo && (
+        <div className="panel mono" style={{ padding: 10, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+          <strong>{columnarInfo.magic} Binary Columnar Snapshot ({columnarInfo.symbol}):</strong>{" "}
+          {columnarInfo.bar_count} bars · {columnarInfo.binary_bytes} B binary vs {columnarInfo.json_bytes} B JSON (
+          {columnarInfo.size_reduction_pct}% smaller) · SHA-256 {String(columnarInfo.dataset_sha256).slice(0, 12)} ·
+          Round-trip verified: {String(columnarInfo.round_trip_verified)}
+        </div>
+      )}
 
       <div className="grid-4">
         <div className="panel">
@@ -501,25 +525,26 @@ export const MarketWorkspace: React.FC<{
               className="btn small"
               onClick={() => {
                 setCsvText(buildSampleTvOhlcvCsv(symbol, 40));
+                setSourceLabel("FORMAT_TEST_SAMPLE");
                 setImportErr("");
                 setImportMsg("");
               }}
             >
-              Load Sample 40-Bar TV CSV
+              Load Format-Test Sample (Synthetic)
             </button>
             <button
               className="btn small primary"
               disabled={importing || !csvText.trim()}
               onClick={submitOhlcvCsv}
             >
-              {importing ? "Validating..." : "Import Real OHLCV Bars"}
+              {importing ? "Validating..." : "Import OHLCV Bars"}
             </button>
           </div>
         </div>
         <div className="row" style={{ gap: 10 }}>
           <input
             className="input mono"
-            style={{ maxWidth: 260 }}
+            style={{ minWidth: 260, maxWidth: 320 }}
             value={sourceLabel}
             onChange={(e) => setSourceLabel(e.target.value)}
             aria-label="OHLCV Source Label"
@@ -531,7 +556,7 @@ export const MarketWorkspace: React.FC<{
             </span>
           )}
           <span className="text-muted" style={{ fontSize: 11.5 }}>
-            Supports TradingView ISO-8601 / Unix epoch and MT4 CSV (`time,open,high,low,close,volume`). Replaces active Digital Twin with `is_synthetic: false` and logs SHA-256 provenance.
+            Supports TradingView ISO-8601 / Unix epoch and MT4 CSV (`time,open,high,low,close,volume`). Format-test samples remain flagged synthetic; pasted user broker exports are stamped `is_synthetic: false`.
           </span>
         </div>
         <textarea
