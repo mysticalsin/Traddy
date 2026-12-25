@@ -77,12 +77,15 @@ pub enum WorkloadKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum GoogleSubscriptionTier {
     #[default]
+    #[serde(rename = "AI_PRO_1500")]
     AiPro1500,
+    #[serde(rename = "FREE_1000")]
     Free1000,
+    #[serde(rename = "AI_ULTRA_2000")]
     AiUltra2000,
+    #[serde(rename = "DISABLED")]
     Disabled,
 }
 

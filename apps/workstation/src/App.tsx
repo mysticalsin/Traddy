@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
@@ -12,6 +12,7 @@ import {
   History,
   Moon,
   NotebookPen,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Sun,
@@ -19,6 +20,7 @@ import {
 import { api } from "./api";
 import { resolveSupervisorEndpoints } from "./utils/format";
 import { CommandPalette, type NavItemDef, type PaletteCommand } from "./components/CommandPalette";
+import { SettingsModal } from "./components/SettingsModal";
 import {
   BacktestWorkspace,
   CommandCenterWorkspace,
@@ -51,6 +53,10 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: "swarm", label: "Swarm & CLIs", group: "Intelligence", keyHint: "-" },
   { id: "memory", label: "Memory & Graph", group: "Intelligence", keyHint: "=" },
 ];
+
+const SHORTCUT_TO_WS: Record<string, WorkspaceId> = Object.fromEntries(
+  NAV_ITEMS.map((item) => [item.keyHint, item.id]),
+);
 
 const ICONS: Record<WorkspaceId, React.ReactNode> = {
   "command-center": <Activity size={14} />,
@@ -94,32 +100,81 @@ export const App: React.FC = () => {
     const saved = localStorage.getItem("traddy_theme");
     return saved === "light" ? "light" : "dark";
   });
-  const [symbol, setSymbol] = useState<string>("XAUUSD");
-  const [profileId, setProfileId] = useState<string>("tv_recovered_2021_provisional");
+  const [symbol, setSymbol] = useState<string>(() => localStorage.getItem("traddy_symbol") || "XAUUSD");
+  const [profileId, setProfileId] = useState<string>(
+    () => localStorage.getItem("traddy_profile_id") || "tv_recovered_2021_provisional",
+  );
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("traddy_sidebar_width") || "224");
+    return Number.isFinite(saved) && saved >= 176 && saved <= 340 ? saved : 224;
+  });
+  const [draggingSidebar, setDraggingSidebar] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string>("");
 
   const [overview, setOverview] = useState<any>(null);
   const [market, setMarket] = useState<any>(null);
+  const [dataQuality, setDataQuality] = useState<any>(null);
   const [backtest, setBacktest] = useState<any>(null);
+  const [evolution, setEvolution] = useState<any>(null);
   const [news, setNews] = useState<any>(null);
+  const [newsRegime, setNewsRegime] = useState<string>("ALL");
+  const [newsSurprise, setNewsSurprise] = useState<string>("ALL");
   const [ideData, setIdeData] = useState<any>(null);
   const [funded, setFunded] = useState<any>(null);
   const [adapterStatus, setAdapterStatus] = useState<any>(null);
   const [library, setLibrary] = useState<any>(null);
   const [swarm, setSwarm] = useState<any>(null);
+  const [calibration, setCalibration] = useState<any>(null);
+  const [observationStatus, setObservationStatus] = useState<any>(null);
   const [orchestrator, setOrchestrator] = useState<any>(null);
   const [memory, setMemory] = useState<any>(null);
   const [benchmarks, setBenchmarks] = useState<any>(null);
   const [experiments, setExperiments] = useState<any>(null);
   const [actualFills, setActualFills] = useState<any>(null);
+  const [annotations, setAnnotations] = useState<Record<string, any>>({});
+  const [playbooks, setPlaybooks] = useState<any[]>([]);
   const [wsStatus, setWsStatus] = useState<"connecting" | "live" | "fallback">("connecting");
   const [wsTick, setWsTick] = useState<any>(null);
+
+  const sidebarDragRef = useRef<{ startX: number; startW: number }>({ startX: 0, startW: 224 });
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("traddy_theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem("traddy_symbol", symbol);
+  }, [symbol]);
+
+  useEffect(() => {
+    localStorage.setItem("traddy_profile_id", profileId);
+  }, [profileId]);
+
+  useEffect(() => {
+    localStorage.setItem("traddy_sidebar_width", String(sidebarWidth));
+  }, [sidebarWidth]);
+
+  // Drag-resizable sidebar splitter
+  useEffect(() => {
+    if (!draggingSidebar) return;
+    const onMove = (e: MouseEvent) => {
+      const next = Math.max(
+        176,
+        Math.min(340, sidebarDragRef.current.startW + (e.clientX - sidebarDragRef.current.startX)),
+      );
+      setSidebarWidth(next);
+    };
+    const onUp = () => setDraggingSidebar(false);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [draggingSidebar]);
 
   // Resilient live WebSocket telemetry connection to /ws/stream
   useEffect(() => {
@@ -175,20 +230,29 @@ export const App: React.FC = () => {
   useEffect(() => {
     loadCore();
     api.benchmarks().then(setBenchmarks).catch(() => {});
-  }, [loadCore]);
+    api.news(symbol, newsRegime, newsSurprise).then(setNews).catch(() => {});
+  }, [loadCore, symbol, newsRegime, newsSurprise]);
 
-  // Lazy-load secondary workspace datasets when entered (surface errors cleanly instead of infinite loading)
+  // Lazy-load secondary workspace datasets when entered
   useEffect(() => {
     const fail = (label: string) => (e: any) =>
       setErrorBanner(`Failed to load ${label}: ${e?.message || "request error"}`);
-    if (workspace === "backtest") {
+    if (workspace === "market") {
+      api.marketDataQuality(symbol).then(setDataQuality).catch(fail("Data Quality"));
+    } else if (workspace === "backtest") {
       api.backtest(symbol).then((d) => { setBacktest(d); setErrorBanner(""); }).catch(fail("Backtest Lab"));
+      api.evolution(symbol).then(setEvolution).catch(fail("Evolution Lab"));
       api.experiments().then(setExperiments).catch(fail("Experiment Ledger"));
     } else if (workspace === "journal") {
       api.backtest(symbol).then((d) => { setBacktest(d); setErrorBanner(""); }).catch(fail("Journal"));
       api.actualFills().then(setActualFills).catch(fail("Actual Broker Fills"));
+      api.journalAnnotations().then((d) => setAnnotations(d.by_trade_id || {})).catch(() => {});
+      api.journalPlaybooks().then((d) => setPlaybooks(d.playbooks || [])).catch(() => {});
     } else if (workspace === "news") {
-      api.news().then((d) => { setNews(d); setErrorBanner(""); }).catch(fail("News Intelligence"));
+      api
+        .news(symbol, newsRegime, newsSurprise)
+        .then((d) => { setNews(d); setErrorBanner(""); })
+        .catch(fail("News Intelligence"));
     } else if (workspace === "strategy-ide") {
       api.strategyIde().then((d) => { setIdeData(d); setErrorBanner(""); }).catch(fail("Strategy IDE"));
     } else if (workspace === "funded-accounts") {
@@ -198,29 +262,46 @@ export const App: React.FC = () => {
       api.library().then((d) => { setLibrary(d); setErrorBanner(""); }).catch(fail("Course Library"));
     } else if (workspace === "swarm") {
       api.swarm().then((d) => { setSwarm(d); setErrorBanner(""); }).catch(fail("Swarm & CLIs"));
+      api.swarmCalibration().then(setCalibration).catch(() => {});
+      api.observationStatus().then(setObservationStatus).catch(() => {});
       api.orchestrator().then(setOrchestrator).catch(fail("Ralph Orchestrator"));
     } else if (workspace === "memory") {
       api.memory().then((d) => { setMemory(d); setErrorBanner(""); }).catch(fail("Hindsight Memory"));
     }
-  }, [workspace, symbol]);
+  }, [workspace, symbol, newsRegime, newsSurprise]);
 
-  // Global keyboard shortcuts (Cmd/Ctrl+K palette, T theme toggle)
+  // Global keyboard shortcuts: Cmd/Ctrl+K palette, 1-9/0/-/= workspace nav, T theme, , settings, Escape modals
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((o) => !o);
-      } else if (
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        document.activeElement?.tagName !== "INPUT" &&
-        document.activeElement?.tagName !== "TEXTAREA" &&
-        document.activeElement?.tagName !== "SELECT"
+        return;
+      }
+      if (e.key === "Escape") {
+        setPaletteOpen(false);
+        setSettingsOpen(false);
+        return;
+      }
+      const tag = document.activeElement?.tagName;
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT"
       ) {
-        if (e.key.toLowerCase() === "t") {
-          setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-        }
+        return;
+      }
+      if (e.key.toLowerCase() === "t") {
+        setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+      } else if (e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen((o) => !o);
+      } else if (SHORTCUT_TO_WS[e.key]) {
+        e.preventDefault();
+        setWorkspace(SHORTCUT_TO_WS[e.key]!);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -236,6 +317,18 @@ export const App: React.FC = () => {
     loadCore();
   };
 
+  const jumpToReplayTimestamp = async (targetMs: number, targetSym?: string) => {
+    const sym = targetSym || symbol;
+    if (sym !== symbol) setSymbol(sym);
+    try {
+      await api.replayControl({ action: "seek_timestamp", symbol: sym, timestamp_ms: targetMs });
+    } catch {
+      await api.replayControl({ action: "seek", symbol: sym, index: 160 }).catch(() => {});
+    }
+    setWorkspace("replay");
+    loadCore();
+  };
+
   const paletteCommands: PaletteCommand[] = useMemo(
     () => [
       ...NAV_ITEMS.map((n) => ({
@@ -245,6 +338,13 @@ export const App: React.FC = () => {
         shortcut: n.keyHint,
         action: () => setWorkspace(n.id),
       })),
+      {
+        id: "open-settings",
+        label: "Open Workstation Settings (Routing, Google Tier, Chart Profile, Hindsight)",
+        group: "Display",
+        shortcut: ",",
+        action: () => setSettingsOpen(true),
+      },
       {
         id: "toggle-theme",
         label: `Switch Shell Theme to ${theme === "dark" ? "Light" : "Dark"} Mode`,
@@ -265,7 +365,10 @@ export const App: React.FC = () => {
   const groups = ["Core", "Research", "Practice", "Governance", "Intelligence"];
 
   return (
-    <div className="shell">
+    <div
+      className="shell"
+      style={{ gridTemplateColumns: `${sidebarWidth}px minmax(0, 1fr)` }}
+    >
       <header className="topbar">
         <div className="topbar-left">
           <div className="brand">
@@ -301,7 +404,11 @@ export const App: React.FC = () => {
           </span>
           <span
             className={`provenance-pill mono ${wsStatus === "live" ? "ok" : ""}`}
-            title={wsTick ? `Live WebSocket stream · audit seq #${wsTick.audit_chain_verified_count} · ${wsTick.storage_mode}` : "WebSocket telemetry channel"}
+            title={
+              wsTick
+                ? `Live WebSocket stream · audit seq #${wsTick.audit_chain_verified_count} · ${wsTick.storage_mode}`
+                : "WebSocket telemetry channel"
+            }
           >
             {wsStatus === "live"
               ? `WS LIVE · #${wsTick?.audit_chain_verified_count ?? 0}`
@@ -312,8 +419,20 @@ export const App: React.FC = () => {
         </div>
 
         <div className="topbar-right">
-          <button className="btn small" onClick={() => setPaletteOpen(true)} title="Command Palette (Ctrl/Cmd+K)">
+          <button
+            className="btn small"
+            onClick={() => setPaletteOpen(true)}
+            title="Command Palette (Ctrl/Cmd+K)"
+          >
             <Command size={12} /> <span className="mono">⌘K</span>
+          </button>
+          <button
+            className="btn small"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Open Settings"
+            title="Settings (,)"
+          >
+            <Settings size={13} /> <span>Settings</span>
           </button>
           <button
             className="btn small"
@@ -328,31 +447,46 @@ export const App: React.FC = () => {
             onClick={toggleKillSwitch}
           >
             <ShieldAlert size={13} />
-            <span className="mono">{overview?.kill_switch_engaged ? "KILL ENGAGED" : "Kill Switch"}</span>
+            <span className="mono">
+              {overview?.kill_switch_engaged ? "KILL ENGAGED" : "Kill Switch"}
+            </span>
           </button>
         </div>
       </header>
 
-      <nav className="sidebar" aria-label="12 Workspaces">
-        {groups.map((grp) => (
-          <React.Fragment key={grp}>
-            <div className="nav-group-label">{grp}</div>
-            {NAV_ITEMS.filter((i) => i.group === grp).map((item) => (
-              <button
-                key={item.id}
-                className={`nav-item ${workspace === item.id ? "active" : ""}`}
-                onClick={() => setWorkspace(item.id)}
-              >
-                <span className="nav-item-left">
-                  {ICONS[item.id]}
-                  <span>{item.label}</span>
-                </span>
-                <span className="nav-shortcut mono">{item.keyHint}</span>
-              </button>
-            ))}
-          </React.Fragment>
-        ))}
-      </nav>
+      <div className="sidebar-wrap">
+        <nav className="sidebar" aria-label="12 Workspaces" style={{ flex: 1 }}>
+          {groups.map((grp) => (
+            <React.Fragment key={grp}>
+              <div className="nav-group-label">{grp}</div>
+              {NAV_ITEMS.filter((i) => i.group === grp).map((item) => (
+                <button
+                  key={item.id}
+                  className={`nav-item ${workspace === item.id ? "active" : ""}`}
+                  onClick={() => setWorkspace(item.id)}
+                >
+                  <span className="nav-item-left">
+                    {ICONS[item.id]}
+                    <span>{item.label}</span>
+                  </span>
+                  <span className="nav-shortcut mono">{item.keyHint}</span>
+                </button>
+              ))}
+            </React.Fragment>
+          ))}
+        </nav>
+        <div
+          className={`sidebar-resizer ${draggingSidebar ? "dragging" : ""}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize navigation sidebar"
+          title="Drag to resize sidebar"
+          onMouseDown={(e) => {
+            sidebarDragRef.current = { startX: e.clientX, startW: sidebarWidth };
+            setDraggingSidebar(true);
+          }}
+        />
+      </div>
 
       <main className="workspace-main">
         {errorBanner && (
@@ -372,6 +506,8 @@ export const App: React.FC = () => {
         {workspace === "terminal" && (
           <TerminalWorkspace
             market={market}
+            overview={overview}
+            news={news}
             symbol={symbol}
             profile={activeProfile}
             profiles={profiles}
@@ -380,23 +516,45 @@ export const App: React.FC = () => {
           />
         )}
         {workspace === "market" && (
-          <MarketWorkspace market={market} symbol={symbol} onRefresh={loadCore} />
+          <MarketWorkspace
+            market={market}
+            dataQuality={dataQuality}
+            symbol={symbol}
+            onRefresh={() => {
+              loadCore();
+              api.marketDataQuality(symbol).then(setDataQuality).catch(() => {});
+            }}
+          />
         )}
-        {workspace === "news" && <NewsWorkspace news={news} />}
+        {workspace === "news" && (
+          <NewsWorkspace
+            news={news}
+            regime={newsRegime}
+            surprise={newsSurprise}
+            onRegimeChange={setNewsRegime}
+            onSurpriseChange={setNewsSurprise}
+            onJumpToReplay={jumpToReplayTimestamp}
+          />
+        )}
         {workspace === "strategy-ide" && (
           <StrategyIdeWorkspace ideData={ideData} onCompiled={setIdeData} />
         )}
         {workspace === "backtest" && (
           <BacktestWorkspace
             backtest={backtest}
+            evolution={evolution}
             experiments={experiments}
             benchmarks={benchmarks}
+            symbol={symbol}
             theme={theme}
+            onEvolutionUpdated={setEvolution}
           />
         )}
         {workspace === "replay" && (
           <ReplayWorkspace
             market={market}
+            overview={overview}
+            news={news}
             symbol={symbol}
             profile={activeProfile}
             onRefresh={loadCore}
@@ -405,27 +563,36 @@ export const App: React.FC = () => {
         {workspace === "journal" && (
           <JournalWorkspace
             backtest={backtest}
+            market={market}
+            profile={activeProfile}
+            theme={theme}
             actualFills={actualFills}
+            annotations={annotations}
+            playbooks={playbooks}
             onRefreshActualFills={() => api.actualFills().then(setActualFills).catch(() => {})}
+            onAnnotationsChanged={setAnnotations}
+            onPlaybooksChanged={setPlaybooks}
           />
         )}
         {workspace === "funded-accounts" && (
           <FundedAccountsWorkspace
             funded={funded}
             adapterStatus={adapterStatus}
-            onRefreshAdapterStatus={() =>
-              api.adapterStatus().then(setAdapterStatus).catch(() => {})
-            }
+            onRefreshAll={() => {
+              api.fundedAccounts().then(setFunded).catch(() => {});
+              api.adapterStatus().then(setAdapterStatus).catch(() => {});
+            }}
           />
         )}
         {workspace === "library" && <LibraryWorkspace library={library} />}
         {workspace === "swarm" && (
           <SwarmWorkspace
             swarm={swarm}
+            calibration={calibration}
+            observationStatus={observationStatus}
             orchestrator={orchestrator}
-            onRefreshOrchestrator={() =>
-              api.orchestrator().then(setOrchestrator).catch(() => {})
-            }
+            onRefreshOrchestrator={() => api.orchestrator().then(setOrchestrator).catch(() => {})}
+            onRefreshObservation={() => api.observationStatus().then(setObservationStatus).catch(() => {})}
           />
         )}
         {workspace === "memory" && (
@@ -440,6 +607,11 @@ export const App: React.FC = () => {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         commands={paletteCommands}
+      />
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={loadCore}
       />
     </div>
   );

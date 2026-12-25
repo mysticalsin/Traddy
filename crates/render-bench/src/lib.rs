@@ -111,6 +111,114 @@ pub fn build_lod_gpu_batch(
     (min_p, max_p)
 }
 
+/// Real headless RGBA8 pixel-framebuffer software rasterizer (`EXP-018`).
+/// Draws real per-pixel chart background, horizontal price gridlines, alpha-blended FVG rectangles,
+/// dashed key-level lines, candlestick wicks, and solid candlestick bodies into an `RGBA8` buffer
+/// (`width * height * 4` bytes) so frame latency reflects real raster work rather than geometry-only packing.
+pub fn rasterize_chart_framebuffer(
+    width: usize,
+    height: usize,
+    instances: &[GpuCandleInstance],
+    fvg_y_bands: &[(f32, f32, bool)],
+    level_ys: &[f32],
+    rgba: &mut [u8],
+) -> usize {
+    let expected = width * height * 4;
+    if rgba.len() < expected || width < 16 || height < 16 {
+        return 0;
+    }
+    // 1. Clear framebuffer to dark chart canvas (#131722FF)
+    let bg = [0x13u8, 0x17, 0x22, 0xFF];
+    for px in rgba[..expected].as_chunks_mut::<4>().0 {
+        *px = bg;
+    }
+    let mut pixels_touched = width * height;
+
+    let mut fill_rect = |x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 4], alpha_blend: bool| {
+        let cx0 = x0.clamp(0, width as i32) as usize;
+        let cx1 = x1.clamp(0, width as i32) as usize;
+        let cy0 = y0.clamp(0, height as i32) as usize;
+        let cy1 = y1.clamp(0, height as i32) as usize;
+        if cx0 >= cx1 || cy0 >= cy1 {
+            return;
+        }
+        for y in cy0..cy1 {
+            let row_off = y * width * 4;
+            if alpha_blend {
+                let a = color[3] as u16;
+                let inv = 255 - a;
+                for x in cx0..cx1 {
+                    let i = row_off + x * 4;
+                    rgba[i] = ((color[0] as u16 * a + rgba[i] as u16 * inv) / 255) as u8;
+                    rgba[i + 1] = ((color[1] as u16 * a + rgba[i + 1] as u16 * inv) / 255) as u8;
+                    rgba[i + 2] = ((color[2] as u16 * a + rgba[i + 2] as u16 * inv) / 255) as u8;
+                }
+            } else {
+                for x in cx0..cx1 {
+                    let i = row_off + x * 4;
+                    rgba[i..i + 4].copy_from_slice(&color);
+                }
+            }
+        }
+        pixels_touched += (cx1 - cx0) * (cy1 - cy0);
+    };
+
+    // 2. Horizontal gridlines (6 rows)
+    let grid = [0x1Eu8, 0x22, 0x2D, 0xFF];
+    for g in 1..=5 {
+        let gy = ((g * height) / 6) as i32;
+        fill_rect(0, gy, width as i32, gy + 1, grid, false);
+    }
+
+    // 3. Translucent FVG bands
+    for &(y_lo, y_hi, is_bull) in fvg_y_bands {
+        let py0 = ((1.0 - y_hi.clamp(0.0, 1.0)) * (height as f32)) as i32;
+        let py1 = ((1.0 - y_lo.clamp(0.0, 1.0)) * (height as f32)) as i32;
+        let col = if is_bull {
+            [0x26, 0xA6, 0x9A, 0x28]
+        } else {
+            [0xEF, 0x53, 0x50, 0x28]
+        };
+        fill_rect(0, py0.min(py1), width as i32, py0.max(py1).max(py0.min(py1) + 2), col, true);
+    }
+
+    // 4. Dashed horizontal Key Levels
+    let lvl_col = [0xFF, 0x98, 0x00, 0xFF];
+    for &ly in level_ys {
+        let py = ((1.0 - ly.clamp(0.0, 1.0)) * (height as f32)) as i32;
+        let mut x = 0i32;
+        while x < width as i32 {
+            fill_rect(x, py, (x + 6).min(width as i32), py + 1, lvl_col, false);
+            x += 10;
+        }
+    }
+
+    // 5. Candlestick wicks + bodies
+    let wf = width as f32;
+    let hf = height as f32;
+    for inst in instances {
+        let cx = (((inst.x_norm + 1.0) * 0.5) * wf) as i32;
+        let half_w = ((inst.body_width * wf * 0.35) as i32).max(1);
+        let y_hi = ((1.0 - inst.high_y.clamp(0.0, 1.0)) * hf) as i32;
+        let y_lo = ((1.0 - inst.low_y.clamp(0.0, 1.0)) * hf) as i32;
+        let y_o = ((1.0 - inst.open_y.clamp(0.0, 1.0)) * hf) as i32;
+        let y_c = ((1.0 - inst.close_y.clamp(0.0, 1.0)) * hf) as i32;
+        let col = if (inst.flags & 1) != 0 {
+            [0x26, 0xA6, 0x9A, 0xFF]
+        } else {
+            [0xEF, 0x53, 0x50, 0xFF]
+        };
+        // Wick
+        fill_rect(cx, y_hi.min(y_lo), cx + 1, y_hi.max(y_lo).max(y_hi.min(y_lo) + 1), col, false);
+        // Body
+        let bt = y_o.min(y_c);
+        let bb = y_o.max(y_c).max(bt + 2);
+        fill_rect(cx - half_w, bt, cx + half_w + 1, bb, col, false);
+    }
+
+    pixels_touched
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LatencyPercentilesMs {
     pub p50_ms: f64,
@@ -134,6 +242,16 @@ pub struct ChartBenchScenario {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RasterBenchScenario {
+    pub chart_count: usize,
+    pub resolution_per_chart: String,
+    pub concurrent_backtest_running: bool,
+    pub raster_latency: LatencyPercentilesMs,
+    pub dropped_frames_over_4_167ms: usize,
+    pub megapixels_per_sec: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessMemoryStats {
     pub rss_mb: f64,
     pub peak_rss_mb: f64,
@@ -147,6 +265,7 @@ pub struct BenchmarkSuiteReport {
     pub target_fps: u32,
     pub frame_budget_ms: f64,
     pub chart_scenarios: Vec<ChartBenchScenario>,
+    pub software_raster_scenarios: Vec<RasterBenchScenario>,
     pub incremental_analysis_latency: LatencyPercentilesMs,
     pub rust_100k_indicators_total_ms: f64,
     pub rust_100k_indicators_bars_per_sec: f64,
@@ -196,7 +315,8 @@ fn percentiles(mut samples_ms: Vec<f64>, target_ms: f64) -> LatencyPercentilesMs
     }
 }
 
-/// Runs the real V8 benchmark suite (1/4/8 charts x 100k bars, 100k indicators, 2k Hindsight recall, RSS, replay).
+/// Runs the real V8 benchmark suite (1/4/8 charts x 100k bars LOD packing + real RGBA8 software pixel rasterization,
+/// 100k indicators, 2k Hindsight recall, Linux RSS, and event-driven replay throughput).
 pub fn run_v8_benchmark_suite(bars_per_chart: usize, frames: usize) -> BenchmarkSuiteReport {
     let raw_candles = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), bars_per_chart, 42);
     let col = ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &raw_candles);
@@ -287,6 +407,50 @@ pub fn run_v8_benchmark_suite(bars_per_chart: usize, frames: usize) -> Benchmark
         instances_per_frame_total: measured_conc_instances,
     });
 
+    // --- EXP-018: Real RGBA8 Pixel-Framebuffer Software Rasterization Benchmark ---
+    let mut software_raster_scenarios = Vec::new();
+    let raster_frames = frames.clamp(12, 60);
+    let fvg_bands = [(0.32f32, 0.39f32, true), (0.64f32, 0.71f32, false)];
+    let level_ys = [0.22f32, 0.50f32, 0.78f32];
+    for (chart_count, cw, ch) in [(1usize, 1280usize, 720usize), (4usize, 640usize, 360usize)] {
+        let mut bufs: Vec<Vec<GpuCandleInstance>> = (0..chart_count)
+            .map(|_| Vec::with_capacity(512))
+            .collect();
+        let mut framebuffers: Vec<Vec<u8>> = (0..chart_count)
+            .map(|_| vec![0u8; cw * ch * 4])
+            .collect();
+        let mut r_times = Vec::with_capacity(raster_frames);
+        let mut total_px = 0usize;
+        let viewport_bars = 2500.min(bars_per_chart);
+        for f in 0..raster_frames {
+            let offset = (f * 31) % bars_per_chart.saturating_sub(viewport_bars).max(1);
+            let t0 = Instant::now();
+            for c_idx in 0..chart_count {
+                build_lod_gpu_batch(&col, offset, offset + viewport_bars, cw, &mut bufs[c_idx]);
+                total_px += rasterize_chart_framebuffer(
+                    cw,
+                    ch,
+                    &bufs[c_idx],
+                    &fvg_bands,
+                    &level_ys,
+                    &mut framebuffers[c_idx],
+                );
+            }
+            r_times.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        let sum_secs = (r_times.iter().sum::<f64>() / 1000.0).max(1e-6);
+        let dropped = r_times.iter().filter(|&&t| t > 4.167).count();
+        let mpix_s = (((total_px as f64) / 1_000_000.0) / sum_secs * 10.0).round() / 10.0;
+        software_raster_scenarios.push(RasterBenchScenario {
+            chart_count,
+            resolution_per_chart: format!("{cw}x{ch}"),
+            concurrent_backtest_running: false,
+            raster_latency: percentiles(r_times, 4.167),
+            dropped_frames_over_4_167ms: dropped,
+            megapixels_per_sec: mpix_s,
+        });
+    }
+
     // Incremental local analysis latency + full 100k-bar Rust indicator throughput (vs Python baseline)
     let mut ema8 = IncrementalEma::new(8);
     let mut atr14 = IncrementalAtr::new(14);
@@ -370,10 +534,11 @@ pub fn run_v8_benchmark_suite(bars_per_chart: usize, frames: usize) -> Benchmark
     BenchmarkSuiteReport {
         host_os: std::env::consts::OS.into(),
         host_arch: std::env::consts::ARCH.into(),
-        hardware_caveat: "Measured CPU geometry batching + LOD culling + 100k Rust indicators + 2k Hindsight recall + Linux RSS on headless Linux x86_64 VM. Full Apple Metal/wgpu display-to-glass 240 Hz verification requires target Apple Silicon macOS with 240 Hz display.".into(),
+        hardware_caveat: "Measured CPU geometry batching, LOD culling, real headless RGBA8 software pixel rasterization (EXP-018), 100k Rust indicators, 2k Hindsight recall, and Linux RSS on headless Linux x86_64 VM. Full Apple Metal/wgpu GPU display-to-glass 240 Hz verification requires target Apple Silicon macOS with 240 Hz display.".into(),
         target_fps: 240,
         frame_budget_ms: 4.167,
         chart_scenarios,
+        software_raster_scenarios,
         incremental_analysis_latency: percentiles(analysis_times, 100.0),
         rust_100k_indicators_total_ms: ind_total_ms,
         rust_100k_indicators_bars_per_sec: ind_bps,
@@ -394,5 +559,8 @@ mod tests {
         assert!(report.hindsight_2k_recall_latency.meets_target);
         assert!(report.replay_throughput_bars_per_sec > 500.0);
         assert_eq!(report.chart_scenarios.len(), 4);
+        assert_eq!(report.software_raster_scenarios.len(), 2);
+        assert!(report.software_raster_scenarios[0].megapixels_per_sec > 10.0);
     }
 }
+

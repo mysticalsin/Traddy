@@ -1343,6 +1343,98 @@ async fn iteration7_arrow_parquet_bar_driven_news_and_observation_aria_api() {
     server.abort();
 }
 
+#[tokio::test]
+async fn iteration8_tradezella_journal_wal_blind_practice_coach_and_settings_api() {
+    let tmp = std::env::temp_dir().join(format!(
+        "traddy_iter8_wal_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let data_dir = tmp.to_string_lossy().to_string();
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // 1. Save TradeZella Journal annotation & custom playbook -> verify WAL persistence
+    let ann_req = serde_json::json!({
+        "trade_id": "SIM-XAUUSD-1",
+        "playbook_id": "PB-ICC-CANONICAL",
+        "setup_tags": ["15M_BOS", "FVG_DISCOUNT"],
+        "mistake_tags": ["NONE"],
+        "rating": 5,
+        "notes": "Textbook NY Open continuation."
+    })
+    .to_string();
+    let (code, ann_body) = send_http_request(addr, "POST", "/api/journal/annotations", Some(&ann_req)).await;
+    assert_eq!(code, 200, "annotation failed: {ann_body}");
+
+    let pb_req = serde_json::json!({
+        "name": "NY Open Clean Reclaim",
+        "source_rule_ids": ["ICC-R05-5M-CHOCH-SESSION"],
+        "checklist": ["Wait for 15m close", "Confirm 5m CHoCH"]
+    })
+    .to_string();
+    let (code, pb_body) = send_http_request(addr, "POST", "/api/journal/playbooks", Some(&pb_req)).await;
+    assert_eq!(code, 200, "playbook failed: {pb_body}");
+
+    // 2. Blind Guided Practice Coach: masked bars hide symbol/date -> submit decision -> grade + reveal future
+    let (code, bp_body) = send_http_request(addr, "GET", "/api/coach/blind-practice?seed=5", None).await;
+    assert_eq!(code, 200);
+    let bp: serde_json::Value = serde_json::from_str(&bp_body).unwrap();
+    let drill_id = bp["drill_id"].as_str().unwrap().to_string();
+    assert!(bp["masked_label"].as_str().unwrap().starts_with("BLIND-"));
+    assert!(bp["bars_m5"].as_array().unwrap().len() >= 50);
+
+    let sub_req = serde_json::json!({
+        "drill_id": drill_id,
+        "decision": "ABSTAIN",
+        "stop_offset_pts": 1.2,
+        "target_offset_pts": 3.0
+    })
+    .to_string();
+    let (code, sub_body) = send_http_request(addr, "POST", "/api/coach/blind-practice/submit", Some(&sub_req)).await;
+    assert_eq!(code, 200, "blind submit failed: {sub_body}");
+    let sub: serde_json::Value = serde_json::from_str(&sub_body).unwrap();
+    assert!(sub["result"]["grade_score"].as_u64().unwrap() >= 75);
+    assert!(!sub["revealed_future_bars"].as_array().unwrap().is_empty());
+
+    // 3. Settings & Hindsight export
+    let set_req = serde_json::json!({
+        "model_routing_mode": "google-preferred",
+        "google_tier": "AI_ULTRA_2000"
+    })
+    .to_string();
+    let (code, set_body) = send_http_request(addr, "POST", "/api/settings", Some(&set_req)).await;
+    assert_eq!(code, 200);
+    let set_json: serde_json::Value = serde_json::from_str(&set_body).unwrap();
+    assert_eq!(set_json["google_daily_quota"], 2000);
+    assert_eq!(set_json["incremental_api_budget_usd"], "0");
+
+    let (code, exp_body) = send_http_request(addr, "GET", "/api/memory/export", None).await;
+    assert_eq!(code, 200);
+    let exp_json: serde_json::Value = serde_json::from_str(&exp_body).unwrap();
+    assert!(exp_json["exported_count"].as_u64().unwrap() >= 5);
+
+    server.abort();
+
+    // Verify SQLite WAL persistence across supervisor restart!
+    let recovered = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+    assert_eq!(recovered.journal_annotations["SIM-XAUUSD-1"].rating, 5);
+    assert!(recovered.playbooks.iter().any(|p| p.name == "NY Open Clean Reclaim"));
+    assert_eq!(recovered.blind_practice_history.len(), 1);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+
 
 
 

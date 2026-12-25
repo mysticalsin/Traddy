@@ -22,6 +22,7 @@ use ralph::{
     DURABLE_SWARM_FILES,
 };
 use rusqlite::{params, Connection};
+use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
@@ -49,8 +50,8 @@ use traddy_indicators::{
 };
 use traddy_inference::{
     run_adversarial_calibration_suite, run_adversarial_panel_with_evidence,
-    AdversarialEvidenceBundle, AdversarialVerdict, CliInferenceRequest, ModelRouter, PrivacyClass,
-    WorkloadKind,
+    AdversarialEvidenceBundle, AdversarialVerdict, CliInferenceRequest, GoogleSubscriptionTier,
+    ModelRouter, PrivacyClass, WorkloadKind,
 };
 use traddy_market_data::{
     generate_synthetic_icc_dataset, parse_ohlcv_csv, validate_bar_series_with_options,
@@ -140,6 +141,19 @@ impl SupervisorStateStore {
             );
             CREATE TABLE IF NOT EXISTS provider_policies (
                 account_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS journal_annotations (
+                trade_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS playbooks (
+                playbook_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS blind_practice_sessions (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT UNIQUE NOT NULL,
                 payload_json TEXT NOT NULL
             );",
         )
@@ -319,6 +333,139 @@ impl SupervisorStateStore {
             );
         }
     }
+
+    fn load_journal_annotations(&self) -> HashMap<String, TradeAnnotation> {
+        let mut out = HashMap::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT payload_json FROM journal_annotations")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    if let Ok(ann) = serde_json::from_str::<TradeAnnotation>(&r) {
+                        out.insert(ann.trade_id.clone(), ann);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn save_journal_annotation(&self, ann: &TradeAnnotation) {
+        if let Ok(json) = serde_json::to_string(ann) {
+            let _ = self.conn.execute(
+                "INSERT INTO journal_annotations (trade_id, payload_json) VALUES (?1, ?2)
+                 ON CONFLICT(trade_id) DO UPDATE SET payload_json = excluded.payload_json",
+                params![ann.trade_id, json],
+            );
+        }
+    }
+
+    fn load_playbooks(&self) -> Vec<TradingPlaybook> {
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT payload_json FROM playbooks ORDER BY playbook_id ASC")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    if let Ok(pb) = serde_json::from_str::<TradingPlaybook>(&r) {
+                        out.push(pb);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn save_playbook(&self, pb: &TradingPlaybook) {
+        if let Ok(json) = serde_json::to_string(pb) {
+            let _ = self.conn.execute(
+                "INSERT INTO playbooks (playbook_id, payload_json) VALUES (?1, ?2)
+                 ON CONFLICT(playbook_id) DO UPDATE SET payload_json = excluded.payload_json",
+                params![pb.playbook_id, json],
+            );
+        }
+    }
+
+    fn load_blind_practice_sessions(&self) -> Vec<BlindPracticeResult> {
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT payload_json FROM blind_practice_sessions ORDER BY seq ASC")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    if let Ok(rec) = serde_json::from_str::<BlindPracticeResult>(&r) {
+                        out.push(rec);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn save_blind_practice_session(&self, rec: &BlindPracticeResult) {
+        if let Ok(json) = serde_json::to_string(rec) {
+            let _ = self.conn.execute(
+                "INSERT OR REPLACE INTO blind_practice_sessions (session_id, payload_json) VALUES (?1, ?2)",
+                params![rec.session_id, json],
+            );
+        }
+    }
+}
+
+/// TradeZella-style user journal annotation persisted in SQLite WAL.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TradeAnnotation {
+    pub trade_id: String,
+    pub playbook_id: String,
+    pub setup_tags: Vec<String>,
+    pub mistake_tags: Vec<String>,
+    pub rating: u8, // 1..=5
+    pub notes: String,
+    pub updated_at_ms: i64,
+}
+
+/// Reusable Trading Playbook linked to source-grounded rules (`JOURNAL_AND_REPLAY.md`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TradingPlaybook {
+    pub playbook_id: String,
+    pub name: String,
+    pub source_rule_ids: Vec<String>,
+    pub checklist: Vec<String>,
+    pub created_at_ms: i64,
+}
+
+/// Active hidden Blind Guided Practice drill held server-side until the trader submits a decision.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveBlindDrill {
+    pub drill_id: String,
+    pub masked_label: String,
+    pub real_symbol: String,
+    pub cursor_index: usize,
+    pub price_scale: f64,
+    pub price_offset: f64,
+    pub expected_posture: String, // "BUY" | "SELL" | "ABSTAIN"
+    pub expected_rule_id: String,
+    pub expected_reason: String,
+}
+
+/// Graded Blind Guided Practice session outcome persisted in SQLite WAL (`AI_TRADING_COACH.md`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlindPracticeResult {
+    pub session_id: String,
+    pub drill_id: String,
+    pub masked_label: String,
+    pub revealed_symbol: String,
+    pub revealed_time_ms: i64,
+    pub user_decision: String, // "BUY" | "SELL" | "ABSTAIN"
+    pub expected_posture: String,
+    pub grade_score: u8, // 0..=100
+    pub rule_adherence: String,
+    pub simulated_outcome_r: f64,
+    pub coaching_feedback: String,
+    pub created_at_ms: i64,
 }
 
 /// Actual broker execution record imported via CSV (strictly segregated from `SYNTHETIC_SIMULATION`).
@@ -384,6 +531,11 @@ pub struct SupervisorEngine {
     pub champion_registry: ChampionRegistry,
     pub last_live_proposal: Option<ManualLiveProposal>,
     pub imported_actual_fills: Vec<ActualBrokerFill>,
+    pub journal_annotations: HashMap<String, TradeAnnotation>,
+    pub playbooks: Vec<TradingPlaybook>,
+    pub active_blind_drills: HashMap<String, ActiveBlindDrill>,
+    pub blind_practice_history: Vec<BlindPracticeResult>,
+    pub google_tier: GoogleSubscriptionTier,
     pub ralph_history: Vec<RalphIterationRecord>,
     pub ralph_max_budget: u32,
     pub chart_profiles_json: serde_json::Value,
@@ -690,6 +842,48 @@ impl SupervisorEngine {
                 Err(e) => (None, Some(e.to_string())),
             };
 
+        let journal_annotations = state_store.load_journal_annotations();
+        let mut playbooks = state_store.load_playbooks();
+        if playbooks.is_empty() {
+            let defaults = vec![
+                TradingPlaybook {
+                    playbook_id: "PB-ICC-CANONICAL".into(),
+                    name: "ICC Canonical Wave (15m BOS -> FVG -> 5m CHoCH)".into(),
+                    source_rule_ids: vec![
+                        "ICC-R01-WAVE-MODEL".into(),
+                        "ICC-R03-15M-BOS-BODY".into(),
+                        "ICC-R04-3CANDLE-FVG".into(),
+                        "ICC-R05-5M-CHOCH-SESSION".into(),
+                    ],
+                    checklist: vec![
+                        "15m closed-bar body break (reject wick-only sweeps)".into(),
+                        "Controlled correction into 3-candle FVG / discount zone".into(),
+                        "5m CHoCH confirmation inside London/NY liquidity window".into(),
+                        "Stop behind Local Creator; TP1 60% partial -> SL to Break-Even".into(),
+                    ],
+                    created_at_ms: seed_ts,
+                },
+                TradingPlaybook {
+                    playbook_id: "PB-NO-TRADE-DISCIPLINE".into(),
+                    name: "No-Trade Zone & Wick-Sweep Abstention".into(),
+                    source_rule_ids: vec![
+                        "ICC-R02-NO-TRADE-ZONE".into(),
+                        "ICC-R03-15M-BOS-BODY".into(),
+                    ],
+                    checklist: vec![
+                        "Identify mid-range chop or unconfirmed wick-only sweep".into(),
+                        "Wait without forcing entries when no genuine wave is confirmed".into(),
+                    ],
+                    created_at_ms: seed_ts,
+                },
+            ];
+            for pb in &defaults {
+                state_store.save_playbook(pb);
+            }
+            playbooks = defaults;
+        }
+        let blind_practice_history = state_store.load_blind_practice_sessions();
+
         Ok(Self {
             workspace_root: workspace_root.to_string(),
             storage_mode,
@@ -724,6 +918,11 @@ impl SupervisorEngine {
             champion_registry,
             last_live_proposal: None,
             imported_actual_fills: restored_actual_fills,
+            journal_annotations,
+            playbooks,
+            active_blind_drills: HashMap::new(),
+            blind_practice_history,
+            google_tier: GoogleSubscriptionTier::AiPro1500,
             ralph_history: restored_ralph_history,
             ralph_max_budget: 10,
             chart_profiles_json: read_json("config/chart_profiles.json"),
@@ -3497,6 +3696,540 @@ async fn post_memory_sync_upstream(State(st): State<SharedSupervisor>) -> impl I
     Json(report)
 }
 
+async fn get_memory_export(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    let records = guard.memory.export_all();
+    Json(serde_json::json!({
+        "schema_version": "1.0.0",
+        "exported_count": records.len(),
+        "bank_counts": guard.memory.bank_counts(),
+        "records": records,
+    }))
+}
+
+async fn get_journal_annotations(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    let list: Vec<TradeAnnotation> = guard.journal_annotations.values().cloned().collect();
+    Json(serde_json::json!({
+        "annotations": list,
+        "by_trade_id": guard.journal_annotations,
+    }))
+}
+
+#[derive(Deserialize)]
+struct SaveAnnotationReq {
+    trade_id: String,
+    playbook_id: Option<String>,
+    setup_tags: Option<Vec<String>>,
+    mistake_tags: Option<Vec<String>>,
+    rating: Option<u8>,
+    notes: Option<String>,
+}
+
+async fn post_journal_annotations(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<SaveAnnotationReq>,
+) -> impl IntoResponse {
+    if req.trade_id.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "trade_id cannot be empty"})),
+        );
+    }
+    let mut guard = st.lock().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let ann = TradeAnnotation {
+        trade_id: req.trade_id.trim().to_string(),
+        playbook_id: req
+            .playbook_id
+            .unwrap_or_else(|| "PB-ICC-CANONICAL".into()),
+        setup_tags: req.setup_tags.unwrap_or_default(),
+        mistake_tags: req.mistake_tags.unwrap_or_default(),
+        rating: req.rating.unwrap_or(3).clamp(1, 5),
+        notes: req.notes.unwrap_or_default(),
+        updated_at_ms: now_ms,
+    };
+    guard.state_store.save_journal_annotation(&ann);
+    guard
+        .journal_annotations
+        .insert(ann.trade_id.clone(), ann.clone());
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "status": "SAVED_WAL",
+            "annotation": ann,
+            "by_trade_id": guard.journal_annotations,
+        })),
+    )
+}
+
+async fn get_journal_playbooks(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    Json(serde_json::json!({
+        "playbooks": guard.playbooks,
+    }))
+}
+
+#[derive(Deserialize)]
+struct SavePlaybookReq {
+    playbook_id: Option<String>,
+    name: String,
+    source_rule_ids: Option<Vec<String>>,
+    checklist: Option<Vec<String>>,
+}
+
+async fn post_journal_playbooks(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<SavePlaybookReq>,
+) -> impl IntoResponse {
+    if req.name.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "playbook name cannot be empty"})),
+        );
+    }
+    let mut guard = st.lock().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let pb_id = req
+        .playbook_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("PB-USER-{}", guard.playbooks.len() + 1));
+    let pb = TradingPlaybook {
+        playbook_id: pb_id.clone(),
+        name: req.name.trim().to_string(),
+        source_rule_ids: req.source_rule_ids.unwrap_or_default(),
+        checklist: req.checklist.unwrap_or_default(),
+        created_at_ms: now_ms,
+    };
+    guard.state_store.save_playbook(&pb);
+    if let Some(existing) = guard.playbooks.iter_mut().find(|p| p.playbook_id == pb_id) {
+        *existing = pb.clone();
+    } else {
+        guard.playbooks.push(pb.clone());
+    }
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "status": "SAVED_WAL",
+            "playbook": pb,
+            "playbooks": guard.playbooks,
+        })),
+    )
+}
+
+#[derive(Deserialize)]
+struct BlindDrillQuery {
+    seed: Option<u64>,
+}
+
+async fn get_blind_practice(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<BlindDrillQuery>,
+) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    let seed = q
+        .seed
+        .unwrap_or_else(|| (guard.blind_practice_history.len() as u64) + 1);
+    let symbols = ["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"];
+    let sym = symbols[(seed as usize) % symbols.len()];
+    let (research_bars, wave_cfg, rules) = {
+        let twin = guard
+            .twins
+            .get(sym)
+            .or_else(|| guard.twins.get("XAUUSD"))
+            .unwrap();
+        (
+            twin.research_bars_excluding_holdout(0.20).to_vec(),
+            guard.wave_config.clone(),
+            guard.rules.clone(),
+        )
+    };
+    let max_idx = research_bars.len().saturating_sub(32).max(96);
+    let cursor = 96 + (((seed as usize) * 37) % (max_idx.saturating_sub(95).max(1)));
+    let visible = &research_bars[..=cursor.min(research_bars.len() - 1)];
+
+    // Evaluate genuine ICC WaveStateMachine strictly on visible bars (ZERO future leakage!)
+    let mut fsm = WaveStateMachine::new(sym, wave_cfg);
+    let visible_m15 = traddy_market_data::resample_causal(visible, Timeframe::M15);
+    for b15 in &visible_m15 {
+        if b15.is_closed {
+            fsm.on_m15_bar(b15, &rules);
+        }
+    }
+    let mut last_prop: Option<WaveSetupProposal> = None;
+    for b5 in visible.iter().rev().take(12).rev() {
+        if let Some(p) = fsm.on_m5_bar(b5, &rules) {
+            last_prop = Some(p);
+        }
+    }
+    let (expected_posture, expected_rule_id, expected_reason) = match last_prop {
+        Some(p) => (
+            match p.side {
+                Side::Buy => "BUY".to_string(),
+                Side::Sell => "SELL".to_string(),
+            },
+            "ICC-R05-5M-CHOCH-SESSION".to_string(),
+            format!(
+                "Confirmed 15m body-close BOS + FVG pullback + 5m CHoCH ({:?})",
+                p.side
+            ),
+        ),
+        None => (
+            "ABSTAIN".to_string(),
+            "ICC-R02-NO-TRADE-ZONE".to_string(),
+            format!(
+                "No genuine confirmed wave yet (state={:?}); waiting protects capital per ICC-R02.",
+                fsm.state
+            ),
+        ),
+    };
+
+    // Apply deterministic blind masking (normalized price index ~100.00 + synthetic relative clock!)
+    let anchor_px = visible
+        .last()
+        .and_then(|b| b.close.to_f64())
+        .unwrap_or(100.0)
+        .max(1e-6);
+    let price_scale = 100.0 / anchor_px;
+    let price_offset = 1000.0 + ((seed % 17) as f64) * 13.0;
+    let base_fake_ts = 1_700_000_000_000i64;
+    let mask_bar = |i: usize, b: &traddy_domain::Candle| -> serde_json::Value {
+        let m = |d: Decimal| {
+            let v = d.to_f64().unwrap_or(anchor_px) * price_scale + price_offset;
+            format!("{v:.2}")
+        };
+        let fake_open = base_fake_ts + (i as i64) * b.timeframe.duration_ms();
+        serde_json::json!({
+            "symbol": format!("BLIND-{:04}", (seed * 73 + 19) % 9999),
+            "timeframe": format!("{:?}", b.timeframe),
+            "open_time_ms": fake_open,
+            "close_time_ms": fake_open + b.timeframe.duration_ms(),
+            "open": m(b.open),
+            "high": m(b.high),
+            "low": m(b.low),
+            "close": m(b.close),
+            "volume": b.volume.to_string(),
+            "spread_ticks": b.spread_ticks,
+            "is_closed": true,
+            "source": "BLIND_MASKED_PRACTICE",
+            "is_synthetic": true
+        })
+    };
+
+    let drill_id = format!("DRILL-S{seed}-C{cursor}");
+    let masked_label = format!("BLIND-{:04}", (seed * 73 + 19) % 9999);
+    let masked_m5: Vec<serde_json::Value> = visible
+        .iter()
+        .rev()
+        .take(96)
+        .rev()
+        .enumerate()
+        .map(|(i, b)| mask_bar(i, b))
+        .collect();
+    let masked_m15: Vec<serde_json::Value> = visible_m15
+        .iter()
+        .rev()
+        .take(48)
+        .rev()
+        .enumerate()
+        .map(|(i, b)| mask_bar(i, b))
+        .collect();
+
+    guard.active_blind_drills.insert(
+        drill_id.clone(),
+        ActiveBlindDrill {
+            drill_id: drill_id.clone(),
+            masked_label: masked_label.clone(),
+            real_symbol: sym.to_string(),
+            cursor_index: cursor,
+            price_scale,
+            price_offset,
+            expected_posture,
+            expected_rule_id,
+            expected_reason,
+        },
+    );
+
+    let avg_grade = if guard.blind_practice_history.is_empty() {
+        0.0
+    } else {
+        (guard
+            .blind_practice_history
+            .iter()
+            .map(|h| h.grade_score as f64)
+            .sum::<f64>()
+            / guard.blind_practice_history.len() as f64
+            * 10.0)
+            .round()
+            / 10.0
+    };
+
+    Json(serde_json::json!({
+        "drill_id": drill_id,
+        "masked_label": masked_label,
+        "masked_current_price": format!("{:.2}", anchor_px * price_scale + price_offset),
+        "bars_m5": masked_m5,
+        "bars_m15": masked_m15,
+        "hidden_future_bars_available": 24,
+        "history": guard.blind_practice_history,
+        "learning_curve": {
+            "completed_drills": guard.blind_practice_history.len(),
+            "average_grade_score": avg_grade,
+        }
+    }))
+}
+
+#[derive(Deserialize)]
+struct SubmitBlindDrillReq {
+    drill_id: String,
+    decision: String, // "BUY" | "SELL" | "ABSTAIN"
+    stop_offset_pts: Option<f64>,
+    target_offset_pts: Option<f64>,
+}
+
+async fn post_blind_practice_submit(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<SubmitBlindDrillReq>,
+) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    let Some(drill) = guard.active_blind_drills.remove(&req.drill_id) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": format!("unknown or already graded drill_id '{}'", req.drill_id)})),
+        );
+    };
+    let decision = req.decision.trim().to_uppercase();
+    if !matches!(decision.as_str(), "BUY" | "SELL" | "ABSTAIN") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "decision must be BUY, SELL, or ABSTAIN"})),
+        );
+    }
+
+    let research_bars = guard
+        .twins
+        .get(&drill.real_symbol)
+        .unwrap()
+        .research_bars_excluding_holdout(0.20)
+        .to_vec();
+    let cur_bar = &research_bars[drill.cursor_index.min(research_bars.len() - 1)];
+    let entry_px = cur_bar.close.to_f64().unwrap_or(100.0);
+    let future_end = (drill.cursor_index + 25).min(research_bars.len());
+    let future_bars = &research_bars[(drill.cursor_index + 1).min(research_bars.len())..future_end];
+
+    let risk_real = (req.stop_offset_pts.unwrap_or(1.2).max(0.2)) / drill.price_scale;
+    let reward_real = (req.target_offset_pts.unwrap_or(3.0).max(0.4)) / drill.price_scale;
+    let mut outcome_r = 0.0f64;
+
+    if decision == "BUY" || decision == "SELL" {
+        let sl = if decision == "BUY" {
+            entry_px - risk_real
+        } else {
+            entry_px + risk_real
+        };
+        let tp = if decision == "BUY" {
+            entry_px + reward_real
+        } else {
+            entry_px - reward_real
+        };
+        let mut closed = false;
+        for fb in future_bars {
+            let lo = fb.low.to_f64().unwrap_or(entry_px);
+            let hi = fb.high.to_f64().unwrap_or(entry_px);
+            if decision == "BUY" {
+                if lo <= sl {
+                    outcome_r = -1.0;
+                    closed = true;
+                    break;
+                }
+                if hi >= tp {
+                    outcome_r = reward_real / risk_real;
+                    closed = true;
+                    break;
+                }
+            } else {
+                if hi >= sl {
+                    outcome_r = -1.0;
+                    closed = true;
+                    break;
+                }
+                if lo <= tp {
+                    outcome_r = reward_real / risk_real;
+                    closed = true;
+                    break;
+                }
+            }
+        }
+        if !closed {
+            if let Some(last) = future_bars.last() {
+                let lc = last.close.to_f64().unwrap_or(entry_px);
+                outcome_r = if decision == "BUY" {
+                    (lc - entry_px) / risk_real
+                } else {
+                    (entry_px - lc) / risk_real
+                };
+            }
+        }
+    }
+    outcome_r = (outcome_r * 100.0).round() / 100.0;
+
+    let (grade_score, rule_adherence, coaching_feedback) = if decision == drill.expected_posture {
+        (
+            95u8,
+            format!("ALIGNED ({})", drill.expected_rule_id),
+            format!(
+                "Disciplined match with {}: {}. Outcome over hidden +24 bars: {:+.2}R.",
+                drill.expected_rule_id, drill.expected_reason, outcome_r
+            ),
+        )
+    } else if decision == "ABSTAIN" {
+        (
+            75u8,
+            "CONSERVATIVE_PASS".into(),
+            format!(
+                "You abstained when {} favored {}; conservative patience avoids forcing trades, though review the confirmed trigger.",
+                drill.expected_rule_id, drill.expected_posture
+            ),
+        )
+    } else {
+        (
+            35u8,
+            format!("VIOLATION ({})", drill.expected_rule_id),
+            format!(
+                "Forced {} against {} (expected {}). {}. Simulated hidden-future result: {:+.2}R.",
+                decision, drill.expected_rule_id, drill.expected_posture, drill.expected_reason, outcome_r
+            ),
+        )
+    };
+
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let result = BlindPracticeResult {
+        session_id: format!("BP-{}", guard.blind_practice_history.len() + 1),
+        drill_id: drill.drill_id,
+        masked_label: drill.masked_label,
+        revealed_symbol: drill.real_symbol,
+        revealed_time_ms: cur_bar.close_time_ms,
+        user_decision: decision,
+        expected_posture: drill.expected_posture,
+        grade_score,
+        rule_adherence,
+        simulated_outcome_r: outcome_r,
+        coaching_feedback,
+        created_at_ms: now_ms,
+    };
+    guard.state_store.save_blind_practice_session(&result);
+    guard.blind_practice_history.push(result.clone());
+    let _ = guard.audit.append(
+        now_ms,
+        "ai-trading-coach",
+        "BLIND_PRACTICE_GRADED",
+        &format!(
+            "Graded blind practice {} ({}) -> score {}/100 ({})",
+            result.session_id, result.revealed_symbol, result.grade_score, result.rule_adherence
+        ),
+        &serde_json::json!({"decision": result.user_decision, "outcome_r": result.simulated_outcome_r}),
+    );
+
+    let revealed_future: Vec<serde_json::Value> = future_bars
+        .iter()
+        .map(|b| {
+            serde_json::json!({
+                "open_time_ms": b.open_time_ms,
+                "close_time_ms": b.close_time_ms,
+                "open": b.open.to_string(),
+                "high": b.high.to_string(),
+                "low": b.low.to_string(),
+                "close": b.close.to_string(),
+            })
+        })
+        .collect();
+
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "result": result,
+            "revealed_future_bars": revealed_future,
+            "history": guard.blind_practice_history,
+        })),
+    )
+}
+
+async fn get_settings(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    Json(serde_json::json!({
+        "model_routing_mode": guard.model_router.mode,
+        "google_tier": guard.google_tier,
+        "google_daily_quota": guard.google_tier.documented_daily_quota(),
+        "incremental_api_budget_usd": guard.model_router.incremental_api_budget_usd,
+        "allow_paid_api": guard.model_router.allow_paid_api,
+        "block_course_exfiltration": guard.model_router.block_course_exfiltration,
+        "allow_automated_live_submission": false,
+        "execution_mode": guard.execution_config.mode,
+        "risk_limits": guard.risk_limits,
+        "chart_profiles": guard.chart_profiles_json,
+        "memory_bank_counts": guard.memory.bank_counts(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct UpdateSettingsReq {
+    model_routing_mode: Option<ModelRoutingMode>,
+    google_tier: Option<GoogleSubscriptionTier>,
+    custom_chart_profile: Option<serde_json::Value>,
+}
+
+async fn post_settings(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<UpdateSettingsReq>,
+) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    if let Some(mode) = req.model_routing_mode {
+        guard.model_router.mode = mode;
+    }
+    if let Some(tier) = req.google_tier {
+        guard.google_tier = tier;
+        guard.model_router.configure_google_tier(tier);
+    }
+    if let Some(prof) = req.custom_chart_profile {
+        if let Some(arr) = guard
+            .chart_profiles_json
+            .get_mut("profiles")
+            .and_then(|v| v.as_array_mut())
+        {
+            if let Some(pid) = prof.get("id").and_then(|v| v.as_str()) {
+                if let Some(existing) = arr
+                    .iter_mut()
+                    .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(pid))
+                {
+                    *existing = prof;
+                } else {
+                    arr.push(prof);
+                }
+            }
+        }
+    }
+    // Non-negotiable invariant: incremental API budget remains $0 and paid API remains disabled unless explicitly audited!
+    let routing_mode = guard.model_router.mode;
+    let google_tier = guard.google_tier;
+    let budget_usd = guard.model_router.incremental_api_budget_usd;
+    let _ = guard.audit.append(
+        chrono::Utc::now().timestamp_millis(),
+        "settings",
+        "SETTINGS_UPDATED",
+        &format!("Updated routing={routing_mode:?}, google_tier={google_tier:?}"),
+        &serde_json::json!({"incremental_api_budget_usd": budget_usd}),
+    );
+
+    Json(serde_json::json!({
+        "status": "UPDATED",
+        "model_routing_mode": guard.model_router.mode,
+        "google_tier": guard.google_tier,
+        "google_daily_quota": guard.google_tier.documented_daily_quota(),
+        "incremental_api_budget_usd": guard.model_router.incremental_api_budget_usd,
+        "chart_profiles": guard.chart_profiles_json,
+    }))
+}
+
 pub fn build_router(state: SharedSupervisor) -> Router {
     let allowed_origins = [
         HeaderValue::from_static("http://127.0.0.1:8787"),
@@ -3556,10 +4289,16 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/memory/recall", post(post_memory_recall))
         .route("/api/memory/reflect", post(post_memory_reflect))
         .route("/api/memory/sync-upstream", post(post_memory_sync_upstream))
+        .route("/api/memory/export", get(get_memory_export))
         .route("/api/benchmarks", get(get_benchmarks))
         .route("/api/experiments", get(get_experiments))
         .route("/api/journal/import-csv", post(post_journal_import_csv))
         .route("/api/journal/actual-fills", get(get_journal_actual_fills))
+        .route("/api/journal/annotations", get(get_journal_annotations).post(post_journal_annotations))
+        .route("/api/journal/playbooks", get(get_journal_playbooks).post(post_journal_playbooks))
+        .route("/api/coach/blind-practice", get(get_blind_practice))
+        .route("/api/coach/blind-practice/submit", post(post_blind_practice_submit))
+        .route("/api/settings", get(get_settings).post(post_settings))
         .route("/api/orchestrator", get(get_orchestrator))
         .route("/api/orchestrator/run-iteration", post(post_orchestrator_run_iteration))
         .route("/ws/stream", get(ws_stream))

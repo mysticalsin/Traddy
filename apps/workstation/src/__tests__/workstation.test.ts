@@ -187,6 +187,52 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
       wsUrl: "wss://traddy.local/ws/stream",
     });
   });
+
+  it("matches exact US Eastern DST transitions (2nd Sunday March 07:00 UTC to 1st Sunday Nov 06:00 UTC)", async () => {
+    const { isUsDstUtc } = await import("../components/CanvasChart");
+    // 2026: 2nd Sunday of March is Mar 8; 1st Sunday of Nov is Nov 1
+    expect(isUsDstUtc(Date.UTC(2026, 2, 8, 6, 59, 59))).toBe(false);
+    expect(isUsDstUtc(Date.UTC(2026, 2, 8, 7, 0, 0))).toBe(true);
+    expect(isUsDstUtc(Date.UTC(2026, 6, 15, 13, 30, 0))).toBe(true);
+    expect(isUsDstUtc(Date.UTC(2026, 10, 1, 5, 59, 59))).toBe(true);
+    expect(isUsDstUtc(Date.UTC(2026, 10, 1, 6, 0, 0))).toBe(false);
+    expect(isUsDstUtc(Date.UTC(2026, 11, 25, 14, 0, 0))).toBe(false);
+  });
+
+  it("wires all 12 workspace keyboard shortcuts, SettingsModal, Arrow/Parquet, Blind Practice, and TradeZella APIs", () => {
+    const app = fs.readFileSync(path.resolve(__dirname, "../App.tsx"), "utf8");
+    const api = fs.readFileSync(path.resolve(__dirname, "../api.ts"), "utf8");
+    const chart = fs.readFileSync(path.resolve(__dirname, "../components/CanvasChart.tsx"), "utf8");
+    const settings = fs.readFileSync(path.resolve(__dirname, "../components/SettingsModal.tsx"), "utf8");
+
+    for (const k of ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="]) {
+      expect(app).toContain(`keyHint: "${k}"`);
+    }
+    expect(app).toContain("SettingsModal");
+    expect(app).toContain('e.key === ","');
+
+    for (const endpoint of [
+      "/api/market/export-arrow",
+      "/api/market/export-parquet",
+      "/api/market/data-quality",
+      "/api/journal/annotations",
+      "/api/journal/playbooks",
+      "/api/coach/blind-practice",
+      "/api/coach/blind-practice/submit",
+      "/api/settings",
+      "/api/memory/export",
+      "/api/observation/verify",
+      "/api/swarm/calibration",
+    ]) {
+      expect(api).toContain(endpoint);
+    }
+
+    expect(chart).toContain("panOffset");
+    expect(chart).toContain("visibleCount");
+    expect(chart).toContain("syncTimestampMs");
+    expect(chart).toContain("hideTimestamps");
+    expect(chart).toContain("tradeMarkers");
+    expect(settings).toContain("AI_ULTRA_2000");
+    expect(settings).toContain("Incremental API Budget");
+  });
 });
-
-

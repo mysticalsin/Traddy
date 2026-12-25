@@ -1,0 +1,104 @@
+{
+  "experiment_id": "EXP-019",
+  "timestamp_utc": "2026-12-25T13:11:32.895899+00:00",
+  "url": "http://127.0.0.1:8787",
+  "viewport": "1440x900",
+  "browser_engine": "headless Google Chrome (Playwright sync_api)",
+  "hardware_caveat": "Measured in headless Linux Chromium (software Skia compositor at 60 Hz Chromium rAF cadence). Validates real DOM/Canvas2D interactive frame time, zero console/page errors, zero layout overflow, and replay responsiveness; 240 Hz display-to-glass requires Apple Silicon macOS with a 240 Hz ProMotion/external display.",
+  "cold_boot_to_kpis_ms": 729.99,
+  "workspaces_tested": 12,
+  "workspace_nav_ms": [
+    {
+      "key": "1",
+      "workspace": "Command Center",
+      "render_ms": 51.61,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "2",
+      "workspace": "Trading Terminal",
+      "render_ms": 48.52,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "3",
+      "workspace": "Market Structure",
+      "render_ms": 44.67,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "4",
+      "workspace": "Macro & News",
+      "render_ms": 46.04,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "5",
+      "workspace": "Strategy IDE",
+      "render_ms": 30.36,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "6",
+      "workspace": "Backtest & Evolution",
+      "render_ms": 47.8,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "7",
+      "workspace": "Replay & Coach",
+      "render_ms": 47.73,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "8",
+      "workspace": "TradeZella Journal",
+      "render_ms": 45.8,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "9",
+      "workspace": "Funded Accounts",
+      "render_ms": 28.67,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "0",
+      "workspace": "Library & Provenance",
+      "render_ms": 30.89,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "-",
+      "workspace": "Swarm & Adversarial",
+      "render_ms": 30.13,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "=",
+      "workspace": "Hindsight Memory",
+      "render_ms": 26.07,
+      "horizontal_overflow": false
+    }
+  ],
+  "workspace_nav_p50_ms": 44.67,
+  "workspace_nav_p95_ms": 51.61,
+  "horizontal_overflow_count": 0,
+  "horizontal_overflow_details": [],
+  "terminal_pan_zoom_raf_samples": 56,
+  "terminal_pan_zoom_raf_p50_ms": 16.7,
+  "terminal_pan_zoom_raf_p95_ms": 16.8,
+  "terminal_pan_zoom_raf_p99_ms": 16.8,
+  "terminal_canvas_draw_hud": "Draw 0.60ms \u00b7 p50 0.70 \u00b7 p95 5.30 / 4.17ms",
+  "replay_step_samples": 15,
+  "replay_step_input_to_present_p50_ms": 33.2,
+  "replay_step_input_to_present_p95_ms": 50.25,
+  "replay_step_mean_ms": 33.6,
+  "blind_guided_practice_masked_verified": true,
+  "blind_guided_practice_grade_verified": true,
+  "settings_modal_shortcut_verified": true,
+  "chromium_js_heap_used_mb": 12.73,
+  "page_errors": [],
+  "console_errors": [],
+  "passed": true
+}

@@ -28,6 +28,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  apiBase: getApiBase,
   health: () => request<any>("/api/health"),
   toggleKillSwitch: (engaged: boolean, reason: string) =>
     request<any>("/api/kill-switch", {
@@ -48,18 +49,68 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  cancelPaperOrder: (order_id: string, reason = "User canceled in workstation") =>
+    request<any>("/api/paper/order/cancel", {
+      method: "POST",
+      body: JSON.stringify({ order_id, reason }),
+    }),
+  closePaperPosition: (position_id: string, reason = "Manual paper close") =>
+    request<any>("/api/paper/position/close", {
+      method: "POST",
+      body: JSON.stringify({ position_id, reason }),
+    }),
   backtest: (symbol: string) =>
     request<any>(`/api/backtest?symbol=${encodeURIComponent(symbol)}`),
-  news: () => request<any>("/api/news"),
+  evolution: (symbol: string) =>
+    request<any>(`/api/evolution?symbol=${encodeURIComponent(symbol)}`),
+  runEvolution: (payload: Record<string, unknown>) =>
+    request<any>("/api/evolution/run", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  evolutionLifecycle: (payload: Record<string, unknown>) =>
+    request<any>("/api/evolution/lifecycle", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  news: (symbol?: string, regime = "ALL", surprise = "ALL") => {
+    const qs = new URLSearchParams();
+    if (symbol) qs.set("symbol", symbol);
+    if (regime) qs.set("regime", regime);
+    if (surprise) qs.set("surprise", surprise);
+    return request<any>(`/api/news?${qs.toString()}`);
+  },
   strategyIde: () => request<any>("/api/strategy-ide"),
   compileStrategyIde: (ir: unknown) =>
     request<any>("/api/strategy-ide/compile", {
       method: "POST",
       body: JSON.stringify(ir),
     }),
+  backtestStrategyIde: (ir: unknown) =>
+    request<any>("/api/strategy-ide/backtest", {
+      method: "POST",
+      body: JSON.stringify(ir),
+    }),
   fundedAccounts: () => request<any>("/api/funded-accounts"),
+  saveFundedAccountPolicy: (payload: Record<string, unknown>) =>
+    request<any>("/api/funded-accounts/policy", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   library: () => request<any>("/api/library"),
   swarm: () => request<any>("/api/swarm"),
+  swarmCalibration: () => request<any>("/api/swarm/calibration"),
+  swarmCliTest: (prompt: string) =>
+    request<any>("/api/swarm/cli-test", {
+      method: "POST",
+      body: JSON.stringify({ prompt }),
+    }),
+  observationStatus: () => request<any>("/api/observation/status"),
+  verifyObservation: (payload: Record<string, unknown> = {}) =>
+    request<any>("/api/observation/verify", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   memory: () => request<any>("/api/memory"),
   recallMemory: (payload: Record<string, unknown>) =>
     request<any>("/api/memory/recall", {
@@ -71,6 +122,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ topic }),
     }),
+  exportMemory: () => request<any>("/api/memory/export"),
   benchmarks: () => request<any>("/api/benchmarks"),
   experiments: () => request<any>("/api/experiments"),
   actualFills: () => request<any>("/api/journal/actual-fills"),
@@ -78,6 +130,33 @@ export const api = {
     request<any>("/api/journal/import-csv", {
       method: "POST",
       body: JSON.stringify({ csv_text, account_alias }),
+    }),
+  journalAnnotations: () => request<any>("/api/journal/annotations"),
+  saveJournalAnnotation: (payload: Record<string, unknown>) =>
+    request<any>("/api/journal/annotations", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  journalPlaybooks: () => request<any>("/api/journal/playbooks"),
+  saveJournalPlaybook: (payload: Record<string, unknown>) =>
+    request<any>("/api/journal/playbooks", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  blindPractice: (seed?: number) =>
+    request<any>(
+      seed !== undefined ? `/api/coach/blind-practice?seed=${seed}` : "/api/coach/blind-practice",
+    ),
+  submitBlindPractice: (payload: Record<string, unknown>) =>
+    request<any>("/api/coach/blind-practice/submit", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  settings: () => request<any>("/api/settings"),
+  saveSettings: (payload: Record<string, unknown>) =>
+    request<any>("/api/settings", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   importMarketCsv: (
     symbol: string,
@@ -100,6 +179,12 @@ export const api = {
     }),
   exportColumnar: (symbol: string) =>
     request<any>(`/api/market/export-columnar?symbol=${encodeURIComponent(symbol)}`),
+  exportArrow: (symbol: string) =>
+    request<any>(`/api/market/export-arrow?symbol=${encodeURIComponent(symbol)}`),
+  exportParquet: (symbol: string) =>
+    request<any>(`/api/market/export-parquet?symbol=${encodeURIComponent(symbol)}`),
+  marketDataQuality: (symbol: string) =>
+    request<any>(`/api/market/data-quality?symbol=${encodeURIComponent(symbol)}`),
   adapterStatus: () => request<any>("/api/adapter/status"),
   sendTvAlert: (payload: Record<string, unknown>) =>
     request<any>("/api/adapter/tv-alert", {
@@ -112,5 +197,3 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 };
-
-
