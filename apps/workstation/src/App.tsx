@@ -137,6 +137,7 @@ export const App: React.FC = () => {
   const [playbooks, setPlaybooks] = useState<any[]>([]);
   const [wsStatus, setWsStatus] = useState<"connecting" | "live" | "fallback">("connecting");
   const [wsTick, setWsTick] = useState<any>(null);
+  const [blindPracticeCategory, setBlindPracticeCategory] = useState<string | null>(null);
 
   const sidebarDragRef = useRef<{ startX: number; startW: number }>({ startX: 0, startW: 224 });
 
@@ -263,6 +264,7 @@ export const App: React.FC = () => {
     } else if (workspace === "swarm") {
       api.swarm().then((d) => { setSwarm(d); setErrorBanner(""); }).catch(fail("Swarm & CLIs"));
       api.swarmCalibration().then(setCalibration).catch(() => {});
+      api.adapterStatus().then(setAdapterStatus).catch(() => {});
       api.observationStatus().then(setObservationStatus).catch(() => {});
       api.orchestrator().then(setOrchestrator).catch(fail("Ralph Orchestrator"));
     } else if (workspace === "memory") {
@@ -534,6 +536,9 @@ export const App: React.FC = () => {
             onRegimeChange={setNewsRegime}
             onSurpriseChange={setNewsSurprise}
             onJumpToReplay={jumpToReplayTimestamp}
+            onRefresh={() =>
+              api.news(symbol, newsRegime, newsSurprise).then(setNews).catch(() => {})
+            }
           />
         )}
         {workspace === "strategy-ide" && (
@@ -557,6 +562,8 @@ export const App: React.FC = () => {
             news={news}
             symbol={symbol}
             profile={activeProfile}
+            initialBlindCategory={blindPracticeCategory}
+            onBlindCategoryConsumed={() => setBlindPracticeCategory(null)}
             onRefresh={loadCore}
           />
         )}
@@ -564,6 +571,7 @@ export const App: React.FC = () => {
           <JournalWorkspace
             backtest={backtest}
             market={market}
+            symbol={symbol}
             profile={activeProfile}
             theme={theme}
             actualFills={actualFills}
@@ -572,6 +580,10 @@ export const App: React.FC = () => {
             onRefreshActualFills={() => api.actualFills().then(setActualFills).catch(() => {})}
             onAnnotationsChanged={setAnnotations}
             onPlaybooksChanged={setPlaybooks}
+            onLaunchBlindDrill={(cat) => {
+              setBlindPracticeCategory(cat);
+              setWorkspace("replay");
+            }}
           />
         )}
         {workspace === "funded-accounts" && (
@@ -579,18 +591,25 @@ export const App: React.FC = () => {
             funded={funded}
             adapterStatus={adapterStatus}
             onRefreshAll={() => {
+              loadCore();
               api.fundedAccounts().then(setFunded).catch(() => {});
               api.adapterStatus().then(setAdapterStatus).catch(() => {});
             }}
           />
         )}
-        {workspace === "library" && <LibraryWorkspace library={library} />}
+        {workspace === "library" && (
+          <LibraryWorkspace
+            library={library}
+            onRefresh={() => api.library().then(setLibrary).catch(() => {})}
+          />
+        )}
         {workspace === "swarm" && (
           <SwarmWorkspace
             swarm={swarm}
             calibration={calibration}
             observationStatus={observationStatus}
             orchestrator={orchestrator}
+            adapterStatus={adapterStatus}
             onRefreshOrchestrator={() => api.orchestrator().then(setOrchestrator).catch(() => {})}
             onRefreshObservation={() => api.observationStatus().then(setObservationStatus).catch(() => {})}
           />

@@ -160,4 +160,177 @@ export function resolveSupervisorEndpoints(
   };
 }
 
+/** RFC-4180 compliant single CSV row parser supporting quoted commas and escaped double quotes. */
+export function parseRfc4180CsvRow(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      out.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+export interface NormalizedJournalTrade {
+  id: string;
+  source: "SIMULATED" | "PAPER_BROKER" | "ACTUAL_BROKER";
+  symbol: string;
+  side: string;
+  session: string;
+  entry_time_ms: number;
+  exit_time_ms: number;
+  entry_price: number;
+  exit_price: number;
+  net_pnl_usd: number;
+  commission_usd: number;
+  r_multiple: number | null;
+  mae_r: number | null;
+  mfe_r: number | null;
+  notes?: string;
+}
+
+/** Dynamically recomputes KPIs, daily P&L calendar, equity curve, and session breakdowns for any filtered trade set. */
+export function computeFilteredJournalMetrics(
+  trades: NormalizedJournalTrade[],
+  startingEquity = 100000,
+) {
+  const sorted = [...trades].sort((a, b) => a.exit_time_ms - b.exit_time_ms);
+  let netPnl = 0;
+  let totalCommission = 0;
+  let wins = 0;
+  let losses = 0;
+  let grossProfit = 0;
+  let grossLoss = 0;
+  let winR = 0;
+  let winRCount = 0;
+  let lossR = 0;
+  let lossRCount = 0;
+  let mfeSum = 0;
+  let maeSum = 0;
+  let excursionCount = 0;
+  let curWinStreak = 0;
+  let curLossStreak = 0;
+  let maxWinStreak = 0;
+  let maxLossStreak = 0;
+  const rSeries: number[] = [];
+
+  const byDay = new Map<string, { date_utc: string; net_pnl_usd: number; trade_count: number; win_count: number }>();
+  const bySession = new Map<string, { session: string; count: number; wins: number; net_pnl_usd: number }>();
+  let eq = startingEquity;
+  let peak = eq;
+  let maxDdPct = 0;
+  const equityCurve: Array<{ timestamp_ms: number; equity_usd: number; drawdown_pct: number }> = [];
+
+  for (const t of sorted) {
+    netPnl += t.net_pnl_usd;
+    totalCommission += t.commission_usd;
+    if (t.net_pnl_usd > 0) {
+      wins += 1;
+      grossProfit += t.net_pnl_usd;
+      curWinStreak += 1;
+      curLossStreak = 0;
+      if (curWinStreak > maxWinStreak) maxWinStreak = curWinStreak;
+    } else if (t.net_pnl_usd < 0) {
+      losses += 1;
+      grossLoss += Math.abs(t.net_pnl_usd);
+      curLossStreak += 1;
+      curWinStreak = 0;
+      if (curLossStreak > maxLossStreak) maxLossStreak = curLossStreak;
+    }
+    if (t.r_multiple !== null && Number.isFinite(t.r_multiple)) {
+      rSeries.push(t.r_multiple);
+      if (t.r_multiple >= 0) {
+        winR += t.r_multiple;
+        winRCount += 1;
+      } else {
+        lossR += t.r_multiple;
+        lossRCount += 1;
+      }
+    }
+    if (t.mfe_r !== null && t.mae_r !== null) {
+      mfeSum += t.mfe_r;
+      maeSum += t.mae_r;
+      excursionCount += 1;
+    }
+    eq += t.net_pnl_usd;
+    if (eq > peak) peak = eq;
+    const ddPct = peak > 0 ? ((peak - eq) / peak) * 100 : 0;
+    if (ddPct > maxDdPct) maxDdPct = ddPct;
+    equityCurve.push({
+      timestamp_ms: t.exit_time_ms,
+      equity_usd: Number(eq.toFixed(2)),
+      drawdown_pct: Number(ddPct.toFixed(2)),
+    });
+
+    const day = new Date(t.exit_time_ms || t.entry_time_ms || Date.now()).toISOString().slice(0, 10);
+    const cell = byDay.get(day) || { date_utc: day, net_pnl_usd: 0, trade_count: 0, win_count: 0 };
+    cell.net_pnl_usd = Number((cell.net_pnl_usd + t.net_pnl_usd).toFixed(2));
+    cell.trade_count += 1;
+    if (t.net_pnl_usd > 0) cell.win_count += 1;
+    byDay.set(day, cell);
+
+    const sc = bySession.get(t.session) || { session: t.session, count: 0, wins: 0, net_pnl_usd: 0 };
+    sc.count += 1;
+    if (t.net_pnl_usd > 0) sc.wins += 1;
+    sc.net_pnl_usd = Number((sc.net_pnl_usd + t.net_pnl_usd).toFixed(2));
+    bySession.set(t.session, sc);
+  }
+
+  const meanR = rSeries.length > 0 ? rSeries.reduce((a, b) => a + b, 0) / rSeries.length : 0;
+  const stdR =
+    rSeries.length > 1
+      ? Math.sqrt(rSeries.reduce((acc, x) => acc + Math.pow(x - meanR, 2), 0) / (rSeries.length - 1))
+      : 0;
+  const negR = rSeries.filter((x) => x < 0);
+  const downStdR =
+    negR.length > 1
+      ? Math.sqrt(negR.reduce((acc, x) => acc + x * x, 0) / negR.length)
+      : 0;
+
+  return {
+    totalTrades: sorted.length,
+    wins,
+    losses,
+    winRatePct: sorted.length > 0 ? Number(((wins / sorted.length) * 100).toFixed(1)) : 0,
+    netPnlUsd: Number(netPnl.toFixed(2)),
+    totalCommissionUsd: Number(totalCommission.toFixed(2)),
+    profitFactor:
+      grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : grossProfit > 0 ? 99.0 : 0,
+    avgWinR: winRCount > 0 ? Number((winR / winRCount).toFixed(2)) : 0,
+    avgLossR: lossRCount > 0 ? Number((lossR / lossRCount).toFixed(2)) : 0,
+    avgMfeR: excursionCount > 0 ? Number((mfeSum / excursionCount).toFixed(2)) : 0,
+    avgMaeR: excursionCount > 0 ? Number((maeSum / excursionCount).toFixed(2)) : 0,
+    expectancyR: Number(meanR.toFixed(2)),
+    sharpePerTrade: stdR > 1e-6 ? Number((meanR / stdR).toFixed(2)) : 0,
+    sortinoPerTrade: downStdR > 1e-6 ? Number((meanR / downStdR).toFixed(2)) : 0,
+    maxDrawdownPct: Number(maxDdPct.toFixed(2)),
+    longestWinStreak: maxWinStreak,
+    longestLossStreak: maxLossStreak,
+    dailyCalendar: Array.from(byDay.values()).sort((a, b) => a.date_utc.localeCompare(b.date_utc)),
+    sessionBreakdown: Array.from(bySession.values()),
+    equityCurve,
+  };
+}
+
+
 

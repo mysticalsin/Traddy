@@ -1,33 +1,85 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { CanvasChart, type ChartTradeMarker } from "../components/CanvasChart";
 import { EquityChart } from "../components/EquityChart";
-import { KnowledgeGraphSvg } from "../components/KnowledgeGraphSvg";
+import { KnowledgeGraphSvg, type KgNode } from "../components/KnowledgeGraphSvg";
+import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
 import { DEFAULT_LAYERS } from "./WorkspacesPrimary";
-import type { ChartProfile } from "../types";
-import { formatUsdSigned } from "../utils/format";
+import type { Candle, ChartProfile } from "../types";
+import {
+  computeFilteredJournalMetrics,
+  formatUsdSigned,
+  type NormalizedJournalTrade,
+} from "../utils/format";
 
 /* ==================== 7. REPLAY STUDIO & TRUE BLIND GUIDED PRACTICE ==================== */
+const BLIND_CATEGORIES = [
+  "GENERAL",
+  "WICK_SWEEP",
+  "OFF_SESSION",
+  "FVG_PULLBACK",
+  "SL_DISCIPLINE",
+] as const;
+
 export const ReplayWorkspace: React.FC<{
   market: any;
   overview: any;
   news: any;
   symbol: string;
   profile: ChartProfile;
+  initialBlindCategory?: string | null;
+  onBlindCategoryConsumed?: () => void;
   onRefresh: () => void;
-}> = ({ market, overview, news, symbol, profile, onRefresh }) => {
+}> = ({
+  market,
+  overview,
+  news,
+  symbol,
+  profile,
+  initialBlindCategory,
+  onBlindCategoryConsumed,
+  onRefresh,
+}) => {
   const [blindMode, setBlindMode] = useState(false);
+  const [blindCategory, setBlindCategory] = useState<string>("GENERAL");
   const [blindDrill, setBlindDrill] = useState<any>(null);
   const [blindGrade, setBlindGrade] = useState<any>(null);
   const [blindSeed, setBlindSeed] = useState(1);
   const [blindSlPts, setBlindSlPts] = useState("1.2");
   const [blindTpPts, setBlindTpPts] = useState("3.0");
+  const [blindStepping, setBlindStepping] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [speedMult, setSpeedMult] = useState<1 | 2 | 5 | 10>(1);
   const [syncTs, setSyncTs] = useState<number | null>(null);
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT" | "STOP">("MARKET");
   const [limitPrice, setLimitPrice] = useState("");
   const [statusNote, setStatusNote] = useState("");
+
+  const loadBlindDrill = async (nextSeed: number, category = blindCategory) => {
+    try {
+      const d = await api.blindPracticeTargeted(nextSeed, category);
+      setBlindDrill(d);
+      setBlindGrade(null);
+      setStatusNote(
+        `Loaded [${d.category || category}] blind drill ${d.masked_label} (${d.hidden_future_bars_available ?? 24} future bars strictly hidden).`,
+      );
+    } catch (e: any) {
+      setStatusNote(`Blind drill error: ${e.message}`);
+    }
+  };
+
+  // Auto-enter targeted blind drill when launched from AI Coach in Journal
+  useEffect(() => {
+    if (initialBlindCategory) {
+      const cat = initialBlindCategory.toUpperCase();
+      setBlindCategory(cat);
+      setBlindMode(true);
+      setPlaying(false);
+      loadBlindDrill(blindSeed, cat);
+      onBlindCategoryConsumed?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialBlindCategory]);
 
   useEffect(() => {
     if (!playing || blindMode) return;
@@ -62,23 +114,38 @@ export const ReplayWorkspace: React.FC<{
     return () => window.removeEventListener("keydown", onKey);
   }, [blindMode, symbol, market?.cursor_index, onRefresh]);
 
-  const loadBlindDrill = async (nextSeed: number) => {
-    try {
-      const d = await api.blindPractice(nextSeed);
-      setBlindDrill(d);
-      setBlindGrade(null);
-      setStatusNote(`Loaded masked blind drill ${d.masked_label} (future 24 bars strictly hidden).`);
-    } catch (e: any) {
-      setStatusNote(`Blind drill error: ${e.message}`);
-    }
-  };
-
   const toggleBlindMode = () => {
     const next = !blindMode;
     setBlindMode(next);
     setPlaying(false);
     if (next && !blindDrill) {
-      loadBlindDrill(blindSeed);
+      loadBlindDrill(blindSeed, blindCategory);
+    }
+  };
+
+  const stepBlindForward = async () => {
+    if (!blindDrill || blindGrade || blindStepping) return;
+    setBlindStepping(true);
+    try {
+      const res = await api.stepBlindPractice(blindDrill.drill_id, 1);
+      setBlindDrill((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              bars_m5: res.bars_m5,
+              bars_m15: res.bars_m15,
+              masked_current_price: res.masked_current_price,
+              hidden_future_bars_available: res.hidden_future_bars_available,
+            }
+          : prev,
+      );
+      setStatusNote(
+        `Stepped masked drill +${res.advanced_by_bars} bar(s) · Remaining hidden grading bars: ${res.hidden_future_bars_available}.`,
+      );
+    } catch (e: any) {
+      setStatusNote(`Step error: ${e.message}`);
+    } finally {
+      setBlindStepping(false);
     }
   };
 
@@ -98,7 +165,16 @@ export const ReplayWorkspace: React.FC<{
     }
   };
 
-  if (!market) return <div className="panel">Loading Market Digital Twin...</div>;
+  if (!market) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Market Digital Twin"
+        detail="Hydrating synchronized 15m/5m replay cursors and blind coach..."
+        onRetry={onRefresh}
+      />
+    );
+  }
 
   const ctrl = async (action: string, extra: Record<string, unknown> = {}) => {
     const res = await api.replayControl({ action, symbol, ...extra });
@@ -107,13 +183,6 @@ export const ReplayWorkspace: React.FC<{
       `Twin ${action} → bar ${res.cursor_index}/${res.total_bars}${evCount > 0 ? ` · ${evCount} paper fill/stop event(s)` : ""}`,
     );
     onRefresh();
-  };
-
-  const jumpSession = (kind: "london" | "ny") => {
-    // Twin starts at 12:00 UTC (07:00 EST): London ~bar 12 (+1h), NY Open ~bar 30 (+2.5h) per 288-bar day
-    const dayBase = Math.floor(market.cursor_index / 288) * 288;
-    const target = Math.min(market.total_bars - 2, Math.max(36, dayBase + (kind === "london" ? 12 : 30)));
-    ctrl("seek", { index: target });
   };
 
   const quickSimOrder = async (side: "BUY" | "SELL") => {
@@ -157,6 +226,36 @@ export const ReplayWorkspace: React.FC<{
       label: `POS ${p.side}`,
     }));
 
+  const plannedRrNum =
+    (parseFloat(blindTpPts) || 0) > 0 && (parseFloat(blindSlPts) || 0) > 0
+      ? (parseFloat(blindTpPts) / parseFloat(blindSlPts)).toFixed(2)
+      : "—";
+
+  // Map revealed hidden-future bars onto masked price/time scale so CanvasChart visually renders the post-decision outcome!
+  const revealedFutureCandles: Candle[] = useMemo(() => {
+    const raw: any[] = blindGrade?.revealed_future_bars || [];
+    if (raw.length === 0) return [];
+    const lastMaskedTs =
+      blindDrill?.bars_m5?.length > 0
+        ? blindDrill.bars_m5[blindDrill.bars_m5.length - 1].close_time_ms
+        : 1_700_000_000_000;
+    return raw.map((fb: any, i: number) => ({
+      symbol: blindDrill?.masked_label || "BLIND",
+      timeframe: "M5",
+      open_time_ms: lastMaskedTs + i * 300_000,
+      close_time_ms: lastMaskedTs + (i + 1) * 300_000,
+      open: String(fb.masked_open ?? fb.open),
+      high: String(fb.masked_high ?? fb.high),
+      low: String(fb.masked_low ?? fb.low),
+      close: String(fb.masked_close ?? fb.close),
+      volume: "100",
+      spread_ticks: 1,
+      is_closed: true,
+      source: "BLIND_REVEAL",
+      is_synthetic: true,
+    }));
+  }, [blindGrade, blindDrill]);
+
   return (
     <div className="stack">
       <div className="page-header">
@@ -164,7 +263,7 @@ export const ReplayWorkspace: React.FC<{
           <h1 className="page-title">Replay Studio — Dual-TF Market Digital Twin & Blind Coach</h1>
           <p className="page-subtitle mono">
             {blindMode
-              ? `BLIND GUIDED PRACTICE (${blindDrill?.masked_label || "Loading..."}) · Symbol, Clock & Real Price Scale Masked`
+              ? `BLIND GUIDED PRACTICE [${blindDrill?.category || blindCategory}] (${blindDrill?.masked_label || "Loading..."}) · Symbol, Clock & Real Price Scale Masked`
               : `${symbol} · Bar ${market.cursor_index}/${market.total_bars} · Future hidden: ${market.hidden_future_bars} · Space=Play, ←/→=Step`}
           </p>
         </div>
@@ -174,8 +273,21 @@ export const ReplayWorkspace: React.FC<{
           </button>
           {!blindMode && (
             <>
-              <button className="btn small" onClick={() => jumpSession("london")}>London Open</button>
-              <button className="btn small" onClick={() => jumpSession("ny")}>NY Open</button>
+              <button
+                className="btn small"
+                onClick={() => ctrl("seek_session", { session: "LONDON_OPEN" })}
+              >
+                Seek London
+              </button>
+              <button
+                className="btn small"
+                onClick={() => ctrl("seek_session", { session: "NEW_YORK_OPEN" })}
+              >
+                Seek NY Open
+              </button>
+              <button className="btn small" onClick={() => ctrl("seek_next_news")}>
+                Seek Next News
+              </button>
               <button className="btn small" onClick={() => ctrl("checkpoint")}>Checkpoint</button>
               <button className="btn small" onClick={() => ctrl("restore")}>Restore</button>
             </>
@@ -187,27 +299,53 @@ export const ReplayWorkspace: React.FC<{
         <div className="stack">
           <div className="panel row" style={{ justifyContent: "space-between" }}>
             <div className="row">
+              <select
+                aria-label="Blind Practice Focus Category"
+                className="select mono"
+                value={blindCategory}
+                onChange={(e) => {
+                  const cat = e.target.value;
+                  setBlindCategory(cat);
+                  loadBlindDrill(blindSeed, cat);
+                }}
+              >
+                {BLIND_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>Focus: {c}</option>
+                ))}
+              </select>
               <span className="tag warn mono">MASKED INDEX: {blindDrill?.masked_current_price || "—"}</span>
               <label className="row mono" style={{ fontSize: 11 }}>
-                <span>SL pts</span>
+                <span>SL</span>
                 <input
+                  aria-label="Blind Stop Offset"
                   className="input mono"
-                  style={{ width: 58 }}
+                  style={{ width: 52 }}
                   value={blindSlPts}
                   onChange={(e) => setBlindSlPts(e.target.value)}
                 />
               </label>
               <label className="row mono" style={{ fontSize: 11 }}>
-                <span>TP pts</span>
+                <span>TP</span>
                 <input
+                  aria-label="Blind Target Offset"
                   className="input mono"
-                  style={{ width: 58 }}
+                  style={{ width: 52 }}
                   value={blindTpPts}
                   onChange={(e) => setBlindTpPts(e.target.value)}
                 />
               </label>
+              <span className={`tag mono ${Number(plannedRrNum) >= 1.5 ? "ok" : "warn"}`}>
+                Planned R:R {plannedRrNum}R
+              </span>
             </div>
             <div className="row">
+              <button
+                className="btn small"
+                disabled={!!blindGrade || blindStepping || !blindDrill}
+                onClick={stepBlindForward}
+              >
+                {blindStepping ? "Stepping..." : "Step +1 Bar"}
+              </button>
               <button className="btn primary" disabled={!!blindGrade} onClick={() => submitBlindDecision("BUY")}>
                 Submit BUY
               </button>
@@ -215,14 +353,14 @@ export const ReplayWorkspace: React.FC<{
                 Submit SELL
               </button>
               <button className="btn" disabled={!!blindGrade} onClick={() => submitBlindDecision("ABSTAIN")}>
-                Submit ABSTAIN (Wait)
+                Submit ABSTAIN
               </button>
               <button
                 className="btn small"
                 onClick={() => {
                   const next = blindSeed + 1;
                   setBlindSeed(next);
-                  loadBlindDrill(next);
+                  loadBlindDrill(next, blindCategory);
                 }}
               >
                 Next Blind Drill
@@ -230,19 +368,26 @@ export const ReplayWorkspace: React.FC<{
             </div>
           </div>
 
+          {statusNote && <div className="mono text-muted" style={{ fontSize: 11 }}>{statusNote}</div>}
+
           {blindGrade && (
             <div className="panel stack" style={{ borderColor: "var(--positive)" }}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <strong className="mono">
-                  AI COACH GRADE: {blindGrade.result.grade_score}/100 · {blindGrade.result.rule_adherence}
+                  AI COACH GRADE: {blindGrade.result.grade_score}/100 · {blindGrade.result.rule_adherence} · Planned {blindGrade.planned_rr}R
                 </strong>
                 <span className="tag ok mono">
                   Revealed: {blindGrade.result.revealed_symbol} · Expected {blindGrade.result.expected_posture} ·
                   Outcome {blindGrade.result.simulated_outcome_r >= 0 ? "+" : ""}
-                  {blindGrade.result.simulated_outcome_r}R
+                  {blindGrade.result.simulated_outcome_r}R ({revealedFutureCandles.length} bars revealed)
                 </span>
               </div>
               <div>{blindGrade.result.coaching_feedback}</div>
+              {blindGrade.sl_discipline_note && (
+                <div className="mono text-muted" style={{ fontSize: 11 }}>
+                  SL/R:R Discipline: {blindGrade.sl_discipline_note}
+                </div>
+              )}
             </div>
           )}
 
@@ -253,17 +398,18 @@ export const ReplayWorkspace: React.FC<{
                 bars={blindDrill.bars_m15 || []}
                 profile={profile}
                 layers={{ ...DEFAULT_LAYERS, sessions: false, news: false }}
-                height={320}
+                height={330}
                 syncTimestampMs={syncTs}
                 onHoverTimestamp={setSyncTs}
                 hideTimestamps={true}
               />
               <CanvasChart
-                title={`${blindDrill.masked_label} · 5m Masked Execution`}
+                title={`${blindDrill.masked_label} · 5m Masked Execution${revealedFutureCandles.length > 0 ? " + REVEALED FUTURE" : ""}`}
                 bars={blindDrill.bars_m5 || []}
+                revealedFutureBars={revealedFutureCandles}
                 profile={profile}
                 layers={{ ...DEFAULT_LAYERS, sessions: false, news: false }}
-                height={320}
+                height={330}
                 syncTimestampMs={syncTs}
                 onHoverTimestamp={setSyncTs}
                 hideTimestamps={true}
@@ -474,13 +620,14 @@ export const ReplayWorkspace: React.FC<{
 
 /* ==================== 8. TRADEZELLA JOURNAL, PLAYBOOKS & AI TRADING COACH ==================== */
 const SAMPLE_BROKER_CSV = `timestamp,symbol,side,qty,entry_price,exit_price,commission,net_pnl,notes
-2026-12-18T14:35:00Z,XAUUSD,BUY,0.20,2651.20,2664.80,1.60,270.40,NY Open 15m BOS + FVG + 5m CHoCH
-2026-12-19T13:10:00Z,MNQ,SELL,1,21185.00,21198.50,1.24,-28.24,Stopped behind local creator
-2026-12-22T14:40:00Z,XAUUSD,BUY,0.20,2658.40,2673.90,1.60,308.40,TP1 50% + Runner to HTF target`;
+2026-12-18T14:35:00Z,XAUUSD,BUY,0.20,2651.20,2664.80,1.60,270.40,"NY Open 15m BOS, FVG + 5m CHoCH"
+2026-12-19T13:10:00Z,MNQ,SELL,1,21185.00,21198.50,1.24,-28.24,"Stopped behind local creator"
+2026-12-22T14:40:00Z,XAUUSD,BUY,0.20,2658.40,2673.90,1.60,308.40,"TP1 50% + Runner to HTF target"`;
 
 export const JournalWorkspace: React.FC<{
   backtest: any;
   market: any;
+  symbol: string;
   profile: ChartProfile;
   theme: "dark" | "light";
   actualFills?: any;
@@ -489,9 +636,11 @@ export const JournalWorkspace: React.FC<{
   onRefreshActualFills?: () => void;
   onAnnotationsChanged: (map: Record<string, any>) => void;
   onPlaybooksChanged: (list: any[]) => void;
+  onLaunchBlindDrill?: (category: string) => void;
 }> = ({
   backtest,
   market,
+  symbol,
   profile,
   theme,
   actualFills,
@@ -500,9 +649,12 @@ export const JournalWorkspace: React.FC<{
   onRefreshActualFills,
   onAnnotationsChanged,
   onPlaybooksChanged,
+  onLaunchBlindDrill,
 }) => {
+  const [filterSource, setFilterSource] = useState<"SIMULATED" | "PAPER_BROKER" | "ACTUAL_BROKER">("SIMULATED");
   const [filterSession, setFilterSession] = useState("ALL");
   const [filterSide, setFilterSide] = useState("ALL");
+  const [filterOutcome, setFilterOutcome] = useState<"ALL" | "WIN" | "LOSS">("ALL");
   const [filterDate, setFilterDate] = useState<string | null>(null);
   const [filterPlaybook, setFilterPlaybook] = useState("ALL");
   const [filterMistake, setFilterMistake] = useState("ALL");
@@ -513,27 +665,135 @@ export const JournalWorkspace: React.FC<{
   const [editNotes, setEditNotes] = useState("");
   const [annStatus, setAnnStatus] = useState("");
   const [newPbName, setNewPbName] = useState("");
+  const [expandedPbId, setExpandedPbId] = useState<string | null>(null);
   const [accountAlias, setAccountAlias] = useState("FTMO-Live-Review");
   const [csvText, setCsvText] = useState("");
   const [importMsg, setImportMsg] = useState("");
   const [replayFill, setReplayFill] = useState<any>(null);
+  const [replayFillBars, setReplayFillBars] = useState<Candle[] | null>(null);
+  const [paperClosed, setPaperClosed] = useState<any[]>([]);
+  const [coachReport, setCoachReport] = useState<any>(null);
 
-  if (!backtest) return <div className="panel">Loading Trade Journal & AI Coach...</div>;
-  const p = backtest.primary;
-  const allTrades: any[] = p.trades || [];
-  const trades = allTrades.filter((t: any) => {
-    if (filterSession !== "ALL" && t.session !== filterSession) return false;
-    if (filterSide !== "ALL" && t.side !== filterSide) return false;
-    if (filterDate) {
-      const d = new Date(t.exit_time_ms || t.entry_time_ms).toISOString().slice(0, 10);
-      if (d !== filterDate) return false;
+  useEffect(() => {
+    api
+      .paperClosedTrades()
+      .then((res) => setPaperClosed(res.trades || []))
+      .catch(() => {});
+    api
+      .coachReport(symbol)
+      .then(setCoachReport)
+      .catch(() => {});
+  }, [symbol, annotations, actualFills]);
+
+  // Fetch fill's OWN symbol bars for honest Trade Replay reconstruction
+  useEffect(() => {
+    if (!replayFill) {
+      setReplayFillBars(null);
+      return;
     }
-    const ann = annotations[t.trade_id];
-    if (filterPlaybook !== "ALL" && (ann?.playbook_id || "") !== filterPlaybook) return false;
-    if (filterMistake !== "ALL" && !(ann?.mistake_tags || []).includes(filterMistake)) return false;
-    return true;
-  });
-  const importedRows = actualFills?.fills || [];
+    if (replayFill.symbol === symbol && market?.bars) {
+      setReplayFillBars(market.bars);
+      return;
+    }
+    api
+      .market(replayFill.symbol, "M5")
+      .then((m) => setReplayFillBars(m.bars || []))
+      .catch(() => setReplayFillBars(market?.bars || []));
+  }, [replayFill, symbol, market]);
+
+  const importedRows: any[] = actualFills?.fills || [];
+  const simRows: any[] = backtest?.primary?.trades || [];
+
+  // Build segregated normalized list for selected provenance stream (NEVER mixing Synthetic + Actual!)
+  const streamTrades: NormalizedJournalTrade[] = useMemo(() => {
+    if (filterSource === "SIMULATED") {
+      return simRows.map((t: any) => ({
+        id: t.trade_id,
+        source: "SIMULATED",
+        symbol: t.symbol || symbol,
+        side: t.side,
+        session: t.session || "UNKNOWN",
+        entry_time_ms: t.entry_time_ms || 0,
+        exit_time_ms: t.exit_time_ms || t.entry_time_ms || 0,
+        entry_price: Number(t.entry_price),
+        exit_price: Number(t.exit_price),
+        net_pnl_usd: Number(t.net_pnl_usd || 0),
+        commission_usd: Number(t.commission_usd || 0),
+        r_multiple: Number.isFinite(Number(t.r_multiple)) ? Number(t.r_multiple) : null,
+        mae_r: Number.isFinite(Number(t.mae_r)) ? Number(t.mae_r) : null,
+        mfe_r: Number.isFinite(Number(t.mfe_r)) ? Number(t.mfe_r) : null,
+        notes: t.exit_reason,
+      }));
+    }
+    if (filterSource === "PAPER_BROKER") {
+      return paperClosed.map((t: any) => ({
+        id: t.trade_id,
+        source: "PAPER_BROKER",
+        symbol: t.symbol,
+        side: t.side,
+        session: "PAPER_SESSION",
+        entry_time_ms: t.entry_time_ms || 0,
+        exit_time_ms: t.exit_time_ms || t.entry_time_ms || 0,
+        entry_price: Number(t.entry_price),
+        exit_price: Number(t.exit_price),
+        net_pnl_usd: Number(t.net_pnl_usd || 0),
+        commission_usd: Number(t.commission_usd || 0),
+        r_multiple: null,
+        mae_r: null,
+        mfe_r: null,
+        notes: `${t.account_id} · ${t.exit_reason}`,
+      }));
+    }
+    return importedRows.map((f: any) => {
+      const ts = Date.parse(f.timestamp) || Date.now();
+      return {
+        id: f.fill_id,
+        source: "ACTUAL_BROKER",
+        symbol: f.symbol,
+        side: f.side,
+        session: "BROKER_IMPORT",
+        entry_time_ms: ts,
+        exit_time_ms: ts,
+        entry_price: Number(f.entry_price),
+        exit_price: Number(f.exit_price),
+        net_pnl_usd: Number(f.net_pnl_usd || 0),
+        commission_usd: Number(f.commission_usd || 0),
+        r_multiple: null,
+        mae_r: null,
+        mfe_r: null,
+        notes: f.notes,
+      };
+    });
+  }, [filterSource, simRows, paperClosed, importedRows, symbol]);
+
+  const filteredTrades = useMemo(() => {
+    return streamTrades.filter((t) => {
+      if (filterSession !== "ALL" && t.session !== filterSession) return false;
+      if (filterSide !== "ALL" && t.side !== filterSide) return false;
+      if (filterOutcome === "WIN" && t.net_pnl_usd <= 0) return false;
+      if (filterOutcome === "LOSS" && t.net_pnl_usd >= 0) return false;
+      if (filterDate) {
+        const d = new Date(t.exit_time_ms || t.entry_time_ms).toISOString().slice(0, 10);
+        if (d !== filterDate) return false;
+      }
+      const ann = annotations[t.id];
+      if (filterPlaybook !== "ALL" && (ann?.playbook_id || "") !== filterPlaybook) return false;
+      if (filterMistake !== "ALL" && !(ann?.mistake_tags || []).includes(filterMistake)) return false;
+      return true;
+    });
+  }, [streamTrades, filterSession, filterSide, filterOutcome, filterDate, filterPlaybook, filterMistake, annotations]);
+
+  const metrics = useMemo(() => computeFilteredJournalMetrics(filteredTrades, 100000), [filteredTrades]);
+
+  if (!backtest) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Trade Journal & AI Coach"
+        detail="Reconciling simulated replay trades, paper closed trades, broker imports, and coaching telemetry..."
+      />
+    );
+  }
 
   const openEditor = (tradeId: string) => {
     setSelectedTradeId(tradeId);
@@ -592,16 +852,36 @@ export const JournalWorkspace: React.FC<{
     }
   };
 
+  const provenanceLabel =
+    filterSource === "SIMULATED"
+      ? "SYNTHETIC_SIMULATION"
+      : filterSource === "PAPER_BROKER"
+        ? "PAPER_BROKER_WAL"
+        : "ACTUAL_BROKER_IMPORT";
+
   return (
     <div className="stack">
       <div className="page-header">
         <div>
           <h1 className="page-title">TradeZella-Inspired Trading Journal, Playbooks & AI Coach</h1>
           <p className="page-subtitle">
-            Clickable daily P&L calendar · Multi-axis filtering · WAL trade ratings/notes/playbooks · Segregated actual broker fill replay
+            Dynamic cross-filtered KPIs/Calendar/Equity · Segregated streams (Simulated / Paper WAL / Actual CSV) · Weekly AI Coach + Targeted Drills
           </p>
         </div>
         <div className="row">
+          <select
+            aria-label="Journal Provenance Stream"
+            className="select mono"
+            value={filterSource}
+            onChange={(e) => {
+              setFilterSource(e.target.value as any);
+              setFilterDate(null);
+            }}
+          >
+            <option value="SIMULATED">Stream: Simulated ({simRows.length})</option>
+            <option value="PAPER_BROKER">Stream: Paper Closed ({paperClosed.length})</option>
+            <option value="ACTUAL_BROKER">Stream: Actual Broker ({importedRows.length})</option>
+          </select>
           <select aria-label="Filter Session" className="select" value={filterSession} onChange={(e) => setFilterSession(e.target.value)}>
             <option value="ALL">All Sessions</option>
             <option value="LONDON_OPEN">London Open</option>
@@ -612,6 +892,16 @@ export const JournalWorkspace: React.FC<{
             <option value="ALL">All Sides</option>
             <option value="BUY">BUY</option>
             <option value="SELL">SELL</option>
+          </select>
+          <select
+            aria-label="Filter Outcome"
+            className="select mono"
+            value={filterOutcome}
+            onChange={(e) => setFilterOutcome(e.target.value as any)}
+          >
+            <option value="ALL">Win + Loss</option>
+            <option value="WIN">Winners Only</option>
+            <option value="LOSS">Losers Only</option>
           </select>
           <select aria-label="Filter Playbook" className="select" value={filterPlaybook} onChange={(e) => setFilterPlaybook(e.target.value)}>
             <option value="ALL">All Playbooks</option>
@@ -636,22 +926,33 @@ export const JournalWorkspace: React.FC<{
 
       <div className="grid-4">
         <div className="panel">
-          <div className="kpi-label">Avg Win / Loss (R)</div>
-          <div className="kpi-value mono">+{p.avg_win_r}R / {p.avg_loss_r}R</div>
-        </div>
-        <div className="panel">
-          <div className="kpi-label">Avg MFE / MAE (R)</div>
-          <div className="kpi-value mono">{p.avg_mfe_r}R / {p.avg_mae_r}R</div>
-        </div>
-        <div className="panel">
-          <div className="kpi-label">Win / Loss Streaks</div>
-          <div className="kpi-value mono">{p.longest_win_streak}W / {p.longest_loss_streak}L</div>
-        </div>
-        <div className="panel">
-          <div className="kpi-label">Journal Provenance</div>
-          <div className="kpi-value mono">{importedRows.length > 0 ? "SEGREGATED" : "SIMULATED"}</div>
+          <div className="kpi-label">Filtered Net P&L / Win %</div>
+          <div className={`kpi-value mono ${metrics.netPnlUsd >= 0 ? "text-pos" : "text-neg"}`}>
+            {formatUsdSigned(metrics.netPnlUsd, true)}
+          </div>
           <div className="kpi-meta mono">
-            {importedRows.length} Actual CSV · {trades.length}/{allTrades.length} Filtered
+            {metrics.totalTrades} trades ({metrics.winRatePct}% win · PF {metrics.profitFactor})
+          </div>
+        </div>
+        <div className="panel">
+          <div className="kpi-label">Avg Win / Loss (R) & Comm</div>
+          <div className="kpi-value mono">+{metrics.avgWinR}R / {metrics.avgLossR}R</div>
+          <div className="kpi-meta mono">
+            Comm paid: {formatUsdSigned(metrics.totalCommissionUsd)} · Max DD {metrics.maxDrawdownPct}%
+          </div>
+        </div>
+        <div className="panel">
+          <div className="kpi-label">Sharpe / Sortino (Per-Trade R)</div>
+          <div className="kpi-value mono">{metrics.sharpePerTrade} / {metrics.sortinoPerTrade}</div>
+          <div className="kpi-meta mono">
+            MFE/MAE: {metrics.avgMfeR}R / {metrics.avgMaeR}R · {metrics.longestWinStreak}W / {metrics.longestLossStreak}L
+          </div>
+        </div>
+        <div className="panel">
+          <div className="kpi-label">Active Provenance Stream</div>
+          <div className="kpi-value mono" style={{ fontSize: 16 }}>{provenanceLabel}</div>
+          <div className="kpi-meta mono">
+            {filteredTrades.length}/{streamTrades.length} shown · Never mixed across sources
           </div>
         </div>
       </div>
@@ -659,57 +960,96 @@ export const JournalWorkspace: React.FC<{
       <div className="grid-2">
         <div className="panel">
           <div className="panel-header">
-            <h2 className="panel-title">Clickable Daily P&L Calendar (Click Day to Filter)</h2>
-            <span className="tag warn mono">SYNTHETIC_SIMULATION</span>
+            <h2 className="panel-title">Cross-Filtered Daily P&L Calendar (Click Day to Filter)</h2>
+            <span className={`tag mono ${filterSource === "ACTUAL_BROKER" ? "ok" : "warn"}`}>
+              {provenanceLabel}
+            </span>
           </div>
-          <div className="cal-grid">
-            {(p.daily_calendar || []).map((c: any) => (
-              <button
-                key={c.date_utc}
-                className={`cal-cell clickable ${c.net_pnl_usd >= 0 ? "pos" : "neg"} ${
-                  filterDate === c.date_utc ? "selected" : ""
-                }`}
-                onClick={() => setFilterDate(filterDate === c.date_utc ? null : c.date_utc)}
-              >
-                <div className="mono text-muted" style={{ fontSize: 10.5 }}>{c.date_utc}</div>
-                <div className={`mono ${c.net_pnl_usd >= 0 ? "text-pos" : "text-neg"}`} style={{ fontSize: 15, fontWeight: 600 }}>
-                  {formatUsdSigned(c.net_pnl_usd, true)}
-                </div>
-                <div className="mono text-muted" style={{ fontSize: 10.5 }}>
-                  {c.trade_count} {c.trade_count === 1 ? "trade" : "trades"} · {c.win_count}W
-                </div>
-              </button>
-            ))}
-          </div>
+          {metrics.dailyCalendar.length === 0 ? (
+            <WorkspaceStatusState
+              kind="empty"
+              title="No Trades Match Current Filters"
+              detail="Adjust session, side, outcome, or provenance stream to inspect daily P&L cells."
+            />
+          ) : (
+            <div className="cal-grid">
+              {metrics.dailyCalendar.map((c) => (
+                <button
+                  key={c.date_utc}
+                  className={`cal-cell clickable ${c.net_pnl_usd >= 0 ? "pos" : "neg"} ${
+                    filterDate === c.date_utc ? "selected" : ""
+                  }`}
+                  onClick={() => setFilterDate(filterDate === c.date_utc ? null : c.date_utc)}
+                >
+                  <div className="mono text-muted" style={{ fontSize: 10.5 }}>{c.date_utc}</div>
+                  <div className={`mono ${c.net_pnl_usd >= 0 ? "text-pos" : "text-neg"}`} style={{ fontSize: 15, fontWeight: 600 }}>
+                    {formatUsdSigned(c.net_pnl_usd, true)}
+                  </div>
+                  <div className="mono text-muted" style={{ fontSize: 10.5 }}>
+                    {c.trade_count} {c.trade_count === 1 ? "trade" : "trades"} · {c.win_count}W
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="panel">
           <div className="panel-header">
-            <h2 className="panel-title">Journal Equity Curve & Playbooks ({playbooks.length})</h2>
+            <h2 className="panel-title">Filtered Equity Curve & Expandable Playbooks ({playbooks.length})</h2>
           </div>
-          <EquityChart points={p.equity_curve || []} theme={theme} />
+          <EquityChart points={metrics.equityCurve} theme={theme} />
+          {metrics.sessionBreakdown.length > 0 && (
+            <div className="row" style={{ marginTop: 8, gap: 6 }}>
+              {metrics.sessionBreakdown.map((sb) => (
+                <span key={sb.session} className="tag mono">
+                  {sb.session}: {sb.wins}/{sb.count} ({formatUsdSigned(sb.net_pnl_usd, true)})
+                </span>
+              ))}
+            </div>
+          )}
           <div className="stack" style={{ gap: 6, marginTop: 10 }}>
-            {playbooks.map((pb: any) => (
-              <div
-                key={pb.playbook_id}
-                className="row"
-                style={{
-                  justifyContent: "space-between",
-                  padding: "5px 8px",
-                  border: "1px solid var(--border)",
-                  background: "var(--surface-subtle)",
-                  borderRadius: 3,
-                  fontSize: 11.5,
-                }}
-              >
-                <span>
-                  <strong className="mono">{pb.playbook_id}</strong> · {pb.name}
-                </span>
-                <span className="tag mono">
-                  {(pb.source_rule_ids || []).slice(0, 2).join(", ") || "ICC"}
-                </span>
-              </div>
-            ))}
+            {playbooks.map((pb: any) => {
+              const expanded = expandedPbId === pb.playbook_id;
+              return (
+                <div
+                  key={pb.playbook_id}
+                  className="stack"
+                  style={{
+                    gap: 4,
+                    padding: "6px 8px",
+                    border: "1px solid var(--border)",
+                    background: "var(--surface-subtle)",
+                    borderRadius: 3,
+                    fontSize: 11.5,
+                  }}
+                >
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <span>
+                      <strong className="mono">{pb.playbook_id}</strong> · {pb.name}
+                    </span>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span className="tag mono">
+                        {(pb.source_rule_ids || []).slice(0, 2).join(", ") || "ICC"}
+                      </span>
+                      <button
+                        className="btn small"
+                        onClick={() => setExpandedPbId(expanded ? null : pb.playbook_id)}
+                      >
+                        {expanded ? "Hide" : "Checklist"}
+                      </button>
+                    </div>
+                  </div>
+                  {expanded && (pb.checklist || []).length > 0 && (
+                    <ul style={{ margin: "4px 0 0 18px", padding: 0, color: "var(--muted)", fontSize: 11 }}>
+                      {(pb.checklist || []).map((item: string, idx: number) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <div className="row" style={{ marginTop: 10 }}>
             <input
@@ -778,8 +1118,8 @@ export const JournalWorkspace: React.FC<{
 
       <div className="panel stack">
         <div className="panel-header">
-          <h2 className="panel-title">Actual Broker Fill CSV Importer & Chart Replay Reconstruction</h2>
-          <span className="tag ok mono">ACTUAL_BROKER_IMPORT (NEVER MIXED WITH SYNTHETIC)</span>
+          <h2 className="panel-title">Actual Broker Fill CSV Importer & Own-Symbol Chart Replay</h2>
+          <span className="tag ok mono">ACTUAL_BROKER_IMPORT (RFC-4180 · NEVER MIXED)</span>
         </div>
         <div className="row" style={{ gap: 8 }}>
           <input
@@ -838,7 +1178,7 @@ export const JournalWorkspace: React.FC<{
                     <td className="text-muted">{f.notes}</td>
                     <td>
                       <button className="btn small" onClick={() => setReplayFill(f)}>
-                        Replay
+                        Replay ({f.symbol})
                       </button>
                     </td>
                   </tr>
@@ -847,37 +1187,49 @@ export const JournalWorkspace: React.FC<{
             </table>
           </div>
         )}
-        {replayFill && market?.bars && (
-          <CanvasChart
-            title={`Actual Broker Fill Reconstruction — ${replayFill.fill_id} (${replayFill.symbol} ${replayFill.side})`}
-            bars={market.bars}
-            profile={profile}
-            layers={{ ...DEFAULT_LAYERS, news: false }}
-            tradeMarkers={[
-              {
-                id: replayFill.fill_id,
-                side: replayFill.side === "SELL" ? "SELL" : "BUY",
-                entry_price: Number(replayFill.entry_price),
-                exit_price: Number(replayFill.exit_price),
-                label: `ACTUAL ${replayFill.side}`,
-              },
-            ]}
-            height={250}
-          />
+        {replayFill && replayFillBars && (
+          <div className="stack" style={{ gap: 6 }}>
+            <div className="row mono" style={{ justifyContent: "space-between", fontSize: 11 }}>
+              <span>
+                <strong>Planned vs Actual Execution:</strong> {replayFill.symbol} {replayFill.side} · Actual Entry{" "}
+                {replayFill.entry_price} → Exit {replayFill.exit_price} · Comm{" "}
+                {formatUsdSigned(replayFill.commission_usd ?? 0)} · Net{" "}
+                {formatUsdSigned(replayFill.net_pnl_usd, true)}
+              </span>
+              <button className="btn small" onClick={() => setReplayFill(null)}>Close Replay</button>
+            </div>
+            <CanvasChart
+              title={`Actual Broker Fill Reconstruction — ${replayFill.fill_id} (${replayFill.symbol} ${replayFill.side} Own-Symbol Bars)`}
+              bars={replayFillBars}
+              profile={profile}
+              layers={{ ...DEFAULT_LAYERS, news: false }}
+              showDrawingToolbar={true}
+              tradeMarkers={[
+                {
+                  id: replayFill.fill_id,
+                  side: replayFill.side === "SELL" ? "SELL" : "BUY",
+                  entry_price: Number(replayFill.entry_price),
+                  exit_price: Number(replayFill.exit_price),
+                  label: `ACTUAL ${replayFill.side}`,
+                },
+              ]}
+              height={265}
+            />
+          </div>
         )}
       </div>
 
       <div className="panel">
         <div className="panel-header">
-          <h2 className="panel-title">Simulated Trade Log ({trades.length}) — Click Annotate to Tag & Rate</h2>
-          <span className="tag warn mono">SYNTHETIC_SIMULATION</span>
+          <h2 className="panel-title">Trade Log ({filteredTrades.length}) — Click Annotate to Tag & Rate</h2>
+          <span className={`tag mono ${filterSource === "ACTUAL_BROKER" ? "ok" : "warn"}`}>{provenanceLabel}</span>
         </div>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
                 <th>ID</th>
-                <th>Side</th>
+                <th>Symbol / Side</th>
                 <th>Session</th>
                 <th>Entry → Exit</th>
                 <th>R-Mult</th>
@@ -888,53 +1240,129 @@ export const JournalWorkspace: React.FC<{
               </tr>
             </thead>
             <tbody>
-              {trades.map((t: any) => {
-                const ann = annotations[t.trade_id];
+              {filteredTrades.map((t) => {
+                const ann = annotations[t.id];
                 return (
-                  <tr key={t.trade_id}>
-                    <td className="mono">{t.trade_id}</td>
-                    <td className="mono">{t.side}</td>
+                  <tr key={t.id}>
+                    <td className="mono">{t.id}</td>
+                    <td className="mono"><strong>{t.symbol}</strong> {t.side}</td>
                     <td className="mono">{t.session}</td>
                     <td className="mono">{t.entry_price} → {t.exit_price}</td>
-                    <td className={`mono ${t.r_multiple >= 0 ? "text-pos" : "text-neg"}`}>{t.r_multiple}R</td>
-                    <td className="mono">{t.mae_r}R / {t.mfe_r}R</td>
+                    <td className={`mono ${(t.r_multiple ?? 0) >= 0 ? "text-pos" : "text-neg"}`}>
+                      {t.r_multiple !== null ? `${t.r_multiple}R` : "—"}
+                    </td>
+                    <td className="mono">
+                      {t.mae_r !== null && t.mfe_r !== null ? `${t.mae_r}R / ${t.mfe_r}R` : "—"}
+                    </td>
                     <td className="mono" style={{ fontSize: 11 }}>
                       {ann ? `${"★".repeat(ann.rating)} ${ann.mistake_tags?.join(",") || "Clean"}` : "—"}
                     </td>
-                    <td className={`mono ${Number(t.net_pnl_usd) >= 0 ? "text-pos" : "text-neg"}`}>
+                    <td className={`mono ${t.net_pnl_usd >= 0 ? "text-pos" : "text-neg"}`}>
                       {formatUsdSigned(t.net_pnl_usd)}
                     </td>
                     <td>
-                      <button className="btn small" onClick={() => openEditor(t.trade_id)}>
+                      <button className="btn small" onClick={() => openEditor(t.id)}>
                         Annotate
                       </button>
                     </td>
                   </tr>
                 );
               })}
+              {filteredTrades.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="text-muted">No trades match current filter combination.</td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      <div className="panel">
+      <div className="panel stack">
         <div className="panel-header">
-          <h2 className="panel-title">AI Trading Coach — Rule Adherence Diagnostics</h2>
-          <span className="tag mono">OBSERVATION vs INFERENCE SEPARATED</span>
+          <h2 className="panel-title">Weekly AI Trading Coach — Separated Observations, Inferences & Targeted Drills</h2>
+          <span className="tag ok mono">OBSERVATION vs INFERENCE STRICTLY SEPARATED</span>
         </div>
-        <div className="grid-3" style={{ marginBottom: 0 }}>
-          {(backtest.coach_findings || []).map((f: any) => (
-            <div key={f.finding_id} className="panel" style={{ background: "var(--surface-subtle)" }}>
-              <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                <span className="tag mono">{f.category}</span>
-                <span className="mono text-muted" style={{ fontSize: 10.5 }}>{f.source_rule_id}</span>
-              </div>
-              <div style={{ marginBottom: 6 }}><strong>Observation:</strong> {f.observation}</div>
-              <div className="text-muted" style={{ marginBottom: 6 }}><strong>Inference:</strong> {f.inference}</div>
-              <div className="mono" style={{ fontSize: 11 }}><strong>Drill:</strong> {f.recommended_drill}</div>
+        {coachReport ? (
+          <div className="stack" style={{ gap: 10 }}>
+            <div className="panel" style={{ padding: 10, background: "var(--surface-subtle)" }}>
+              <div style={{ marginBottom: 4 }}>{coachReport.weekly_summary}</div>
+              <div className="mono text-muted" style={{ fontSize: 11 }}>{coachReport.caveat}</div>
+              {Object.keys(coachReport.mistake_taxonomy || {}).length > 0 && (
+                <div className="row" style={{ marginTop: 6, gap: 6 }}>
+                  {Object.entries(coachReport.mistake_taxonomy).map(([k, v]) => (
+                    <span key={k} className="tag warn mono">{k}: {String(v)}</span>
+                  ))}
+                </div>
+              )}
             </div>
-          ))}
-        </div>
+            <div className="grid-2" style={{ marginBottom: 0 }}>
+              <div className="stack" style={{ gap: 6 }}>
+                <div className="kpi-label">Objective Observations (Measured Facts)</div>
+                {(coachReport.observations || []).map((o: any) => (
+                  <div key={o.id} className="panel" style={{ padding: 8, background: "var(--surface-subtle)", fontSize: 12 }}>
+                    <div className="row" style={{ justifyContent: "space-between", marginBottom: 3 }}>
+                      <strong className="mono">{o.id} · {o.metric}</strong>
+                      <span className="tag mono">{o.source_stream} (n={o.sample_size})</span>
+                    </div>
+                    <div className="mono">{o.value}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="stack" style={{ gap: 6 }}>
+                <div className="kpi-label">Behavioral Inferences (Hypotheses Grounded in Rules)</div>
+                {(coachReport.inferences || []).map((inf: any) => (
+                  <div key={inf.id} className="panel" style={{ padding: 8, background: "var(--surface-subtle)", fontSize: 12 }}>
+                    <div className="row" style={{ justifyContent: "space-between", marginBottom: 3 }}>
+                      <strong className="mono">{inf.id} · {inf.category}</strong>
+                      <span className="tag mono">{inf.source_rule_id}</span>
+                    </div>
+                    <div>{inf.hypothesis}</div>
+                    <div className="mono text-muted" style={{ fontSize: 10.5, marginTop: 3 }}>
+                      {inf.confidence_note} · Cites: {(inf.evidence_observation_ids || []).join(", ")}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            {(coachReport.recommended_drills || []).length > 0 && (
+              <div className="grid-3" style={{ marginBottom: 0 }}>
+                {(coachReport.recommended_drills || []).map((d: any) => (
+                  <div key={d.drill_id} className="panel stack" style={{ gap: 6, background: "var(--surface-subtle)" }}>
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <span className="tag ok mono">{d.category}</span>
+                      <span className="mono text-muted" style={{ fontSize: 10.5 }}>{d.focus_rule_id}</span>
+                    </div>
+                    <strong>{d.title}</strong>
+                    <div className="text-muted" style={{ fontSize: 11.5 }}>{d.instructions}</div>
+                    {onLaunchBlindDrill && (
+                      <button
+                        className="btn small primary"
+                        onClick={() => onLaunchBlindDrill(d.category)}
+                      >
+                        Launch Targeted Blind Drill ({d.category})
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="grid-3" style={{ marginBottom: 0 }}>
+            {(backtest.coach_findings || []).map((f: any) => (
+              <div key={f.finding_id} className="panel" style={{ background: "var(--surface-subtle)" }}>
+                <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+                  <span className="tag mono">{f.category}</span>
+                  <span className="mono text-muted" style={{ fontSize: 10.5 }}>{f.source_rule_id}</span>
+                </div>
+                <div style={{ marginBottom: 6 }}><strong>Observation:</strong> {f.observation}</div>
+                <div className="text-muted" style={{ marginBottom: 6 }}><strong>Inference:</strong> {f.inference}</div>
+                <div className="mono" style={{ fontSize: 11 }}><strong>Drill:</strong> {f.recommended_drill}</div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -953,10 +1381,68 @@ export const FundedAccountsWorkspace: React.FC<{
   const [policyDdLim, setPolicyDdLim] = useState("5000");
   const [policyDdMode, setPolicyDdMode] = useState("TRAILING_EOD");
 
-  if (!funded) return <div className="panel">Loading Funded Account Center...</div>;
+  // What-If Simulator states
+  const [simAcct, setSimAcct] = useState("FTMO-EVAL-01");
+  const [simStartEq, setSimStartEq] = useState("100000");
+  const [simDailyPnls, setSimDailyPnls] = useState("1200, -400, 950, 1100, 800");
+  const [simFloatDd, setSimFloatDd] = useState("350");
+  const [simDdOverride, setSimDdOverride] = useState("DEFAULT");
+  const [simResult, setSimResult] = useState<any>(null);
+  const [simRunning, setSimRunning] = useState(false);
+
+  if (!funded) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Funded Account Center"
+        detail="Evaluating account-isolated risk gates, policies, and broker adapter contracts..."
+        onRetry={onRefreshAll}
+      />
+    );
+  }
 
   const healthList: any[] = funded.funded_health || [];
   const contracts: any[] = adapterStatus?.broker_adapter_contracts || [];
+  const activeAccountId: string = funded.active_account_id || "LOCAL-PAPER-01";
+
+  const activateAccount = async (acctId: string) => {
+    setBusy(true);
+    try {
+      await api.setActiveAccount(acctId);
+      setBridgeMsg(`Switched active paper/policy account to ${acctId}.`);
+      onRefreshAll();
+    } catch (e: any) {
+      setBridgeMsg(`Account activation error: ${e.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runWhatIfSimulation = async () => {
+    setSimRunning(true);
+    setBridgeMsg("");
+    try {
+      const pnls = simDailyPnls
+        .split(",")
+        .map((x) => x.trim())
+        .filter((x) => x.length > 0 && Number.isFinite(Number(x)));
+      const payload: Record<string, unknown> = {
+        account_id: simAcct,
+        starting_equity_usd: simStartEq.trim() || "100000",
+        daily_pnls_usd: pnls.length > 0 ? pnls : ["500", "-200", "700"],
+        worst_intraday_floating_dd_usd: simFloatDd.trim() || "0",
+      };
+      if (simDdOverride !== "DEFAULT") {
+        payload.override_drawdown_mode = simDdOverride;
+      }
+      const res = await api.simulateFundedAccount(payload);
+      setSimResult(res.result);
+    } catch (e: any) {
+      setBridgeMsg(`What-If Simulation rejected: ${e.message}`);
+    } finally {
+      setSimRunning(false);
+    }
+  };
 
   const savePolicy = async () => {
     setBusy(true);
@@ -1050,9 +1536,10 @@ export const FundedAccountsWorkspace: React.FC<{
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Funded Account Center, Headroom Gauges & Adapter Contracts</h1>
+          <h1 className="page-title">Funded Account Center, All-Account Health & What-If Simulator</h1>
           <p className="page-subtitle">
-            Account-isolated risk gates · Static/TrailingEOD/Intraday drawdown · Unknown policy locks to ObservationOnly
+            Account-isolated risk gates ({healthList.length} accounts) · Active:{" "}
+            <span className="mono">{activeAccountId}</span> · Unknown policy locks to ObservationOnly
           </p>
         </div>
         <span className="tag err mono">TOPSTEP REMOTE ORDER TRIGGERS: HARD DENIED</span>
@@ -1066,8 +1553,8 @@ export const FundedAccountsWorkspace: React.FC<{
       </div>
 
       {healthList.length > 0 && (
-        <div className="grid-3" style={{ marginBottom: 0 }}>
-          {healthList.slice(0, 3).map((h: any) => {
+        <div className="grid-2" style={{ marginBottom: 0 }}>
+          {healthList.map((h: any) => {
             const hasDailyLim = h.daily_loss_limit_usd !== null && Number(h.daily_loss_limit_usd) > 0;
             const dailyPct = hasDailyLim
               ? Math.min(100, Math.max(0, (Number(h.daily_loss_used_usd || 0) / Number(h.daily_loss_limit_usd)) * 100))
@@ -1079,13 +1566,35 @@ export const FundedAccountsWorkspace: React.FC<{
             const isPaper =
               h.effective_capability === "LOCAL_PAPER_ONLY" ||
               h.effective_capability === "PERMITTED_DEMO_PAPER_API";
+            const isActive = h.account_id === activeAccountId;
             return (
-              <div key={h.account_id} className="panel stack" style={{ gap: 6 }}>
+              <div
+                key={h.account_id}
+                className="panel stack"
+                style={{
+                  gap: 6,
+                  borderColor: isActive ? "var(--ink)" : undefined,
+                }}
+              >
                 <div className="row" style={{ justifyContent: "space-between" }}>
-                  <strong className="mono">{h.account_id}</strong>
-                  <span className={`tag mono ${isPaper ? "ok" : "warn"}`}>
-                    {h.effective_capability || "OBSERVATION_ONLY"}
-                  </span>
+                  <div className="row" style={{ gap: 6 }}>
+                    <strong className="mono">{h.account_id}</strong>
+                    {isActive && <span className="tag ok mono">ACTIVE</span>}
+                  </div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className={`tag mono ${isPaper ? "ok" : "warn"}`}>
+                      {h.effective_capability || "OBSERVATION_ONLY"}
+                    </span>
+                    {!isActive && (
+                      <button
+                        className="btn small"
+                        disabled={busy}
+                        onClick={() => activateAccount(h.account_id)}
+                      >
+                        Set Active
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="kpi-meta mono" style={{ marginTop: 0 }}>
@@ -1130,13 +1639,110 @@ export const FundedAccountsWorkspace: React.FC<{
                   </div>
                 </div>
                 <div className="kpi-meta mono" style={{ marginTop: 0 }}>
-                  Mode: {h.drawdown_mode} · Winning Days: {h.winning_days_count ?? 0}/{h.min_winning_days_for_payout ?? 0}
+                  Mode: {h.drawdown_mode} · Winning Days: {h.winning_days_count ?? 0}/{h.min_winning_days_for_payout ?? 0} ·
+                  Best Day Share: {h.best_day_profit_share_pct != null ? `${h.best_day_profit_share_pct}%` : "—"} ·
+                  Exposure: {h.exposure_leverage_x ?? "0"}×
                 </div>
+                {(h.warnings || []).length > 0 && (
+                  <div className="row" style={{ gap: 4 }}>
+                    {(h.warnings || []).map((w: string, wi: number) => (
+                      <span key={wi} className="tag warn mono" style={{ fontSize: 10 }}>{w}</span>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       )}
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">Funded Account What-If Simulator (Drawdown, Consistency & Payout Rules)</h2>
+          <span className="tag mono">STATIC / TRAILING_EOD / INTRADAY UNREALIZED</span>
+        </div>
+        <div className="row">
+          <select
+            aria-label="What-If Account"
+            className="select mono"
+            value={simAcct}
+            onChange={(e) => setSimAcct(e.target.value)}
+          >
+            {(funded.policies || []).map((p: any) => (
+              <option key={p.account_id} value={p.account_id}>{p.account_id}</option>
+            ))}
+          </select>
+          <label className="row mono" style={{ fontSize: 11, gap: 4 }}>
+            <span>Start $</span>
+            <input
+              aria-label="What-If Starting Equity"
+              className="input mono"
+              style={{ width: 92 }}
+              value={simStartEq}
+              onChange={(e) => setSimStartEq(e.target.value)}
+            />
+          </label>
+          <label className="row mono" style={{ fontSize: 11, gap: 4, flex: 1, minWidth: 200 }}>
+            <span>Daily PnLs $</span>
+            <input
+              aria-label="What-If Daily PnLs"
+              className="input mono"
+              style={{ flex: 1 }}
+              value={simDailyPnls}
+              onChange={(e) => setSimDailyPnls(e.target.value)}
+            />
+          </label>
+          <label className="row mono" style={{ fontSize: 11, gap: 4 }}>
+            <span>Intraday DD $</span>
+            <input
+              aria-label="What-If Worst Intraday Floating DD"
+              className="input mono"
+              style={{ width: 72 }}
+              value={simFloatDd}
+              onChange={(e) => setSimFloatDd(e.target.value)}
+            />
+          </label>
+          <select
+            aria-label="What-If Drawdown Mode Override"
+            className="select mono"
+            value={simDdOverride}
+            onChange={(e) => setSimDdOverride(e.target.value)}
+          >
+            <option value="DEFAULT">Policy Default DD</option>
+            <option value="STATIC">Override: STATIC</option>
+            <option value="TRAILING_EOD">Override: TRAILING_EOD</option>
+            <option value="TRAILING_INTRADAY_UNREALIZED">Override: INTRADAY</option>
+          </select>
+          <button className="btn small primary" disabled={simRunning} onClick={runWhatIfSimulation}>
+            {simRunning ? "Simulating..." : "Simulate Path"}
+          </button>
+        </div>
+        {simResult && (
+          <div className="panel mono stack" style={{ padding: 10, fontSize: 11.5, gap: 4, background: "var(--surface-subtle)" }}>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <strong>
+                {simResult.account_id} ({simResult.drawdown_mode}) · Verdict: {simResult.verdict}
+              </strong>
+              <span className={`tag ${simResult.daily_loss_breached || simResult.trailing_dd_breached ? "err" : simResult.payout_eligible ? "ok" : "warn"}`}>
+                Payout Eligible: {String(simResult.payout_eligible)}
+              </span>
+            </div>
+            <div>
+              Final Equity: {formatUsdSigned(simResult.final_equity_usd)} · Net Profit:{" "}
+              {formatUsdSigned(simResult.total_net_profit_usd, true)} · Max DD:{" "}
+              {formatUsdSigned(simResult.max_drawdown_usd)} · Winning Days: {simResult.winning_days_count} · Best Day Share:{" "}
+              {simResult.best_day_share_pct != null ? `${simResult.best_day_share_pct}%` : "—"}
+            </div>
+            <div className="text-muted">
+              Daily Breach: {String(simResult.daily_loss_breached)} · Trailing DD Breach: {String(simResult.trailing_dd_breached)} ·
+              Consistency Breach: {String(simResult.consistency_breached)}
+            </div>
+            {(simResult.reasons || []).length > 0 && (
+              <div className="text-warn">{(simResult.reasons || []).join(" · ")}</div>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="panel stack">
         <div className="panel-header">
@@ -1270,23 +1876,93 @@ export const FundedAccountsWorkspace: React.FC<{
 };
 
 /* ==================== 10. COURSE & SOURCE LIBRARY ==================== */
-export const LibraryWorkspace: React.FC<{ library: any }> = ({ library }) => {
+export const LibraryWorkspace: React.FC<{ library: any; onRefresh?: () => void }> = ({ library, onRefresh }) => {
   const [ns, setNs] = useState("ALL");
-  if (!library) return <div className="panel">Loading Source Manifest & Rule Library...</div>;
-  const rules = (library.rules || []).filter((r: any) => ns === "ALL" || r.namespace === ns);
+  const [expandedRuleId, setExpandedRuleId] = useState<string | null>(null);
+  const [docNs, setDocNs] = useState("RESEARCH_HYPOTHESIS");
+  const [docSourceId, setDocSourceId] = useState("LOCAL-NOTES-01");
+  const [docTitle, setDocTitle] = useState("London Session Pullback Study");
+  const [docContent, setDocContent] = useState("");
+  const [reviewerId, setReviewerId] = useState("operator-reviewer-1");
+  const [libMsg, setLibMsg] = useState("");
+  const [ingesting, setIngesting] = useState(false);
+
+  if (!library) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Course & Source Library"
+        detail="Hydrating SHA-256 source provenance manifest and rule cards..."
+        onRetry={onRefresh}
+      />
+    );
+  }
+  const allRules: any[] = library.rules || [];
+  const rules = allRules.filter((r: any) => ns === "ALL" || r.namespace === ns);
   const manifest = library.source_manifest || {};
+
+  const ingestLocalDoc = async () => {
+    if (!docContent.trim()) return;
+    setIngesting(true);
+    setLibMsg("");
+    try {
+      const res = await api.libraryIngest({
+        namespace: docNs,
+        source_id: docSourceId.trim() || "LOCAL-NOTES",
+        title: docTitle.trim() || "Untitled Local Study",
+        content: docContent,
+      });
+      setLibMsg(
+        `Ingested ${res.draft_count} non-executable DRAFT_PENDING_REVIEW card(s). Dual independent reviewers required before execution.`,
+      );
+      setDocContent("");
+      onRefresh?.();
+    } catch (e: any) {
+      setLibMsg(`Ingest rejected: ${e.message}`);
+    } finally {
+      setIngesting(false);
+    }
+  };
+
+  const reviewRule = async (ruleId: string, approve: boolean) => {
+    setLibMsg("");
+    try {
+      const res = await api.libraryReviewRule({
+        rule_id: ruleId,
+        reviewer_id: reviewerId.trim() || "operator-reviewer-1",
+        approve,
+        note: `Reviewed in Course Library UI by ${reviewerId}`,
+      });
+      setLibMsg(
+        `Rule ${res.rule.id} review recorded → status=${res.rule.status}, executable=${String(res.rule.executable)} (reviewers: ${(res.rule.reviewers || []).join(", ")})`,
+      );
+      onRefresh?.();
+    } catch (e: any) {
+      setLibMsg(`Review rejected: ${e.message}`);
+    }
+  };
+
+  const countByNs = (target: string) => {
+    const sub = allRules.filter((r) => r.namespace === target);
+    const execCount = sub.filter((r) => r.executable).length;
+    return { total: sub.length, exec: execCount };
+  };
+  const iccC = countByNs("ICC");
+  const samiC = countByNs("SAMI");
+  const cueC = countByNs("CUE_BANKS");
+  const sciC = countByNs("SCI");
 
   return (
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Instructor Course Library & SHA-256 Source Provenance</h1>
+          <h1 className="page-title">Instructor Course Library, Evidence Cards & Dual-Review Ingest</h1>
           <p className="page-subtitle">
             Strict namespace separation (ICC, Sami, CueBanks, SCI) · Zero fabricated rules for missing originals
           </p>
         </div>
         <div className="row">
-          {["ALL", "ICC", "SAMI", "CUE_BANKS", "SCI"].map((tab) => (
+          {["ALL", "ICC", "SAMI", "CUE_BANKS", "SCI", "RESEARCH_HYPOTHESIS"].map((tab) => (
             <button key={tab} className={`btn small ${ns === tab ? "primary" : ""}`} onClick={() => setNs(tab)}>
               {tab}
             </button>
@@ -1296,8 +1972,75 @@ export const LibraryWorkspace: React.FC<{ library: any }> = ({ library }) => {
 
       <div className="panel">
         <div className="panel-header">
-          <h2 className="panel-title">Versioned Rule Cards ({rules.length})</h2>
+          <h2 className="panel-title">Cross-Instructor Methodology Matrix (Strict Source Provenance)</h2>
+          <span className="tag ok mono">SCI & CUE BANKS: 0 FABRICATED EXECUTABLE RULES</span>
         </div>
+        <div className="table-wrap">
+          <table className="compact-table">
+            <thead>
+              <tr>
+                <th>Instructor Namespace</th>
+                <th>Verified Source Corpus</th>
+                <th>Rules (Exec / Total)</th>
+                <th>Execution Scope</th>
+                <th>Disclosure / Blocker</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="mono"><strong>ICC</strong></td>
+                <td>Drive PDF / Guide (SHA-256 verified)</td>
+                <td className="mono text-pos">{iccC.exec} / {iccC.total}</td>
+                <td className="mono">Paper / Research Executable</td>
+                <td className="text-muted">Canonical 15m BOS → FVG → 5m CHoCH in London/NY windows</td>
+              </tr>
+              <tr>
+                <td className="mono"><strong>SAMI</strong></td>
+                <td>User-supplied macro spreadsheets & hypotheses</td>
+                <td className="mono text-warn">{samiC.exec} / {samiC.total}</td>
+                <td className="mono">Context / Hypothesis Only</td>
+                <td className="text-muted">Original video lessons pending recovery; NewsOnly produces 0 trades</td>
+              </tr>
+              <tr>
+                <td className="mono"><strong>CUE_BANKS</strong></td>
+                <td>Recovered MT4 template / Markups only</td>
+                <td className="mono text-warn">{cueC.exec} / {cueC.total}</td>
+                <td className="mono">BLOCKED (0 Executable)</td>
+                <td className="text-muted">Chart styling recovered; original course modules not yet ingested</td>
+              </tr>
+              <tr>
+                <td className="mono"><strong>SCI</strong></td>
+                <td>None recovered in local archive</td>
+                <td className="mono text-neg">{sciC.exec} / {sciC.total}</td>
+                <td className="mono">BLOCKED (0 Executable)</td>
+                <td className="text-muted">Zero fabricated rules; explicitly tracked as external blocker</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">Versioned Rule & Evidence Cards ({rules.length})</h2>
+          <div className="row">
+            <label className="row mono" style={{ fontSize: 11, gap: 4 }}>
+              <span>Reviewer ID</span>
+              <input
+                aria-label="Rule Reviewer ID"
+                className="input mono"
+                style={{ width: 150, padding: "2px 6px", fontSize: 11 }}
+                value={reviewerId}
+                onChange={(e) => setReviewerId(e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+        {libMsg && (
+          <div className="panel mono" style={{ padding: 8, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+            {libMsg}
+          </div>
+        )}
         <div className="table-wrap">
           <table>
             <thead>
@@ -1305,42 +2048,147 @@ export const LibraryWorkspace: React.FC<{ library: any }> = ({ library }) => {
                 <th>Rule ID</th>
                 <th>Namespace</th>
                 <th>Status</th>
-                <th>Executable</th>
+                <th>Exec</th>
                 <th>Source Locator & SHA-256</th>
-                <th>Summary</th>
+                <th>Summary & Actions</th>
               </tr>
             </thead>
             <tbody>
-              {rules.map((r: any) => (
-                <tr key={r.id}>
-                  <td className="mono"><strong>{r.id}</strong></td>
-                  <td className="mono">{r.namespace}</td>
-                  <td>
-                    <span
-                      className={
-                        r.status === "APPROVED_VERIFIED"
-                          ? "tag ok"
-                          : r.status === "HYPOTHESIS_USER_SUPPLIED"
-                            ? "tag warn"
-                            : "tag err"
-                      }
-                    >
-                      {r.status}
-                    </span>
-                  </td>
-                  <td className="mono">{r.executable ? "YES" : "BLOCKED"}</td>
-                  <td className="mono" style={{ fontSize: 11 }}>
-                    {r.locator}
-                    <div className="text-muted">
-                      {r.source_sha256 ? r.source_sha256.slice(0, 16) : "NO SOURCE HASH"}
-                    </div>
-                  </td>
-                  <td>{r.summary}</td>
-                </tr>
-              ))}
+              {rules.map((r: any) => {
+                const isExp = expandedRuleId === r.id;
+                const isPending = r.status === "PENDING_HUMAN_REVIEW";
+                return (
+                  <React.Fragment key={r.id}>
+                    <tr>
+                      <td className="mono"><strong>{r.id}</strong></td>
+                      <td className="mono">{r.namespace}</td>
+                      <td>
+                        <span
+                          className={
+                            r.status === "APPROVED_VERIFIED"
+                              ? "tag ok"
+                              : r.status === "HYPOTHESIS_USER_SUPPLIED" || isPending
+                                ? "tag warn"
+                                : "tag err"
+                          }
+                        >
+                          {r.status}
+                        </span>
+                      </td>
+                      <td className="mono">{r.executable ? "YES" : "BLOCKED"}</td>
+                      <td className="mono" style={{ fontSize: 11 }}>
+                        {r.locator}
+                        <div className="text-muted">
+                          {r.source_sha256 ? r.source_sha256.slice(0, 16) : "NO SOURCE HASH"}
+                        </div>
+                      </td>
+                      <td>
+                        <div>{r.summary}</div>
+                        <div className="row" style={{ marginTop: 6, gap: 6 }}>
+                          <button
+                            className="btn small"
+                            onClick={() => setExpandedRuleId(isExp ? null : r.id)}
+                          >
+                            {isExp ? "Hide Evidence" : "Evidence Card"}
+                          </button>
+                          {isPending && (
+                            <>
+                              <button className="btn small primary" onClick={() => reviewRule(r.id, true)}>
+                                Approve ({(r.reviewers || []).length}/2)
+                              </button>
+                              <button className="btn small danger" onClick={() => reviewRule(r.id, false)}>
+                                Reject
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                    {isExp && (
+                      <tr>
+                        <td colSpan={6} style={{ background: "var(--surface-subtle)" }}>
+                          <div className="grid-3 mono" style={{ fontSize: 11, marginBottom: 0 }}>
+                            <div>
+                              <strong>Preconditions:</strong>{" "}
+                              {(r.preconditions || []).join(" · ") || "Documented in source"}
+                            </div>
+                            <div>
+                              <strong>Entry Criteria:</strong>{" "}
+                              {(r.entry_criteria || []).join(" · ") || "—"}
+                            </div>
+                            <div>
+                              <strong>Exit / Invalidation:</strong>{" "}
+                              {(r.exit_criteria || []).join(" · ") || "—"}
+                            </div>
+                          </div>
+                          <div className="mono text-muted" style={{ fontSize: 10.5, marginTop: 6 }}>
+                            Timeframes: {(r.timeframe_scope || []).join(", ") || "All"} · Instruments:{" "}
+                            {(r.instrument_scope || []).join(", ") || "All"} · Reviewers:{" "}
+                            {(r.reviewers || []).join(", ") || "Verified Manifest"}
+                            {(r.contradictions || []).length > 0 &&
+                              ` · Contradictions: ${(r.contradictions || []).join("; ")}`}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">Ingest Authorized Local Study Notes (Always Starts PENDING_HUMAN_REVIEW)</h2>
+          <span className="tag warn mono">NON-EXECUTABLE UNTIL 2 INDEPENDENT REVIEWERS APPROVE</span>
+        </div>
+        <div className="row">
+          <select
+            aria-label="Ingest Namespace"
+            className="select mono"
+            value={docNs}
+            onChange={(e) => setDocNs(e.target.value)}
+          >
+            <option value="RESEARCH_HYPOTHESIS">RESEARCH_HYPOTHESIS</option>
+            <option value="ICC">ICC</option>
+            <option value="SAMI">SAMI</option>
+            <option value="CUE_BANKS">CUE_BANKS</option>
+            <option value="SCI">SCI</option>
+          </select>
+          <input
+            aria-label="Document Source ID"
+            className="input mono"
+            style={{ width: 160 }}
+            value={docSourceId}
+            onChange={(e) => setDocSourceId(e.target.value)}
+            placeholder="Source ID"
+          />
+          <input
+            aria-label="Document Title"
+            className="input"
+            style={{ flex: 1, minWidth: 180 }}
+            value={docTitle}
+            onChange={(e) => setDocTitle(e.target.value)}
+            placeholder="Study Title"
+          />
+          <button
+            className="btn small primary"
+            disabled={ingesting || !docContent.trim()}
+            onClick={ingestLocalDoc}
+          >
+            {ingesting ? "Ingesting..." : "Ingest Draft Rule Card"}
+          </button>
+        </div>
+        <textarea
+          aria-label="Local Study Document Excerpt"
+          className="input"
+          rows={2}
+          placeholder="Paste verified personal study notes or course excerpt (kept strictly local in SQLite WAL, never committed to public git)..."
+          value={docContent}
+          onChange={(e) => setDocContent(e.target.value)}
+        />
       </div>
 
       <div className="panel">
@@ -1381,6 +2229,7 @@ export const SwarmWorkspace: React.FC<{
   calibration: any;
   observationStatus: any;
   orchestrator: any;
+  adapterStatus?: any;
   onRefreshOrchestrator: () => void;
   onRefreshObservation: () => void;
 }> = ({
@@ -1388,6 +2237,7 @@ export const SwarmWorkspace: React.FC<{
   calibration,
   observationStatus,
   orchestrator,
+  adapterStatus,
   onRefreshOrchestrator,
   onRefreshObservation,
 }) => {
@@ -1399,10 +2249,20 @@ export const SwarmWorkspace: React.FC<{
   const [cliResult, setCliResult] = useState<any>(null);
   const [obsMsg, setObsMsg] = useState("");
 
-  if (!swarm) return <div className="panel">Loading Adversarial Swarm & Model Router...</div>;
+  if (!swarm) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Adversarial Swarm & Model Router"
+        detail="Evaluating 8+1 blinded reviewers, calibration harness, and installed local CLIs..."
+      />
+    );
+  }
   const adv = swarm.adversarial_verdict;
   const router = swarm.model_router;
   const gRef = swarm.google_subscription_reference;
+  const replayCal = calibration?.replay_derived_calibration;
+  const fwdParity = adapterStatus?.forward_parity;
   const latestIter =
     orchestrator?.history && orchestrator.history.length > 0
       ? orchestrator.history[orchestrator.history.length - 1]
@@ -1458,9 +2318,9 @@ export const SwarmWorkspace: React.FC<{
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Adversarial Swarm, Calibration Harness, Sandboxed CLIs & ARIA</h1>
+          <h1 className="page-title">Adversarial Swarm, Platt Calibration, Forward Parity & Sandboxed CLIs</h1>
           <p className="page-subtitle">
-            8 blinded reviewers + Judge · 12-fixture Brier/ECE calibration · Sandboxed CLI prompt-injection guard · Read-only ARIA verification
+            8 blinded reviewers + Judge · Platt & Replay-derived calibration · TV-vs-Rust forward parity · Sandboxed CLI & Read-only ARIA
           </p>
         </div>
         <span className="tag ok mono">BUDGET CEILING: {formatUsdSigned(router.incremental_api_budget_usd)}</span>
@@ -1469,30 +2329,44 @@ export const SwarmWorkspace: React.FC<{
       {calibration && (
         <div className="grid-4" style={{ marginBottom: 0 }}>
           <div className="panel">
-            <div className="kpi-label">Adversarial Calibration (12 Fixtures)</div>
+            <div className="kpi-label">Canonical Calibration (12 Fixtures)</div>
             <div className="kpi-value mono">Brier {Number(calibration.brier_score).toFixed(3)}</div>
-            <div className="kpi-meta mono">5-Bin ECE: {Number(calibration.expected_calibration_error).toFixed(3)}</div>
+            <div className="kpi-meta mono">
+              Raw ECE {Number(calibration.expected_calibration_error).toFixed(3)} · Platt{" "}
+              {calibration.platt_brier_score != null ? Number(calibration.platt_brier_score).toFixed(3) : "—"} (ECE{" "}
+              {calibration.platt_ece != null ? Number(calibration.platt_ece).toFixed(3) : "—"})
+            </div>
           </div>
           <div className="panel">
-            <div className="kpi-label">Precision / Recall / F1</div>
+            <div className="kpi-label">Replay-Derived Calibration</div>
             <div className="kpi-value mono">
-              {(calibration.precision * 100).toFixed(0)}% / {(calibration.recall * 100).toFixed(0)}%
+              {replayCal ? `Brier ${Number(replayCal.brier_score).toFixed(3)}` : "Ready"}
             </div>
-            <div className="kpi-meta mono">F1 Score: {(calibration.f1_score * 100).toFixed(1)}%</div>
+            <div className="kpi-meta mono">
+              {replayCal
+                ? `n=${replayCal.total_fixtures} · ECE ${Number(replayCal.expected_calibration_error).toFixed(3)} · Platt ${replayCal.platt_brier_score != null ? Number(replayCal.platt_brier_score).toFixed(3) : "—"}`
+                : "Computed from live replay trades"}
+            </div>
           </div>
           <div className="panel">
-            <div className="kpi-label">False-Wave Rejection</div>
+            <div className="kpi-label">TV vs Rust Forward Parity</div>
             <div className="kpi-value mono text-pos">
-              {(calibration.false_wave_rejection_rate * 100).toFixed(0)}%
+              {fwdParity ? `${Math.round((fwdParity.parity_rate || 0) * 100)}%` : "0%"}
             </div>
-            <div className="kpi-meta mono">False Positives: {calibration.false_positives}</div>
+            <div className="kpi-meta mono">
+              {fwdParity
+                ? `Matched ${fwdParity.matched_count}/${fwdParity.tv_accepted_count} TV (${fwdParity.rust_signal_count} Rust) · Δt ${Math.round(fwdParity.mean_abs_timing_diff_ms || 0)}ms`
+                : "Send TV closed-bar alert to verify"}
+            </div>
           </div>
           <div className="panel">
             <div className="kpi-label">Semantic ARIA Observation</div>
             <div className={`kpi-value mono ${observationStatus?.healthy ? "text-pos" : "text-warn"}`}>
               {observationStatus?.healthy ? "VERIFIED" : "ALERT"}
             </div>
-            <div className="kpi-meta mono">Live Submit Click: DISABLED</div>
+            <div className="kpi-meta mono">
+              False-Wave Reject {(calibration.false_wave_rejection_rate * 100).toFixed(0)}% · Live Click OFF
+            </div>
           </div>
         </div>
       )}
@@ -1723,20 +2597,89 @@ export const SwarmWorkspace: React.FC<{
   );
 };
 
-/* ==================== 12. HINDSIGHT MEMORY & KNOWLEDGE GRAPH ==================== */
+/* ==================== 12. HINDSIGHT MEMORY & INTERACTIVE KNOWLEDGE GRAPH ==================== */
+const KG_ENTITY_TYPES = [
+  "ALL",
+  "Instructor",
+  "Course",
+  "Lesson",
+  "Rule",
+  "Exception",
+  "StrategyVersion",
+  "Experiment",
+  "TradeExample",
+  "FailureMode",
+  "NewsEvent",
+  "Instrument",
+] as const;
+
 export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> = ({ memory, onRefresh }) => {
   const [query, setQuery] = useState("15m body close BOS wick sweep");
+  const [tfFilter, setTfFilter] = useState("");
+  const [regimeFilter, setRegimeFilter] = useState("");
   const [hits, setHits] = useState<any[] | null>(null);
+  const [recallReceipt, setRecallReceipt] = useState<any>(null);
   const [reflectTopic, setReflectTopic] = useState("London Open wick sweeps");
   const [reflectResult, setReflectResult] = useState<string>("");
   const [probeReport, setProbeReport] = useState<any>(null);
   const [probing, setProbing] = useState(false);
+  const [opsMsg, setOpsMsg] = useState("");
 
-  if (!memory) return <div className="panel">Loading Hindsight Memory & Knowledge Graph...</div>;
+  // Interactive Knowledge Graph query & provenance inspector
+  const [kgType, setKgType] = useState("ALL");
+  const [kgNs, setKgNs] = useState("ALL");
+  const [kgText, setKgText] = useState("");
+  const [kgPublicOnly, setKgPublicOnly] = useState(false);
+  const [kgResult, setKgResult] = useState<any>(null);
+  const [selectedKgNode, setSelectedKgNode] = useState<KgNode | null>(null);
+  const [kgHighlightIds, setKgHighlightIds] = useState<string[]>([]);
+
+  const fetchKg = async (opts?: { nodeId?: string; entityType?: string; ns?: string; text?: string; pubOnly?: boolean }) => {
+    const t = opts?.entityType ?? kgType;
+    const n = opts?.ns ?? kgNs;
+    const q = opts?.text ?? kgText;
+    const p = opts?.pubOnly ?? kgPublicOnly;
+    try {
+      const res = await api.queryKnowledgeGraph({
+        entity_type: t,
+        namespace: n,
+        text: q,
+        node_id: opts?.nodeId,
+        include_private: !p,
+      });
+      setKgResult(res);
+      if (opts?.nodeId) {
+        const chainIds: string[] = (res.provenance_chain || []).map((x: any) => x.id);
+        setKgHighlightIds(chainIds.length > 0 ? chainIds : [opts.nodeId]);
+      } else {
+        setKgHighlightIds([]);
+      }
+    } catch (e: any) {
+      setOpsMsg(`KG query error: ${e.message}`);
+    }
+  };
+
+  if (!memory) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Hindsight Memory & Knowledge Graph"
+        detail="Loading SQLite WAL memory banks, vector index telemetry, and provenance graph..."
+        onRetry={onRefresh}
+      />
+    );
+  }
+
+  const activeGraph = kgResult?.graph || memory.knowledge_graph || { nodes: [], edges: [] };
+  const telemetry = memory.telemetry || {};
 
   const runRecall = async () => {
-    const res = await api.recallMemory({ text: query, top_k: 6 });
+    const payload: Record<string, unknown> = { text: query, top_k: 6 };
+    if (tfFilter.trim()) payload.timeframe = tfFilter.trim();
+    if (regimeFilter.trim()) payload.regime = regimeFilter.trim();
+    const res = await api.recallMemory(payload);
     setHits(res.hits || []);
+    setRecallReceipt(res.receipt || null);
   };
 
   const runReflect = async () => {
@@ -1757,22 +2700,68 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
     }
   };
 
+  const handleDeleteRecord = async (id: string) => {
+    try {
+      const res = await api.deleteMemory(id);
+      setOpsMsg(`Deleted memory record ${id} (existed=${String(res.deleted)}).`);
+      if (hits) setHits((prev) => (prev ? prev.filter((h) => h.record.id !== id) : null));
+      onRefresh();
+    } catch (e: any) {
+      setOpsMsg(`Delete error: ${e.message}`);
+    }
+  };
+
+  const handleRebuildIndex = async () => {
+    try {
+      const res = await api.rebuildMemory();
+      setOpsMsg(`Rebuilt Hindsight 128-d vector index across ${res.reindexed_records} record(s).`);
+      onRefresh();
+    } catch (e: any) {
+      setOpsMsg(`Rebuild error: ${e.message}`);
+    }
+  };
+
+  const handleDownloadJson = async () => {
+    try {
+      const data = await api.exportMemory();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `traddy-hindsight-export-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setOpsMsg(`Downloaded Hindsight JSON snapshot (${(data.records || []).length} records).`);
+    } catch (e: any) {
+      setOpsMsg(`Export error: ${e.message}`);
+    }
+  };
+
   return (
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Hindsight Memory & Source Provenance Knowledge Graph</h1>
+          <h1 className="page-title">Hindsight Memory (v{telemetry.schema_version || "2.0.0"}) & 11-Entity Knowledge Graph</h1>
           <p className="page-subtitle mono">
-            Upstream: hindsightai/hindsight@{memory.upstream_contract?.pinned_upstream_commit || "fc7ea87f381d"} ({memory.upstream_endpoint}/v1/default/banks/&#123;bank_id&#125;) · Local SQLite WAL + 128-d Vector Fallback
+            Upstream: hindsightai/hindsight@{memory.upstream_contract?.pinned_upstream_commit || "fc7ea87f381d"} ·
+            Records: {telemetry.total_records ?? (memory.records || []).length} · Recalls served: {telemetry.recall_queries_served ?? 0}
           </p>
         </div>
         <div className="row">
+          <button className="btn small" onClick={handleRebuildIndex}>Rebuild Index</button>
+          <button className="btn small" onClick={handleDownloadJson}>Download JSON</button>
           <button className="btn small" disabled={probing} onClick={runUpstreamProbe}>
-            {probing ? "Probing :8888..." : "Probe Upstream Hindsight (:8888)"}
+            {probing ? "Probing :8888..." : "Probe Upstream (:8888)"}
           </button>
           <span className="tag ok mono">ZERO FUTURE LEAKAGE VERIFIED</span>
         </div>
       </div>
+
+      {opsMsg && (
+        <div className="panel mono" style={{ padding: 8, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+          {opsMsg}
+        </div>
+      )}
 
       {probeReport && (
         <div className="panel mono" style={{ padding: 10, fontSize: 11.5, background: "var(--surface-subtle)" }}>
@@ -1792,25 +2781,146 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
         ))}
       </div>
 
-      <div className="panel">
+      <div className="panel stack">
         <div className="panel-header">
-          <h2 className="panel-title">Knowledge Graph (Instructor → Lesson → Rule → Exception → Strategy → Experiment)</h2>
+          <h2 className="panel-title">
+            Interactive Provenance Knowledge Graph ({(activeGraph.nodes || []).length} Nodes · {(activeGraph.edges || []).length} Edges)
+          </h2>
+          <div className="row">
+            <select
+              aria-label="Filter KG Entity Type"
+              className="select mono"
+              value={kgType}
+              onChange={(e) => {
+                setKgType(e.target.value);
+                fetchKg({ entityType: e.target.value });
+              }}
+            >
+              {KG_ENTITY_TYPES.map((t) => (
+                <option key={t} value={t}>Type: {t}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter KG Namespace"
+              className="select mono"
+              value={kgNs}
+              onChange={(e) => {
+                setKgNs(e.target.value);
+                fetchKg({ ns: e.target.value });
+              }}
+            >
+              <option value="ALL">NS: ALL</option>
+              <option value="ICC">ICC</option>
+              <option value="SAMI">SAMI</option>
+              <option value="CUE_BANKS">CUE_BANKS</option>
+              <option value="SCI">SCI</option>
+              <option value="SYSTEM">SYSTEM</option>
+            </select>
+            <input
+              aria-label="Search Knowledge Graph"
+              className="input"
+              style={{ width: 140 }}
+              placeholder="Search node..."
+              value={kgText}
+              onChange={(e) => setKgText(e.target.value)}
+            />
+            <button className="btn small" onClick={() => fetchKg()}>Filter</button>
+            <label className="row mono" style={{ fontSize: 11, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={kgPublicOnly}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setKgPublicOnly(next);
+                  fetchKg({ pubOnly: next });
+                }}
+              />
+              <span>Public-Only ACL</span>
+            </label>
+          </div>
         </div>
         <KnowledgeGraphSvg
-          nodes={memory.knowledge_graph?.nodes || []}
-          edges={memory.knowledge_graph?.edges || []}
+          nodes={activeGraph.nodes || []}
+          edges={activeGraph.edges || []}
+          selectedNodeId={selectedKgNode?.id ?? null}
+          highlightedNodeIds={kgHighlightIds}
+          onSelectNode={(n) => {
+            setSelectedKgNode(n);
+            fetchKg({ nodeId: n.id });
+          }}
         />
+        {selectedKgNode && (
+          <div className="panel mono stack" style={{ padding: 10, fontSize: 11.5, gap: 4, background: "var(--surface-subtle)" }}>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <strong>
+                NODE INSPECTOR: {selectedKgNode.id} ({selectedKgNode.node_type} · {selectedKgNode.namespace})
+              </strong>
+              <button
+                className="btn small"
+                onClick={() => {
+                  setSelectedKgNode(null);
+                  setKgHighlightIds([]);
+                }}
+              >
+                Clear Highlight
+              </button>
+            </div>
+            <div>
+              Label: {selectedKgNode.label} · ACL: <strong>{selectedKgNode.acl_scope || "PUBLIC"}</strong> · Verified:{" "}
+              {String(selectedKgNode.verified)}
+            </div>
+            {selectedKgNode.locator && <div className="text-muted">Locator: {selectedKgNode.locator}</div>}
+            {selectedKgNode.evidence_excerpt && <div className="text-muted">Excerpt: {selectedKgNode.evidence_excerpt}</div>}
+            {kgHighlightIds.length > 0 && (
+              <div className="text-pos">Provenance Path ({kgHighlightIds.length}): {kgHighlightIds.join(" → ")}</div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="grid-2">
         <div className="panel stack">
           <div className="panel-header">
-            <h2 className="panel-title">Hindsight Hybrid Recall (Strict as-of Clock)</h2>
+            <h2 className="panel-title">Hindsight Hybrid Recall (Strict as-of Clock + Receipt)</h2>
           </div>
           <div className="row">
-            <input className="input" style={{ flex: 1 }} value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input
+              aria-label="Hindsight Recall Query"
+              className="input"
+              style={{ flex: 1, minWidth: 160 }}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <select
+              aria-label="Recall Timeframe Filter"
+              className="select mono"
+              value={tfFilter}
+              onChange={(e) => setTfFilter(e.target.value)}
+            >
+              <option value="">All TF</option>
+              <option value="M5">M5</option>
+              <option value="M15">M15</option>
+            </select>
+            <select
+              aria-label="Recall Regime Filter"
+              className="select mono"
+              value={regimeFilter}
+              onChange={(e) => setRegimeFilter(e.target.value)}
+            >
+              <option value="">All Regimes</option>
+              <option value="TRENDING">TRENDING</option>
+              <option value="RANGE">RANGE</option>
+              <option value="HIGH_VOL">HIGH_VOL</option>
+            </select>
             <button className="btn primary" onClick={runRecall}>Recall</button>
           </div>
+          {recallReceipt && (
+            <div className="mono text-muted" style={{ fontSize: 11 }}>
+              Receipt: scanned {recallReceipt.candidates_scanned} · future-filtered{" "}
+              {recallReceipt.filtered_future_count} · returned {recallReceipt.returned_count} in{" "}
+              {Number(recallReceipt.elapsed_ms || 0).toFixed(2)} ms
+            </div>
+          )}
           <div className="table-wrap">
             <table>
               <thead>
@@ -1818,6 +2928,7 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
                   <th>Bank</th>
                   <th>Score</th>
                   <th>Content</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -1831,6 +2942,14 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
                     <td className="mono">{h.record.bank}</td>
                     <td className="mono">{h.combined_score}</td>
                     <td>{h.record.content}</td>
+                    <td>
+                      <button
+                        className="btn small danger"
+                        onClick={() => handleDeleteRecord(h.record.id)}
+                      >
+                        Delete
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1844,6 +2963,7 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
           </div>
           <div className="row">
             <input
+              aria-label="Hindsight Reflect Topic"
               className="input"
               style={{ flex: 1 }}
               value={reflectTopic}

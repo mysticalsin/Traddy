@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import {
   CanvasChart,
@@ -6,6 +6,7 @@ import {
   type ChartTradeMarker,
 } from "../components/CanvasChart";
 import { EquityChart } from "../components/EquityChart";
+import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
 import type { ChartProfile, StrategyIr } from "../types";
 import { buildSampleTvOhlcvCsv, formatUsdSigned, validateOhlcvCsvPreview } from "../utils/format";
 
@@ -16,6 +17,7 @@ export const DEFAULT_LAYERS: ChartLayerToggles = {
   sessions: true,
   movingAverages: false,
   news: true,
+  volume: false,
 };
 
 function fmtTime(ms: number) {
@@ -29,7 +31,16 @@ export const CommandCenterWorkspace: React.FC<{
   onRefresh: () => void;
   onJump: (ws: any) => void;
 }> = ({ overview, benchmarks, onRefresh, onJump }) => {
-  if (!overview) return <div className="panel">Loading live Rust supervisor state...</div>;
+  if (!overview) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Connecting to Rust Supervisor"
+        detail="Loading Wave state machine, adversarial panel, and paper ledger..."
+        onRetry={onRefresh}
+      />
+    );
+  }
   const snap = overview.snapshot;
   const adv = overview.adversarial;
   const bench4 = benchmarks?.chart_scenarios?.find(
@@ -43,7 +54,9 @@ export const CommandCenterWorkspace: React.FC<{
         <div>
           <h1 className="page-title">Command Center</h1>
           <p className="page-subtitle">
-            Local-first Rust supervisor · Paper-only execution · Synthetic replay twin ({overview.active_symbol})
+            Local-first Rust supervisor · Paper-only execution · Active Account:{" "}
+            <span className="mono">{overview.active_account_id || "LOCAL-PAPER-01"}</span> · Instrument:{" "}
+            {overview.active_symbol}
           </p>
         </div>
         <div className="row">
@@ -61,7 +74,7 @@ export const CommandCenterWorkspace: React.FC<{
           </div>
         </div>
         <div className="panel">
-          <div className="kpi-label">Paper Cash Equity</div>
+          <div className="kpi-label">Paper Cash Equity ({overview.active_account_id || "LOCAL-PAPER-01"})</div>
           <div className="kpi-value mono">${Number(overview.paper_cash_usd).toLocaleString()}</div>
           <div className="kpi-meta mono">
             Open Pos: {overview.paper_positions?.length ?? 0} · Orders: {overview.paper_orders?.length ?? 0} · Live auto: OFF
@@ -238,7 +251,21 @@ export const CommandCenterWorkspace: React.FC<{
   );
 };
 
-/* ==================== 2. TERMINAL (DUAL SYNCED CHARTS + WORKING ORDERBOOK) ==================== */
+/* ==================== 2. TERMINAL (MULTI-CHART SYNCED WORKSTATION + PAPER BOOK) ==================== */
+type TerminalLayoutMode = "1" | "2-stacked" | "2-side" | "4-quad";
+interface ChartPaneSpec {
+  symbol: string;
+  tf: "M5" | "M15";
+}
+
+const KNOWN_SYMBOLS = ["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"] as const;
+const DEFAULT_ACCOUNTS = [
+  "LOCAL-PAPER-01",
+  "FTMO-EVAL-01",
+  "TOPSTEP-XFA-01",
+  "FUNDEDNEXT-01",
+];
+
 export const TerminalWorkspace: React.FC<{
   market: any;
   overview: any;
@@ -250,7 +277,29 @@ export const TerminalWorkspace: React.FC<{
   onRefresh: () => void;
 }> = ({ market, overview, news, symbol, profile, profiles, onProfileChange, onRefresh }) => {
   const [layers, setLayers] = useState<ChartLayerToggles>(DEFAULT_LAYERS);
+  const [layoutMode, setLayoutMode] = useState<TerminalLayoutMode>(() => {
+    const saved = localStorage.getItem("traddy_terminal_layout") as TerminalLayoutMode | null;
+    return saved && ["1", "2-stacked", "2-side", "4-quad"].includes(saved) ? saved : "2-stacked";
+  });
+  const [paneSpecs, setPaneSpecs] = useState<ChartPaneSpec[]>([
+    { symbol, tf: "M15" },
+    { symbol, tf: "M5" },
+    { symbol: "MNQ", tf: "M15" },
+    { symbol: "USDJPY", tf: "M5" },
+  ]);
+  const [siblingMarkets, setSiblingMarkets] = useState<Record<string, any>>({});
   const [syncTs, setSyncTs] = useState<number | null>(null);
+  const [linkedViewport, setLinkedViewport] = useState(true);
+  const [sharedVisibleCount, setSharedVisibleCount] = useState<number>(60);
+  const [sharedPanOffset, setSharedPanOffset] = useState<number>(0);
+
+  // Drag-resizable splitter states
+  const [stackedTopH, setStackedTopH] = useState(290);
+  const [sideSplitPct, setSideSplitPct] = useState(50);
+  const dragModeRef = useRef<"none" | "stacked" | "side">("none");
+  const dragStartRef = useRef<{ pos: number; initVal: number }>({ pos: 0, initVal: 0 });
+  const sideContainerRef = useRef<HTMLDivElement | null>(null);
+
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT" | "STOP">("MARKET");
   const [limitPrice, setLimitPrice] = useState("");
@@ -258,26 +307,99 @@ export const TerminalWorkspace: React.FC<{
   const [stopOffset, setStopOffset] = useState("4.50");
   const [tpOffset, setTpOffset] = useState("13.50");
   const [orderStatus, setOrderStatus] = useState<string>("");
+  const [editingPosId, setEditingPosId] = useState<string | null>(null);
+  const [editSlVal, setEditSlVal] = useState("");
+  const [editTpVal, setEditTpVal] = useState("");
 
-  if (!market) return <div className="panel">Loading chart streams...</div>;
+  // Keep primary 2 panes synced when global active symbol switches
+  useEffect(() => {
+    setPaneSpecs((prev) => [
+      { symbol, tf: prev[0]?.tf ?? "M15" },
+      { symbol, tf: prev[1]?.tf ?? "M5" },
+      prev[2] ?? { symbol: "MNQ", tf: "M15" },
+      prev[3] ?? { symbol: "USDJPY", tf: "M5" },
+    ]);
+  }, [symbol]);
+
+  useEffect(() => {
+    localStorage.setItem("traddy_terminal_layout", layoutMode);
+  }, [layoutMode]);
+
+  // Fetch market data for any pane displaying a different symbol than active `symbol`
+  const visiblePaneCount = layoutMode === "1" ? 1 : layoutMode === "4-quad" ? 4 : 2;
+  useEffect(() => {
+    const needed = new Set<string>();
+    paneSpecs.slice(0, visiblePaneCount).forEach((p) => {
+      if (p.symbol !== symbol && !siblingMarkets[p.symbol]) {
+        needed.add(p.symbol);
+      }
+    });
+    needed.forEach((sym) => {
+      api
+        .market(sym, "M5")
+        .then((data) => {
+          setSiblingMarkets((prev) => ({ ...prev, [sym]: data }));
+        })
+        .catch(() => {});
+    });
+  }, [paneSpecs, visiblePaneCount, symbol, siblingMarkets]);
+
+  // Drag splitter listeners
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (dragModeRef.current === "stacked") {
+        const delta = e.clientY - dragStartRef.current.pos;
+        setStackedTopH(Math.max(190, Math.min(460, dragStartRef.current.initVal + delta)));
+      } else if (dragModeRef.current === "side" && sideContainerRef.current) {
+        const w = sideContainerRef.current.clientWidth || 800;
+        const deltaPct = ((e.clientX - dragStartRef.current.pos) / w) * 100;
+        setSideSplitPct(Math.max(30, Math.min(70, dragStartRef.current.initVal + deltaPct)));
+      }
+    };
+    const onUp = () => {
+      dragModeRef.current = "none";
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
+
+  if (!market) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Multi-Chart Streams"
+        detail={`Fetching ${symbol} M5 & M15 closed-bar digital twin streams...`}
+        onRetry={onRefresh}
+      />
+    );
+  }
   const lastClose = parseFloat(market.quote?.ask || "2650");
+  const activeAccountId: string = overview?.active_account_id || "LOCAL-PAPER-01";
   const openPositions: any[] = overview?.paper_positions || [];
   const workingOrders: any[] = (overview?.paper_orders || []).filter(
     (o: any) => o.state === "ACCEPTED" || o.state === "PARTIAL",
   );
-  const tradeMarkers: ChartTradeMarker[] = openPositions
-    .filter((p) => p.symbol === symbol)
-    .map((p) => ({
-      id: p.position_id,
-      side: p.side,
-      entry_price: Number(p.avg_entry_price),
-      stop_loss: Number(p.stop_loss),
-      take_profit: Number(p.take_profit),
-      label: `POS ${p.side} (${p.quantity})`,
-    }));
 
   const toggle = (k: keyof ChartLayerToggles) =>
     setLayers((prev) => ({ ...prev, [k]: !prev[k] }));
+
+  const updatePane = (idx: number, patch: Partial<ChartPaneSpec>) => {
+    setPaneSpecs((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
+  };
+
+  const switchActiveAccount = async (nextAcct: string) => {
+    try {
+      const res = await api.setActiveAccount(nextAcct);
+      setOrderStatus(`Switched active paper/policy account to ${res.active_account_id || nextAcct}.`);
+      onRefresh();
+    } catch (e: any) {
+      setOrderStatus(`Account switch error: ${e.message}`);
+    }
+  };
 
   const submitTicket = async (mode: "paper" | "manual_live_proposal") => {
     setOrderStatus("Evaluating RiskGate...");
@@ -334,21 +456,156 @@ export const TerminalWorkspace: React.FC<{
     }
   };
 
+  const partialCloseBe = async (posId: string) => {
+    try {
+      const res = await api.partialClosePaperPosition(posId, 0.5, true);
+      setOrderStatus(
+        `Partial 50% closed + SL moved to BE on ${posId} · Realized ${formatUsdSigned(res.event?.realized_pnl_usd ?? 0, true)}`,
+      );
+      onRefresh();
+    } catch (e: any) {
+      setOrderStatus(`Partial close error: ${e.message}`);
+    }
+  };
+
+  const saveModifiedStops = async (posId: string) => {
+    try {
+      await api.modifyPaperPosition(
+        posId,
+        editSlVal.trim() || undefined,
+        editTpVal.trim() || undefined,
+      );
+      setOrderStatus(`Updated SL/TP on ${posId} (stop-widening guard enforced).`);
+      setEditingPosId(null);
+      onRefresh();
+    } catch (e: any) {
+      setOrderStatus(`SL/TP modify rejected: ${e.message}`);
+    }
+  };
+
+  const renderChartPane = (idx: number, chartHeight: number) => {
+    const spec = paneSpecs[idx] || { symbol, tf: "M5" as const };
+    const mk = spec.symbol === symbol ? market : siblingMarkets[spec.symbol] || market;
+    const bars = spec.tf === "M15" ? mk.m15_bars || [] : mk.bars || [];
+    const paneMarkers: ChartTradeMarker[] = openPositions
+      .filter((p) => p.symbol === spec.symbol)
+      .map((p) => ({
+        id: p.position_id,
+        side: p.side,
+        entry_price: Number(p.avg_entry_price),
+        stop_loss: Number(p.stop_loss),
+        take_profit: Number(p.take_profit),
+        label: `POS ${p.side} (${p.quantity})`,
+      }));
+
+    return (
+      <div key={`pane-${idx}`} className="stack" style={{ gap: 4, minWidth: 0 }}>
+        <div
+          className="row"
+          style={{
+            justifyContent: "space-between",
+            padding: "4px 8px",
+            background: "var(--surface)",
+            border: "1px solid var(--border)",
+            borderRadius: 3,
+          }}
+        >
+          <div className="row" style={{ gap: 6 }}>
+            <span className="mono text-muted" style={{ fontSize: 10.5 }}>PANE {idx + 1}</span>
+            <select
+              aria-label={`Pane ${idx + 1} Symbol`}
+              className="select mono"
+              style={{ padding: "2px 6px", fontSize: 11 }}
+              value={spec.symbol}
+              onChange={(e) => updatePane(idx, { symbol: e.target.value })}
+            >
+              {KNOWN_SYMBOLS.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+            <select
+              aria-label={`Pane ${idx + 1} Timeframe`}
+              className="select mono"
+              style={{ padding: "2px 6px", fontSize: 11 }}
+              value={spec.tf}
+              onChange={(e) => updatePane(idx, { tf: e.target.value as "M5" | "M15" })}
+            >
+              <option value="M15">15m Indication</option>
+              <option value="M5">5m Confirmation</option>
+            </select>
+          </div>
+          <span className="mono text-muted" style={{ fontSize: 10.5 }}>
+            {bars.length} bars · {mk?.is_synthetic === false ? "REAL CSV" : "SYNTHETIC"}
+          </span>
+        </div>
+        <CanvasChart
+          title={`${spec.symbol} · ${spec.tf === "M15" ? "15m Structure" : "5m Confirmation"} (Closed Bars)`}
+          bars={bars}
+          profile={profile}
+          levels={mk?.snapshot?.key_levels || []}
+          fvgs={mk?.fvgs || []}
+          rejections={mk?.rejected_setups || []}
+          newsEvents={news?.vintages || []}
+          tradeMarkers={paneMarkers}
+          layers={layers}
+          height={chartHeight}
+          syncTimestampMs={syncTs}
+          onHoverTimestamp={setSyncTs}
+          showDrawingToolbar={idx === 0}
+          drawingStorageKey={`traddy_drawings_${spec.symbol}_${spec.tf}`}
+          linkedVisibleCount={linkedViewport ? sharedVisibleCount : undefined}
+          linkedPanOffset={linkedViewport ? sharedPanOffset : undefined}
+          onViewportChange={
+            linkedViewport
+              ? (vis, pan) => {
+                  setSharedVisibleCount(vis);
+                  setSharedPanOffset(pan);
+                }
+              : undefined
+          }
+        />
+      </div>
+    );
+  };
+
   return (
     <div className="stack">
       <div className="page-header">
         <div>
           <h1 className="page-title">Execution Terminal — {symbol}</h1>
           <p className="page-subtitle mono">
-            Clock: {fmtTime(market.virtual_clock_ms)} · Drag chart to pan · Scroll to zoom · Synced crosshairs · Hidden future: {market.hidden_future_bars}
+            Clock: {fmtTime(market.virtual_clock_ms)} · Multi-Chart ({layoutMode}) · Drawing Tools + 13-Level TV Fib · Hidden future: {market.hidden_future_bars}
           </p>
         </div>
         <div className="row">
-          <label className="text-muted" htmlFor="chart-profile-sel" style={{ fontSize: 11 }}>
-            Chart Colors (Independent):
-          </label>
+          <div className="row" role="group" aria-label="Multi-Chart Layout" style={{ gap: 4 }}>
+            {(
+              [
+                ["1", "1-Chart"],
+                ["2-stacked", "2-Stack"],
+                ["2-side", "2-Side"],
+                ["4-quad", "4-Quad"],
+              ] as Array<[TerminalLayoutMode, string]>
+            ).map(([m, lbl]) => (
+              <button
+                key={m}
+                className={`btn small mono ${layoutMode === m ? "primary" : ""}`}
+                onClick={() => setLayoutMode(m)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+          <button
+            className={`btn small mono ${linkedViewport ? "primary" : ""}`}
+            onClick={() => setLinkedViewport((v) => !v)}
+            title="Synchronize zoom and pan across visible chart panes"
+          >
+            {linkedViewport ? "Sync Zoom: ON" : "Sync Zoom: OFF"}
+          </button>
           <select
             id="chart-profile-sel"
+            aria-label="Chart Color Profile"
             className="select"
             value={profile.id}
             onChange={(e) => onProfileChange(e.target.value)}
@@ -371,6 +628,7 @@ export const TerminalWorkspace: React.FC<{
             ["sessions", "London/NY DST Windows"],
             ["news", "Macro News Markers"],
             ["movingAverages", "CueFX MA(18)/EMA(8)"],
+            ["volume", "Volume Histogram"],
           ] as Array<[keyof ChartLayerToggles, string]>
         ).map(([k, lbl]) => (
           <button key={k} className={`layer-chip ${layers[k] ? "on" : ""}`} onClick={() => toggle(k)}>
@@ -380,35 +638,74 @@ export const TerminalWorkspace: React.FC<{
       </div>
 
       <div className="grid-terminal">
-        <div className="stack">
-          <CanvasChart
-            title={`${symbol} · 15m Indication Structure (Closed Bars Only)`}
-            bars={market.m15_bars || []}
-            profile={profile}
-            levels={market.snapshot?.key_levels || []}
-            fvgs={market.fvgs || []}
-            rejections={market.rejected_setups || []}
-            newsEvents={news?.vintages || []}
-            tradeMarkers={tradeMarkers}
-            layers={layers}
-            height={275}
-            syncTimestampMs={syncTs}
-            onHoverTimestamp={setSyncTs}
-          />
-          <CanvasChart
-            title={`${symbol} · 5m Micro-Structure CHoCH Confirmation`}
-            bars={market.bars || []}
-            profile={profile}
-            levels={market.snapshot?.key_levels || []}
-            fvgs={market.fvgs || []}
-            rejections={market.rejected_setups || []}
-            newsEvents={news?.vintages || []}
-            tradeMarkers={tradeMarkers}
-            layers={layers}
-            height={255}
-            syncTimestampMs={syncTs}
-            onHoverTimestamp={setSyncTs}
-          />
+        <div className="stack" style={{ minWidth: 0 }}>
+          {layoutMode === "1" && renderChartPane(0, 520)}
+
+          {layoutMode === "2-stacked" && (
+            <div className="stack" style={{ gap: 6 }}>
+              {renderChartPane(0, stackedTopH)}
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize stacked chart panes"
+                title="Drag vertically to resize stacked charts"
+                onMouseDown={(e) => {
+                  dragModeRef.current = "stacked";
+                  dragStartRef.current = { pos: e.clientY, initVal: stackedTopH };
+                }}
+                style={{
+                  height: 7,
+                  cursor: "row-resize",
+                  background: "var(--surface-elevated)",
+                  borderTop: "1px solid var(--border)",
+                  borderBottom: "1px solid var(--border)",
+                  borderRadius: 2,
+                }}
+              />
+              {renderChartPane(1, Math.max(200, 560 - stackedTopH))}
+            </div>
+          )}
+
+          {layoutMode === "2-side" && (
+            <div
+              ref={sideContainerRef}
+              style={{
+                display: "grid",
+                gridTemplateColumns: `minmax(0, ${sideSplitPct}%) 7px minmax(0, ${100 - sideSplitPct}%)`,
+                gap: 4,
+                alignItems: "stretch",
+              }}
+            >
+              {renderChartPane(0, 480)}
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize side-by-side chart panes"
+                title="Drag horizontally to resize chart panes"
+                onMouseDown={(e) => {
+                  dragModeRef.current = "side";
+                  dragStartRef.current = { pos: e.clientX, initVal: sideSplitPct };
+                }}
+                style={{
+                  cursor: "col-resize",
+                  background: "var(--surface-elevated)",
+                  borderLeft: "1px solid var(--border)",
+                  borderRight: "1px solid var(--border)",
+                  borderRadius: 2,
+                }}
+              />
+              {renderChartPane(1, 480)}
+            </div>
+          )}
+
+          {layoutMode === "4-quad" && (
+            <div className="grid-2" style={{ marginBottom: 0 }}>
+              {renderChartPane(0, 260)}
+              {renderChartPane(1, 260)}
+              {renderChartPane(2, 260)}
+              {renderChartPane(3, 260)}
+            </div>
+          )}
         </div>
 
         <div className="stack">
@@ -418,6 +715,25 @@ export const TerminalWorkspace: React.FC<{
               <span className="tag ok mono">PAPER DEFAULT</span>
             </div>
             <div className="stack">
+              <label className="stack" style={{ gap: 3 }}>
+                <span className="kpi-label">Active Account (Isolated Ledger & Policy)</span>
+                <select
+                  aria-label="Active Paper Account"
+                  className="select mono"
+                  value={activeAccountId}
+                  onChange={(e) => switchActiveAccount(e.target.value)}
+                >
+                  {DEFAULT_ACCOUNTS.map((acct) => (
+                    <option key={acct} value={acct}>{acct}</option>
+                  ))}
+                </select>
+              </label>
+              {overview?.active_account_health && (
+                <div className="mono text-muted" style={{ fontSize: 10.5 }}>
+                  Policy: <strong>{overview.active_account_health.effective_capability}</strong> · Equity{" "}
+                  ${Number(overview.paper_cash_usd || 0).toLocaleString()}
+                </div>
+              )}
               <div className="row">
                 <button
                   className={`btn ${side === "BUY" ? "primary" : ""}`}
@@ -508,24 +824,79 @@ export const TerminalWorkspace: React.FC<{
             <div className="panel-header">
               <h2 className="panel-title">Open Paper Positions ({openPositions.length}) & Working ({workingOrders.length})</h2>
             </div>
-            <div className="stack" style={{ gap: 6, maxHeight: 220, overflowY: "auto" }}>
-              {openPositions.map((pos: any) => (
-                <div
-                  key={pos.position_id}
-                  className="panel mono"
-                  style={{ padding: 8, fontSize: 11, background: "var(--surface-subtle)" }}
-                >
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <strong>{pos.symbol} {pos.side} ({pos.quantity})</strong>
-                    <button className="btn small danger" onClick={() => closePosition(pos.position_id)}>
-                      Close
-                    </button>
+            <div className="stack" style={{ gap: 6, maxHeight: 280, overflowY: "auto" }}>
+              {openPositions.map((pos: any) => {
+                const isEditing = editingPosId === pos.position_id;
+                return (
+                  <div
+                    key={pos.position_id}
+                    className="panel mono stack"
+                    style={{ padding: 8, fontSize: 11, gap: 6, background: "var(--surface-subtle)" }}
+                  >
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <strong>
+                        {pos.symbol} {pos.side} ({pos.quantity})
+                      </strong>
+                      <div className="row" style={{ gap: 4 }}>
+                        <button
+                          className="btn small"
+                          title="Close 50% partial and shift SL to Break-Even"
+                          onClick={() => partialCloseBe(pos.position_id)}
+                        >
+                          50%+BE
+                        </button>
+                        <button
+                          className="btn small"
+                          onClick={() => {
+                            if (isEditing) {
+                              setEditingPosId(null);
+                            } else {
+                              setEditingPosId(pos.position_id);
+                              setEditSlVal(String(pos.stop_loss));
+                              setEditTpVal(String(pos.take_profit));
+                            }
+                          }}
+                        >
+                          {isEditing ? "Done" : "SL/TP"}
+                        </button>
+                        <button className="btn small danger" onClick={() => closePosition(pos.position_id)}>
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                    <div className="text-muted">
+                      Acct {pos.account_id} · Entry {pos.avg_entry_price} · SL {pos.stop_loss}{" "}
+                      {pos.tp1_hit ? "(BE)" : ""} · TP {pos.take_profit}
+                    </div>
+                    {isEditing && (
+                      <div className="row" style={{ gap: 4 }}>
+                        <input
+                          aria-label="Modify Stop Loss"
+                          className="input mono"
+                          style={{ width: 78, padding: "3px 5px", fontSize: 11 }}
+                          value={editSlVal}
+                          onChange={(e) => setEditSlVal(e.target.value)}
+                          placeholder="SL"
+                        />
+                        <input
+                          aria-label="Modify Take Profit"
+                          className="input mono"
+                          style={{ width: 78, padding: "3px 5px", fontSize: 11 }}
+                          value={editTpVal}
+                          onChange={(e) => setEditTpVal(e.target.value)}
+                          placeholder="TP"
+                        />
+                        <button
+                          className="btn small primary"
+                          onClick={() => saveModifiedStops(pos.position_id)}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  <div className="text-muted">
-                    Entry {pos.avg_entry_price} · SL {pos.stop_loss} {pos.tp1_hit ? "(BE)" : ""} · TP {pos.take_profit}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
               {workingOrders.map((ord: any) => (
                 <div
                   key={ord.order_id}
@@ -568,8 +939,30 @@ export const MarketWorkspace: React.FC<{
   const [importErr, setImportErr] = useState("");
   const [importing, setImporting] = useState(false);
   const [exportInfo, setExportInfo] = useState<any>(null);
+  const [waveBench, setWaveBench] = useState<any>(null);
+  const [showWaveScenarios, setShowWaveScenarios] = useState(false);
+  const [sqlText, setSqlText] = useState(
+    "SELECT COUNT(*) AS bars, ROUND(MIN(low), 2) AS min_low, ROUND(MAX(high), 2) AS max_high, ROUND(AVG(close), 2) AS avg_close FROM bars",
+  );
+  const [sqlOut, setSqlOut] = useState<any>(null);
+  const [sqlErr, setSqlErr] = useState("");
+  const [sqlRunning, setSqlRunning] = useState(false);
+  const [seekNote, setSeekNote] = useState("");
 
-  if (!market) return <div className="panel">Loading Market State Engine...</div>;
+  useEffect(() => {
+    api.waveBenchmark().then(setWaveBench).catch(() => {});
+  }, []);
+
+  if (!market) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Market State Engine"
+        detail="Hydrating wave structure, key levels, and data quality gates..."
+        onRetry={onRefresh}
+      />
+    );
+  }
   const s = market.snapshot;
   const wq = s.wave_quality;
   const dq = dataQuality?.quality_report;
@@ -612,16 +1005,55 @@ export const MarketWorkspace: React.FC<{
     }
   };
 
+  const runSqlAnalytics = async () => {
+    setSqlRunning(true);
+    setSqlErr("");
+    try {
+      const res = await api.marketSqlQuery({
+        symbol,
+        sql: sqlText,
+        max_rows: 50,
+        include_format_benchmark: true,
+      });
+      setSqlOut(res);
+    } catch (e: any) {
+      setSqlErr(`SQL Rejected (Fail-Closed): ${e?.message || "query error"}`);
+    } finally {
+      setSqlRunning(false);
+    }
+  };
+
+  const seekTwin = async (action: "seek_session" | "seek_next_news", session?: string) => {
+    try {
+      const res = await api.replayControl({ action, symbol, ...(session ? { session } : {}) });
+      setSeekNote(
+        `Twin sought (${session || "NEXT_NEWS"}) → bar ${res.cursor_index}/${res.total_bars}`,
+      );
+      onRefresh();
+    } catch (e: any) {
+      setSeekNote(`Seek failed: ${e?.message || "error"}`);
+    }
+  };
+
   return (
     <div className="stack">
       <div className="page-header">
         <div>
           <h1 className="page-title">Market State Engine & Apache Parquet / Arrow Data Infrastructure</h1>
           <p className="page-subtitle">
-            Standard Apache Parquet (Snappy PAR1) & Arrow IPC (ARROW1) interchange · Rollover/Staleness/Cross-Source QA
+            Standard Apache Parquet (Snappy PAR1) & Arrow IPC (ARROW1) interchange · Read-Only SQL Analytics · Wave Labeled Benchmark
           </p>
         </div>
         <div className="row">
+          <button className="btn small" onClick={() => seekTwin("seek_session", "LONDON_OPEN")}>
+            Seek London
+          </button>
+          <button className="btn small" onClick={() => seekTwin("seek_session", "NEW_YORK_OPEN")}>
+            Seek NY Open
+          </button>
+          <button className="btn small" onClick={() => seekTwin("seek_next_news")}>
+            Seek Next News
+          </button>
           <button className="btn small primary" onClick={() => runExportCheck("parquet")}>
             Verify Parquet (PAR1)
           </button>
@@ -636,6 +1068,12 @@ export const MarketWorkspace: React.FC<{
           </span>
         </div>
       </div>
+
+      {seekNote && (
+        <div className="panel mono" style={{ padding: 8, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+          {seekNote}
+        </div>
+      )}
 
       {exportInfo && (
         <div className="panel mono" style={{ padding: 10, fontSize: 11.5, background: "var(--surface-subtle)" }}>
@@ -689,6 +1127,164 @@ export const MarketWorkspace: React.FC<{
             SHA-256: {String(market.dataset_sha256 || "").slice(0, 12)} · {market.total_bars} bars
           </div>
         </div>
+      </div>
+
+      {waveBench && (
+        <div className="panel stack">
+          <div className="panel-header">
+            <h2 className="panel-title">
+              Deterministic Wave Recognition Labeled Benchmark ({waveBench.total_scenarios} Scenarios)
+            </h2>
+            <div className="row">
+              <span className="tag ok mono">
+                P {(waveBench.precision * 100).toFixed(0)}% · R {(waveBench.recall * 100).toFixed(0)}% · F1{" "}
+                {(waveBench.f1_score * 100).toFixed(1)}%
+              </span>
+              <span className="tag ok mono">
+                Wick-Sweep Reject: {(waveBench.wick_sweep_rejection_rate * 100).toFixed(0)}%
+              </span>
+              <button
+                className="btn small"
+                onClick={() => setShowWaveScenarios((v) => !v)}
+              >
+                {showWaveScenarios ? "Hide Scenarios" : "Inspect Scenarios"}
+              </button>
+            </div>
+          </div>
+          {showWaveScenarios && (
+            <div className="table-wrap">
+              <table className="compact-table">
+                <thead>
+                  <tr>
+                    <th>Scenario</th>
+                    <th>Expected</th>
+                    <th>Detected</th>
+                    <th>Rejection Codes</th>
+                    <th>Status</th>
+                    <th>Detail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(waveBench.scenarios || []).map((sc: any) => (
+                    <tr key={sc.scenario_id}>
+                      <td className="mono"><strong>{sc.scenario_id}</strong></td>
+                      <td className="mono">{sc.expected_wave ? "WAVE" : "ABSTAIN"}</td>
+                      <td className="mono">{sc.detected_wave ? "WAVE" : "ABSTAIN"}</td>
+                      <td className="mono text-muted">{(sc.observed_rejection_codes || []).join(", ") || "—"}</td>
+                      <td>
+                        <span className={`tag mono ${sc.passed ? "ok" : "err"}`}>
+                          {sc.passed ? "PASS" : "FAIL"}
+                        </span>
+                      </td>
+                      <td className="text-muted">{sc.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">Read-Only Historical SQL & Columnar Format Benchmark Console — {symbol}</h2>
+          <div className="row">
+            <button
+              className="btn small"
+              onClick={() =>
+                setSqlText(
+                  "SELECT COUNT(*) AS bars, ROUND(MIN(low), 2) AS min_low, ROUND(MAX(high), 2) AS max_high, ROUND(AVG(close), 2) AS avg_close FROM bars",
+                )
+              }
+            >
+              Summary SQL
+            </button>
+            <button
+              className="btn small"
+              onClick={() =>
+                setSqlText(
+                  "SELECT close_time_ms, open, high, low, close, volume FROM bars ORDER BY (high - low) DESC LIMIT 8",
+                )
+              }
+            >
+              Top Volatility Bars
+            </button>
+            <button className="btn small primary" disabled={sqlRunning} onClick={runSqlAnalytics}>
+              {sqlRunning ? "Running SQL..." : "Run Read-Only SQL + Benchmark"}
+            </button>
+          </div>
+        </div>
+        <textarea
+          aria-label="Read-Only Historical SQL Query"
+          className="input mono"
+          rows={2}
+          value={sqlText}
+          onChange={(e) => setSqlText(e.target.value)}
+        />
+        <div className="text-muted" style={{ fontSize: 11 }}>
+          Queries strictly visible (non-future) decoded Snappy Parquet bars for {symbol}. Mutating SQL (DROP/DELETE/UPDATE/INSERT) is rejected fail-closed.
+        </div>
+        {sqlErr && (
+          <div className="panel mono text-neg" style={{ padding: 8, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+            {sqlErr}
+          </div>
+        )}
+        {sqlOut?.query_result && (
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="row mono" style={{ fontSize: 11 }}>
+              <span className="tag ok">Engine: {sqlOut.query_result.engine_used}</span>
+              <span className="tag">DuckDB CLI: {String(sqlOut.query_result.duckdb_cli_detected)}</span>
+              <span className="tag">{sqlOut.query_result.row_count} row(s) · {Number(sqlOut.query_result.elapsed_ms).toFixed(2)} ms</span>
+            </div>
+            {sqlOut.format_benchmark && (
+              <div className="grid-3" style={{ marginBottom: 0 }}>
+                <div className="panel" style={{ padding: 8, background: "var(--surface-subtle)" }}>
+                  <div className="kpi-label">Apache Parquet (Snappy)</div>
+                  <div className="mono">
+                    {sqlOut.format_benchmark.parquet_bytes} B · enc {Number(sqlOut.format_benchmark.parquet_encode_ms).toFixed(2)}ms · dec {Number(sqlOut.format_benchmark.parquet_decode_ms).toFixed(2)}ms
+                  </div>
+                </div>
+                <div className="panel" style={{ padding: 8, background: "var(--surface-subtle)" }}>
+                  <div className="kpi-label">Apache Arrow IPC</div>
+                  <div className="mono">
+                    {sqlOut.format_benchmark.arrow_ipc_bytes} B · enc {Number(sqlOut.format_benchmark.arrow_ipc_encode_ms).toFixed(2)}ms · dec {Number(sqlOut.format_benchmark.arrow_ipc_decode_ms).toFixed(2)}ms
+                  </div>
+                </div>
+                <div className="panel" style={{ padding: 8, background: "var(--surface-subtle)" }}>
+                  <div className="kpi-label">TRDYCOL2 Binary</div>
+                  <div className="mono">
+                    {sqlOut.format_benchmark.trdycol2_bytes} B · enc {Number(sqlOut.format_benchmark.trdycol2_encode_ms).toFixed(2)}ms · dec {Number(sqlOut.format_benchmark.trdycol2_decode_ms).toFixed(2)}ms
+                  </div>
+                </div>
+              </div>
+            )}
+            {(sqlOut.query_result.rows || []).length > 0 && (
+              <div className="table-wrap" style={{ maxHeight: 200, overflowY: "auto" }}>
+                <table className="compact-table">
+                  <thead>
+                    <tr>
+                      {(sqlOut.query_result.columns || []).map((c: string) => (
+                        <th key={c}>{c}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(sqlOut.query_result.rows || []).map((row: any, idx: number) => (
+                      <tr key={idx}>
+                        {(sqlOut.query_result.columns || []).map((c: string) => (
+                          <td key={c} className="mono">
+                            {row[c] === null || row[c] === undefined ? "NULL" : String(row[c])}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="panel stack">
@@ -835,6 +1431,9 @@ export const MarketWorkspace: React.FC<{
 };
 
 /* ==================== 4. FUNDAMENTAL NEWS INTELLIGENCE (BAR-DRIVEN EVENT STUDY) ==================== */
+const SAMPLE_VINTAGE_CSV = `event_id,family,title,currency,importance,release_time_ms,actual,forecast,prior,units,provider_color
+IMP-CPI-2026,US_CPI,US Core CPI MoM (Imported),USD,4,1766500500000,0.4,0.3,0.3,%,GREEN`;
+
 export const NewsWorkspace: React.FC<{
   news: any;
   regime: string;
@@ -842,11 +1441,54 @@ export const NewsWorkspace: React.FC<{
   onRegimeChange: (r: string) => void;
   onSurpriseChange: (s: string) => void;
   onJumpToReplay: (tsMs: number, sym?: string) => void;
-}> = ({ news, regime, surprise, onRegimeChange, onSurpriseChange, onJumpToReplay }) => {
-  if (!news) return <div className="panel">Loading Fundamental News Intelligence...</div>;
+  onRefresh?: () => void;
+}> = ({ news, regime, surprise, onRegimeChange, onSurpriseChange, onJumpToReplay, onRefresh }) => {
+  const [catFilter, setCatFilter] = useState("ALL");
+  const [catQuery, setCatQuery] = useState("");
+  const [showCatalog, setShowCatalog] = useState(false);
+  const [vintageFmt, setVintageFmt] = useState<"csv" | "json">("csv");
+  const [vintagePayload, setVintagePayload] = useState("");
+  const [vintageMsg, setVintageMsg] = useState("");
+  const [importingVintage, setImportingVintage] = useState(false);
+
+  if (!news) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Fundamental News Intelligence"
+        detail="Computing bar-driven event studies and point-in-time calendar vintages..."
+        onRetry={onRefresh}
+      />
+    );
+  }
   const speechVintages = (news.vintages || []).filter(
     (v: any) => v.is_speech && (v.transcript_segments?.length ?? 0) > 0,
   );
+  const samiCatalog: any[] = news.sami_catalog || [];
+  const filteredCatalog = samiCatalog.filter((c: any) => {
+    if (catFilter !== "ALL" && c.category !== catFilter) return false;
+    if (catQuery.trim() && !`${c.name} ${c.id} ${c.category}`.toLowerCase().includes(catQuery.toLowerCase())) {
+      return false;
+    }
+    return true;
+  });
+
+  const importVintages = async () => {
+    if (!vintagePayload.trim()) return;
+    setImportingVintage(true);
+    setVintageMsg("");
+    try {
+      const res = await api.newsImportVintages(vintageFmt, vintagePayload);
+      setVintageMsg(
+        `Imported ${res.imported_count} vintage(s) (skipped ${res.skipped_count}) · Total calendar vintages: ${res.total_vintages}`,
+      );
+      onRefresh?.();
+    } catch (e: any) {
+      setVintageMsg(`Vintage import rejected: ${e?.message || "invalid payload"}`);
+    } finally {
+      setImportingVintage(false);
+    }
+  };
 
   return (
     <div className="stack">
@@ -940,21 +1582,21 @@ export const NewsWorkspace: React.FC<{
           <h2 className="panel-title">
             Bar-Driven Event-Study Distributions vs Matched Non-Event Control (bps)
           </h2>
-          <span className="tag ok mono">COMPUTED DIRECTLY FROM M5 RESEARCH BARS</span>
+          <span className="tag ok mono">HONEST 1m NULL WHEN M5 ONLY · IS/OOS SPLIT</span>
         </div>
         <div className="table-wrap">
-          <table>
+          <table className="compact-table">
             <thead>
               <tr>
                 <th>Instrument</th>
                 <th>n</th>
                 <th>Pre-30m</th>
+                <th>1m</th>
                 <th>5m</th>
                 <th>15m</th>
                 <th>30m (95% CI)</th>
-                <th>Control 30m</th>
                 <th>Abnormal 30m</th>
-                <th>Spread ×</th>
+                <th>IS / OOS Abn</th>
                 <th>Wave %</th>
               </tr>
             </thead>
@@ -964,23 +1606,152 @@ export const NewsWorkspace: React.FC<{
                   <td className="mono"><strong>{es.instrument}</strong></td>
                   <td className="mono">{es.sample_size}</td>
                   <td className="mono">{es.mean_pre_event_30m_bps}</td>
+                  <td className="mono text-muted">
+                    {es.mean_ret_1m_bps == null ? "N/A (M5)" : es.mean_ret_1m_bps}
+                  </td>
                   <td className="mono">{es.mean_ret_5m_bps}</td>
                   <td className="mono">{es.mean_ret_15m_bps}</td>
                   <td className="mono">
                     {es.mean_ret_30m_bps} [{es.ci95_30m_low_bps}, {es.ci95_30m_high_bps}]
                   </td>
-                  <td className="mono text-muted">{es.matched_control_mean_30m_bps}</td>
                   <td className={`mono ${es.mean_abnormal_ret_30m_bps >= 0 ? "text-pos" : "text-neg"}`}>
                     {es.mean_abnormal_ret_30m_bps >= 0 ? "+" : ""}
                     {es.mean_abnormal_ret_30m_bps}
                   </td>
-                  <td className="mono">{es.mean_spread_expansion_ratio}×</td>
+                  <td className="mono text-muted">
+                    {es.is_mean_abnormal_30m_bps != null ? `${es.is_mean_abnormal_30m_bps}` : "—"} (n={es.is_sample_size ?? 0}) /{" "}
+                    {es.oos_mean_abnormal_30m_bps != null ? `${es.oos_mean_abnormal_30m_bps}` : "—"} (n={es.oos_sample_size ?? 0})
+                  </td>
                   <td className="mono">{(es.wave_confirmation_rate * 100).toFixed(0)}%</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      </div>
+
+      {samiCatalog.length > 0 && (
+        <div className="panel stack">
+          <div className="panel-header">
+            <h2 className="panel-title">
+              Sami Fundamental Macro Catalog ({samiCatalog.length} Indicators)
+            </h2>
+            <div className="row">
+              <span className="tag warn mono">HYPOTHESIS_USER_SUPPLIED</span>
+              <button className="btn small" onClick={() => setShowCatalog((v) => !v)}>
+                {showCatalog ? "Collapse Catalog" : `Browse All ${samiCatalog.length}`}
+              </button>
+            </div>
+          </div>
+          {showCatalog && (
+            <>
+              <div className="row">
+                <select
+                  aria-label="Filter Sami Catalog Category"
+                  className="select mono"
+                  value={catFilter}
+                  onChange={(e) => setCatFilter(e.target.value)}
+                >
+                  <option value="ALL">Category: ALL</option>
+                  <option value="INFLATION">INFLATION</option>
+                  <option value="LABOR">LABOR</option>
+                  <option value="GROWTH_ACTIVITY">GROWTH_ACTIVITY</option>
+                  <option value="CENTRAL_BANK">CENTRAL_BANK</option>
+                  <option value="HOUSING">HOUSING</option>
+                  <option value="FISCAL_TRADE">FISCAL_TRADE</option>
+                </select>
+                <input
+                  aria-label="Search Sami Indicator Catalog"
+                  className="input"
+                  style={{ flex: 1, minWidth: 180 }}
+                  placeholder="Search CPI, NFP, FOMC, Jobless Claims..."
+                  value={catQuery}
+                  onChange={(e) => setCatQuery(e.target.value)}
+                />
+                <span className="mono text-muted" style={{ fontSize: 11 }}>
+                  Showing {filteredCatalog.length}/{samiCatalog.length}
+                </span>
+              </div>
+              <div className="table-wrap" style={{ maxHeight: 280, overflowY: "auto" }}>
+                <table className="compact-table">
+                  <thead>
+                    <tr>
+                      <th>Indicator</th>
+                      <th>Cat</th>
+                      <th>Stars</th>
+                      <th>US30 (Green)</th>
+                      <th>USDJPY (Green)</th>
+                      <th>XAUUSD (Green)</th>
+                      <th>Flags</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredCatalog.map((ind: any) => (
+                      <tr key={ind.id}>
+                        <td><strong>{ind.name}</strong></td>
+                        <td className="mono">{ind.category}</td>
+                        <td className="mono">{"★".repeat(ind.importance_stars || 1)}</td>
+                        <td className="mono">{ind.us30_bias_on_green}</td>
+                        <td className="mono">{ind.usdjpy_bias_on_green}</td>
+                        <td className="mono">{ind.xauusd_bias_on_green}</td>
+                        <td className="mono text-muted">
+                          {ind.inverted_interpretation ? "INVERTED " : ""}
+                          {ind.is_speech ? "SPEECH" : ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">Import Point-in-Time Historical Macro Vintages (CSV / JSON)</h2>
+          <div className="row">
+            <select
+              aria-label="Vintage Import Format"
+              className="select mono"
+              value={vintageFmt}
+              onChange={(e) => setVintageFmt(e.target.value as "csv" | "json")}
+            >
+              <option value="csv">CSV</option>
+              <option value="json">JSON</option>
+            </select>
+            <button
+              className="btn small"
+              onClick={() => {
+                setVintageFmt("csv");
+                setVintagePayload(SAMPLE_VINTAGE_CSV);
+              }}
+            >
+              Load Sample CSV
+            </button>
+            <button
+              className="btn small primary"
+              disabled={importingVintage || !vintagePayload.trim()}
+              onClick={importVintages}
+            >
+              {importingVintage ? "Importing..." : "Import Vintages"}
+            </button>
+          </div>
+        </div>
+        <textarea
+          aria-label="Macro Vintage CSV or JSON Input"
+          className="input mono"
+          rows={2}
+          placeholder="event_id,family,title,currency,importance,release_time_ms,actual,forecast,prior,units,provider_color"
+          value={vintagePayload}
+          onChange={(e) => setVintagePayload(e.target.value)}
+        />
+        {vintageMsg && (
+          <div className="panel mono" style={{ padding: 8, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+            {vintageMsg}
+          </div>
+        )}
       </div>
 
       <div className="grid-2">
@@ -1052,22 +1823,37 @@ export const StrategyIdeWorkspace: React.FC<{
   onCompiled: (data: any) => void;
 }> = ({ ideData, onCompiled }) => {
   const [ir, setIr] = useState<StrategyIr | null>(ideData?.ir ?? null);
-  const [activeTab, setActiveTab] = useState<"pine" | "rust" | "diff" | "ast" | "debug">("pine");
+  const [activeTab, setActiveTab] = useState<"pine" | "indicator" | "rust" | "diff" | "ast" | "debug">("pine");
   const [compiling, setCompiling] = useState(false);
   const [btResult, setBtResult] = useState<any>(null);
   const [btLoading, setBtLoading] = useState(false);
+  const [nlPrompt, setNlPrompt] = useState(
+    "Set TP1 partial to 50% at 1.5R, TP2 runner to 3.5R, stop buffer 3 ticks, and keep London/NY session filter enabled.",
+  );
+  const [nlDraft, setNlDraft] = useState<any>(null);
+  const [nlBusy, setNlBusy] = useState(false);
+  const [nlMsg, setNlMsg] = useState("");
 
   React.useEffect(() => {
     if (ideData?.ir && !ir) setIr(ideData.ir);
   }, [ideData, ir]);
 
-  if (!ideData || !ir) return <div className="panel">Loading Strategy IDE...</div>;
+  if (!ideData || !ir) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Loading Strategy IDE"
+        detail="Hydrating Typed Strategy IR, Pine Script v6 compilers, and Rust parity evaluator..."
+      />
+    );
+  }
 
   const compile = async () => {
     setCompiling(true);
     try {
       const updated = await api.compileStrategyIde(ir);
       onCompiled(updated);
+      setIr(updated.ir);
     } finally {
       setCompiling(false);
     }
@@ -1084,13 +1870,42 @@ export const StrategyIdeWorkspace: React.FC<{
     }
   };
 
+  const draftFromNl = async () => {
+    if (!nlPrompt.trim()) return;
+    setNlBusy(true);
+    setNlMsg("");
+    try {
+      const draft = await api.strategyIdeNlDraft(nlPrompt);
+      setNlDraft(draft);
+      setNlMsg("Draft generated — review mutations and provenance warnings below before applying.");
+    } catch (e: any) {
+      setNlMsg(`NL Drafter error: ${e?.message || "failed"}`);
+    } finally {
+      setNlBusy(false);
+    }
+  };
+
+  const applyNlDraft = () => {
+    if (!nlDraft?.draft_ir) return;
+    setIr(nlDraft.draft_ir);
+    setNlMsg("Applied reviewed NL draft to Strategy IR editor — click Compile to update Pine v6 & Rust.");
+  };
+
+  const updateRuleNode = (nodeId: string, updater: (n: any) => any) => {
+    const nodes = (ir.rule_nodes || ideData.ir?.rule_nodes || []).map((n: any) =>
+      n.node_id === nodeId ? updater(n) : n,
+    );
+    setIr({ ...ir, rule_nodes: nodes });
+  };
+
   const parityRep = ideData.parity_report;
+  const activeNodes = ir.rule_nodes || ideData.ir?.rule_nodes || [];
 
   return (
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Strategy IDE — Typed IR → Pine v6, Rust Research & Bar Debugger</h1>
+          <h1 className="page-title">Strategy IDE — Typed IR → Pine v6 Strategy/Indicator, Rust & AST</h1>
           <p className="page-subtitle mono">
             IR Hash: {String(ideData.ir_hash || "").slice(0, 16)} · Source Rules: {ir.source_rule_ids.join(", ")}
           </p>
@@ -1103,6 +1918,48 @@ export const StrategyIdeWorkspace: React.FC<{
             {compiling ? "Compiling..." : "Compile Pine v6 + Rust & Diff"}
           </button>
         </div>
+      </div>
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">Natural Language → Strategy IR Drafter (Reviewed Diff Gate)</h2>
+          <span className="tag warn mono">NEVER AUTO-APPLIED · REFUSES SCI/CUE FABRICATION</span>
+        </div>
+        <div className="row">
+          <input
+            aria-label="Natural Language Strategy Modification Prompt"
+            className="input"
+            style={{ flex: 1, minWidth: 240 }}
+            value={nlPrompt}
+            onChange={(e) => setNlPrompt(e.target.value)}
+            placeholder="Describe rule adjustments (e.g., TP1 1.5R, TP2 3.5R, 50% partial, stop buffer 3 ticks)..."
+          />
+          <button className="btn small primary" disabled={nlBusy} onClick={draftFromNl}>
+            {nlBusy ? "Drafting..." : "Draft IR Changes"}
+          </button>
+          {nlDraft?.draft_ir && (
+            <button className="btn small" onClick={applyNlDraft}>
+              Apply Draft to Editor
+            </button>
+          )}
+        </div>
+        {nlMsg && <div className="mono text-muted" style={{ fontSize: 11 }}>{nlMsg}</div>}
+        {nlDraft && (
+          <div className="stack" style={{ gap: 6 }}>
+            {(nlDraft.provenance_warnings || []).map((w: string, i: number) => (
+              <div key={i} className="tag err mono" style={{ whiteSpace: "normal" }}>
+                {w}
+              </div>
+            ))}
+            {(nlDraft.applied_mutations || []).length > 0 && (
+              <div className="row" style={{ gap: 6 }}>
+                {(nlDraft.applied_mutations || []).map((m: string, i: number) => (
+                  <span key={i} className="tag ok mono">{m}</span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="grid-2">
@@ -1131,7 +1988,7 @@ export const StrategyIdeWorkspace: React.FC<{
               />
             </label>
             <label className="stack" style={{ gap: 3 }}>
-              <span className="kpi-label">TP1 Partial R:R (60% → BE)</span>
+              <span className="kpi-label">TP1 Partial R:R</span>
               <input
                 className="input mono"
                 value={ir.tp1_rr}
@@ -1208,10 +2065,11 @@ export const StrategyIdeWorkspace: React.FC<{
           <div className="tabs">
             {(
               [
-                ["pine", "Pine v6"],
+                ["pine", "Pine Strategy"],
+                ["indicator", "Pine Indicator"],
                 ["rust", "Rust"],
                 ["diff", `IR Diff (${ideData.ir_diff?.field_changes?.length ?? 0})`],
-                ["ast", `Rule AST (${(ideData.ir?.rule_nodes || []).length})`],
+                ["ast", `Rule AST (${activeNodes.length})`],
                 ["debug", "Debugger & Backtest"],
               ] as const
             ).map(([id, lbl]) => (
@@ -1226,11 +2084,16 @@ export const StrategyIdeWorkspace: React.FC<{
           </div>
 
           {activeTab === "pine" && <pre className="code-block mono">{ideData.pine_v6_source}</pre>}
+          {activeTab === "indicator" && (
+            <pre className="code-block mono">
+              {ideData.pine_v6_indicator_source || "// Compile to generate Pine v6 indicator() + alertcondition()"}
+            </pre>
+          )}
           {activeTab === "rust" && <pre className="code-block mono">{ideData.rust_source}</pre>}
           {activeTab === "diff" && (
             <div className="stack">
               <div className="mono text-muted" style={{ fontSize: 11.5 }}>
-                Comparing current IR vs previous compiled revision (modify a parameter and click Compile to inspect live diffs).
+                Comparing current IR vs previous compiled revision (modify a parameter or Rule AST node and click Compile to inspect live diffs).
               </div>
               {(ideData.ir_diff?.field_changes || []).length === 0 ? (
                 <div className="text-muted">No IR changes since last compilation.</div>
@@ -1264,32 +2127,108 @@ export const StrategyIdeWorkspace: React.FC<{
             </div>
           )}
           {activeTab === "ast" && (
-            <div className="table-wrap" style={{ maxHeight: 420, overflowY: "auto" }}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Node ID</th>
-                    <th>Stage</th>
-                    <th>Citation</th>
-                    <th>Expression / Invalidation</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(ideData.ir?.rule_nodes || []).map((n: any) => (
-                    <tr key={n.node_id}>
-                      <td className="mono"><strong>{n.node_id}</strong></td>
-                      <td className="mono">{n.kind}</td>
-                      <td className="mono">{n.source_rule_id}</td>
-                      <td>
-                        <div>{n.expression}</div>
-                        <div className="text-muted" style={{ fontSize: 11 }}>
-                          Invalidation: {n.invalidation_note}
-                        </div>
-                      </td>
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="mono text-muted" style={{ fontSize: 11 }}>
+                Executable AST Nodes — toggle nodes or edit RiskExit params, then click Compile Pine v6 + Rust.
+              </div>
+              <div className="table-wrap" style={{ maxHeight: 420, overflowY: "auto" }}>
+                <table className="compact-table">
+                  <thead>
+                    <tr>
+                      <th>On</th>
+                      <th>Node ID / Stage</th>
+                      <th>Citation</th>
+                      <th>Expression & Parameters</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {activeNodes.map((n: any) => (
+                      <tr key={n.node_id}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Toggle ${n.node_id}`}
+                            checked={n.enabled !== false}
+                            onChange={(e) =>
+                              updateRuleNode(n.node_id, (node) => ({
+                                ...node,
+                                enabled: e.target.checked,
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="mono">
+                          <strong>{n.node_id}</strong>
+                          <div className="text-muted">{n.kind}</div>
+                        </td>
+                        <td className="mono">{n.source_rule_id}</td>
+                        <td>
+                          <div>{n.expression}</div>
+                          <div className="text-muted" style={{ fontSize: 10.5 }}>
+                            Invalidation: {n.invalidation_note}
+                          </div>
+                          {n.kind === "RiskExit" && (
+                            <div className="row mono" style={{ marginTop: 6, gap: 6, fontSize: 10.5 }}>
+                              <label className="row" style={{ gap: 4 }}>
+                                <span>SL Buf Ticks</span>
+                                <input
+                                  type="number"
+                                  className="input mono"
+                                  style={{ width: 52, padding: "2px 4px", fontSize: 11 }}
+                                  value={n.params?.stop_buffer_ticks ?? 2}
+                                  onChange={(e) =>
+                                    updateRuleNode(n.node_id, (node) => ({
+                                      ...node,
+                                      params: {
+                                        ...(node.params || {}),
+                                        stop_buffer_ticks: Math.max(0, Number(e.target.value)),
+                                      },
+                                    }))
+                                  }
+                                />
+                              </label>
+                              <label className="row" style={{ gap: 4 }}>
+                                <span>TP1 %</span>
+                                <input
+                                  type="number"
+                                  className="input mono"
+                                  style={{ width: 52, padding: "2px 4px", fontSize: 11 }}
+                                  value={n.params?.tp1_partial_pct ?? 60}
+                                  onChange={(e) =>
+                                    updateRuleNode(n.node_id, (node) => ({
+                                      ...node,
+                                      params: {
+                                        ...(node.params || {}),
+                                        tp1_partial_pct: Math.min(90, Math.max(10, Number(e.target.value))),
+                                      },
+                                    }))
+                                  }
+                                />
+                              </label>
+                              <label className="row" style={{ gap: 4, cursor: "pointer" }}>
+                                <input
+                                  type="checkbox"
+                                  checked={n.params?.move_sl_to_be !== false}
+                                  onChange={(e) =>
+                                    updateRuleNode(n.node_id, (node) => ({
+                                      ...node,
+                                      params: {
+                                        ...(node.params || {}),
+                                        move_sl_to_be: e.target.checked,
+                                      },
+                                    }))
+                                  }
+                                />
+                                <span>Move SL → BE</span>
+                              </label>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
           {activeTab === "debug" && (
@@ -1353,8 +2292,22 @@ export const BacktestWorkspace: React.FC<{
   const [evoMsg, setEvoMsg] = useState("");
   const [seedInput, setSeedInput] = useState("42");
   const [sandboxOverride, setSandboxOverride] = useState(false);
+  const [sweepResult, setSweepResult] = useState<any>(null);
+  const [sweeping, setSweeping] = useState(false);
+  const [sweepPartials, setSweepPartials] = useState("0.50,0.60,0.70");
+  const [sweepTp1s, setSweepTp1s] = useState("1.25,1.5,1.75");
+  const [sweepTp2s, setSweepTp2s] = useState("2.5,3.0,3.5");
+  const [selectedSimTrade, setSelectedSimTrade] = useState<any>(null);
 
-  if (!backtest) return <div className="panel">Running parallel Rust ablation matrix...</div>;
+  if (!backtest) {
+    return (
+      <WorkspaceStatusState
+        kind="loading"
+        title="Running Parallel Rust Ablation Matrix"
+        detail={`Evaluating ${symbol} holdout-excluded research bars across 4 ablations and Monte Carlo bootstraps...`}
+      />
+    );
+  }
   const p = backtest.primary;
   const mc = backtest.monte_carlo;
   const expRows = experiments?.experiments || [];
@@ -1364,6 +2317,8 @@ export const BacktestWorkspace: React.FC<{
 
   const evoData = evolution?.evolution;
   const champReg = evolution?.champion_registry;
+  const champTrial = (champReg?.trials || []).find((t: any) => t.trial_id === champReg?.current_champion_id);
+  const topChallenger = (champReg?.trials || []).find((t: any) => t.trial_id !== champReg?.current_champion_id);
 
   const runEvolutionSearch = async () => {
     setRunningEvo(true);
@@ -1377,12 +2332,39 @@ export const BacktestWorkspace: React.FC<{
       });
       onEvolutionUpdated(res);
       setEvoMsg(
-        `Completed 2-gen nested WF evolution on ${symbol} (holdout sealed: ${res.evolution?.sealed_holdout_bars_excluded} bars excluded · mean OOS ${res.evolution?.mean_oos_expectancy_r}R).`,
+        `Completed 2-gen TPE/nested WF evolution on ${symbol} (holdout sealed: ${res.evolution?.sealed_holdout_bars_excluded} bars excluded · mean OOS ${res.evolution?.mean_oos_expectancy_r}R).`,
       );
     } catch (e: any) {
       setEvoMsg(`Evolution error: ${e.message}`);
     } finally {
       setRunningEvo(false);
+    }
+  };
+
+  const runParameterSweep = async () => {
+    setSweeping(true);
+    setEvoMsg("");
+    try {
+      const parseNums = (s: string) =>
+        s
+          .split(",")
+          .map((x) => Number(x.trim()))
+          .filter((n) => Number.isFinite(n) && n > 0);
+      const res = await api.backtestSweep({
+        symbol,
+        partial_tp1_values: parseNums(sweepPartials),
+        tp1_rr_values: parseNums(sweepTp1s),
+        tp2_rr_values: parseNums(sweepTp2s),
+        slippage_ticks_values: [2],
+      });
+      setSweepResult(res);
+      setEvoMsg(
+        `Parallel Rayon parameter sweep complete: ${res.total_combinations} combinations in ${Number(res.elapsed_ms).toFixed(1)} ms (${res.sealed_holdout_excluded_bars} sealed holdout bars excluded).`,
+      );
+    } catch (e: any) {
+      setEvoMsg(`Parameter sweep error: ${e.message}`);
+    } finally {
+      setSweeping(false);
     }
   };
 
@@ -1440,7 +2422,7 @@ export const BacktestWorkspace: React.FC<{
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Strategy Evolution Lab, Nested Walk-Forward & Parallel Ablations</h1>
+          <h1 className="page-title">Strategy Evolution Lab, Parallel Sweeps & Ablations</h1>
           <p className="page-subtitle mono">
             {p.status_label} · Dataset {String(p.dataset_sha256).slice(0, 12)} · Sealed Holdout:{" "}
             {backtest.split_plan.holdout_sealed
@@ -1457,6 +2439,9 @@ export const BacktestWorkspace: React.FC<{
             onChange={(e) => setSeedInput(e.target.value)}
             title="Deterministic RNG seed"
           />
+          <button className="btn small" disabled={sweeping} onClick={runParameterSweep}>
+            {sweeping ? "Sweeping..." : "Run Parallel Sweep"}
+          </button>
           <button className="btn small primary" disabled={runningEvo} onClick={runEvolutionSearch}>
             {runningEvo ? "Evolving..." : "Run Nested WF Evolution"}
           </button>
@@ -1484,7 +2469,7 @@ export const BacktestWorkspace: React.FC<{
           <div className="kpi-label">Expectancy / Profit Factor</div>
           <div className="kpi-value mono">{p.expectancy_r}R / {p.profit_factor}</div>
           <div className="kpi-meta mono">
-            Sharpe: {p.sharpe_per_trade} · Sortino: {p.sortino_per_trade}
+            Sharpe (per-trade R): {p.sharpe_per_trade} · Sortino: {p.sortino_per_trade}
           </div>
         </div>
         <div className="panel">
@@ -1509,6 +2494,91 @@ export const BacktestWorkspace: React.FC<{
           <span className="tag mono">Round-trip comm + gap-through slippage + conservative SL-first</span>
         </div>
         <EquityChart points={p.equity_curve || []} theme={theme} />
+      </div>
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">Parallel Rayon Parameter Grid Sweep (Holdout Strictly Excluded)</h2>
+          <div className="row">
+            <label className="row mono" style={{ fontSize: 11, gap: 4 }}>
+              <span>TP1%</span>
+              <input
+                aria-label="Sweep TP1 Partial Fractions"
+                className="input mono"
+                style={{ width: 118, padding: "2px 6px", fontSize: 11 }}
+                value={sweepPartials}
+                onChange={(e) => setSweepPartials(e.target.value)}
+              />
+            </label>
+            <label className="row mono" style={{ fontSize: 11, gap: 4 }}>
+              <span>TP1 R</span>
+              <input
+                aria-label="Sweep TP1 R:R Values"
+                className="input mono"
+                style={{ width: 108, padding: "2px 6px", fontSize: 11 }}
+                value={sweepTp1s}
+                onChange={(e) => setSweepTp1s(e.target.value)}
+              />
+            </label>
+            <label className="row mono" style={{ fontSize: 11, gap: 4 }}>
+              <span>TP2 R</span>
+              <input
+                aria-label="Sweep TP2 R:R Values"
+                className="input mono"
+                style={{ width: 96, padding: "2px 6px", fontSize: 11 }}
+                value={sweepTp2s}
+                onChange={(e) => setSweepTp2s(e.target.value)}
+              />
+            </label>
+            <button className="btn small primary" disabled={sweeping} onClick={runParameterSweep}>
+              {sweeping ? "Running..." : "Execute Sweep"}
+            </button>
+          </div>
+        </div>
+        {sweepResult ? (
+          <div className="table-wrap" style={{ maxHeight: 240, overflowY: "auto" }}>
+            <table className="compact-table">
+              <thead>
+                <tr>
+                  <th>TP1 Partial</th>
+                  <th>TP1 R</th>
+                  <th>TP2 R</th>
+                  <th>n</th>
+                  <th>Win %</th>
+                  <th>Exp (R)</th>
+                  <th>PF</th>
+                  <th>Max DD</th>
+                  <th>CVaR5</th>
+                  <th>Raw p</th>
+                  <th>Net P&L</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(sweepResult.cells || []).slice(0, 18).map((c: any, idx: number) => (
+                  <tr key={idx}>
+                    <td className="mono">{Math.round(c.partial_tp1_fraction * 100)}%</td>
+                    <td className="mono">{c.tp1_rr}R</td>
+                    <td className="mono">{c.tp2_rr}R</td>
+                    <td className="mono">{c.total_trades}</td>
+                    <td className="mono">{c.win_rate}%</td>
+                    <td className={`mono ${c.expectancy_r >= 0 ? "text-pos" : "text-neg"}`}>
+                      {c.expectancy_r}R
+                    </td>
+                    <td className="mono">{c.profit_factor}</td>
+                    <td className="mono">{c.max_drawdown_pct}%</td>
+                    <td className="mono">{c.tail_loss_r_cvar5}R</td>
+                    <td className="mono">{Number(c.raw_p_value).toFixed(3)}</td>
+                    <td className="mono">{formatUsdSigned(c.net_pnl_usd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="text-muted" style={{ fontSize: 11.5 }}>
+            Click "Execute Sweep" to evaluate all valid (TP1%, TP1 R, TP2 R) combinations in parallel on holdout-excluded research bars.
+          </div>
+        )}
       </div>
 
       <div className="grid-2">
@@ -1581,6 +2651,137 @@ export const BacktestWorkspace: React.FC<{
           </div>
         </div>
       </div>
+
+      {evoData && ((evoData.baselines || []).length > 0 || (evoData.execution_stress || []).length > 0) && (
+        <div className="grid-2">
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">Simple Baselines Benchmark (Anti-Overfitting Gate)</h2>
+            </div>
+            <div className="table-wrap">
+              <table className="compact-table">
+                <thead>
+                  <tr>
+                    <th>Baseline</th>
+                    <th>n</th>
+                    <th>Exp (R)</th>
+                    <th>Return</th>
+                    <th>Max DD</th>
+                    <th>Exposure</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(evoData.baselines || []).map((b: any) => (
+                    <tr key={b.baseline_id}>
+                      <td className="mono"><strong>{b.baseline_id}</strong></td>
+                      <td className="mono">{b.total_trades}</td>
+                      <td className="mono">{b.expectancy_r}R</td>
+                      <td className="mono">{b.return_pct}%</td>
+                      <td className="mono">{b.max_drawdown_pct}%</td>
+                      <td className="mono">{b.exposure_pct}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">6-Scenario Execution Stress Suite</h2>
+            </div>
+            <div className="table-wrap">
+              <table className="compact-table">
+                <thead>
+                  <tr>
+                    <th>Stress Scenario</th>
+                    <th>n</th>
+                    <th>Exp</th>
+                    <th>Δ vs Base</th>
+                    <th>Max DD</th>
+                    <th>Net P&L</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(evoData.execution_stress || []).map((st: any) => (
+                    <tr key={st.scenario_id}>
+                      <td className="mono"><strong>{st.scenario_id}</strong></td>
+                      <td className="mono">{st.total_trades}</td>
+                      <td className="mono">{st.expectancy_r}R</td>
+                      <td className={`mono ${st.delta_vs_baseline_r >= 0 ? "text-pos" : "text-neg"}`}>
+                        {st.delta_vs_baseline_r >= 0 ? "+" : ""}
+                        {st.delta_vs_baseline_r}R
+                      </td>
+                      <td className="mono">{st.max_drawdown_pct}%</td>
+                      <td className="mono">{formatUsdSigned(st.net_pnl_usd)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(p.trades || []).length > 0 && (
+        <div className="panel stack">
+          <div className="panel-header">
+            <h2 className="panel-title">Simulated Trade Drilldown ({(p.trades || []).length} Trades — Click Row to Inspect)</h2>
+            {selectedSimTrade && (
+              <button className="btn small" onClick={() => setSelectedSimTrade(null)}>
+                Clear Selection
+              </button>
+            )}
+          </div>
+          <div className="table-wrap" style={{ maxHeight: 190, overflowY: "auto" }}>
+            <table className="compact-table">
+              <thead>
+                <tr>
+                  <th>Trade ID</th>
+                  <th>Side</th>
+                  <th>Session</th>
+                  <th>Entry → Exit</th>
+                  <th>R-Mult</th>
+                  <th>MAE / MFE</th>
+                  <th>Net P&L</th>
+                  <th>Inspect</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(p.trades || []).slice(0, 15).map((t: any) => (
+                  <tr key={t.trade_id}>
+                    <td className="mono">{t.trade_id}</td>
+                    <td className="mono">{t.side}</td>
+                    <td className="mono">{t.session}</td>
+                    <td className="mono">{t.entry_price} → {t.exit_price}</td>
+                    <td className={`mono ${t.r_multiple >= 0 ? "text-pos" : "text-neg"}`}>{t.r_multiple}R</td>
+                    <td className="mono">{t.mae_r}R / {t.mfe_r}R</td>
+                    <td className="mono">{formatUsdSigned(t.net_pnl_usd)}</td>
+                    <td>
+                      <button
+                        className={`btn small ${selectedSimTrade?.trade_id === t.trade_id ? "primary" : ""}`}
+                        onClick={() => setSelectedSimTrade(t)}
+                      >
+                        Drilldown
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {selectedSimTrade && (
+            <div className="panel mono" style={{ padding: 10, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+              <strong>{selectedSimTrade.trade_id}</strong> ({selectedSimTrade.symbol} {selectedSimTrade.side} ·{" "}
+              {selectedSimTrade.session}) — Entry {selectedSimTrade.entry_price} · SL {selectedSimTrade.stop_loss} · TP1{" "}
+              {selectedSimTrade.tp1_price} {selectedSimTrade.tp1_hit ? "(HIT + BE)" : "(UNHIT)"} · TP2{" "}
+              {selectedSimTrade.tp2_price} · Exit {selectedSimTrade.exit_price} ({selectedSimTrade.exit_reason || "FILLED"}) ·{" "}
+              Comm {formatUsdSigned(selectedSimTrade.commission_usd ?? 0)} · Rules:{" "}
+              {(selectedSimTrade.source_rule_ids || []).join(", ")}
+            </div>
+          )}
+        </div>
+      )}
 
       {evoData && (
         <div className="grid-2">
@@ -1658,6 +2859,13 @@ export const BacktestWorkspace: React.FC<{
                 )}
               </div>
             </div>
+            {champTrial && topChallenger && (
+              <div className="panel mono" style={{ padding: 8, marginBottom: 8, fontSize: 11, background: "var(--surface-subtle)" }}>
+                <strong>Champion vs Top Challenger:</strong> {champTrial.trial_id} ({champTrial.net_expectancy_r}R, p=
+                {Number(champTrial.bh_fdr_adjusted_p).toFixed(3)}) vs {topChallenger.trial_id} (
+                {topChallenger.net_expectancy_r}R, p={Number(topChallenger.bh_fdr_adjusted_p).toFixed(3)})
+              </div>
+            )}
             <label className="row text-muted" style={{ fontSize: 11, marginBottom: 8, cursor: "pointer" }}>
               <input
                 type="checkbox"

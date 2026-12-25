@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   buildSampleTvOhlcvCsv,
+  computeFilteredJournalMetrics,
   contrastRatio,
   formatUsdSigned,
   isSampleFixtureSourceLabel,
+  parseRfc4180CsvRow,
   resolveSupervisorEndpoints,
   validateOhlcvCsvPreview,
 } from "../utils/format";
@@ -15,6 +17,7 @@ import {
   type KgEdge,
   type KgNode,
 } from "../components/KnowledgeGraphSvg";
+import { computeFibPriceLevels } from "../components/CanvasChart";
 
 describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
   it("preserves exact luxury monochrome dark and light shell tokens", () => {
@@ -240,4 +243,186 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(settings).toContain("AI_ULTRA_2000");
     expect(settings).toContain("Incremental API Budget");
   });
+
+  it("computes all 13 recovered TradingView Fibonacci retracement and extension levels accurately", () => {
+    const profile = {
+      id: "tv_test",
+      name: "Test",
+      provenance: "test",
+      provisional: false,
+      background: "#131722",
+      grid: "#1E222D",
+      text: "#B2B5BE",
+      crosshair: "#758696",
+      candle_bull_body: "#26A69A",
+      candle_bull_border: "#26A69A",
+      candle_bull_wick: "#26A69A",
+      candle_bear_body: "#EF5350",
+      candle_bear_border: "#EF5350",
+      candle_bear_wick: "#EF5350",
+      level_resistance: "#EF5350",
+      level_key_intermediate: "#FF9800",
+      level_support: "#4CAF50",
+      level_pivot: "#2962FF",
+    };
+    const levels = computeFibPriceLevels(2600, 2700, profile);
+    expect(levels.length).toBe(13);
+    const byRatio = Object.fromEntries(levels.map((l) => [l.ratio, l.price]));
+    expect(byRatio[0]).toBeCloseTo(2700, 5);
+    expect(byRatio[0.5]).toBeCloseTo(2650, 5);
+    expect(byRatio[0.618]).toBeCloseTo(2638.2, 5);
+    expect(byRatio[1]).toBeCloseTo(2600, 5);
+    expect(byRatio[-0.27]).toBeCloseTo(2727, 5);
+    expect(byRatio[-0.618]).toBeCloseTo(2761.8, 5);
+    expect(byRatio[1.618]).toBeCloseTo(2538.2, 5);
+  });
+
+  it("parses RFC-4180 broker CSV rows with quoted commas and escaped double quotes", () => {
+    const row =
+      '2026-12-18T14:35:00Z,XAUUSD,BUY,0.20,2651.20,2664.80,1.60,270.40,"NY Open 15m BOS, ""clean"" FVG + 5m CHoCH"';
+    const cols = parseRfc4180CsvRow(row);
+    expect(cols.length).toBe(9);
+    expect(cols[1]).toBe("XAUUSD");
+    expect(cols[8]).toBe('NY Open 15m BOS, "clean" FVG + 5m CHoCH');
+  });
+
+  it("recomputes cross-filtered Journal KPIs, daily calendar, equity curve, and session splits", () => {
+    const t0 = Date.UTC(2026, 11, 18, 14, 30);
+    const t1 = Date.UTC(2026, 11, 18, 15, 15);
+    const t2 = Date.UTC(2026, 11, 19, 14, 30);
+    const metrics = computeFilteredJournalMetrics([
+      {
+        id: "T1",
+        source: "SIMULATED",
+        symbol: "XAUUSD",
+        side: "BUY",
+        session: "NEW_YORK_OPEN",
+        entry_time_ms: t0,
+        exit_time_ms: t0,
+        entry_price: 2650,
+        exit_price: 2665,
+        net_pnl_usd: 300,
+        commission_usd: 2.5,
+        r_multiple: 2.0,
+        mae_r: 0.3,
+        mfe_r: 2.4,
+      },
+      {
+        id: "T2",
+        source: "SIMULATED",
+        symbol: "XAUUSD",
+        side: "SELL",
+        session: "NEW_YORK_OPEN",
+        entry_time_ms: t1,
+        exit_time_ms: t1,
+        entry_price: 2665,
+        exit_price: 2670,
+        net_pnl_usd: -100,
+        commission_usd: 2.5,
+        r_multiple: -1.0,
+        mae_r: 1.0,
+        mfe_r: 0.2,
+      },
+      {
+        id: "T3",
+        source: "SIMULATED",
+        symbol: "XAUUSD",
+        side: "BUY",
+        session: "LONDON_OPEN",
+        entry_time_ms: t2,
+        exit_time_ms: t2,
+        entry_price: 2660,
+        exit_price: 2680,
+        net_pnl_usd: 400,
+        commission_usd: 2.5,
+        r_multiple: 2.5,
+        mae_r: 0.2,
+        mfe_r: 2.7,
+      },
+    ]);
+    expect(metrics.totalTrades).toBe(3);
+    expect(metrics.wins).toBe(2);
+    expect(metrics.losses).toBe(1);
+    expect(metrics.netPnlUsd).toBe(600);
+    expect(metrics.totalCommissionUsd).toBe(7.5);
+    expect(metrics.profitFactor).toBe(7);
+    expect(metrics.dailyCalendar.length).toBe(2);
+    expect(metrics.sessionBreakdown.length).toBe(2);
+    expect(metrics.equityCurve[metrics.equityCurve.length - 1]?.equity_usd).toBe(100600);
+  });
+
+  it("places all 11 canonical V8 Knowledge Graph entity types cleanly with zero pill overlap", () => {
+    const nodes: KgNode[] = [
+      { id: "N1", node_type: "Instructor", label: "ICC Instructor", namespace: "ICC", verified: true },
+      { id: "N2", node_type: "Course", label: "ICC Core Curriculum", namespace: "ICC", verified: true },
+      { id: "N3", node_type: "Lesson", label: "M15 Indication", namespace: "ICC", verified: true },
+      { id: "N4", node_type: "NewsEvent", label: "US CPI Vintage", namespace: "SAMI", verified: false },
+      { id: "N5", node_type: "Instrument", label: "XAUUSD Spot Gold", namespace: "SYSTEM", verified: true },
+      { id: "N6", node_type: "Rule", label: "ICC-R03 Body BOS", namespace: "ICC", verified: true },
+      { id: "N7", node_type: "Exception", label: "Wick Sweep Veto", namespace: "ICC", verified: true },
+      { id: "N8", node_type: "StrategyVersion", label: "ICC v1.0.0", namespace: "ICC", verified: true },
+      { id: "N9", node_type: "Experiment", label: "EXP-011 Parallel", namespace: "SYSTEM", verified: true },
+      { id: "N10", node_type: "TradeExample", label: "NY Open Long +2.4R", namespace: "ICC", verified: true },
+      { id: "N11", node_type: "FailureMode", label: "Off-Session Thin Sweep", namespace: "ICC", verified: true },
+    ];
+    const edges: KgEdge[] = [
+      { from_id: "N1", to_id: "N3", relation: "AUTHORED" },
+      { from_id: "N2", to_id: "N3", relation: "CONTAINS" },
+      { from_id: "N3", to_id: "N6", relation: "SPECIFIES" },
+      { from_id: "N6", to_id: "N8", relation: "COMPILED_INTO" },
+      { from_id: "N8", to_id: "N10", relation: "PRODUCED" },
+      { from_id: "N9", to_id: "N11", relation: "UNCOVERED" },
+    ];
+    const layout = computeKnowledgeGraphLayout(nodes, edges);
+    expect(Object.keys(layout.pos).length).toBe(11);
+    for (let i = 0; i < layout.edgeGeoms.length; i++) {
+      for (let j = i + 1; j < layout.edgeGeoms.length; j++) {
+        const a = layout.edgeGeoms[i]!;
+        const b = layout.edgeGeoms[j]!;
+        const xOv = Math.abs(a.lx - b.lx) < (a.pillW + b.pillW) / 2;
+        const yOv = Math.abs(a.ly - b.ly) < (a.pillH + b.pillH) / 2;
+        expect(xOv && yOv).toBe(false);
+      }
+    }
+  });
+
+  it("wires all Wave 11-17 API endpoints and Workstation UX capabilities", () => {
+    const apiSrc = fs.readFileSync(path.resolve(__dirname, "../api.ts"), "utf8");
+    const primary = fs.readFileSync(path.resolve(__dirname, "../workspaces/WorkspacesPrimary.tsx"), "utf8");
+    const secondary = fs.readFileSync(path.resolve(__dirname, "../workspaces/WorkspacesSecondary.tsx"), "utf8");
+    for (const ep of [
+      "/api/supervisor/watchdog",
+      "/api/active-account",
+      "/api/paper/position/partial-close",
+      "/api/paper/position/modify",
+      "/api/journal/paper-trades",
+      "/api/strategy-ide/nl-draft",
+      "/api/backtest/sweep",
+      "/api/news/import-vintages",
+      "/api/wave/benchmark",
+      "/api/funded-accounts/simulate",
+      "/api/coach/report",
+      "/api/coach/blind-practice/step",
+      "/api/memory/delete",
+      "/api/memory/rebuild",
+      "/api/memory/graph/query",
+      "/api/market/query",
+      "/api/library/ingest",
+      "/api/library/rules/review",
+      "/api/ops/security-status",
+      "/api/ops/backup",
+      "/api/ops/restore-verify",
+      "/api/ops/prune-audit",
+      "/api/ops/reconcile",
+    ]) {
+      expect(apiSrc).toContain(ep);
+    }
+    expect(primary).toContain("4-quad");
+    expect(primary).toContain("Pine Indicator");
+    expect(primary).toContain("Run Parallel Sweep");
+    expect(secondary).toContain("revealedFutureBars");
+    expect(secondary).toContain("Simulate Path");
+    expect(secondary).toContain("Public-Only ACL");
+  });
 });
+

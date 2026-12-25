@@ -8,6 +8,50 @@ export interface ChartLayerToggles {
   sessions: boolean;
   movingAverages: boolean;
   news: boolean;
+  volume?: boolean;
+}
+
+export type DrawingToolKind = "pointer" | "hline" | "trendline" | "zone" | "fib" | "long_rr" | "short_rr";
+
+export interface ChartDrawing {
+  id: string;
+  tool: Exclude<DrawingToolKind, "pointer">;
+  p1: { timeMs: number; price: number };
+  p2?: { timeMs: number; price: number };
+}
+
+export const DEFAULT_RECOVERED_FIB_LEVELS: Array<{ ratio: number; color: string; enabled: boolean }> = [
+  { ratio: 0.0, color: "#9E9E9E", enabled: true },
+  { ratio: 0.236, color: "#9E9E9E", enabled: true },
+  { ratio: 0.382, color: "#C9AE5D", enabled: true },
+  { ratio: 0.5, color: "#B0BEC5", enabled: true },
+  { ratio: 0.618, color: "#B0BEC5", enabled: true },
+  { ratio: 0.786, color: "#90A4AE", enabled: true },
+  { ratio: 0.886, color: "#90A4AE", enabled: true },
+  { ratio: 1.0, color: "#9E9E9E", enabled: true },
+  { ratio: 1.1, color: "#B83B1D", enabled: true },
+  { ratio: 1.2, color: "#B83B1D", enabled: true },
+  { ratio: -0.27, color: "#2E5E24", enabled: true },
+  { ratio: -0.618, color: "#2E5E24", enabled: true },
+  { ratio: 1.618, color: "#9E9E9E", enabled: true },
+];
+
+export function computeFibPriceLevels(
+  anchorPrice: number,
+  targetPrice: number,
+  profile: ChartProfile,
+): Array<{ ratio: number; price: number; color: string }> {
+  const levels = (profile.fib_levels && profile.fib_levels.length > 0
+    ? profile.fib_levels
+    : DEFAULT_RECOVERED_FIB_LEVELS
+  ).filter((l) => l.enabled);
+  const diff = anchorPrice - targetPrice;
+  const darkBg = profile.background.toLowerCase().startsWith("#0") || profile.background.toLowerCase().startsWith("#1");
+  return levels.map((l) => ({
+    ratio: l.ratio,
+    price: targetPrice + diff * l.ratio,
+    color: darkBg && l.color.toLowerCase() === "#000000" ? "#D1D4DC" : l.color,
+  }));
 }
 
 export interface ChartNewsMarker {
@@ -37,11 +81,17 @@ interface CanvasChartProps {
   rejections?: RejectedSetup[];
   newsEvents?: ChartNewsMarker[];
   tradeMarkers?: ChartTradeMarker[];
+  revealedFutureBars?: Candle[];
   layers: ChartLayerToggles;
   height?: number;
   syncTimestampMs?: number | null;
   onHoverTimestamp?: (tsMs: number | null) => void;
   hideTimestamps?: boolean;
+  showDrawingToolbar?: boolean;
+  drawingStorageKey?: string;
+  linkedVisibleCount?: number;
+  linkedPanOffset?: number;
+  onViewportChange?: (visibleCount: number, panOffset: number) => void;
 }
 
 /** Exact US Eastern Daylight Saving Time check matching crates/domain/src/lib.rs::is_us_dst_utc. */
@@ -92,15 +142,29 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   rejections = [],
   newsEvents = [],
   tradeMarkers = [],
+  revealedFutureBars = [],
   layers,
   height = 360,
   syncTimestampMs = null,
   onHoverTimestamp,
   hideTimestamps = false,
+  showDrawingToolbar = false,
+  drawingStorageKey,
+  linkedVisibleCount,
+  linkedPanOffset,
+  onViewportChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const perfHudRef = useRef<HTMLSpanElement | null>(null);
   const frameSamplesRef = useRef<number[]>([]);
+  const scaleRef = useRef<{ minP: number; span: number; padTop: number; plotH: number; padLeft: number; plotW: number }>({
+    minP: 0,
+    span: 1,
+    padTop: 14,
+    plotH: 300,
+    padLeft: 10,
+    plotW: 600,
+  });
   const dragStateRef = useRef<{ active: boolean; startX: number; startPan: number }>({
     active: false,
     startX: 0,
@@ -108,8 +172,40 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   });
 
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const [visibleCount, setVisibleCount] = useState<number>(96);
-  const [panOffset, setPanOffset] = useState<number>(0);
+  const [internalVisibleCount, setInternalVisibleCount] = useState<number>(96);
+  const [internalPanOffset, setInternalPanOffset] = useState<number>(0);
+  const [activeTool, setActiveTool] = useState<DrawingToolKind>("pointer");
+  const [pendingAnchor, setPendingAnchor] = useState<{ timeMs: number; price: number } | null>(null);
+  const [drawings, setDrawings] = useState<ChartDrawing[]>(() => {
+    if (!drawingStorageKey || typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(`traddy.drawings.${drawingStorageKey}`);
+      return raw ? (JSON.parse(raw) as ChartDrawing[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (!drawingStorageKey || typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(`traddy.drawings.${drawingStorageKey}`, JSON.stringify(drawings));
+    } catch {
+      // ignore quota errors
+    }
+  }, [drawingStorageKey, drawings]);
+
+  const visibleCount = linkedVisibleCount ?? internalVisibleCount;
+  const panOffset = linkedPanOffset ?? internalPanOffset;
+  const setViewport = (nextVis: number, nextPan: number) => {
+    setInternalVisibleCount(nextVis);
+    setInternalPanOffset(nextPan);
+    onViewportChange?.(nextVis, nextPan);
+  };
+
+  // Merge revealed future bars cleanly at the tail when Blind Practice grades a submission
+  const combinedBars = revealedFutureBars.length > 0 ? [...bars, ...revealedFutureBars] : bars;
+  const revealSplitGlobalIdx = revealedFutureBars.length > 0 ? bars.length : -1;
 
   // Use native non-passive wheel listener so preventDefault() suppresses page scroll without React passive-listener warnings.
   useEffect(() => {
@@ -118,16 +214,17 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 0.85 : 1.18;
-      setVisibleCount((v) => Math.max(24, Math.min(360, Math.round(v * factor))));
+      const next = Math.max(24, Math.min(360, Math.round(visibleCount * factor)));
+      setViewport(next, panOffset);
     };
     canvas.addEventListener("wheel", handleWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", handleWheel);
-  }, []);
+  }, [visibleCount, panOffset]);
 
-  const clampedPan = Math.max(0, Math.min(panOffset, Math.max(0, bars.length - 12)));
-  const endIdx = Math.max(0, bars.length - clampedPan);
+  const clampedPan = Math.max(0, Math.min(panOffset, Math.max(0, combinedBars.length - 12)));
+  const endIdx = Math.max(0, combinedBars.length - clampedPan);
   const startIdx = Math.max(0, endIdx - visibleCount);
-  const visibleSlice = bars.slice(startIdx, endIdx);
+  const visibleSlice = combinedBars.slice(startIdx, endIdx);
 
   // Resolve synced hover index when another chart hovers a timestamp
   const effectiveHoverIdx = (() => {
@@ -218,6 +315,43 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
 
     const xFor = (i: number) => padLeft + ((i + 0.5) / parsed.length) * plotW;
     const yFor = (price: number) => padTop + (1 - (price - minP) / span) * plotH;
+    scaleRef.current = { minP, span, padTop, plotH, padLeft, plotW };
+
+    // Blind Practice post-decision revealed future shading + vertical decision divider
+    if (revealSplitGlobalIdx >= 0) {
+      const localSplit = revealSplitGlobalIdx - startIdx;
+      if (localSplit >= 0 && localSplit < parsed.length) {
+        const sx = Math.round(xFor(localSplit) - plotW / parsed.length / 2) + 0.5;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+        ctx.fillRect(sx, padTop, padLeft + plotW - sx, plotH);
+        ctx.strokeStyle = "#FF9800";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(sx, padTop);
+        ctx.lineTo(sx, padTop + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#FF9800";
+        ctx.font = "9px ui-monospace, monospace";
+        ctx.fillText("REVEALED FUTURE (+24)", Math.min(sx + 5, padLeft + plotW - 125), padTop + 11);
+      }
+    }
+
+    // Optional Volume Histogram along lower 16% of plot
+    if (layers.volume) {
+      const vols = visibleSlice.map((b) => parseFloat(b.volume) || 0);
+      const maxVol = Math.max(1, ...vols);
+      const volH = plotH * 0.16;
+      const bw = Math.max(2, Math.floor((plotW / parsed.length) * 0.65));
+      for (let i = 0; i < parsed.length; i++) {
+        const vRatio = (vols[i] || 0) / maxVol;
+        const barH = Math.max(1, vRatio * volH);
+        const bull = parsed[i]!.c >= parsed[i]!.o;
+        ctx.fillStyle = bull ? "rgba(38, 166, 154, 0.28)" : "rgba(239, 83, 80, 0.28)";
+        ctx.fillRect(Math.round(xFor(i)) - bw / 2, padTop + plotH - barH, bw, barH);
+      }
+    }
 
     // Subtle horizontal grid + right price scale
     ctx.strokeStyle = profile.grid;
@@ -438,6 +572,106 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       }
     }
 
+    // User Interactive Drawings (H-Line, Trendline, Zone, 13-Level Recovered Fib, Long/Short R:R)
+    const xForTime = (timeMs: number) => {
+      if (parsed.length === 0) return padLeft;
+      let best = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < parsed.length; i++) {
+        const d = Math.abs(parsed[i]!.t - timeMs);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      return xFor(best);
+    };
+
+    for (const d of drawings) {
+      const x1 = xForTime(d.p1.timeMs);
+      const y1 = yFor(d.p1.price);
+      if (d.tool === "hline") {
+        ctx.strokeStyle = profile.level_pivot || "#2962FF";
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(padLeft, Math.round(y1) + 0.5);
+        ctx.lineTo(padLeft + plotW, Math.round(y1) + 0.5);
+        ctx.stroke();
+        ctx.fillStyle = profile.level_pivot || "#2962FF";
+        ctx.font = "9.5px ui-monospace, monospace";
+        ctx.fillText(`H ${d.p1.price.toFixed(2)}`, padLeft + 6, y1 - 3);
+      } else if (d.p2) {
+        const x2 = xForTime(d.p2.timeMs);
+        const y2 = yFor(d.p2.price);
+        if (d.tool === "trendline") {
+          ctx.strokeStyle = "#F5F5F5";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        } else if (d.tool === "zone") {
+          const rx = Math.min(x1, x2);
+          const ry = Math.min(y1, y2);
+          const rw = Math.max(12, Math.abs(x2 - x1));
+          const rh = Math.max(6, Math.abs(y2 - y1));
+          ctx.fillStyle = "rgba(41, 98, 255, 0.16)";
+          ctx.strokeStyle = "#2962FF";
+          ctx.lineWidth = 1;
+          ctx.fillRect(rx, ry, rw, rh);
+          ctx.strokeRect(rx, ry, rw, rh);
+        } else if (d.tool === "fib") {
+          const fibs = computeFibPriceLevels(d.p1.price, d.p2.price, profile);
+          const rx0 = Math.min(x1, x2);
+          const rx1 = Math.max(Math.max(x1, x2), rx0 + 120);
+          ctx.font = "9px ui-monospace, monospace";
+          for (const fl of fibs) {
+            const fy = Math.round(yFor(fl.price)) + 0.5;
+            if (fy < padTop - 4 || fy > padTop + plotH + 4) continue;
+            ctx.strokeStyle = fl.color;
+            ctx.lineWidth = fl.ratio === 0.382 || fl.ratio === 0.618 || fl.ratio === 1.1 || fl.ratio === -0.27 ? 1.4 : 0.9;
+            ctx.beginPath();
+            ctx.moveTo(rx0, fy);
+            ctx.lineTo(Math.min(rx1, padLeft + plotW), fy);
+            ctx.stroke();
+            ctx.fillStyle = fl.color;
+            ctx.fillText(`${fl.ratio} (${fl.price.toFixed(2)})`, rx0 + 4, fy - 2);
+          }
+        } else if (d.tool === "long_rr" || d.tool === "short_rr") {
+          const isLong = d.tool === "long_rr";
+          const entry = d.p1.price;
+          const risk = Math.max(Math.abs(d.p1.price - d.p2.price), 0.1);
+          const sl = isLong ? entry - risk : entry + risk;
+          const tp = isLong ? entry + risk * 3.0 : entry - risk * 3.0;
+          const bx = Math.min(x1, x2);
+          const bw = Math.max(70, Math.abs(x2 - x1));
+          const yE = yFor(entry);
+          const ySl = yFor(sl);
+          const yTp = yFor(tp);
+          ctx.fillStyle = "rgba(38, 166, 154, 0.18)";
+          ctx.fillRect(bx, Math.min(yE, yTp), bw, Math.abs(yTp - yE));
+          ctx.fillStyle = "rgba(239, 83, 80, 0.18)";
+          ctx.fillRect(bx, Math.min(yE, ySl), bw, Math.abs(ySl - yE));
+          ctx.strokeStyle = "#26A69A";
+          ctx.strokeRect(bx, Math.min(yE, yTp), bw, Math.abs(yTp - yE));
+          ctx.strokeStyle = "#EF5350";
+          ctx.strokeRect(bx, Math.min(yE, ySl), bw, Math.abs(ySl - yE));
+          ctx.fillStyle = "#F5F5F5";
+          ctx.font = "9px ui-monospace, monospace";
+          ctx.fillText(`${isLong ? "LONG" : "SHORT"} 3.0R · E ${entry.toFixed(2)}`, bx + 4, yE - 3);
+        }
+      }
+    }
+
+    if (pendingAnchor) {
+      const ax = xForTime(pendingAnchor.timeMs);
+      const ay = yFor(pendingAnchor.price);
+      ctx.fillStyle = "#FF9800";
+      ctx.beginPath();
+      ctx.arc(ax, ay, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Synchronized Hover Crosshair
     if (effectiveHoverIdx !== null && effectiveHoverIdx >= 0 && effectiveHoverIdx < parsed.length) {
       const x = Math.round(xFor(effectiveHoverIdx)) + 0.5;
@@ -492,6 +726,10 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     height,
     effectiveHoverIdx,
     hideTimestamps,
+    drawings,
+    pendingAnchor,
+    revealSplitGlobalIdx,
+    startIdx,
   ]);
 
   const activeBar =
@@ -499,16 +737,31 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       ? visibleSlice[effectiveHoverIdx]
       : visibleSlice[visibleSlice.length - 1];
 
+  const exportChartSnapshot = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const url = canvas.toDataURL("image/png");
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `traddy-chart-${title.replace(/[^a-z0-9]/gi, "_").toLowerCase()}.png`;
+    a.click();
+  };
+
   return (
     <div className="chart-box">
       <div className="chart-hud mono">
-        <div className="row" style={{ gap: 6 }}>
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           <strong>{title}</strong>
           {activeBar && (
-            <span className="text-muted">
-              O {Number(activeBar.open).toFixed(2)} · H {Number(activeBar.high).toFixed(2)} · L{" "}
-              {Number(activeBar.low).toFixed(2)} · C {Number(activeBar.close).toFixed(2)}
-            </span>
+            <>
+              <span className={activeBar.is_synthetic ? "tag warn" : "tag ok"} title={`Bar source: ${activeBar.source}`}>
+                {activeBar.is_synthetic ? "SYNTHETIC" : "REAL OHLCV"}
+              </span>
+              <span className="text-muted">
+                O {Number(activeBar.open).toFixed(2)} · H {Number(activeBar.high).toFixed(2)} · L{" "}
+                {Number(activeBar.low).toFixed(2)} · C {Number(activeBar.close).toFixed(2)}
+              </span>
+            </>
           )}
         </div>
         <div className="chart-hud-controls">
@@ -522,7 +775,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
           {clampedPan > 0 && (
             <button
               className="btn small"
-              onClick={() => setPanOffset(0)}
+              onClick={() => setViewport(visibleCount, 0)}
               title="Snap back to live edge"
             >
               Live (-{clampedPan})
@@ -530,35 +783,142 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
           )}
           <button
             className="btn small"
-            onClick={() => setVisibleCount((v) => Math.max(24, Math.floor(v * 0.75)))}
+            onClick={() => setViewport(Math.max(24, Math.floor(visibleCount * 0.75)), panOffset)}
             title="Zoom in (or scroll wheel up)"
           >
             +
           </button>
           <button
             className="btn small"
-            onClick={() => setVisibleCount((v) => Math.min(360, Math.floor(v * 1.35)))}
+            onClick={() => setViewport(Math.min(360, Math.floor(visibleCount * 1.35)), panOffset)}
             title="Zoom out (or scroll wheel down)"
           >
             −
           </button>
+          {showDrawingToolbar && (
+            <button className="btn small" onClick={exportChartSnapshot} title="Export chart PNG snapshot">
+              PNG
+            </button>
+          )}
         </div>
       </div>
+
+      {showDrawingToolbar && (
+        <div
+          className="row mono"
+          role="toolbar"
+          aria-label="Chart Drawing Tools"
+          style={{
+            padding: "4px 8px",
+            gap: 4,
+            flexWrap: "wrap",
+            borderBottom: "1px solid var(--border)",
+            background: "var(--surface-subtle)",
+            fontSize: 10.5,
+          }}
+        >
+          {(
+            [
+              ["pointer", "Pan"],
+              ["hline", "H-Line"],
+              ["trendline", "Trend"],
+              ["zone", "Zone/FVG"],
+              ["fib", "TV Fib (13)"],
+              ["long_rr", "Long R:R"],
+              ["short_rr", "Short R:R"],
+            ] as const
+          ).map(([toolKey, label]) => (
+            <button
+              key={toolKey}
+              type="button"
+              className={`btn small ${activeTool === toolKey ? "primary" : ""}`}
+              onClick={() => {
+                setActiveTool(toolKey);
+                setPendingAnchor(null);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+          {pendingAnchor && (
+            <span className="tag warn">Click 2nd point ({pendingAnchor.price.toFixed(2)})</span>
+          )}
+          {drawings.length > 0 && (
+            <>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setDrawings((d) => d.slice(0, -1))}
+              >
+                Undo ({drawings.length})
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  setDrawings([]);
+                  setPendingAnchor(null);
+                }}
+              >
+                Clear
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       <canvas
         ref={canvasRef}
         style={{
           width: "100%",
           height: `${height}px`,
           display: "block",
-          cursor: "crosshair",
+          cursor: activeTool === "pointer" ? "crosshair" : "cell",
         }}
         onMouseDown={(e) => {
-          dragStateRef.current = { active: true, startX: e.clientX, startPan: clampedPan };
-          e.currentTarget.style.cursor = "grabbing";
+          const rect = e.currentTarget.getBoundingClientRect();
+          const sc = scaleRef.current;
+          const relX = e.clientX - rect.left - sc.padLeft;
+          const relY = e.clientY - rect.top - sc.padTop;
+          const idx = Math.max(
+            0,
+            Math.min(visibleSlice.length - 1, Math.floor((relX / Math.max(1, sc.plotW)) * visibleSlice.length)),
+          );
+          const clickedPrice = sc.minP + (1 - relY / Math.max(1, sc.plotH)) * sc.span;
+          const clickedTime = visibleSlice[idx]?.close_time_ms ?? Date.now();
+
+          if (activeTool === "pointer") {
+            dragStateRef.current = { active: true, startX: e.clientX, startPan: clampedPan };
+            e.currentTarget.style.cursor = "grabbing";
+            return;
+          }
+          if (activeTool === "hline") {
+            setDrawings((prev) => [
+              ...prev,
+              { id: `DRW-${Date.now()}`, tool: "hline", p1: { timeMs: clickedTime, price: clickedPrice } },
+            ]);
+            setActiveTool("pointer");
+            return;
+          }
+          if (!pendingAnchor) {
+            setPendingAnchor({ timeMs: clickedTime, price: clickedPrice });
+          } else {
+            setDrawings((prev) => [
+              ...prev,
+              {
+                id: `DRW-${Date.now()}`,
+                tool: activeTool,
+                p1: pendingAnchor,
+                p2: { timeMs: clickedTime, price: clickedPrice },
+              },
+            ]);
+            setPendingAnchor(null);
+            setActiveTool("pointer");
+          }
         }}
         onMouseUp={(e) => {
           dragStateRef.current.active = false;
-          e.currentTarget.style.cursor = "crosshair";
+          e.currentTarget.style.cursor = activeTool === "pointer" ? "crosshair" : "cell";
         }}
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
@@ -567,8 +927,8 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
             const dx = e.clientX - dragStateRef.current.startX;
             const pxPerBar = plotW / Math.max(1, visibleSlice.length);
             const deltaBars = Math.round(dx / Math.max(2, pxPerBar));
-            const maxPan = Math.max(0, bars.length - 12);
-            setPanOffset(Math.max(0, Math.min(maxPan, dragStateRef.current.startPan + deltaBars)));
+            const maxPan = Math.max(0, combinedBars.length - 12);
+            setViewport(visibleCount, Math.max(0, Math.min(maxPan, dragStateRef.current.startPan + deltaBars)));
             return;
           }
           const relX = e.clientX - rect.left - 10;
@@ -580,7 +940,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
         }}
         onMouseLeave={(e) => {
           dragStateRef.current.active = false;
-          e.currentTarget.style.cursor = "crosshair";
+          e.currentTarget.style.cursor = activeTool === "pointer" ? "crosshair" : "cell";
           setHoverIdx(null);
           if (onHoverTimestamp) onHoverTimestamp(null);
         }}

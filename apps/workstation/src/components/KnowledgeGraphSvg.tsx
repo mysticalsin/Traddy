@@ -6,6 +6,10 @@ export interface KgNode {
   label: string;
   namespace: string;
   verified: boolean;
+  locator?: string | null;
+  acl_scope?: string;
+  evidence_excerpt?: string | null;
+  event_time_ms?: number | null;
 }
 
 export interface KgEdge {
@@ -42,6 +46,8 @@ function evalCubic(t: number, p0: number, p1: number, p2: number, p3: number): n
 
 export interface KgEdgeGeom {
   key: number;
+  fromId: string;
+  toId: string;
   pathD: string;
   relLabel: string;
   lx: number;
@@ -54,15 +60,20 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
   const colFor = (t: string) => {
     switch (t) {
       case "Instructor":
+      case "Course":
         return 0;
       case "Lesson":
       case "NewsEvent":
+      case "Instrument":
         return 1;
       case "Rule":
         return 2;
       case "Exception":
       case "StrategyVersion":
         return 3;
+      case "Experiment":
+      case "TradeExample":
+      case "FailureMode":
       default:
         return 4;
     }
@@ -92,41 +103,41 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
   }
 
   const colCount = Math.max(4, ...Object.keys(cols).map((k) => Number(k) + 1));
-  const width = PAD_X * 2 + (colCount - 1) * COL_PITCH + NODE_W;
+  const width = PAD_X * 2 + (colCount - 1) * COL_PITCH + NODE_W + CHANNEL_W / 2;
   const maxRows = Math.max(1, ...Object.values(cols).map((l) => l.length));
   const height = Math.max(320, PAD_Y * 2 + (maxRows - 1) * ROW_PITCH + NODE_H + 16);
 
-  // Place edge relation pills with deterministic collision avoidance strictly centered in open inter-column channels
   const placedPills: Array<{ x: number; y: number; w: number; h: number }> = [];
   const edgeGeoms: KgEdgeGeom[] = edges
     .map((e, i) => {
       const a = pos[e.from_id];
       const b = pos[e.to_id];
       if (!a || !b) return null;
+      const sameCol = a.col === b.col;
       const x1 = a.x + NODE_W;
       const y1 = a.y + NODE_H / 2;
-      const x2 = b.x - 4;
+      const x2 = sameCol ? b.x + NODE_W + 4 : b.x - 4;
       const y2 = b.y + NODE_H / 2;
-      const span = Math.max(1, b.col - a.col);
+      const span = Math.abs(b.col - a.col);
 
-      // Long-span edges arc cleanly beneath intermediate columns to avoid crossing boxes/labels
-      const cx1 = span > 1 ? x1 + (x2 - x1) * 0.35 : (x1 + x2) / 2;
-      const cx2 = span > 1 ? x1 + (x2 - x1) * 0.65 : (x1 + x2) / 2;
-      const cy1 = span > 1 ? y1 + 38 : y1;
-      const cy2 = span > 1 ? y2 + 38 : y2;
+      const cx1 = sameCol ? x1 + CHANNEL_W * 0.72 : span > 1 ? x1 + (x2 - x1) * 0.35 : (x1 + x2) / 2;
+      const cx2 = sameCol ? x2 + CHANNEL_W * 0.72 : span > 1 ? x1 + (x2 - x1) * 0.65 : (x1 + x2) / 2;
+      const cy1 = !sameCol && span > 1 ? y1 + 38 : y1;
+      const cy2 = !sameCol && span > 1 ? y2 + 38 : y2;
 
       const pathD = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
       const relLabel = e.relation.replace(/_/g, " ");
       const pillW = Math.min(76, Math.max(44, relLabel.length * 4.8 + 10));
       const pillH = 15;
 
-      // Center pill horizontally inside the open inter-column channel before target column `b`
-      // so pill edges keep >= 21 SVG units clearance from every node border on both left and right.
-      const tPos = span > 1 ? 0.85 : 0.5;
-      const lx = span > 1 ? b.x - CHANNEL_W / 2 : (a.x + NODE_W + b.x) / 2;
+      const tPos = !sameCol && span > 1 ? 0.85 : 0.5;
+      const lx = sameCol
+        ? a.x + NODE_W + CHANNEL_W / 2
+        : span > 1
+          ? b.x - CHANNEL_W / 2
+          : (a.x + NODE_W + b.x) / 2;
       let ly = evalCubic(tPos, y1, cy1, cy2, y2);
 
-      // Deterministic collision de-confliction against BOTH already-placed pills AND all node bounding boxes
       const nodeRects = Object.values(pos);
       const collides = (cx: number, cy: number) =>
         placedPills.some(
@@ -140,7 +151,7 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
             cy - pillH / 2 - 6 < n.y + NODE_H,
         );
       if (collides(lx, ly)) {
-        for (const offset of [-18, 18, -34, 34, -50, 50, -68, 68]) {
+        for (const offset of [-18, 18, -34, 34, -50, 50, -68, 68, -86, 86]) {
           if (ly + offset > 10 && !collides(lx, ly + offset)) {
             ly += offset;
             break;
@@ -149,7 +160,7 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
       }
       placedPills.push({ x: lx, y: ly, w: pillW, h: pillH });
 
-      return { key: i, pathD, relLabel, lx, ly, pillW, pillH };
+      return { key: i, fromId: e.from_id, toId: e.to_id, pathD, relLabel, lx, ly, pillW, pillH };
     })
     .filter((g): g is NonNullable<typeof g> => g !== null);
 
@@ -159,11 +170,18 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
 export const KnowledgeGraphSvg: React.FC<{
   nodes: KgNode[];
   edges: KgEdge[];
-}> = ({ nodes, edges }) => {
+  selectedNodeId?: string | null;
+  highlightedIds?: Set<string>;
+  highlightedNodeIds?: string[];
+  onSelectNode?: (node: KgNode) => void;
+}> = ({ nodes, edges, selectedNodeId = null, highlightedIds, highlightedNodeIds, onSelectNode }) => {
   const { NODE_W, NODE_H, width, height, pos, edgeGeoms } = computeKnowledgeGraphLayout(
     nodes,
     edges,
   );
+  const effectiveHighlight =
+    highlightedIds ?? (highlightedNodeIds && highlightedNodeIds.length > 0 ? new Set(highlightedNodeIds) : undefined);
+  const hasHighlight = Boolean(effectiveHighlight && effectiveHighlight.size > 0);
 
   return (
     <div style={{ overflowX: "auto", border: "1px solid var(--border)", background: "var(--surface-subtle)" }}>
@@ -188,57 +206,78 @@ export const KnowledgeGraphSvg: React.FC<{
           </marker>
         </defs>
 
-        {edgeGeoms.map((g) => (
-          <g key={g.key}>
-            <path
-              d={g.pathD}
-              fill="none"
-              stroke="var(--border-strong)"
-              strokeWidth="1.2"
-              markerEnd="url(#kg-arrow)"
-            />
-            <rect
-              x={g.lx - g.pillW / 2}
-              y={g.ly - g.pillH / 2}
-              width={g.pillW}
-              height={g.pillH}
-              rx="2"
-              fill="var(--surface-subtle)"
-              stroke="var(--border)"
-              strokeWidth="0.7"
-            />
-            <text
-              x={g.lx}
-              y={g.ly + 2.5}
-              textAnchor="middle"
-              fill="var(--muted)"
-              fontSize="7.5"
-              fontFamily="ui-monospace, monospace"
-            >
-              {g.relLabel}
-            </text>
-          </g>
-        ))}
+        {edgeGeoms.map((g) => {
+          const onPath =
+            hasHighlight &&
+            Boolean(effectiveHighlight?.has(g.fromId) && effectiveHighlight?.has(g.toId));
+          return (
+            <g key={g.key} opacity={hasHighlight && !onPath ? 0.3 : 1}>
+              <path
+                d={g.pathD}
+                fill="none"
+                stroke={onPath ? "var(--ink)" : "var(--border-strong)"}
+                strokeWidth={onPath ? "2.1" : "1.2"}
+                markerEnd="url(#kg-arrow)"
+              />
+              <rect
+                x={g.lx - g.pillW / 2}
+                y={g.ly - g.pillH / 2}
+                width={g.pillW}
+                height={g.pillH}
+                rx="2"
+                fill="var(--surface-subtle)"
+                stroke={onPath ? "var(--ink)" : "var(--border)"}
+                strokeWidth={onPath ? "1" : "0.7"}
+              />
+              <text
+                x={g.lx}
+                y={g.ly + 2.5}
+                textAnchor="middle"
+                fill={onPath ? "var(--ink)" : "var(--muted)"}
+                fontSize="7.5"
+                fontFamily="ui-monospace, monospace"
+              >
+                {g.relLabel}
+              </text>
+            </g>
+          );
+        })}
 
         {nodes.map((n) => {
           const p = pos[n.id];
           if (!p) return null;
           const [line1, line2] = wrapLabel(n.label, 25);
+          const isSelected = selectedNodeId === n.id;
+          const isHighlighted = hasHighlight ? Boolean(effectiveHighlight?.has(n.id)) : true;
           return (
-            <g key={n.id} transform={`translate(${p.x}, ${p.y})`}>
+            <g
+              key={n.id}
+              transform={`translate(${p.x}, ${p.y})`}
+              opacity={isHighlighted ? 1 : 0.35}
+              style={{ cursor: onSelectNode ? "pointer" : "default" }}
+              onClick={() => onSelectNode?.(n)}
+              role={onSelectNode ? "button" : undefined}
+              tabIndex={onSelectNode ? 0 : undefined}
+              onKeyDown={(e) => {
+                if (onSelectNode && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  onSelectNode(n);
+                }
+              }}
+            >
               <rect
                 width={NODE_W}
                 height={NODE_H}
                 rx="3"
                 fill="var(--surface)"
-                stroke={n.verified ? "var(--ink)" : "var(--warning)"}
-                strokeWidth={n.verified ? "1.2" : "1"}
-                strokeDasharray={n.verified ? undefined : "4 2"}
+                stroke={isSelected ? "var(--ink)" : n.verified ? "var(--ink)" : "var(--warning)"}
+                strokeWidth={isSelected ? "2.4" : n.verified ? "1.2" : "1"}
+                strokeDasharray={n.verified || isSelected ? undefined : "4 2"}
               />
               <text x="10" y="15" fill="var(--muted)" fontSize="8" fontFamily="ui-monospace, monospace">
                 {n.node_type.toUpperCase()} · {n.namespace}
               </text>
-              <text x="10" y="30" fill="var(--ink)" fontSize="10" fontWeight="500">
+              <text x="10" y="30" fill="var(--ink)" fontSize="10" fontWeight={isSelected ? "700" : "500"}>
                 <tspan x="10" dy="0">{line1}</tspan>
                 {line2 && <tspan x="10" dy="12">{line2}</tspan>}
               </text>
@@ -249,7 +288,11 @@ export const KnowledgeGraphSvg: React.FC<{
                 fontSize="8"
                 fontFamily="ui-monospace, monospace"
               >
-                {n.verified ? "VERIFIED SOURCE" : "PARTIAL / MISSING"}
+                {n.acl_scope === "PRIVATE_COURSE"
+                  ? "PRIVATE ACL · VERIFIED"
+                  : n.verified
+                    ? "VERIFIED SOURCE"
+                    : "PARTIAL / MISSING"}
               </text>
             </g>
           );

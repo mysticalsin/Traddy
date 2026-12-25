@@ -52,6 +52,7 @@ export interface ChartProfile {
   ema_8?: string;
   fvg_bull?: string;
   fvg_bear?: string;
+  fib_levels?: Array<{ ratio: number; color: string; enabled: boolean }>;
 }
 
 export interface KeyLevel {
@@ -167,6 +168,22 @@ export interface AdversarialVerdict {
   prompt_injection_detected: boolean;
 }
 
+export interface StrategyRuleNode {
+  node_id: string;
+  kind: string;
+  enabled: boolean;
+  timeframe: string;
+  source_rule_id: string;
+  expression: string;
+  invalidation_note: string;
+  params?: {
+    min_body_ratio_pct?: number | null;
+    stop_buffer_ticks?: number | null;
+    tp1_partial_pct?: number | null;
+    move_sl_to_be?: boolean | null;
+  };
+}
+
 export interface StrategyIr {
   id: string;
   name: string;
@@ -184,4 +201,5 @@ export interface StrategyIr {
   tp2_rr: string;
   commission_bps: string;
   slippage_ticks: number;
+  rule_nodes?: StrategyRuleNode[];
 }

@@ -7,16 +7,24 @@ export const SettingsModal: React.FC<{
   onSaved: () => void;
 }> = ({ open, onClose, onSaved }) => {
   const [settings, setSettings] = useState<any>(null);
+  const [secStatus, setSecStatus] = useState<any>(null);
+  const [watchdog, setWatchdog] = useState<any>(null);
   const [routingMode, setRoutingMode] = useState("local-only");
   const [googleTier, setGoogleTier] = useState("AI_PRO_1500");
   const [customBg, setCustomBg] = useState("#0E1117");
+  const [customGrid, setCustomGrid] = useState("#1F2430");
   const [customBull, setCustomBull] = useState("#26A69A");
   const [customBear, setCustomBear] = useState("#EF5350");
+  const [customRes, setCustomRes] = useState("#EF5350");
+  const [customSup, setCustomSup] = useState("#4CAF50");
+  const [customKeyLvl, setCustomKeyLvl] = useState("#FF9800");
+  const [backupPass, setBackupPass] = useState("");
+  const [lastBackupHex, setLastBackupHex] = useState("");
+  const [opsMsg, setOpsMsg] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
   const [exportInfo, setExportInfo] = useState("");
 
-  useEffect(() => {
-    if (!open) return;
+  const loadHealth = () => {
     api
       .settings()
       .then((d) => {
@@ -25,6 +33,13 @@ export const SettingsModal: React.FC<{
         if (d.google_tier) setGoogleTier(d.google_tier);
       })
       .catch((e) => setStatusMsg(`Settings load error: ${e.message}`));
+    api.opsSecurityStatus().then(setSecStatus).catch(() => {});
+    api.watchdog().then(setWatchdog).catch(() => {});
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    loadHealth();
   }, [open]);
 
   if (!open) return null;
@@ -53,7 +68,7 @@ export const SettingsModal: React.FC<{
           provenance: "Configured in Workstation Settings",
           provisional: false,
           background: customBg,
-          grid: "#1F2430",
+          grid: customGrid,
           text: "#C9D1D9",
           crosshair: "#8B949E",
           candle_bull_body: customBull,
@@ -62,13 +77,15 @@ export const SettingsModal: React.FC<{
           candle_bear_body: customBear,
           candle_bear_border: customBear,
           candle_bear_wick: customBear,
-          level_resistance: "#EF5350",
-          level_key_intermediate: "#FF9800",
-          level_support: "#4CAF50",
+          level_resistance: customRes,
+          level_key_intermediate: customKeyLvl,
+          level_support: customSup,
           level_pivot: "#2962FF",
         },
       });
-      setStatusMsg("Saved 'User Custom Chart Profile' (chart colors remain independent of shell monochrome theme).");
+      setStatusMsg(
+        "Saved 'User Custom Chart Profile' (chart colors remain strictly independent of shell monochrome theme).",
+      );
       onSaved();
     } catch (e: any) {
       setStatusMsg(`Profile save failed: ${e.message}`);
@@ -78,11 +95,73 @@ export const SettingsModal: React.FC<{
   const exportHindsight = async () => {
     try {
       const res = await api.exportMemory();
+      const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `traddy-hindsight-export-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
       setExportInfo(
-        `Exported ${res.exported_count} Hindsight memory records across ${Object.keys(res.bank_counts || {}).length} banks (schema v${res.schema_version}).`,
+        `Exported & downloaded ${res.exported_count} Hindsight memory records across ${Object.keys(res.bank_counts || {}).length} banks (schema v${res.schema_version}).`,
       );
     } catch (e: any) {
       setExportInfo(`Export failed: ${e.message}`);
+    }
+  };
+
+  const runEncryptedBackup = async () => {
+    if (backupPass.length < 8) {
+      setOpsMsg("Enter a backup passphrase of at least 8 characters.");
+      return;
+    }
+    try {
+      const res = await api.opsBackup(backupPass);
+      setLastBackupHex(res.backup_hex);
+      setOpsMsg(
+        `Encrypted backup ready (${res.aead_algorithm}): ${res.file_count} WAL files, ${res.encrypted_bytes} bytes.`,
+      );
+      loadHealth();
+    } catch (e: any) {
+      setOpsMsg(`Backup failed: ${e.message}`);
+    }
+  };
+
+  const runRestoreVerify = async () => {
+    if (!lastBackupHex || backupPass.length < 8) {
+      setOpsMsg("Create a backup first and keep the matching passphrase entered to verify.");
+      return;
+    }
+    try {
+      const res = await api.opsRestoreVerify(backupPass, lastBackupHex);
+      setOpsMsg(
+        `Verified authenticated backup (${res.summary?.aead_algorithm}): ${res.summary?.verified_files} files (${res.summary?.total_bytes} bytes) SHA-256 intact.`,
+      );
+    } catch (e: any) {
+      setOpsMsg(`Restore verification FAILED: ${e.message}`);
+    }
+  };
+
+  const runReconcile = async () => {
+    try {
+      const res = await api.opsReconcile();
+      setOpsMsg(
+        `Reconcile [${res.account_id} vs ${res.compared_source}]: ${res.status} (${res.internal_open_positions} open, locked=${res.account_locked_unknown}).`,
+      );
+    } catch (e: any) {
+      setOpsMsg(`Reconcile error: ${e.message}`);
+    }
+  };
+
+  const runPruneAudit = async () => {
+    try {
+      const res = await api.opsPruneAudit(5000, 90);
+      setOpsMsg(
+        `Audit retention pruned ${res.report?.pruned_rows ?? 0} rows (${res.report?.remaining_rows ?? 0} retained; anchored chain verified=${res.anchored_chain_verified}).`,
+      );
+      loadHealth();
+    } catch (e: any) {
+      setOpsMsg(`Prune failed: ${e.message}`);
     }
   };
 
@@ -96,11 +175,11 @@ export const SettingsModal: React.FC<{
     >
       <div
         className="modal-panel stack"
-        style={{ width: "min(680px, 94vw)", padding: 16, maxHeight: "86vh", overflowY: "auto" }}
+        style={{ width: "min(760px, 95vw)", padding: 16, maxHeight: "88vh", overflowY: "auto" }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="panel-header" style={{ marginBottom: 4 }}>
-          <h2 className="panel-title">Workstation Settings — Routing, Risk, Chart Profile & Hindsight</h2>
+          <h2 className="panel-title">Workstation Settings — Routing, Risk, Chart Palette, AEAD Backup & Ops</h2>
           <button className="btn small" onClick={onClose}>
             Close (Esc)
           </button>
@@ -155,19 +234,35 @@ export const SettingsModal: React.FC<{
         </div>
 
         <div className="panel stack" style={{ background: "var(--surface-subtle)" }}>
-          <div className="kpi-label">Independent Chart Color Profile Editor (Shell Stays Strict Monochrome)</div>
-          <div className="row">
-            <label className="row" style={{ fontSize: 11.5 }}>
+          <div className="kpi-label">Independent Chart Color Palette Editor (Shell Stays Strict Monochrome)</div>
+          <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+            <label className="row" style={{ fontSize: 11 }}>
               <span>Canvas BG</span>
               <input type="color" value={customBg} onChange={(e) => setCustomBg(e.target.value)} />
             </label>
-            <label className="row" style={{ fontSize: 11.5 }}>
+            <label className="row" style={{ fontSize: 11 }}>
+              <span>Grid</span>
+              <input type="color" value={customGrid} onChange={(e) => setCustomGrid(e.target.value)} />
+            </label>
+            <label className="row" style={{ fontSize: 11 }}>
               <span>Bull Candle</span>
               <input type="color" value={customBull} onChange={(e) => setCustomBull(e.target.value)} />
             </label>
-            <label className="row" style={{ fontSize: 11.5 }}>
+            <label className="row" style={{ fontSize: 11 }}>
               <span>Bear Candle</span>
               <input type="color" value={customBear} onChange={(e) => setCustomBear(e.target.value)} />
+            </label>
+            <label className="row" style={{ fontSize: 11 }}>
+              <span>Resistance</span>
+              <input type="color" value={customRes} onChange={(e) => setCustomRes(e.target.value)} />
+            </label>
+            <label className="row" style={{ fontSize: 11 }}>
+              <span>Support</span>
+              <input type="color" value={customSup} onChange={(e) => setCustomSup(e.target.value)} />
+            </label>
+            <label className="row" style={{ fontSize: 11 }}>
+              <span>Key Level</span>
+              <input type="color" value={customKeyLvl} onChange={(e) => setCustomKeyLvl(e.target.value)} />
             </label>
             <button className="btn small" onClick={saveCustomChartProfile}>
               Save Custom Chart Profile
@@ -176,10 +271,43 @@ export const SettingsModal: React.FC<{
         </div>
 
         <div className="panel stack" style={{ background: "var(--surface-subtle)" }}>
+          <div className="kpi-label">Local Security, Watchdog Health & RFC 8439 AEAD Encrypted WAL Backup</div>
+          <div className="mono" style={{ fontSize: 11, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 6 }}>
+            <div>Secret Store: <strong>{secStatus?.secret_store_backend || "detecting"}</strong></div>
+            <div>Audit Chain: <strong className="text-pos">{secStatus?.audit_chain_verified_entries ?? "—"} entries</strong></div>
+            <div>Loopback Auth: <strong>{secStatus?.loopback_auth_enabled ? "SCOPED BEARER" : "LOCALHOST OPEN"}</strong></div>
+            <div>Cache Hit Rate: <strong>{watchdog?.pipeline_cache_hit_rate_pct ?? 0}% (p95 {watchdog?.pipeline_p95_us ?? 0}µs)</strong></div>
+          </div>
+          <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+            <input
+              type="password"
+              className="input mono"
+              placeholder="AEAD backup passphrase (>=8 chars)"
+              value={backupPass}
+              onChange={(e) => setBackupPass(e.target.value)}
+              style={{ flex: "1 1 200px", minWidth: 180 }}
+            />
+            <button className="btn small" onClick={runEncryptedBackup}>
+              Create AEAD WAL Backup
+            </button>
+            <button className="btn small" onClick={runRestoreVerify} disabled={!lastBackupHex}>
+              Verify Restore Integrity
+            </button>
+            <button className="btn small" onClick={runReconcile}>
+              Reconcile Broker
+            </button>
+            <button className="btn small" onClick={runPruneAudit}>
+              Prune Audit (90d)
+            </button>
+          </div>
+          {opsMsg && <div className="mono" style={{ fontSize: 11, color: "var(--ink)" }}>{opsMsg}</div>}
+        </div>
+
+        <div className="panel stack" style={{ background: "var(--surface-subtle)" }}>
           <div className="row" style={{ justifyContent: "space-between" }}>
             <div className="kpi-label">Hindsight Memory Hygiene & Snapshot Export</div>
             <button className="btn small" onClick={exportHindsight}>
-              Verify & Export Hindsight JSON
+              Download Hindsight JSON
             </button>
           </div>
           {exportInfo && <div className="mono text-pos" style={{ fontSize: 11 }}>{exportInfo}</div>}

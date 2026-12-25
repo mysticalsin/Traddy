@@ -196,4 +196,123 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  // Wave 11-16 endpoints
+  watchdog: () => request<any>("/api/supervisor/watchdog"),
+  setActiveAccount: (account_id: string) =>
+    request<any>("/api/active-account", {
+      method: "POST",
+      body: JSON.stringify({ account_id }),
+    }),
+  partialClosePaperPosition: (position_id: string, close_fraction = 0.5, move_sl_to_be = true) =>
+    request<any>("/api/paper/position/partial-close", {
+      method: "POST",
+      body: JSON.stringify({ position_id, close_fraction, move_sl_to_be }),
+    }),
+  modifyPaperPosition: (position_id: string, stop_loss?: string, take_profit?: string) =>
+    request<any>("/api/paper/position/modify", {
+      method: "POST",
+      body: JSON.stringify({ position_id, stop_loss, take_profit }),
+    }),
+  paperClosedTrades: () => request<any>("/api/journal/paper-trades"),
+  strategyIdeNlDraft: (prompt: string) =>
+    request<any>("/api/strategy-ide/nl-draft", {
+      method: "POST",
+      body: JSON.stringify({ prompt }),
+    }),
+  backtestSweep: (payload: Record<string, unknown>) =>
+    request<any>("/api/backtest/sweep", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  newsImportVintages: (format: "csv" | "json", payload: string) =>
+    request<any>("/api/news/import-vintages", {
+      method: "POST",
+      body: JSON.stringify({ format, payload }),
+    }),
+  waveBenchmark: () => request<any>("/api/wave/benchmark"),
+  simulateFundedAccount: (payload: Record<string, unknown>) =>
+    request<any>("/api/funded-accounts/simulate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  coachReport: (symbol: string) =>
+    request<any>(`/api/coach/report?symbol=${encodeURIComponent(symbol)}`),
+  blindPracticeTargeted: (seed?: number, category?: string) => {
+    const qs = new URLSearchParams();
+    if (seed !== undefined) qs.set("seed", String(seed));
+    if (category && category !== "GENERAL") qs.set("category", category);
+    const q = qs.toString();
+    return request<any>(q ? `/api/coach/blind-practice?${q}` : "/api/coach/blind-practice");
+  },
+  stepBlindPractice: (drill_id: string, steps = 1) =>
+    request<any>("/api/coach/blind-practice/step", {
+      method: "POST",
+      body: JSON.stringify({ drill_id, steps }),
+    }),
+  deleteMemory: (id: string) =>
+    request<any>("/api/memory/delete", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    }),
+  rebuildMemory: () =>
+    request<any>("/api/memory/rebuild", {
+      method: "POST",
+      body: "{}",
+    }),
+  queryKnowledgeGraph: (params: {
+    entity_type?: string;
+    namespace?: string;
+    text?: string;
+    node_id?: string;
+    include_private?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.entity_type && params.entity_type !== "ALL") qs.set("entity_type", params.entity_type);
+    if (params.namespace && params.namespace !== "ALL") qs.set("namespace", params.namespace);
+    if (params.text?.trim()) qs.set("text", params.text.trim());
+    if (params.node_id) qs.set("node_id", params.node_id);
+    if (params.include_private !== undefined) qs.set("include_private", String(params.include_private));
+    return request<any>(`/api/memory/graph/query?${qs.toString()}`);
+  },
+  marketSqlQuery: (payload: {
+    symbol?: string;
+    sql: string;
+    max_rows?: number;
+    include_format_benchmark?: boolean;
+  }) =>
+    request<any>("/api/market/query", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  libraryIngest: (payload: { namespace: string; source_id: string; title: string; content: string }) =>
+    request<any>("/api/library/ingest", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  libraryReviewRule: (payload: { rule_id: string; reviewer_id: string; approve: boolean; note?: string }) =>
+    request<any>("/api/library/rules/review", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  opsSecurityStatus: () => request<any>("/api/ops/security-status"),
+  opsBackup: (passphrase: string) =>
+    request<any>("/api/ops/backup", {
+      method: "POST",
+      body: JSON.stringify({ passphrase }),
+    }),
+  opsRestoreVerify: (passphrase: string, backup_hex: string) =>
+    request<any>("/api/ops/restore-verify", {
+      method: "POST",
+      body: JSON.stringify({ passphrase, backup_hex }),
+    }),
+  opsPruneAudit: (max_rows = 5000, max_age_days = 90) =>
+    request<any>("/api/ops/prune-audit", {
+      method: "POST",
+      body: JSON.stringify({ max_rows, max_age_days }),
+    }),
+  opsReconcile: () =>
+    request<any>("/api/ops/reconcile", {
+      method: "POST",
+      body: "{}",
+    }),
 };
