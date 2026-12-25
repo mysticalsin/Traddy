@@ -43,6 +43,13 @@
         "binding": "INGESTION_QUEUE",
         "queue": "traddy-ingestion-queue"
       }
+    ],
+    "consumers": [
+      {
+        "queue": "traddy-ingestion-queue",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5
+      }
     ]
   },
   "vars": {
