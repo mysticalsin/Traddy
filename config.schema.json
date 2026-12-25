@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mysticalsin/Traddy/blob/main/config.schema.json",
+  "title": "Neon Swarm V8 Platform Configuration",
+  "description": "Fail-closed 9-section configuration schema for Traddy (config.example.toml / config.toml).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "execution",
+    "models",
+    "memory",
+    "market",
+    "risk",
+    "cli",
+    "wave",
+    "rendering",
+    "funded_accounts"
+  ],
+  "properties": {
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "allow_live_proposals",
+        "allow_automated_live_submission",
+        "require_manual_live_review",
+        "proposal_expiry_secs"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["paper", "read_only", "live_proposal_only"]
+        },
+        "allow_live_proposals": {
+          "type": "boolean",
+          "default": false
+        },
+        "allow_automated_live_submission": {
+          "const": false,
+          "description": "Hard-locked false; automated live order submission is permanently forbidden."
+        },
+        "require_manual_live_review": {
+          "const": true
+        },
+        "proposal_expiry_secs": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 300
+        }
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "routing_mode",
+        "network_inference",
+        "incremental_api_budget_usd",
+        "allow_paid_api",
+        "text_model",
+        "vision_model",
+        "google_subscription_tier"
+      ],
+      "properties": {
+        "routing_mode": {
+          "type": "string",
+          "enum": ["local-only", "subscription-assisted", "google-preferred", "hybrid", "paid-api-explicit"]
+        },
+        "network_inference": { "type": "boolean" },
+        "incremental_api_budget_usd": {
+          "type": "number",
+          "minimum": 0.0,
+          "default": 0.0
+        },
+        "allow_paid_api": { "type": "boolean", "default": false },
+        "text_model": { "type": "string" },
+        "vision_model": { "type": "string" },
+        "google_subscription_tier": {
+          "type": "string",
+          "enum": ["free", "pro", "ultra", "UNVERIFIED"]
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "upstream_url", "local_sqlite_fallback", "local_only", "embedding_dim"],
+      "properties": {
+        "provider": { "type": "string", "enum": ["hindsight"] },
+        "upstream_url": { "type": "string", "format": "uri" },
+        "local_sqlite_fallback": { "type": "boolean" },
+        "local_only": { "type": "boolean" },
+        "embedding_dim": { "type": "integer", "minimum": 32, "maximum": 4096 }
+      }
+    },
+    "market": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["instruments"],
+      "properties": {
+        "instruments": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "risk": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Any omitted mandatory limit causes RiskGate to fail closed.",
+      "properties": {
+        "max_position_quantity": { "type": "number", "exclusiveMinimum": 0 },
+        "max_risk_pct_per_trade": { "type": "number", "exclusiveMinimum": 0, "maximum": 5.0 },
+        "max_trade_loss_usd": { "type": "number", "exclusiveMinimum": 0 },
+        "max_daily_loss_pct": { "type": "number", "exclusiveMinimum": 0, "maximum": 10.0 },
+        "max_total_drawdown_pct": { "type": "number", "exclusiveMinimum": 0, "maximum": 25.0 },
+        "max_exposure_usd": { "type": "number", "exclusiveMinimum": 0 },
+        "max_leverage": { "type": "number", "exclusiveMinimum": 0 },
+        "max_quote_age_ms": { "type": "integer", "minimum": 100 },
+        "max_spread_ticks": { "type": "integer", "minimum": 1 },
+        "max_slippage_ticks": { "type": "integer", "minimum": 0 },
+        "allowed_instruments": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "cli": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "external_provider_opt_in", "candidates", "require_analysis_only", "block_course_exfiltration"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "external_provider_opt_in": { "type": "boolean" },
+        "candidates": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "require_analysis_only": { "type": "boolean" },
+        "block_course_exfiltration": { "const": true }
+      }
+    },
+    "wave": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "require_approved_rules",
+        "require_closed_bars",
+        "allow_wick_only_break",
+        "indication_minutes",
+        "confirmation_minutes",
+        "enforce_session_windows"
+      ],
+      "properties": {
+        "require_approved_rules": { "const": true },
+        "require_closed_bars": { "const": true },
+        "allow_wick_only_break": { "const": false },
+        "indication_minutes": { "type": "integer", "minimum": 5 },
+        "confirmation_minutes": { "type": "integer", "minimum": 1 },
+        "enforce_session_windows": { "type": "boolean" }
+      }
+    },
+    "rendering": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_fps", "frame_budget_ms", "adaptive_refresh", "chart_profile"],
+      "properties": {
+        "target_fps": { "type": "integer", "minimum": 30, "maximum": 480 },
+        "frame_budget_ms": { "type": "number", "exclusiveMinimum": 0 },
+        "adaptive_refresh": { "type": "boolean" },
+        "chart_profile": { "type": "string" }
+      }
+    },
+    "funded_accounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fail_closed_on_unknown_policy", "allow_cross_firm_copy", "topstep_remote_order_trigger"],
+      "properties": {
+        "fail_closed_on_unknown_policy": { "const": true },
+        "allow_cross_firm_copy": { "const": false },
+        "topstep_remote_order_trigger": { "const": false }
+      }
+    }
+  }
+}

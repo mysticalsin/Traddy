@@ -29,35 +29,42 @@ Local-first, Rust-first quantitative trading research, paper execution, and supe
 ## Reproducible Build, Test & Run Instructions
 
 ```bash
-# 1. Read-only hardware & CLI inventory
+# 0. One-command idempotent bootstrap & full verification
+./setup.sh
+
+# 1. Read-only hardware & CLI inventory (human-readable or JSON)
 ./preflight.sh
+./preflight.sh --json evidence/discovery.json
 
-# 2. Run all 15 Rust crate unit, property & safety tests
+# 2. Run all 15 Rust crate unit, property, security & E2E tests + Clippy
 cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 
-# 3. Run real 240 FPS 100k-bar x 1/4/8 chart & incremental analysis benchmarks
-cargo run --release --bin traddy-render-bench -- evidence/benchmarks.json
+# 3. Run real 240 FPS 100k-bar x 1/4/8 chart, WGSL validation & telemetry benchmarks
+cargo run --release --bin traddy-render-bench -- --out evidence/benchmarks.json
 
-# 4. Run Cloudflare Workers Authenticated MCP security & Topstep-denial tests
-npm --prefix services/cloudflare-mcp test
+# 4. Run Cloudflare Workers Authenticated JSON-RPC 2.0 MCP security & Topstep-denial tests
+pnpm --dir services/cloudflare-mcp test
 
 # 5. Build & test the 12-workspace monochrome workstation UI
-npm --prefix apps/workstation install --no-audit --no-fund
-npm --prefix apps/workstation run build
-npm --prefix apps/workstation test
+pnpm --dir apps/workstation install --frozen-lockfile
+pnpm --dir apps/workstation test
+pnpm --dir apps/workstation build
 
-# 6. Launch unified local workstation + Rust supervisor (paper-only default)
-TRADDY_ROOT="$(pwd)" cargo run --release --bin traddy-supervisor
-# Open http://127.0.0.1:8787
+# 6. Launch unified local workstation + Rust supervisor (paper-only default, WAL outside repo)
+TRADDY_ROOT="$(pwd)" TRADDY_DATA_DIR="$HOME/.traddy_private/wal" ./target/release/traddy-supervisor
+# Local API + UI binds exclusively to 127.0.0.1:8787
 ```
 
 ## Key Evidence & Governance Artifacts
 
-- [`evidence/discovery.json`](evidence/discovery.json) — Host hardware, toolchains, CLIs, and pinned upstream commits (`hover`, `hindsight`, `NVIDIA/NOCA`, `rattler`)
+- [`config.example.toml`](config.example.toml) & [`config.schema.json`](config.schema.json) — 9-section fail-closed configuration & Draft 2020-12 JSON Schema
+- [`docs/INSTALL_AND_RECOVERY.md`](docs/INSTALL_AND_RECOVERY.md) — Setup, RFC 8439 AEAD WAL backup/restore, crash recovery & macOS Tauri v2 runbook
+- [`evidence/discovery.json`](evidence/discovery.json) — Live host hardware, toolchains, CLIs, and pinned upstream commits (`hover`, `hindsight`, `NVIDIA/NOCA`, `rattler`)
 - [`evidence/SOURCE_MANIFEST.json`](evidence/SOURCE_MANIFEST.json) & [`evidence/COURSE_COVERAGE_REPORT.md`](evidence/COURSE_COVERAGE_REPORT.md) — SHA-256 Drive source recovery & explicit missing-source blockers
-- [`research/REPO_SCORECARD.csv`](research/REPO_SCORECARD.csv) & [`research/REUSE_DECISION_MATRIX.md`](research/REUSE_DECISION_MATRIX.md) — 65 live-verified open-source repositories
-- [`evidence/benchmarks.json`](evidence/benchmarks.json) — Measured latency & throughput benchmarks
-- [`evidence/SBOM.cdx.json`](evidence/SBOM.cdx.json) — CycloneDX 1.5 SBOM
+- [`research/REPO_SCORECARD.csv`](research/REPO_SCORECARD.csv), [`research/REUSE_DECISION_MATRIX.md`](research/REUSE_DECISION_MATRIX.md) & [`evidence/OSS_BENCHMARK_COMPARISON.md`](evidence/OSS_BENCHMARK_COMPARISON.md) — Reconciled 65-repo reuse research & empirical benchmarks
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) & [`evidence/SBOM.cdx.json`](evidence/SBOM.cdx.json) — Attribution manifest & CycloneDX 1.5 SBOM
+- [`evidence/benchmarks.json`](evidence/benchmarks.json) — Measured latency, WGSL shader validation, bounded queue, CPU/RSS & throughput benchmarks
 - [`docs/REQUIREMENT_TRACEABILITY_MATRIX.md`](docs/REQUIREMENT_TRACEABILITY_MATRIX.md) — Complete V1–V8 traceability
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — STRIDE threat matrix & safety invariants
 - [`docs/QUALITY_SCORECARD.md`](docs/QUALITY_SCORECARD.md) & [`evidence/QA_AUDIT_REPORT.md`](evidence/QA_AUDIT_REPORT.md) — Independent QA scorecard & remaining blockers

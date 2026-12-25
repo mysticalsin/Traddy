@@ -1,30 +1,38 @@
 # Open-Source Reuse Research & Architecture Decision Matrix (65 Repositories)
 
-Full scored table with live-verified GitHub commit SHAs, SPDX licenses, star counts, push dates, weighted scores, and integration estimates is in [`research/REPO_SCORECARD.csv`](REPO_SCORECARD.csv).
+All category counts, SPDX licenses, URLs, decisions, and benchmark rationales below are **programmatically reconciled** against [`research/REPO_SCORECARD.csv`](REPO_SCORECARD.csv).
 
-## 1. Category Coverage (65 Candidates Verified via GitHub API, 0 Errors)
+## 1. Reconciled Category Coverage
 
-| V8 Category | Required Min | Audited | Adopted / Adapters | License Vetoes |
-|---|---:|---:|---:|---:|
-| Trading & Backtesting | 20 | 20 | Reference benchmarks (`NautilusTrader`, `Barter-rs`, `HftBacktest`) | 8 (GPL/AGPL/LGPL/NOASSERTION) |
-| Quantitative & Analytics | 10 | 10 | Reference (`QuantStats`, `Empyrical`, `ta-rs`) | 2 |
-| Charting & GPU Rendering | 5 | 7 | `wgpu`, `Tauri`, `Lightweight Charts` (ref) + custom 240 FPS renderer | 0 |
-| Journal & Replay | 5 | 5 | Reference (`Eleven-Trading/TradeNote`, `Flowsurface`); verified `ElektraInitiative/TradeNote` returns HTTP 404 | 2 |
-| Orchestration & Model Access | 5 | 6 | `Gemini CLI`, `Codex CLI`, `Claude Code`, `Ollama`, `llama.cpp`, `MCP Rust SDK` | 1 (custom/NOASSERTION CLI binaries invoked only as isolated subprocesses) |
-| Memory & Knowledge Graph | 5 | 5 | `hindsightai/hindsight` (MIT, 76k★), `petgraph` (MIT/Apache-2.0) | 0 |
-| Computer Interaction | 5 | 5 | `promptadvisers/hover` (MIT), `NVIDIA/NOCA` (Apache-2.0) | 0 |
-| Data Infrastructure & Packaging | 5 | 7 | `apache/arrow-rs`, `rusqlite`, `pola-rs/polars` (research), `duckdb` (research), `conda/rattler` (eval) | 0 |
-| **Total** | **60** | **65** | **18 Adopted / Adapters / Research** | **13 License Vetoes** |
+| V8 Category | Required Min | Audited | Adopted / Adapters / Evaluated | License Vetoes |
+|---|---:|---:|---|---:|
+| Trading/Backtesting | 20 | 20 | Reference benchmarks only (`NautilusTrader`, `Barter-rs`, `HftBacktest`, `QuantStats`) (0) | 5 |
+| Quantitative | 10 | 10 | Reference benchmarks only (`NautilusTrader`, `Barter-rs`, `HftBacktest`, `QuantStats`) (0) | 0 |
+| Charting | 5 | 7 | `wgpu`, `Tauri`, `Lightweight Charts` (3) | 0 |
+| Journal/Replay | 5 | 5 | Reference benchmarks only (`NautilusTrader`, `Barter-rs`, `HftBacktest`, `QuantStats`) (0) | 4 |
+| Orchestration | 5 | 6 | `OpenAI Codex CLI`, `MCP Rust SDK`, `Gemini CLI`, `Claude Code`, `Ollama`, `llama.cpp` (6) | 0 |
+| Memory/Graph | 5 | 5 | `petgraph`, `Hindsight` (2) | 0 |
+| Computer Interaction | 5 | 5 | `Hover`, `NVIDIA NOCA` (2) | 1 |
+| Data Infrastructure | 5 | 7 | `Apache Arrow-rs`, `SQLite (rusqlite)`, `Polars`, `Rattler`, `DuckDB` (5) | 0 |
+| **Total** | **60** | **65** | **18 Adopted / Adapters / Evaluated** | **10** |
 
-## 2. Weighting & License Veto Policy
+## 2. Per-Subsystem Multi-Candidate Comparison (>=2 Candidates Evaluated per Subsystem)
 
-Score = `0.30 × Fit + 0.25 × Correctness + 0.20 × Maintenance/Security + 0.15 × Integration Effort + 0.10 × Performance`.
-Copyleft (`GPL-*`, `AGPL-*`), `SSPL-*`, or unverified (`NOASSERTION`/`UNKNOWN`) repositories are **vetoed** from direct embedding in the permissive Rust core (`VETO_LICENSE`), and kept strictly as methodology/benchmark references or isolated external subprocesses where user-installed.
+| Subsystem | Candidate A (Selected) | Candidate B (Runner-Up) | Candidate C (Reference/Vetoed) | Decision Rationale |
+|---|---|---|---|---|
+| **Core Backtesting & Risk** | Custom Rust (`crates/replay` + `rayon`) | `barter-rs/barter-rs` (MIT, Rust) | `nautechsystems/nautilus_trader` (LGPL-3.0) | Custom Rayon Rust core avoids LGPL linking and gives exact ICC 15m/5m causal state machine + conservative stop-first fills at >150k bars/s. |
+| **Columnar Market Storage** | `apache/arrow-rs` + `parquet` (Apache-2.0, Rust) | `apache/datafusion` (Apache-2.0, Rust) | `questdb/questdb` (Apache-2.0, Java) | `arrow-rs` + Snappy Parquet provides zero-copy DuckDB/Polars interchange without adding a database daemon or JVM boundary. |
+| **Historical SQL Analytics** | `duckdb/duckdb` (MIT) + embedded SQL over Parquet | `pola-rs/polars` (MIT, Rust) | `apache/datafusion` (Apache-2.0) | Exported Snappy Parquet feeds native `duckdb` CLI when present and embedded read-only SQL fallback everywhere with zero lookahead. |
+| **Charting & 240 FPS Pipeline** | `gfx-rs/wgpu` WGSL + HiDPI Canvas (`crates/render-bench`) | `tradingview/lightweight-charts` (Apache-2.0, TS) | `linebender/vello` (Apache-2.0, Rust) | Custom 32-byte `GpuCandleInstance` WGSL shader + HiDPI Canvas gives deterministic multi-pane overlays, recovered 13-level Fibs, and zero DOM lock-in. |
+| **Desktop Shell** | `tauri-apps/tauri` v2 (Apache-2.0/MIT, Rust) | `emilk/egui` (MIT/Apache-2.0, Rust) | Electron (excluded for RAM/RSS bloat) | Tauri v2 pairs native macOS WebView with embedded loopback Rust supervisor at <80 MB RSS. |
+| **Persistent Agent Memory** | `hindsightai/hindsight` (MIT) + `rusqlite` WAL fallback | `lancedb/lancedb` (Apache-2.0, Rust) | `qdrant/qdrant` (Apache-2.0, Rust) | Hindsight 8-bank `retain`/`recall`/`reflect` contract + strict `as_of_ms` zero-leakage works offline in <0.5 ms and syncs upstream on `:8888`. |
+| **Knowledge Graph** | `petgraph/petgraph` (MIT/Apache-2.0, Rust) | `getzep/graphiti` (Apache-2.0, Python) | Neo4j (excluded daemon) | Deterministic 11-entity Rust `petgraph` executes reverse-BFS provenance + ACL filtering in <0.1 ms with zero external runtime. |
+| **UI Observation (Read-Only)** | W3C ARIA + `promptadvisers/hover` (MIT, Rust) | `NVIDIA/NOCA` (Apache-2.0, Go/Python) | `mediar-ai/screenpipe` (Vetoed license) | Semantic accessibility tree + sandboxed stdio `HoverReadOnlyAdapter` + `NocaReadOnlySandboxAdapter` verified for cross-adapter parity; live submit clicks permanently disabled. |
+| **Local AI & CLI Routing** | `ollama` (MIT) + `llama.cpp` (MIT) + `gemini`/`codex`/`claude` CLIs | `openai/codex` (Apache-2.0) | `google-gemini/gemini-cli` (Apache-2.0) | Multi-provider quota-aware router defaults to `$0.00` incremental API budget with zero-outbound `LocalOnly` mode and course exfiltration blocking. |
+| **Environment & Package Mgmt** | `cargo` + `pnpm` + `conda/rattler` (evaluated for Python quant env) | `uv` (Astral, Rust) | R `rattle` GUI (disambiguated & rejected) | Clarified "Rattle" -> `conda/rattler` (BSD-3-Clause Rust conda resolver powering `pixi`). Core runtime stays pure `cargo` + `pnpm`; `rattler`/`pixi` is recommended for optional offline Python/Polars/DuckDB notebooks. |
 
-## 3. Minimal Coherent Selected Stack & Language Boundaries
+## 3. Weighting, License Veto & Minimal Stack Policy
 
-- **Rust (Default Core — Zero Unnecessary Language Boundaries):** `domain`, `market-data` (Arrow-compatible columnar buffers + SQLite WAL), `indicators`, `strategy`, `risk`, `replay`, `paper-broker`, `memory` (Hindsight HTTP + local SQLite/FTS5/vector + `petgraph` KG), `inference` (CLI router + Adversarial Panel), `observation`, `adapter`, `audit`, `supervisor` (`axum`/`tokio`), `render-bench` (wgpu-ready geometry batcher/LOD), `desktop` (Tauri v2).
-- **Go:** **Not added to core hot path** — benchmarks show Rust natively handles both sub-millisecond market analytics and concurrent Tokio/Axum services without FFI/IPC serialization overhead. Go is scoped exclusively to upstream `NVIDIA/NOCA` if/when deployed as an isolated external sandbox controller.
-- **Rattler (`conda/rattler`) Clarification:** Clarified user's mention of "Rattle": `conda/rattler` (Rust-native BSD-3-Clause package/environment manager powering `pixi`) is evaluated for reproducible offline Python/DuckDB/Polars quantitative research environments — **not** R's legacy `rattle` GUI and **not** a Rust replacement.
-- **TypeScript:** Strictly scoped to two natural boundary surfaces: (1) Cloudflare Workers Authenticated MCP Gateway (`services/cloudflare-mcp`), and (2) Monochrome 12-Workspace Workstation UI (`apps/workstation`) hosted in browser or Tauri webview.
-- **Pine Script v6:** TradingView validation parity scripts (`strategies/pine/`).
+- **Formula:** `0.30 × Fit + 0.25 × Correctness + 0.20 × Maintenance/Security + 0.15 × Integration Effort + 0.10 × Performance`.
+- **License Gate:** Copyleft (`GPL-*`, `AGPL-*`) and mixed/proprietary licenses are vetoed from direct embedding in the permissive Rust core (`VETO_LICENSE`); user-installed CLIs (`claude`, `codex`, `gemini`) run strictly as opt-in constrained subprocesses.
+- **Language Boundaries:** Rust is the sole hot-path language. Go is NOT introduced into core services because Rust Tokio/Axum + Rayon eliminates IPC/FFI boundaries (Go remains scoped solely to upstream `NVIDIA/NOCA` if deployed). TypeScript is restricted strictly to `services/cloudflare-mcp` (Workers) and `apps/workstation` (UI).

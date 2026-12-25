@@ -1,144 +1,102 @@
 {
-  "schema_version": "1.0.0",
-  "captured_at_utc": "2026-12-25T06:53:39.453879+00:00",
-  "host_environment": {
+  "schema_version": "2.0.0",
+  "generated_at_utc": "2026-12-25T18:17:18.135132+00:00",
+  "host": {
     "os": "Linux",
     "release": "6.18.65",
-    "machine": "x86_64",
-    "note": "Linux x86_64 remote engineering VM \u2014 NOT target Apple Silicon macOS / 240Hz Metal hardware. All benchmarks explicitly report this host hardware; macOS Metal 240Hz verification remains an explicit hardware gate."
+    "arch": "x86_64",
+    "cpu_cores": 4,
+    "ram_gib": "15.6",
+    "home_disk_free_gib": "66",
+    "gpu_display": "Headless Linux VM (no physical GPU/240Hz monitor)",
+    "metal_240hz_note": "Not macOS \u2014 native Metal 240Hz display-to-glass verification requires target Apple Silicon Mac."
   },
-  "toolchains": {
-    "rustc": {
-      "installed": true,
-      "path": "/opt/cargo/bin/rustc",
-      "version": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
-    },
-    "cargo": {
-      "installed": true,
-      "path": "/opt/cargo/bin/cargo",
-      "version": "cargo 1.100.0 (3acc79c0c 2026-11-05)"
-    },
-    "go": {
-      "installed": true,
-      "path": "/usr/local/go/bin/go",
-      "version": "unknown"
-    },
-    "node": {
-      "installed": true,
-      "path": "/opt/nvm/current/bin/node",
-      "version": "v22.23.5"
-    },
-    "npm": {
-      "installed": true,
-      "path": "/opt/nvm/current/bin/npm",
-      "version": "12.2.2"
-    },
-    "pnpm": {
-      "installed": true,
-      "path": "/opt/nvm/current/bin/pnpm",
-      "version": "unknown"
-    },
-    "python3": {
-      "installed": true,
-      "path": "/opt/pyenv/versions/3.12.16/bin/python3",
-      "version": "Python 3.12.16"
-    },
+  "toolchains_and_clis": {
     "git": {
-      "installed": true,
+      "found": true,
       "path": "/usr/bin/git",
       "version": "git version 2.56.1"
     },
+    "cargo": {
+      "found": true,
+      "path": "/opt/cargo/bin/cargo",
+      "version": "cargo 1.100.0 (3acc79c0c 2026-11-05)"
+    },
+    "rustc": {
+      "found": true,
+      "path": "/opt/cargo/bin/rustc",
+      "version": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+    },
+    "go": {
+      "found": true,
+      "path": "/usr/local/go/bin/go",
+      "version": "detected"
+    },
+    "node": {
+      "found": true,
+      "path": "/opt/nvm/current/bin/node",
+      "version": "v22.23.5"
+    },
+    "pnpm": {
+      "found": true,
+      "path": "/opt/nvm/current/bin/pnpm",
+      "version": "detected"
+    },
+    "python3": {
+      "found": true,
+      "path": "/opt/pyenv/versions/3.12.16/bin/python3",
+      "version": "Python 3.12.16"
+    },
+    "duckdb": {
+      "found": false,
+      "path": null,
+      "version": null
+    },
     "sqlite3": {
-      "installed": true,
+      "found": true,
       "path": "/opt/android-sdk/platform-tools/sqlite3",
       "version": "3.50.6 2025-09-22 18:50:24 9cc554372371e07bf01d8070a64d461ac85b91be6eef0e642ed129a0c7fa8105 (64-bit)"
     },
-    "duckdb": {
-      "installed": false,
-      "path": null,
-      "version": null
-    },
-    "wrangler": {
-      "installed": false,
-      "path": null,
-      "version": null
-    }
-  },
-  "ai_clis": {
     "claude": {
-      "installed": false,
+      "found": false,
       "path": null,
       "version": null
     },
     "codex": {
-      "installed": false,
+      "found": false,
       "path": null,
       "version": null
     },
     "gemini": {
-      "installed": false,
+      "found": false,
       "path": null,
       "version": null
     },
     "ollama": {
-      "installed": false,
+      "found": false,
+      "path": null,
+      "version": null
+    },
+    "llama-cli": {
+      "found": false,
+      "path": null,
+      "version": null
+    },
+    "wrangler": {
+      "found": false,
       "path": null,
       "version": null
     }
   },
-  "verified_upstreams": {
-    "hover": {
-      "repo": "promptadvisers/hover",
-      "verified": true,
-      "license": "MIT",
-      "pinned_commit": "cfbc3a775b2f6aa10e6754c69a2ff5c31719b101",
-      "pushed_at": "2026-12-25T03:34:09Z",
-      "description": "Hover: floating voice and desktop controller for macOS and Windows with a native Rust safety gate",
-      "integration_policy": "Optional isolated read-only observation adapter; never used to bypass broker/prop-firm restrictions or click live submit."
-    },
-    "hindsight": {
-      "repo": "hindsightai/hindsight",
-      "former_repo": "vectorize-io/hindsight",
-      "verified": true,
-      "license": "MIT",
-      "pinned_commit": "fc7ea87f381ddba852e4038da6d8fb1539415ec7",
-      "stars": 76302,
-      "verbs": [
-        "retain",
-        "recall",
-        "reflect"
-      ],
-      "default_api": "http://127.0.0.1:8888",
-      "integration_policy": "Versioned local adapter supporting upstream HTTP service + local SQLite WAL hybrid fallback with strict as-of temporal filtering."
-    },
-    "nvidia_noca": {
-      "user_reference": "noca",
-      "resolved_identity": "NVIDIA-Labs Open Computer Agent (NOCA)",
-      "repo": "NVIDIA/NOCA",
-      "verified": true,
-      "license": "Apache-2.0",
-      "pinned_commit": "0807956d52a0da2664259973ceb5d1e9122dd00f",
-      "stars": 12558,
-      "paper": "https://arxiv.org/abs/2612.29645",
-      "integration_policy": "Optional isolated sandbox observation/research harness (Go + OpenShell); read-only fixtures only, no live order automation."
-    },
-    "rattler": {
-      "user_reference": "Rattle",
-      "clarification": "Verified conda/rattler (Rust-native reproducible package & environment manager, BSD-3-Clause) vs R's Rattle GUI. Evaluated for reproducible Python/DuckDB/Polars research environments, not as a replacement for Rust.",
-      "repo": "conda/rattler",
-      "license": "BSD-3-Clause",
-      "pinned_commit": "58c76cae6b071ae45955b201e68158a5daa720a6"
-    },
-    "tradenote_correction": {
-      "spec_lead": "ElektraInitiative/TradeNote",
-      "http_404_verified": true,
-      "canonical_repo": "Eleven-Trading/TradeNote",
-      "license": "GPL-3.0",
-      "pinned_commit": "56eb096631f95c1cdf5d9ef416e7d0115c56465e"
-    },
-    "grokbot": {
-      "status": "REMOTE_MCP_CLIENT_PROFILE",
-      "note": "No public canonical binary/repo required; supported strictly through scoped read-only + paper Cloudflare MCP contract with Topstep remote-order hard denial."
-    }
+  "upstream_pinned_commits": {
+    "promptadvisers/hover": "cfbc3a775b2f",
+    "hindsightai/hindsight": "fc7ea87f381d",
+    "NVIDIA/NOCA": "0807956d52a0",
+    "conda/rattler": "58c76cae6b07"
+  },
+  "policy": {
+    "read_only_probe": true,
+    "credentials_extracted": false,
+    "default_incremental_api_budget_usd": 0.0
   }
 }

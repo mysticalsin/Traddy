@@ -1,0 +1,79 @@
+# Third-Party Open-Source Notices & Attribution Manifest
+
+Generated directly from [`Cargo.toml`](Cargo.toml), [`apps/workstation/package.json`](apps/workstation/package.json), [`services/cloudflare-mcp/package.json`](services/cloudflare-mcp/package.json), and [`research/REPO_SCORECARD.csv`](research/REPO_SCORECARD.csv).
+
+All embedded dependencies use permissive licenses (`MIT`, `Apache-2.0`, `BSD-*`, `ISC`, `MPL-2.0`). Copyleft (`GPL`/`AGPL`) repositories are strictly excluded from core linking.
+
+## 1. Direct Rust Workspace Dependencies (`Cargo.toml`)
+
+| Crate | Spec | Usage |
+|---|---|---|
+| `arrow-array` | `53` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `arrow-ipc` | `53` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `arrow-schema` | `53` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `axum` | `0.7` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `chrono` | `0.4` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `hex` | `0.4` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `parquet` | `53` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `petgraph` | `0.6` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `proptest` | `1.5` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `rand` | `0.8` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `rand_chacha` | `0.3` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `rayon` | `1.10` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `regex` | `1.11` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `rusqlite` | `0.32` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `rust_decimal` | `1.36` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `rust_decimal_macros` | `1.36` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `serde` | `1.0` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `serde_json` | `1.0` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `sha2` | `0.10` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `thiserror` | `2.0` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `tokio` | `1.42` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `toml` | `0.8` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `tower-http` | `0.6` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `tracing` | `0.1` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `tracing-subscriber` | `0.3` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `uuid` | `1.11` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+
+## 2. Workstation UI Dependencies (`apps/workstation/package.json`)
+
+| Package | Version | Scope |
+|---|---|---|
+| `lucide-react` | `^0.468.0` | `dependencies` |
+| `react` | `^18.3.1` | `dependencies` |
+| `react-dom` | `^18.3.1` | `dependencies` |
+| `@types/react` | `^18.3.18` | `devDependencies` |
+| `@types/react-dom` | `^18.3.5` | `devDependencies` |
+| `@vitejs/plugin-react` | `^4.3.4` | `devDependencies` |
+| `typescript` | `^5.7.2` | `devDependencies` |
+| `vite` | `^6.0.5` | `devDependencies` |
+| `vitest` | `^2.1.8` | `devDependencies` |
+
+## 3. Cloudflare MCP Gateway Dependencies (`services/cloudflare-mcp/package.json`)
+
+| Package | Version | Scope |
+|---|---|---|
+| `typescript` | `^5.7.2` | `devDependencies` |
+
+## 4. Audited Upstream Adapters & Optional CLI Integrations (`research/REPO_SCORECARD.csv`)
+
+| Project | Repository | Pinned Commit | License | Integration Boundary |
+|---|---|---|---|---|
+| wgpu | [gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) | `a0c9d51b7b2e` | `Apache-2.0` | `ADOPT` |
+| Tauri | [tauri-apps/tauri](https://github.com/tauri-apps/tauri) | `3da58562fd5b` | `Apache-2.0` | `ADOPT` |
+| Lightweight Charts | [tradingview/lightweight-charts](https://github.com/tradingview/lightweight-charts) | `f095ffc36457` | `Apache-2.0` | `ADOPT_REFERENCE` |
+| Hover | [promptadvisers/hover](https://github.com/promptadvisers/hover) | `cfbc3a775b2f` | `MIT` | `ADOPT_OPTIONAL_ADAPTER` |
+| NVIDIA NOCA | [NVIDIA/NOCA](https://github.com/NVIDIA/NOCA) | `0807956d52a0` | `Apache-2.0` | `ADOPT_OPTIONAL_ADAPTER` |
+| Apache Arrow-rs | [apache/arrow-rs](https://github.com/apache/arrow-rs) | `1ab61900ff1c` | `Apache-2.0` | `ADOPT` |
+| SQLite (rusqlite) | [rusqlite/rusqlite](https://github.com/rusqlite/rusqlite) | `6b558a67e04c` | `MIT` | `ADOPT` |
+| Polars | [pola-rs/polars](https://github.com/pola-rs/polars) | `09801af683a1` | `MIT` | `ADOPT_RESEARCH` |
+| Rattler | [conda/rattler](https://github.com/conda/rattler) | `58c76cae6b07` | `BSD-3-Clause` | `EVALUATE` |
+| DuckDB | [duckdb/duckdb](https://github.com/duckdb/duckdb) | `0a7e8df597f6` | `MIT` | `ADOPT_RESEARCH` |
+| petgraph | [petgraph/petgraph](https://github.com/petgraph/petgraph) | `926546ca7a02` | `Apache-2.0` | `ADOPT` |
+| Hindsight | [hindsightai/hindsight](https://github.com/hindsightai/hindsight) | `fc7ea87f381d` | `MIT` | `ADOPT_ADAPTER` |
+| OpenAI Codex CLI | [openai/codex](https://github.com/openai/codex) | `f8cc658d4616` | `Apache-2.0` | `ADOPT_CLI_ADAPTER` |
+| MCP Rust SDK | [modelcontextprotocol/rust-sdk](https://github.com/modelcontextprotocol/rust-sdk) | `19201edde5c1` | `MIT` | `ADOPT_REFERENCE` |
+| Gemini CLI | [google-gemini/gemini-cli](https://github.com/google-gemini/gemini-cli) | `65067659da4d` | `Apache-2.0` | `ADOPT_CLI_ADAPTER` |
+| Claude Code | [anthropics/claude-code](https://github.com/anthropics/claude-code) | `49394378c543` | `Proprietary-CLI` | `ADOPT_CLI_ADAPTER` |
+| Ollama | [ollama/ollama](https://github.com/ollama/ollama) | `74d2531df978` | `MIT` | `ADOPT_LOCAL_FALLBACK` |
+| llama.cpp | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | `5090ef2882aa` | `MIT` | `ADOPT_LOCAL_FALLBACK` |
