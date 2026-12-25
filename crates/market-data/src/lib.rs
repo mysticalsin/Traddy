@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use thiserror::Error;
-use traddy_domain::{Candle, Quote, Timeframe};
+use traddy_domain::{Candle, InstrumentRegistry, InstrumentSpec, Quote, Timeframe};
 
 #[derive(Debug, Error)]
 pub enum MarketDataError {
@@ -428,14 +428,19 @@ pub struct TwinCheckpoint {
     pub dataset_sha256: String,
 }
 
-/// Market Digital Twin: virtual clock with hidden-future enforcement, pause/seek/step/checkpoint.
+/// Market Digital Twin: virtual clock with hidden-future enforcement, pause/seek/step/checkpoint,
+/// full causal multi-timeframe resampling (`M5/M15/M30/H1/H4/D1`), and instrument-aware spread quotes.
 #[derive(Debug, Clone)]
 pub struct MarketDigitalTwin {
     pub symbol: String,
     pub seed: u64,
+    tick_size: Decimal,
     m5_bars: Vec<Candle>,
     m15_bars: Vec<Candle>,
+    m30_bars: Vec<Candle>,
     h1_bars: Vec<Candle>,
+    h4_bars: Vec<Candle>,
+    d1_bars: Vec<Candle>,
     pub virtual_clock_ms: i64,
     pub cursor_index: usize,
     pub paused: bool,
@@ -450,14 +455,25 @@ impl MarketDigitalTwin {
         }
         let col = ColumnarBars::from_candles(symbol, Timeframe::M5, &m5_bars);
         let m15_bars = resample_causal(&m5_bars, Timeframe::M15);
+        let m30_bars = resample_causal(&m5_bars, Timeframe::M30);
         let h1_bars = resample_causal(&m5_bars, Timeframe::H1);
+        let h4_bars = resample_causal(&m5_bars, Timeframe::H4);
+        let d1_bars = resample_causal(&m5_bars, Timeframe::D1);
+        let tick_size = InstrumentRegistry::canonical()
+            .resolve(symbol)
+            .map(|spec| spec.tick_size)
+            .unwrap_or(dec!(0.01));
         let initial_clock = m5_bars[0].close_time_ms;
         Ok(Self {
             symbol: symbol.into(),
             seed,
+            tick_size,
             m5_bars,
             m15_bars,
+            m30_bars,
             h1_bars,
+            h4_bars,
+            d1_bars,
             virtual_clock_ms: initial_clock,
             cursor_index: 0,
             paused: true,
@@ -468,6 +484,10 @@ impl MarketDigitalTwin {
 
     pub fn total_bars(&self) -> usize {
         self.m5_bars.len()
+    }
+
+    pub fn current_bar(&self) -> &Candle {
+        &self.m5_bars[self.cursor_index]
     }
 
     pub fn pause(&mut self) {
@@ -493,6 +513,23 @@ impl MarketDigitalTwin {
         }
     }
 
+    /// Advances the virtual clock by up to `steps` 5m closed bars and returns every newly
+    /// revealed closed bar in strict chronological order (used for replay order-book matching).
+    pub fn step_collecting(&mut self, steps: usize) -> Vec<Candle> {
+        if steps == 0 {
+            return Vec::new();
+        }
+        let max_idx = self.m5_bars.len().saturating_sub(1);
+        let target = (self.cursor_index + steps).min(max_idx);
+        if target <= self.cursor_index {
+            return Vec::new();
+        }
+        let revealed = self.m5_bars[(self.cursor_index + 1)..=target].to_vec();
+        self.cursor_index = target;
+        self.virtual_clock_ms = self.m5_bars[target].close_time_ms;
+        revealed
+    }
+
     /// Seeks to an exact bar index; hidden future bars strictly remain invisible.
     pub fn seek_index(&mut self, idx: usize) {
         let clamped = idx.min(self.m5_bars.len().saturating_sub(1));
@@ -500,13 +537,18 @@ impl MarketDigitalTwin {
         self.virtual_clock_ms = self.m5_bars[clamped].close_time_ms;
     }
 
-    /// Seeks to the latest bar whose close_time_ms <= target_ms.
+    /// Seeks to the latest bar whose close_time_ms <= target_ms (used for multi-symbol clock sync).
     pub fn seek_timestamp(&mut self, target_ms: i64) {
         let idx = self
             .m5_bars
             .partition_point(|b| b.close_time_ms <= target_ms)
             .saturating_sub(1);
         self.seek_index(idx);
+    }
+
+    /// Synchronizes this twin's virtual clock to a shared multi-symbol timestamp without leaking future bars.
+    pub fn synchronize_clock(&mut self, target_ms: i64) {
+        self.seek_timestamp(target_ms);
     }
 
     pub fn checkpoint(&self) -> TwinCheckpoint {
@@ -536,10 +578,12 @@ impl MarketDigitalTwin {
     /// STRICT HIDDEN-FUTURE VIEW: returns ONLY closed bars with `close_time_ms <= virtual_clock_ms`.
     pub fn visible_bars(&self, tf: Timeframe) -> Vec<Candle> {
         let source = match tf {
-            Timeframe::M5 => &self.m5_bars,
+            Timeframe::M1 | Timeframe::M5 => &self.m5_bars,
             Timeframe::M15 => &self.m15_bars,
+            Timeframe::M30 => &self.m30_bars,
             Timeframe::H1 => &self.h1_bars,
-            _ => &self.m5_bars,
+            Timeframe::H4 => &self.h4_bars,
+            Timeframe::D1 => &self.d1_bars,
         };
         source
             .iter()
@@ -548,9 +592,10 @@ impl MarketDigitalTwin {
             .collect()
     }
 
-    pub fn current_quote(&self) -> Quote {
+    /// Computes an instrument-aware bid/ask quote directly from `bar.spread_ticks * tick_size / 2`.
+    pub fn current_quote_with_spec(&self, inst: &InstrumentSpec) -> Quote {
         let bar = &self.m5_bars[self.cursor_index];
-        let half_spread = dec!(0.05);
+        let half_spread = (Decimal::from(bar.spread_ticks.max(1)) * inst.tick_size) / dec!(2);
         Quote {
             symbol: self.symbol.clone(),
             bid: bar.close - half_spread,
@@ -560,6 +605,30 @@ impl MarketDigitalTwin {
             source: bar.source.clone(),
             is_synthetic: bar.is_synthetic,
         }
+    }
+
+    /// Instrument-aware quote derived from canonical tick size and bar spread ticks (never hardcoded 0.05).
+    pub fn current_quote(&self) -> Quote {
+        let bar = &self.m5_bars[self.cursor_index];
+        let half_spread = (Decimal::from(bar.spread_ticks.max(1)) * self.tick_size) / dec!(2);
+        Quote {
+            symbol: self.symbol.clone(),
+            bid: bar.close - half_spread,
+            ask: bar.close + half_spread,
+            event_time_ms: bar.close_time_ms,
+            ingestion_time_ms: bar.close_time_ms + 8,
+            source: bar.source.clone(),
+            is_synthetic: bar.is_synthetic,
+        }
+    }
+
+    /// Strictly slices off the final sealed holdout partition so research/backtest runs NEVER
+    /// touch held-out bars (`TRADINGVIEW_VALIDATION.md` & `STRATEGY_EVOLUTION.md`).
+    pub fn research_bars_excluding_holdout(&self, holdout_fraction: f64) -> &[Candle] {
+        let frac = holdout_fraction.clamp(0.10, 0.35);
+        let holdout_len = ((self.m5_bars.len() as f64) * frac) as usize;
+        let research_end = self.m5_bars.len().saturating_sub(holdout_len).max(1);
+        &self.m5_bars[..research_end]
     }
 
     pub fn all_m5_bars_for_sealed_audit(&self) -> &[Candle] {
@@ -888,5 +957,49 @@ time,open,high,low,close,volume
         let csum2 = ColumnarBars::frame_checksum64(&bad_overflow);
         bad_overflow.extend_from_slice(&csum2.to_le_bytes());
         assert!(ColumnarBars::from_binary_bytes(&bad_overflow).is_err());
+    }
+
+    #[test]
+    fn twin_uses_instrument_aware_spreads_all_timeframes_and_sealed_holdout_slicing() {
+        let xag_bars = generate_synthetic_icc_dataset("XAGUSD", dec!(31.50), 400, 11);
+        let mnq_bars = generate_synthetic_icc_dataset("MNQ", dec!(21000.00), 400, 11);
+        let mut xag_twin = MarketDigitalTwin::new("XAGUSD", xag_bars, 11).unwrap();
+        let mut mnq_twin = MarketDigitalTwin::new("MNQ", mnq_bars, 11).unwrap();
+
+        xag_twin.seek_index(300);
+        mnq_twin.synchronize_clock(xag_twin.virtual_clock_ms);
+        assert_eq!(mnq_twin.virtual_clock_ms, xag_twin.virtual_clock_ms);
+
+        // XAGUSD tick_size=0.001, spread_ticks=12 -> exact 0.012 spread (NOT hardcoded 0.10!)
+        let xag_q = xag_twin.current_quote();
+        assert_eq!(xag_q.spread(), dec!(0.012));
+
+        // MNQ tick_size=0.25, spread_ticks=12 -> exact 3.00 spread
+        let mnq_q = mnq_twin.current_quote();
+        assert_eq!(mnq_q.spread(), dec!(3.00));
+
+        // All timeframes strictly respect hidden-future barrier
+        for tf in [
+            Timeframe::M5,
+            Timeframe::M15,
+            Timeframe::M30,
+            Timeframe::H1,
+            Timeframe::H4,
+            Timeframe::D1,
+        ] {
+            let vis = xag_twin.visible_bars(tf);
+            assert!(vis.iter().all(|b| b.is_closed && b.close_time_ms <= xag_twin.virtual_clock_ms));
+        }
+        assert!(!xag_twin.visible_bars(Timeframe::M30).is_empty());
+        assert!(!xag_twin.visible_bars(Timeframe::H4).is_empty());
+
+        // step_collecting returns exact revealed sequence
+        let revealed = xag_twin.step_collecting(4);
+        assert_eq!(revealed.len(), 4);
+        assert_eq!(revealed.last().unwrap().close_time_ms, xag_twin.virtual_clock_ms);
+
+        // Research slice strictly excludes final 20% holdout
+        let research = xag_twin.research_bars_excluding_holdout(0.20);
+        assert_eq!(research.len(), 320);
     }
 }

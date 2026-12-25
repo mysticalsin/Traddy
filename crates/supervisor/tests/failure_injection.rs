@@ -73,12 +73,13 @@ fn sqlite_wal_crash_recovery_preserves_unknown_lock_idempotency_cash_audit_and_m
 
         let ord2 = engine
             .paper_broker
-            .submit_validated_paper_order(
+            .submit_resting_order(
                 "crash-idem-002",
                 "LOCAL-PAPER-01",
                 "XAUUSD",
                 Side::Buy,
                 OrderType::Limit,
+                Some(dec!(2648.00)),
                 dec!(0.10),
                 dec!(2642.00),
                 dec!(2672.00),
@@ -1006,6 +1007,145 @@ enforce_session_windows = true
     assert_eq!(code, 403, "mode=read_only must reject order submission with 403, got {code}: {body}");
     assert!(body.contains("EXECUTION_MODE_READ_ONLY"));
     ro_server.abort();
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn iteration5_sealed_holdout_ablations_working_orderbook_and_wal_policy_persistence() {
+    let tmp = unique_temp_dir("iter5-e2e");
+    let data_dir = tmp.to_string_lossy().to_string();
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    // Boot #1 with SQLite WAL
+    let engine = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // 1. Verify /api/backtest excludes sealed holdout & produces genuine distinct ablations
+    let (code, bt_body) = send_http_request(addr, "GET", "/api/backtest?symbol=XAUUSD", None).await;
+    assert_eq!(code, 200);
+    let bt: serde_json::Value = serde_json::from_str(&bt_body).unwrap();
+    assert!(bt["sealed_holdout_excluded_bars"].as_u64().unwrap() > 0);
+    assert_eq!(bt["split_plan"]["holdout_sealed"], true);
+    let ablations = bt["ablation_matrix"].as_array().unwrap();
+    assert_eq!(ablations.len(), 4);
+    let news = ablations.iter().find(|a| a["ablation_mode"] == "NEWS_ONLY").unwrap();
+    assert_eq!(news["total_trades"], 0);
+
+    // 2. Verify resting LIMIT order -> PAPER_WORKING -> Cancel -> MARKET order opens live PaperPosition -> Replay step syncs sibling twins
+    let (code, mkt_body) = send_http_request(addr, "GET", "/api/market?symbol=XAUUSD&tf=M5", None).await;
+    assert_eq!(code, 200);
+    let mkt: serde_json::Value = serde_json::from_str(&mkt_body).unwrap();
+    let ask: f64 = mkt["quote"]["ask"].as_str().unwrap().parse().unwrap();
+
+    let lim_req = serde_json::json!({
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "limit_or_stop_price": format!("{:.2}", ask - 3.0),
+        "stop_loss": format!("{:.2}", ask - 8.0),
+        "take_profit": format!("{:.2}", ask + 12.0),
+        "risk_pct": "0.5"
+    })
+    .to_string();
+    let (code, lim_body) = send_http_request(addr, "POST", "/api/paper/order", Some(&lim_req)).await;
+    assert_eq!(code, 200, "limit order failed: {lim_body}");
+    let lim_json: serde_json::Value = serde_json::from_str(&lim_body).unwrap();
+    assert_eq!(lim_json["status"], "PAPER_WORKING");
+    let ord_id = lim_json["order"]["order_id"].as_str().unwrap().to_string();
+
+    let cancel_req = serde_json::json!({ "order_id": ord_id }).to_string();
+    let (code, cancel_body) = send_http_request(addr, "POST", "/api/paper/order/cancel", Some(&cancel_req)).await;
+    assert_eq!(code, 200, "cancel failed: {cancel_body}");
+    assert!(cancel_body.contains("\"CANCELED\""));
+
+    let mkt_req = serde_json::json!({
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "order_type": "MARKET",
+        "stop_loss": format!("{:.2}", ask - 6.0),
+        "take_profit": format!("{:.2}", ask + 18.0),
+        "risk_pct": "0.5"
+    })
+    .to_string();
+    let (code, fill_body) = send_http_request(addr, "POST", "/api/paper/order", Some(&mkt_req)).await;
+    assert_eq!(code, 200, "market order failed: {fill_body}");
+    let fill_json: serde_json::Value = serde_json::from_str(&fill_body).unwrap();
+    assert_eq!(fill_json["status"], "PAPER_FILLED");
+    let pos_id = fill_json["position"]["position_id"].as_str().unwrap().to_string();
+
+    // Step replay 3 bars -> sibling MNQ twin synchronizes to identical virtual_clock_ms!
+    let step_req = serde_json::json!({ "action": "step", "symbol": "XAUUSD", "steps": 3 }).to_string();
+    let (code, step_body) = send_http_request(addr, "POST", "/api/replay/control", Some(&step_req)).await;
+    assert_eq!(code, 200, "step failed: {step_body}");
+    let step_json: serde_json::Value = serde_json::from_str(&step_body).unwrap();
+    let xau_clock = step_json["virtual_clock_ms"].as_i64().unwrap();
+
+    let (code, mnq_body) = send_http_request(addr, "GET", "/api/market?symbol=MNQ&tf=M30", None).await;
+    assert_eq!(code, 200);
+    let mnq_json: serde_json::Value = serde_json::from_str(&mnq_body).unwrap();
+    assert_eq!(mnq_json["virtual_clock_ms"].as_i64().unwrap(), xau_clock);
+
+    // Close open position if not already stopped/targeted during the 3 bars
+    if step_json["paper_positions"].as_array().is_some_and(|a| !a.is_empty()) {
+        let close_req = serde_json::json!({ "position_id": pos_id }).to_string();
+        let (code, close_body) = send_http_request(addr, "POST", "/api/paper/position/close", Some(&close_req)).await;
+        assert_eq!(code, 200, "close position failed: {close_body}");
+        assert!(close_body.contains("\"CLOSED\""));
+    }
+
+    // 3. Persist signed policy update via API (attempting to sneak automated_live=true & topstep remote=true -> MUST force false!)
+    let pol_req = serde_json::json!({
+        "account_id": "TOPSTEPX-COMBINE-RO",
+        "account_alias": "TopstepX 50K Signed Sim",
+        "firm": "Topstep",
+        "stage": "PROP_EVALUATION",
+        "terminal": "TopstepX / ProjectX",
+        "jurisdiction": "US / Futures",
+        "policy_source_url": "https://help.topstep.com/en/articles/11187768-topstepx-api-access",
+        "verified_date": "2026-12-25",
+        "review_status": "VERIFIED_USER_SIGNED",
+        "personal_device_required": true,
+        "remote_mcp_order_trigger_allowed": true,
+        "automated_live_execution_allowed": true,
+        "cross_firm_copy_allowed": true,
+        "news_trading_restricted": false,
+        "overnight_holding_allowed": false,
+        "daily_loss_limit_usd": "1000",
+        "trailing_drawdown_limit_usd": "2000",
+        "drawdown_mode": "TRAILING_EOD",
+        "consistency_max_day_pct": "50",
+        "max_contracts": "5",
+        "max_exposure_leverage": "10",
+        "payout_profit_target_usd": "3000",
+        "min_winning_days_for_payout": 5,
+        "reset_timezone": "America/Chicago",
+        "notes": "Signed 50K Combine test"
+    })
+    .to_string();
+    let (code, pol_body) = send_http_request(addr, "POST", "/api/funded-accounts/policy", Some(&pol_req)).await;
+    assert_eq!(code, 200, "policy upsert failed: {pol_body}");
+    let pol_json: serde_json::Value = serde_json::from_str(&pol_body).unwrap();
+    assert_eq!(pol_json["policy"]["automated_live_execution_allowed"], false);
+    assert_eq!(pol_json["policy"]["cross_firm_copy_allowed"], false);
+    assert_eq!(pol_json["policy"]["remote_mcp_order_trigger_allowed"], false);
+    server.abort();
+
+    // Boot #2: verify signed policy survived SQLite WAL restart!
+    let recovered = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+    let saved_pol = recovered.funded_accounts.get("TOPSTEPX-COMBINE-RO").unwrap();
+    assert_eq!(saved_pol.account_alias, "TopstepX 50K Signed Sim");
+    assert_eq!(saved_pol.daily_loss_limit_usd, Some(dec!(1000)));
+    assert!(!saved_pol.automated_live_execution_allowed);
+    assert!(!saved_pol.remote_mcp_order_trigger_allowed);
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

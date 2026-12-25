@@ -1,12 +1,15 @@
 //! Deterministic Event-Driven Replay Simulator, Parallel Backtesting, TradeZella-Style Analytics,
-//! Ablation Matrix, and AI Trading Coach.
+//! Genuine 4-Way Ablation Matrix (`ConfluenceFull` / `WaveOnly` / `LevelsOnly` / `NewsOnly`),
+//! Sealed Holdout Protection, and AI Trading Coach.
 //!
 //! Fidelity guarantees:
-//! - Realistic bid/ask spread, commissions (bps), slippage ticks, and conservative stop-before-target
-//!   resolution when both SL and TP lie inside the same bar (flags ambiguous fills explicitly).
+//! - Genuine independent ablations routed through `ConfluenceEngine::evaluate()` — NEVER identical code paths.
+//! - Realistic bid/ask spread, round-trip entry + exit commissions (bps), entry/stop slippage ticks,
+//!   gap-through stop fills, optional limit pullback non-fills, and conservative stop-before-target tie-breaking.
+//! - Rolling UTC day-boundary realized PnL, EOD high-water mark, and open exposure fed live into `RiskGate`.
 //! - ICC Section 4.2 dynamic partial exit: 60% closed at TP1 (1.5R) + Stop moved to Break-Even + 40% Runner to TP2 (3.0R).
 //! - Deterministic identical-input runs produce bit-identical trade ledgers & metrics.
-//! - AI Trading Coach audits rule adherence & generates blind practice exercises with hidden future bars.
+//! - Strict sealed holdout slicing prevents research/ablation leakage onto untouched final holdout bars.
 
 use rayon::prelude::*;
 use rust_decimal::prelude::ToPrimitive;
@@ -15,21 +18,41 @@ use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use traddy_domain::{
-    classify_session, Candle, InstrumentRegistry, Quote, RiskLimitsConfig, SessionKind, Side,
-    Timeframe, WaveConfig,
+    classify_session, is_icc_volume_window, Candle, InstrumentRegistry, Quote, RiskLimitsConfig,
+    SessionKind, Side, Timeframe, WaveConfig,
+};
+use traddy_indicators::{
+    classify_level_reaction, IncrementalAtr, IncrementalEma, KeyLevel, LevelKind, LevelReactionKind,
 };
 use traddy_market_data::{resample_causal, validate_bar_series};
 use traddy_risk::{AccountState, FundedAccountRegistry, RiskDecision, RiskGate, TradeIntent};
-use traddy_strategy::confluence::AblationMode;
+use traddy_strategy::confluence::{
+    AblationMode, ConfluenceEngine, DecisionPosture, EvidenceGroupKind, Polarity, RawSignal,
+};
+use traddy_strategy::evolution::{build_chronological_splits, ResearchSplitPlan};
 use traddy_strategy::rules::RuleRegistry;
 use traddy_strategy::wave::WaveStateMachine;
+
+fn default_true() -> bool {
+    true
+}
+fn default_exit_comm() -> Decimal {
+    dec!(1.5)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SimulationCostModel {
     pub commission_bps: Decimal,
+    #[serde(default = "default_exit_comm")]
+    pub exit_commission_bps: Decimal,
     pub slippage_ticks: i64,
     pub spread_multiplier: Decimal,
     pub conservative_stop_first: bool,
+    #[serde(default = "default_true")]
+    pub stop_gap_slippage_enabled: bool,
+    /// If > 0, entries rest as pullback Limit orders offset by N ticks for up to 3 bars (modeling real limit non-fills).
+    #[serde(default)]
+    pub limit_entry_offset_ticks: i64,
     pub partial_tp1_fraction: Decimal, // ICC Sec 4.2: 0.50 - 0.70 (default 0.60)
 }
 
@@ -37,9 +60,12 @@ impl Default for SimulationCostModel {
     fn default() -> Self {
         Self {
             commission_bps: dec!(1.5),
+            exit_commission_bps: dec!(1.5),
             slippage_ticks: 2,
             spread_multiplier: dec!(1.0),
             conservative_stop_first: true,
+            stop_gap_slippage_enabled: true,
+            limit_entry_offset_ticks: 0,
             partial_tp1_fraction: dec!(0.60),
         }
     }
@@ -66,6 +92,8 @@ pub struct SimulatedTrade {
     pub mfe_r: f64,
     pub tp1_hit: bool,
     pub ambiguous_bar_conservative_stop: bool,
+    #[serde(default)]
+    pub gap_through_stop_fill: bool,
     pub exit_reason: String,
     pub session: SessionKind,
     pub source_rule_ids: Vec<String>,
@@ -113,13 +141,56 @@ pub struct BacktestReport {
     pub longest_win_streak: usize,
     pub longest_loss_streak: usize,
     pub rejected_setup_count: usize,
+    #[serde(default)]
+    pub confluence_vetoed_count: usize,
+    #[serde(default)]
+    pub risk_vetoed_count: usize,
+    #[serde(default)]
+    pub limit_non_fill_count: usize,
+    #[serde(default)]
+    pub gap_through_stop_count: usize,
+    #[serde(default)]
+    pub sealed_holdout_excluded_bars: usize,
     pub abstention_bar_rate: f64,
     pub trades: Vec<SimulatedTrade>,
     pub equity_curve: Vec<EquityPoint>,
     pub daily_calendar: Vec<DailyPnlCell>,
 }
 
-/// Executes a deterministic closed-bar replay simulation over M5 candles.
+struct PendingLimitEntry {
+    side: Side,
+    limit_price: Decimal,
+    stop_loss: Decimal,
+    tp1: Decimal,
+    tp2: Decimal,
+    qty: Decimal,
+    session: SessionKind,
+    rules: Vec<String>,
+    bars_remaining: usize,
+}
+
+struct OpenPos {
+    id: String,
+    side: Side,
+    entry_time_ms: i64,
+    entry_price: Decimal,
+    initial_sl: Decimal,
+    current_sl: Decimal,
+    tp1: Decimal,
+    tp2: Decimal,
+    initial_qty: Decimal,
+    remaining_qty: Decimal,
+    realized_partial_usd: Decimal,
+    costs_usd: Decimal,
+    mae_r: f64,
+    mfe_r: f64,
+    tp1_hit: bool,
+    session: SessionKind,
+    rules: Vec<String>,
+}
+
+/// Executes a deterministic closed-bar replay simulation over M5 candles with genuine
+/// ablation pipelines routed through `ConfluenceEngine::evaluate()` and rolling daily RiskGate enforcement.
 pub fn run_deterministic_backtest(
     symbol: &str,
     m5_bars: &[Candle],
@@ -130,6 +201,7 @@ pub fn run_deterministic_backtest(
 ) -> BacktestReport {
     let quality = validate_bar_series(m5_bars);
     let m15_bars = resample_causal(m5_bars, Timeframe::M15);
+    let h1_bars = resample_causal(m5_bars, Timeframe::H1);
     let inst_reg = InstrumentRegistry::canonical();
     let inst = inst_reg
         .resolve(symbol)
@@ -137,49 +209,134 @@ pub fn run_deterministic_backtest(
     let rule_reg = RuleRegistry::seeded_from_verified_manifest();
     let policies = FundedAccountRegistry::default_verified_templates();
     let limits = RiskLimitsConfig::icc_paper_sandbox();
-    let mut fsm = WaveStateMachine::new(symbol, wave_cfg);
+
+    // WaveOnly ablation evaluates raw wave confirmation independent of session/HTF/level filters
+    let mut eff_wave_cfg = wave_cfg.clone();
+    if matches!(ablation_mode, AblationMode::WaveOnly) {
+        eff_wave_cfg.enforce_session_windows = false;
+    }
+    let mut fsm = WaveStateMachine::new(symbol, eff_wave_cfg);
+    let mut h1_ema8 = IncrementalEma::new(8);
+    let mut h1_ema18 = IncrementalEma::new(18);
+    let mut m5_atr = IncrementalAtr::new(14);
 
     let mut equity = starting_equity_usd;
     let mut peak_equity = starting_equity_usd;
+    let mut eod_hwm = starting_equity_usd;
     let mut max_dd_pct = 0.0f64;
     let mut underwater_bars = 0usize;
     let mut max_underwater_bars = 0usize;
 
+    let mut current_day = String::new();
+    let mut daily_realized_pnl = Decimal::ZERO;
+    let mut best_day_pnl = Decimal::ZERO;
+    let mut winning_days = 0u32;
+    let mut prior_day_high: Option<Decimal> = None;
+    let mut prior_day_low: Option<Decimal> = None;
+    let mut cur_day_high: Option<Decimal> = None;
+    let mut cur_day_low: Option<Decimal> = None;
+
     let mut trades = Vec::new();
     let mut equity_curve = Vec::new();
     let mut m15_idx = 0usize;
+    let mut h1_idx = 0usize;
     let mut trade_seq = 0usize;
-
-    // Active position tracker
-    struct OpenPos {
-        id: String,
-        side: Side,
-        entry_time_ms: i64,
-        entry_price: Decimal,
-        initial_sl: Decimal,
-        current_sl: Decimal,
-        tp1: Decimal,
-        tp2: Decimal,
-        initial_qty: Decimal,
-        remaining_qty: Decimal,
-        realized_partial_usd: Decimal,
-        costs_usd: Decimal,
-        mae_r: f64,
-        mfe_r: f64,
-        tp1_hit: bool,
-        session: SessionKind,
-        rules: Vec<String>,
-    }
+    let mut confluence_vetoed_count = 0usize;
+    let mut risk_vetoed_count = 0usize;
+    let mut limit_non_fill_count = 0usize;
+    let mut gap_through_stop_count = 0usize;
+    let mut levels_cooldown_bars = 0usize;
 
     let mut open_pos: Option<OpenPos> = None;
+    let mut pending_limit: Option<PendingLimitEntry> = None;
 
     for (bar_i, bar) in m5_bars.iter().enumerate() {
+        // UTC day rollover: resets daily loss tracker, updates EOD HWM & prior-day key levels causally
+        let bar_day = traddy_date_utc(bar.close_time_ms);
+        if current_day.is_empty() {
+            current_day = bar_day;
+        } else if current_day != bar_day {
+            if daily_realized_pnl > Decimal::ZERO {
+                winning_days += 1;
+                if daily_realized_pnl > best_day_pnl {
+                    best_day_pnl = daily_realized_pnl;
+                }
+            }
+            if equity > eod_hwm {
+                eod_hwm = equity;
+            }
+            prior_day_high = cur_day_high;
+            prior_day_low = cur_day_low;
+            cur_day_high = None;
+            cur_day_low = None;
+            daily_realized_pnl = Decimal::ZERO;
+            current_day = bar_day;
+        }
+        cur_day_high = Some(cur_day_high.map_or(bar.high, |h| h.max(bar.high)));
+        cur_day_low = Some(cur_day_low.map_or(bar.low, |l| l.min(bar.low)));
+
+        levels_cooldown_bars = levels_cooldown_bars.saturating_sub(1);
+
+        // Advance causal higher-timeframe streams strictly at or before bar.close_time_ms
         while m15_idx < m15_bars.len() && m15_bars[m15_idx].close_time_ms <= bar.close_time_ms {
             fsm.on_m15_bar(&m15_bars[m15_idx], &rule_reg);
             m15_idx += 1;
         }
+        while h1_idx < h1_bars.len() && h1_bars[h1_idx].close_time_ms <= bar.close_time_ms {
+            let c = h1_bars[h1_idx].close.to_f64().unwrap_or(0.0);
+            h1_ema8.update(c);
+            h1_ema18.update(c);
+            h1_idx += 1;
+        }
+        let atr_val = m5_atr.update(bar).unwrap_or_else(|| {
+            (bar.high - bar.low).to_f64().unwrap_or(1.0).max(0.1)
+        });
 
-        // Manage open position on current closed bar (conservative SL-before-TP if ambiguous)
+        // 1. Check resting pullback limit entry if enabled
+        if open_pos.is_none() {
+            if let Some(mut pend) = pending_limit.take() {
+                let touched = match pend.side {
+                    Side::Buy => bar.low <= pend.limit_price,
+                    Side::Sell => bar.high >= pend.limit_price,
+                };
+                if touched {
+                    let fill_entry = match pend.side {
+                        Side::Buy => bar.open.min(pend.limit_price),
+                        Side::Sell => bar.open.max(pend.limit_price),
+                    };
+                    let notional = fill_entry * pend.qty * inst.contract_multiplier;
+                    let entry_comm = (notional * cost_model.commission_bps) / dec!(10000);
+                    trade_seq += 1;
+                    open_pos = Some(OpenPos {
+                        id: format!("SIM-{symbol}-{trade_seq}"),
+                        side: pend.side,
+                        entry_time_ms: bar.close_time_ms,
+                        entry_price: fill_entry,
+                        initial_sl: pend.stop_loss,
+                        current_sl: pend.stop_loss,
+                        tp1: pend.tp1,
+                        tp2: pend.tp2,
+                        initial_qty: pend.qty,
+                        remaining_qty: pend.qty,
+                        realized_partial_usd: Decimal::ZERO,
+                        costs_usd: entry_comm,
+                        mae_r: 0.0,
+                        mfe_r: 0.0,
+                        tp1_hit: false,
+                        session: pend.session,
+                        rules: pend.rules,
+                    });
+                } else if pend.bars_remaining > 1 {
+                    pend.bars_remaining -= 1;
+                    pending_limit = Some(pend);
+                } else {
+                    limit_non_fill_count += 1;
+                }
+            }
+        }
+
+        // 2. Manage open position on current closed bar (conservative SL-before-TP, gap-through slip & exit commission)
+        let slip_px = Decimal::from(cost_model.slippage_ticks.max(0)) * inst.tick_size;
         if let Some(mut pos) = open_pos.take() {
             let risk_dist = (pos.entry_price - pos.initial_sl).abs().max(inst.tick_size);
             let (fav_move, adv_move) = match pos.side {
@@ -208,13 +365,32 @@ pub fn run_deterministic_backtest(
             let ambiguous = sl_hit && (tp1_hit_now || tp2_hit_now);
 
             if sl_hit && (cost_model.conservative_stop_first || !tp2_hit_now) {
-                let exit_px = pos.current_sl;
+                let (exit_px, gapped) = if cost_model.stop_gap_slippage_enabled {
+                    match pos.side {
+                        Side::Buy => {
+                            let g = bar.open < pos.current_sl;
+                            (bar.open.min(pos.current_sl) - slip_px, g)
+                        }
+                        Side::Sell => {
+                            let g = bar.open > pos.current_sl;
+                            (bar.open.max(pos.current_sl) + slip_px, g)
+                        }
+                    }
+                } else {
+                    (pos.current_sl, false)
+                };
+                if gapped {
+                    gap_through_stop_count += 1;
+                }
                 let ticks_pnl = match pos.side {
                     Side::Buy => (exit_px - pos.entry_price) / inst.tick_size,
                     Side::Sell => (pos.entry_price - exit_px) / inst.tick_size,
                 };
+                let exit_notional = exit_px * pos.remaining_qty * inst.contract_multiplier;
+                let exit_comm = (exit_notional * cost_model.exit_commission_bps) / dec!(10000);
+                let total_costs = pos.costs_usd + exit_comm;
                 let gross = pos.realized_partial_usd + ticks_pnl * inst.tick_value_usd * pos.remaining_qty;
-                let net = gross - pos.costs_usd;
+                let net = gross - total_costs;
                 let risk_usd = (risk_dist / inst.tick_size) * inst.tick_value_usd * pos.initial_qty;
                 let r_mult = if risk_usd > Decimal::ZERO {
                     (net / risk_usd).to_f64().unwrap_or(0.0)
@@ -222,6 +398,7 @@ pub fn run_deterministic_backtest(
                     0.0
                 };
                 equity += net;
+                daily_realized_pnl += net;
                 trades.push(SimulatedTrade {
                     trade_id: pos.id,
                     symbol: symbol.into(),
@@ -229,23 +406,29 @@ pub fn run_deterministic_backtest(
                     entry_time_ms: pos.entry_time_ms,
                     exit_time_ms: bar.close_time_ms,
                     entry_price: pos.entry_price,
-                    exit_price: exit_px,
+                    exit_price: exit_px.round_dp(4),
                     stop_loss: pos.initial_sl,
                     tp1_price: pos.tp1,
                     tp2_price: pos.tp2,
                     quantity: pos.initial_qty,
                     gross_pnl_usd: gross.round_dp(2),
-                    costs_usd: pos.costs_usd.round_dp(2),
+                    costs_usd: total_costs.round_dp(2),
                     net_pnl_usd: net.round_dp(2),
                     r_multiple: (r_mult * 100.0).round() / 100.0,
                     mae_r: (pos.mae_r * 100.0).round() / 100.0,
                     mfe_r: (pos.mfe_r * 100.0).round() / 100.0,
                     tp1_hit: pos.tp1_hit,
                     ambiguous_bar_conservative_stop: ambiguous,
-                    exit_reason: if pos.tp1_hit { "BREAK_EVEN_RUNNER_STOP" } else { "STRUCTURAL_STOP_LOSS" }.into(),
+                    gap_through_stop_fill: gapped,
+                    exit_reason: if pos.tp1_hit {
+                        "BREAK_EVEN_RUNNER_STOP"
+                    } else {
+                        "STRUCTURAL_STOP_LOSS"
+                    }
+                    .into(),
                     session: pos.session,
                     source_rule_ids: pos.rules,
-                    tags: vec!["ICC_WAVE".into(), format!("{:?}", ablation_mode)],
+                    tags: vec![format!("{:?}", ablation_mode)],
                     is_synthetic_simulation: bar.is_synthetic,
                 });
             } else if tp2_hit_now {
@@ -254,8 +437,11 @@ pub fn run_deterministic_backtest(
                     Side::Buy => (exit_px - pos.entry_price) / inst.tick_size,
                     Side::Sell => (pos.entry_price - exit_px) / inst.tick_size,
                 };
+                let exit_notional = exit_px * pos.remaining_qty * inst.contract_multiplier;
+                let exit_comm = (exit_notional * cost_model.exit_commission_bps) / dec!(10000);
+                let total_costs = pos.costs_usd + exit_comm;
                 let gross = pos.realized_partial_usd + ticks_pnl * inst.tick_value_usd * pos.remaining_qty;
-                let net = gross - pos.costs_usd;
+                let net = gross - total_costs;
                 let risk_usd = (risk_dist / inst.tick_size) * inst.tick_value_usd * pos.initial_qty;
                 let r_mult = if risk_usd > Decimal::ZERO {
                     (net / risk_usd).to_f64().unwrap_or(0.0)
@@ -263,6 +449,7 @@ pub fn run_deterministic_backtest(
                     0.0
                 };
                 equity += net;
+                daily_realized_pnl += net;
                 trades.push(SimulatedTrade {
                     trade_id: pos.id,
                     symbol: symbol.into(),
@@ -270,27 +457,28 @@ pub fn run_deterministic_backtest(
                     entry_time_ms: pos.entry_time_ms,
                     exit_time_ms: bar.close_time_ms,
                     entry_price: pos.entry_price,
-                    exit_price: exit_px,
+                    exit_price: exit_px.round_dp(4),
                     stop_loss: pos.initial_sl,
                     tp1_price: pos.tp1,
                     tp2_price: pos.tp2,
                     quantity: pos.initial_qty,
                     gross_pnl_usd: gross.round_dp(2),
-                    costs_usd: pos.costs_usd.round_dp(2),
+                    costs_usd: total_costs.round_dp(2),
                     net_pnl_usd: net.round_dp(2),
                     r_multiple: (r_mult * 100.0).round() / 100.0,
                     mae_r: (pos.mae_r * 100.0).round() / 100.0,
                     mfe_r: (pos.mfe_r * 100.0).round() / 100.0,
                     tp1_hit: true,
                     ambiguous_bar_conservative_stop: false,
+                    gap_through_stop_fill: false,
                     exit_reason: "TP2_RUNNER_TARGET".into(),
                     session: pos.session,
                     source_rule_ids: pos.rules,
-                    tags: vec!["ICC_WAVE".into(), "RUNNER_HIT".into()],
+                    tags: vec![format!("{:?}", ablation_mode), "RUNNER_HIT".into()],
                     is_synthetic_simulation: bar.is_synthetic,
                 });
             } else {
-                // Check ICC Sec 4.2 TP1 partial close + Break-Even shift
+                // Check ICC Sec 4.2 TP1 partial close + Break-Even shift (with exit commission on closed fraction)
                 if tp1_hit_now {
                     let close_qty = inst.round_quantity_down(pos.initial_qty * cost_model.partial_tp1_fraction);
                     if close_qty > Decimal::ZERO && close_qty < pos.remaining_qty {
@@ -298,7 +486,9 @@ pub fn run_deterministic_backtest(
                             Side::Buy => (pos.tp1 - pos.entry_price) / inst.tick_size,
                             Side::Sell => (pos.entry_price - pos.tp1) / inst.tick_size,
                         };
+                        let part_comm = ((pos.tp1 * close_qty * inst.contract_multiplier) * cost_model.exit_commission_bps) / dec!(10000);
                         pos.realized_partial_usd += ticks_pnl * inst.tick_value_usd * close_qty;
+                        pos.costs_usd += part_comm;
                         pos.remaining_qty -= close_qty;
                         pos.tp1_hit = true;
                         pos.current_sl = pos.entry_price; // Neutralize risk at Break-Even!
@@ -308,11 +498,225 @@ pub fn run_deterministic_backtest(
             }
         }
 
-        // Evaluate Wave FSM on closed 5m bar
+        // 3. Evaluate Causal Wave FSM + Independent Evidence Groups via ConfluenceEngine!
         let proposal = fsm.on_m5_bar(bar, &rule_reg);
-        if open_pos.is_none() && !matches!(ablation_mode, AblationMode::NewsOnly) {
-            if let Some(prop) = proposal {
-                let half_spread = (Decimal::from(bar.spread_ticks) * inst.tick_size * cost_model.spread_multiplier) / dec!(2);
+        let session = classify_session(bar.close_time_ms);
+
+        // Causal HTF bias from H1 EMA(8) vs EMA(18)
+        let htf_bias = match (h1_ema8.current(), h1_ema18.current()) {
+            (Some(fast), Some(slow)) if fast > slow * 1.0002 => Polarity::Bullish,
+            (Some(fast), Some(slow)) if fast < slow * 0.9998 => Polarity::Bearish,
+            _ => Polarity::Neutral,
+        };
+
+        // Build causal KeyLevels from confirmed M15 swings + prior UTC day high/low
+        let (m15_sh, m15_sl) = fsm.latest_m15_swings();
+        let mut active_levels = Vec::with_capacity(4);
+        if let Some(sh) = m15_sh {
+            active_levels.push(KeyLevel {
+                id: "M15-SH".into(),
+                kind: LevelKind::SwingHighBoss,
+                timeframe: Timeframe::M15,
+                price: sh,
+                created_at_ms: bar.close_time_ms,
+                touch_count: 1,
+                wick_sweep_count: 0,
+                invalidated: false,
+                source_rule_id: "ICC-R01-HTF-BIAS".into(),
+            });
+        }
+        if let Some(sl) = m15_sl {
+            active_levels.push(KeyLevel {
+                id: "M15-SL".into(),
+                kind: LevelKind::SwingLowBoss,
+                timeframe: Timeframe::M15,
+                price: sl,
+                created_at_ms: bar.close_time_ms,
+                touch_count: 1,
+                wick_sweep_count: 0,
+                invalidated: false,
+                source_rule_id: "ICC-R01-HTF-BIAS".into(),
+            });
+        }
+        if let Some(pdh) = prior_day_high {
+            active_levels.push(KeyLevel {
+                id: "PDH".into(),
+                kind: LevelKind::PriorSessionHigh,
+                timeframe: Timeframe::D1,
+                price: pdh,
+                created_at_ms: bar.close_time_ms,
+                touch_count: 1,
+                wick_sweep_count: 0,
+                invalidated: false,
+                source_rule_id: "CONFLUENCE-PRIOR-SESSION-LEVEL".into(),
+            });
+        }
+        if let Some(pdl) = prior_day_low {
+            active_levels.push(KeyLevel {
+                id: "PDL".into(),
+                kind: LevelKind::PriorSessionLow,
+                timeframe: Timeframe::D1,
+                price: pdl,
+                created_at_ms: bar.close_time_ms,
+                touch_count: 1,
+                wick_sweep_count: 0,
+                invalidated: false,
+                source_rule_id: "CONFLUENCE-PRIOR-SESSION-LEVEL".into(),
+            });
+        }
+
+        let tol_dec = Decimal::try_from((atr_val * 0.35).max(inst.tick_size.to_f64().unwrap_or(0.01) * 4.0))
+            .unwrap_or(dec!(0.50));
+        let mut level_signal_side: Option<(Side, Decimal, String)> = None;
+        for lvl in &active_levels {
+            let react = classify_level_reaction(bar, lvl, tol_dec);
+            match (lvl.kind, react) {
+                (
+                    LevelKind::SwingLowBoss | LevelKind::PriorSessionLow,
+                    LevelReactionKind::Rejection | LevelReactionKind::WickSweep,
+                ) => {
+                    level_signal_side = Some((Side::Buy, lvl.price, lvl.source_rule_id.clone()));
+                    break;
+                }
+                (
+                    LevelKind::SwingHighBoss | LevelKind::PriorSessionHigh,
+                    LevelReactionKind::Rejection | LevelReactionKind::WickSweep,
+                ) => {
+                    level_signal_side = Some((Side::Sell, lvl.price, lvl.source_rule_id.clone()));
+                    break;
+                }
+                _ => {}
+            }
+        }
+
+        if open_pos.is_none() && pending_limit.is_none() {
+            let mut raw_signals = Vec::with_capacity(5);
+            if htf_bias != Polarity::Neutral {
+                raw_signals.push(RawSignal {
+                    id: "SIG-HTF".into(),
+                    group: EvidenceGroupKind::HigherTfStructure,
+                    correlation_bucket: "h1_ema_structure".into(),
+                    polarity: htf_bias,
+                    strength: 0.80,
+                    mandatory: false,
+                    source_rule_id: "ICC-R01-HTF-BIAS".into(),
+                    explanation: "Causal H1 EMA(8/18) higher-timeframe structural bias".into(),
+                });
+            }
+            if let Some((lvl_side, lvl_px, ref rule_id)) = level_signal_side {
+                raw_signals.push(RawSignal {
+                    id: "SIG-LVL".into(),
+                    group: EvidenceGroupKind::LevelReaction,
+                    correlation_bucket: "key_level_reaction".into(),
+                    polarity: match lvl_side {
+                        Side::Buy => Polarity::Bullish,
+                        Side::Sell => Polarity::Bearish,
+                    },
+                    strength: 0.78,
+                    mandatory: false,
+                    source_rule_id: rule_id.clone(),
+                    explanation: format!("Causal rejection/sweep at key level {}", lvl_px),
+                });
+            }
+            if let Some(ref prop) = proposal {
+                raw_signals.push(RawSignal {
+                    id: "SIG-WAVE".into(),
+                    group: EvidenceGroupKind::WaveConfirmation,
+                    correlation_bucket: "icc_wave_fsm".into(),
+                    polarity: match prop.side {
+                        Side::Buy => Polarity::Bullish,
+                        Side::Sell => Polarity::Bearish,
+                    },
+                    strength: 0.90,
+                    mandatory: true,
+                    source_rule_id: "ICC-R05-5M-CHOCH-SESSION".into(),
+                    explanation: "Genuine closed-bar 15m BOS -> FVG correction -> 5m CHoCH".into(),
+                });
+                if is_icc_volume_window(session) {
+                    raw_signals.push(RawSignal {
+                        id: "SIG-SESS".into(),
+                        group: EvidenceGroupKind::SessionLiquidity,
+                        correlation_bucket: "london_ny_liquidity".into(),
+                        polarity: match prop.side {
+                            Side::Buy => Polarity::Bullish,
+                            Side::Sell => Polarity::Bearish,
+                        },
+                        strength: 0.75,
+                        mandatory: false,
+                        source_rule_id: "ICC-R05-5M-CHOCH-SESSION".into(),
+                        explanation: "Active London/NY liquidity window".into(),
+                    });
+                }
+            }
+
+            let eval_prop = if matches!(ablation_mode, AblationMode::LevelsOnly | AblationMode::NewsOnly) {
+                None
+            } else {
+                proposal.as_ref()
+            };
+            let confluence = ConfluenceEngine::evaluate(
+                &raw_signals,
+                ablation_mode,
+                eval_prop,
+                quality.is_clean,
+            );
+
+            // Build candidate entry tuple `(side, entry_px, sl, tp1, tp2, rules)` strictly from approved ablation
+            let candidate: Option<(Side, Decimal, Decimal, Decimal, Decimal, Vec<String>)> = match ablation_mode {
+                AblationMode::NewsOnly => None, // News is context-only; ALWAYS 0 trades
+                AblationMode::ConfluenceFull | AblationMode::WaveOnly => {
+                    if let Some(prop) = proposal {
+                        if confluence.posture == DecisionPosture::PaperCandidate
+                            && confluence.proposed_side == Some(prop.side)
+                        {
+                            Some((
+                                prop.side,
+                                prop.entry_price,
+                                prop.structural_stop_loss,
+                                prop.tp1_price,
+                                prop.tp2_runner_target,
+                                prop.source_rule_ids,
+                            ))
+                        } else {
+                            confluence_vetoed_count += 1;
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+                AblationMode::LevelsOnly => {
+                    if levels_cooldown_bars == 0 && confluence.posture == DecisionPosture::PaperCandidate {
+                        if let Some((lvl_side, lvl_px, rule_id)) = level_signal_side {
+                            let atr_dec = Decimal::try_from((atr_val * 1.4).max(inst.tick_size.to_f64().unwrap_or(0.01) * 15.0))
+                                .unwrap_or(dec!(2.00))
+                                .round_dp(2);
+                            let entry = bar.close;
+                            let (sl, tp1, tp2) = match lvl_side {
+                                Side::Buy => {
+                                    let s = lvl_px.min(bar.low) - atr_dec * dec!(0.4);
+                                    let r = (entry - s).abs().max(atr_dec);
+                                    (entry - r, entry + r * dec!(1.5), entry + r * dec!(3.0))
+                                }
+                                Side::Sell => {
+                                    let s = lvl_px.max(bar.high) + atr_dec * dec!(0.4);
+                                    let r = (s - entry).abs().max(atr_dec);
+                                    (entry + r, entry - r * dec!(1.5), entry - r * dec!(3.0))
+                                }
+                            };
+                            Some((lvl_side, entry, sl, tp1, tp2, vec![rule_id]))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+            };
+
+            if let Some((side, ref_entry, sl, tp1, tp2, rules)) = candidate {
+                let half_spread =
+                    (Decimal::from(bar.spread_ticks.max(1)) * inst.tick_size * cost_model.spread_multiplier) / dec!(2);
                 let quote = Quote {
                     symbol: symbol.into(),
                     bid: bar.close - half_spread,
@@ -322,27 +726,32 @@ pub fn run_deterministic_backtest(
                     source: bar.source.clone(),
                     is_synthetic: bar.is_synthetic,
                 };
-                let acc = AccountState {
-                    account_id: "LOCAL-PAPER-01".into(),
-                    equity_usd: equity,
-                    peak_equity_usd: peak_equity,
-                    daily_realized_pnl_usd: Decimal::ZERO,
-                    open_exposure_usd: Decimal::ZERO,
-                    has_unknown_order: false,
-                };
+                let mut acc = AccountState::simple(
+                    "LOCAL-PAPER-01",
+                    equity,
+                    peak_equity,
+                    daily_realized_pnl,
+                    Decimal::ZERO,
+                    false,
+                );
+                acc.eod_high_water_mark_usd = eod_hwm;
+                acc.total_net_profit_usd = (equity - starting_equity_usd).max(Decimal::ZERO);
+                acc.best_day_pnl_usd = best_day_pnl.max(daily_realized_pnl.max(Decimal::ZERO));
+                acc.winning_days_count = winning_days;
+
                 let intent = TradeIntent {
                     account_id: "LOCAL-PAPER-01".into(),
                     symbol: symbol.into(),
-                    side: prop.side,
-                    entry_price: prop.entry_price,
-                    stop_loss: prop.structural_stop_loss,
-                    take_profit: prop.tp2_runner_target,
+                    side,
+                    entry_price: ref_entry,
+                    stop_loss: sl,
+                    take_profit: tp2,
                     requested_risk_pct: dec!(0.5),
                     is_remote_trigger: false,
                     is_cross_firm_copy: false,
                     is_live_order_attempt: false,
                 };
-                if let RiskDecision::Approved(sizing) = RiskGate::evaluate(
+                match RiskGate::evaluate(
                     &intent,
                     inst,
                     &quote,
@@ -352,33 +761,59 @@ pub fn run_deterministic_backtest(
                     policies.get("LOCAL-PAPER-01"),
                     false,
                 ) {
-                    let slip_px = Decimal::from(cost_model.slippage_ticks) * inst.tick_size;
-                    let fill_entry = match prop.side {
-                        Side::Buy => quote.ask + slip_px,
-                        Side::Sell => quote.bid - slip_px,
-                    };
-                    let notional = fill_entry * sizing.quantity * inst.contract_multiplier;
-                    let comm = (notional * cost_model.commission_bps) / dec!(10000);
-                    trade_seq += 1;
-                    open_pos = Some(OpenPos {
-                        id: format!("SIM-{symbol}-{trade_seq}"),
-                        side: prop.side,
-                        entry_time_ms: bar.close_time_ms,
-                        entry_price: fill_entry,
-                        initial_sl: prop.structural_stop_loss,
-                        current_sl: prop.structural_stop_loss,
-                        tp1: prop.tp1_price,
-                        tp2: prop.tp2_runner_target,
-                        initial_qty: sizing.quantity,
-                        remaining_qty: sizing.quantity,
-                        realized_partial_usd: Decimal::ZERO,
-                        costs_usd: comm + sizing.estimated_slippage_cost_usd,
-                        mae_r: 0.0,
-                        mfe_r: 0.0,
-                        tp1_hit: false,
-                        session: classify_session(bar.close_time_ms),
-                        rules: prop.source_rule_ids,
-                    });
+                    RiskDecision::Approved(sizing) => {
+                        if matches!(ablation_mode, AblationMode::LevelsOnly) {
+                            levels_cooldown_bars = 12; // Prevent rapid multi-bar re-triggers on same level
+                        }
+                        if cost_model.limit_entry_offset_ticks > 0 {
+                            let offset = Decimal::from(cost_model.limit_entry_offset_ticks) * inst.tick_size;
+                            let lim_px = match side {
+                                Side::Buy => bar.close - offset,
+                                Side::Sell => bar.close + offset,
+                            };
+                            pending_limit = Some(PendingLimitEntry {
+                                side,
+                                limit_price: lim_px,
+                                stop_loss: sl,
+                                tp1,
+                                tp2,
+                                qty: sizing.quantity,
+                                session,
+                                rules,
+                                bars_remaining: 3,
+                            });
+                        } else {
+                            let fill_entry = match side {
+                                Side::Buy => quote.ask + slip_px,
+                                Side::Sell => quote.bid - slip_px,
+                            };
+                            let notional = fill_entry * sizing.quantity * inst.contract_multiplier;
+                            let entry_comm = (notional * cost_model.commission_bps) / dec!(10000);
+                            trade_seq += 1;
+                            open_pos = Some(OpenPos {
+                                id: format!("SIM-{symbol}-{trade_seq}"),
+                                side,
+                                entry_time_ms: bar.close_time_ms,
+                                entry_price: fill_entry,
+                                initial_sl: sl,
+                                current_sl: sl,
+                                tp1,
+                                tp2,
+                                initial_qty: sizing.quantity,
+                                remaining_qty: sizing.quantity,
+                                realized_partial_usd: Decimal::ZERO,
+                                costs_usd: entry_comm + sizing.estimated_slippage_cost_usd,
+                                mae_r: 0.0,
+                                mfe_r: 0.0,
+                                tp1_hit: false,
+                                session,
+                                rules,
+                            });
+                        }
+                    }
+                    RiskDecision::Vetoed(_) => {
+                        risk_vetoed_count += 1;
+                    }
                 }
             }
         }
@@ -513,6 +948,11 @@ pub fn run_deterministic_backtest(
         longest_win_streak: lw,
         longest_loss_streak: ll,
         rejected_setup_count: fsm.rejected_setups.len(),
+        confluence_vetoed_count,
+        risk_vetoed_count,
+        limit_non_fill_count,
+        gap_through_stop_count,
+        sealed_holdout_excluded_bars: 0,
         abstention_bar_rate: round2((1.0 - (total as f64 / bars_n as f64)) * 100.0),
         trades,
         equity_curve,
@@ -549,10 +989,52 @@ pub fn run_parallel_ablation_matrix(
         .collect()
 }
 
+/// Strict zero-leakage research ablation matrix: computes the chronological split plan and runs
+/// ALL 4 ablations exclusively on `all_m5_bars[..research_end]` so the final sealed holdout is NEVER touched!
+#[allow(clippy::too_many_arguments)]
+pub fn run_research_ablation_matrix_excluding_holdout(
+    symbol: &str,
+    all_m5_bars: &[Candle],
+    num_folds: usize,
+    holdout_fraction: f64,
+    purge_bars: usize,
+    embargo_bars: usize,
+    starting_equity_usd: Decimal,
+    cost_model: &SimulationCostModel,
+    wave_cfg: WaveConfig,
+) -> (Vec<BacktestReport>, ResearchSplitPlan) {
+    let split_plan = build_chronological_splits(
+        all_m5_bars.len(),
+        num_folds,
+        holdout_fraction,
+        purge_bars,
+        embargo_bars,
+    );
+    let holdout_len = all_m5_bars
+        .len()
+        .saturating_sub(split_plan.sealed_holdout_start);
+    let research_end = split_plan
+        .sealed_holdout_start
+        .saturating_sub(embargo_bars)
+        .max(1)
+        .min(all_m5_bars.len());
+    let research_slice = &all_m5_bars[..research_end];
+    let mut matrix = run_parallel_ablation_matrix(
+        symbol,
+        research_slice,
+        starting_equity_usd,
+        cost_model,
+        wave_cfg,
+    );
+    for r in &mut matrix {
+        r.sealed_holdout_excluded_bars = holdout_len;
+    }
+    (matrix, split_plan)
+}
+
 fn traddy_date_utc(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let days = secs.div_euclid(86_400);
-    // Simple deterministic YYYY-MM-DD formatter via civil_from_days
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
@@ -628,7 +1110,7 @@ mod tests {
 
     #[test]
     fn identical_inputs_produce_bit_identical_backtest_reports() {
-        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 288, 42);
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 600, 42);
         let cfg = WaveConfig {
             require_approved_rules: true,
             require_closed_bars: true,
@@ -658,16 +1140,73 @@ mod tests {
         assert_eq!(a.total_trades, b.total_trades);
         assert_eq!(a.expectancy_r, b.expectancy_r);
 
-        // Parallel ablation matrix runs cleanly and NewsOnly abstains (0 trades)
-        let matrix = run_parallel_ablation_matrix(
+        // Genuine 4-way ablation matrix on holdout-excluded research bars
+        let (matrix, split) = run_research_ablation_matrix_excluding_holdout(
             "XAUUSD",
             &bars,
+            3,
+            0.20,
+            12,
+            6,
             dec!(100000),
             &SimulationCostModel::default(),
             cfg,
         );
         assert_eq!(matrix.len(), 4);
+        assert!(split.holdout_sealed);
+        let conf = matrix.iter().find(|r| r.ablation_mode == AblationMode::ConfluenceFull).unwrap();
+        let wave = matrix.iter().find(|r| r.ablation_mode == AblationMode::WaveOnly).unwrap();
+        let levels = matrix.iter().find(|r| r.ablation_mode == AblationMode::LevelsOnly).unwrap();
         let news_only = matrix.iter().find(|r| r.ablation_mode == AblationMode::NewsOnly).unwrap();
+
         assert_eq!(news_only.total_trades, 0);
+        // Sealed holdout MUST strictly be excluded from all research trades!
+        let holdout_start_ms = bars[split.sealed_holdout_start].open_time_ms;
+        for r in &matrix {
+            assert!(r.sealed_holdout_excluded_bars > 0);
+            assert!(r.trades.iter().all(|t| t.exit_time_ms < holdout_start_ms));
+        }
+        // Genuine ablations MUST NOT execute identical code paths!
+        assert!(
+            conf.total_trades != levels.total_trades
+                || (conf.net_pnl_usd - levels.net_pnl_usd).abs() > 0.01
+                || wave.total_trades != conf.total_trades,
+            "ConfluenceFull ({}t, ${}), WaveOnly ({}t, ${}), and LevelsOnly ({}t, ${}) must reflect distinct ablation pipelines",
+            conf.total_trades, conf.net_pnl_usd, wave.total_trades, wave.net_pnl_usd, levels.total_trades, levels.net_pnl_usd
+        );
+    }
+
+    #[test]
+    fn limit_entry_mode_tracks_nonfills_and_exit_commissions_reduce_net_pnl() {
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 600, 42);
+        let cfg = WaveConfig {
+            require_approved_rules: true,
+            require_closed_bars: true,
+            allow_wick_only_break: false,
+            indication_minutes: 15,
+            confirmation_minutes: 5,
+            enforce_session_windows: false,
+        };
+        let zero_exit_fee = SimulationCostModel {
+            exit_commission_bps: dec!(0),
+            ..SimulationCostModel::default()
+        };
+        let high_exit_fee = SimulationCostModel {
+            exit_commission_bps: dec!(10),
+            ..SimulationCostModel::default()
+        };
+        let r0 = run_deterministic_backtest("XAUUSD", &bars, dec!(100000), &zero_exit_fee, AblationMode::WaveOnly, cfg.clone());
+        let r1 = run_deterministic_backtest("XAUUSD", &bars, dec!(100000), &high_exit_fee, AblationMode::WaveOnly, cfg.clone());
+        if r0.total_trades > 0 {
+            assert!(r1.net_pnl_usd < r0.net_pnl_usd, "exit commission must strictly reduce net PnL");
+        }
+
+        // Far pullback limit offset (500 ticks = $5.00 away) must register genuine limit non-fills
+        let deep_limit = SimulationCostModel {
+            limit_entry_offset_ticks: 500,
+            ..SimulationCostModel::default()
+        };
+        let r_lim = run_deterministic_backtest("XAUUSD", &bars, dec!(100000), &deep_limit, AblationMode::WaveOnly, cfg);
+        assert!(r_lim.limit_non_fill_count > 0 || r_lim.total_trades < r0.total_trades);
     }
 }

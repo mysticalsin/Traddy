@@ -146,10 +146,12 @@ fn main() {
     // 3. EXP-005: 2x Adverse Cost Stress (2x spread, 4 ticks slippage, 3 bps commission)
     let stress_costs = SimulationCostModel {
         commission_bps: dec!(3.0),
+        exit_commission_bps: dec!(3.0),
         slippage_ticks: 4,
         spread_multiplier: dec!(2.0),
         conservative_stop_first: true,
         partial_tp1_fraction: dec!(0.60),
+        ..SimulationCostModel::default()
     };
     let exp_cost_stress = run_deterministic_backtest(
         "XAUUSD",
