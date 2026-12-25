@@ -4,6 +4,7 @@ import { CanvasChart } from "../components/CanvasChart";
 import { KnowledgeGraphSvg } from "../components/KnowledgeGraphSvg";
 import { DEFAULT_LAYERS } from "./WorkspacesPrimary";
 import type { ChartProfile } from "../types";
+import { formatUsdSigned } from "../utils/format";
 
 /* ==================== 7. REPLAY STUDIO (MARKET DIGITAL TWIN) ==================== */
 export const ReplayWorkspace: React.FC<{
@@ -544,11 +545,36 @@ export const LibraryWorkspace: React.FC<{ library: any }> = ({ library }) => {
 };
 
 /* ==================== 11. SWARM AGENTS, MODEL ROUTER & OBSERVATION ==================== */
-export const SwarmWorkspace: React.FC<{ swarm: any }> = ({ swarm }) => {
+export const SwarmWorkspace: React.FC<{
+  swarm: any;
+  orchestrator: any;
+  onRefreshOrchestrator: () => void;
+}> = ({ swarm, orchestrator, onRefreshOrchestrator }) => {
+  const [runningIter, setRunningIter] = useState(false);
+  const [iterNote, setIterNote] = useState("");
+
   if (!swarm) return <div className="panel">Loading Adversarial Swarm & Model Router...</div>;
   const adv = swarm.adversarial_verdict;
   const router = swarm.model_router;
   const gRef = swarm.google_subscription_reference;
+  const latestIter =
+    orchestrator?.history && orchestrator.history.length > 0
+      ? orchestrator.history[orchestrator.history.length - 1]
+      : null;
+
+  const triggerRalphIter = async () => {
+    setRunningIter(true);
+    setIterNote("");
+    try {
+      const res = await api.runOrchestratorIteration();
+      setIterNote(res.iteration?.summary || "Ralph iteration recorded.");
+      onRefreshOrchestrator();
+    } catch (e: any) {
+      setIterNote(`Orchestrator Error: ${e?.message || "failed"}`);
+    } finally {
+      setRunningIter(false);
+    }
+  };
 
   return (
     <div className="stack">
@@ -556,11 +582,121 @@ export const SwarmWorkspace: React.FC<{ swarm: any }> = ({ swarm }) => {
         <div>
           <h1 className="page-title">Adversarial Research Swarm, Model Router & Observation</h1>
           <p className="page-subtitle">
-            8 blinded independent reviewers + Judge · Quota-aware $0 incremental API ceiling · Hover & NVIDIA NOCA verified
+            8 blinded independent reviewers + Judge · Persistent Ralph Loop + Karpathy Orchestrator · Quota-aware $0 API ceiling
           </p>
         </div>
-        <span className="tag ok mono">BUDGET CEILING: ${router.incremental_api_budget_usd}</span>
+        <span className="tag ok mono">BUDGET CEILING: {formatUsdSigned(router.incremental_api_budget_usd)}</span>
       </div>
+
+      {orchestrator && (
+        <div className="panel stack">
+          <div className="panel-header">
+            <h2 className="panel-title">
+              Persistent Ralph Loop + Karpathy Autonomous Orchestrator ({orchestrator.protocol})
+            </h2>
+            <div className="row">
+              <span
+                className={`tag mono ${
+                  orchestrator.termination_state === "HALTED_EXTERNAL_BLOCKERS_ONLY"
+                    ? "warn"
+                    : "ok"
+                }`}
+              >
+                {orchestrator.termination_state}
+              </span>
+              <button
+                className="btn small primary"
+                disabled={runningIter}
+                onClick={triggerRalphIter}
+              >
+                {runningIter ? "Evaluating 5 Assets..." : "Run Bounded Ralph Iteration"}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid-4" style={{ marginBottom: 0 }}>
+            <div className="panel" style={{ padding: 10, background: "var(--surface-subtle)" }}>
+              <div className="kpi-label">Durable Swarm Files</div>
+              <div className="kpi-value mono" style={{ fontSize: 18 }}>
+                {orchestrator.durable_files_present}/{orchestrator.durable_files_total}
+              </div>
+              <div className="kpi-meta">Section 3 WAL + Disk Memory</div>
+            </div>
+            <div className="panel" style={{ padding: 10, background: "var(--surface-subtle)" }}>
+              <div className="kpi-label">Requirements Verified</div>
+              <div className="kpi-value mono" style={{ fontSize: 18 }}>
+                {orchestrator.verified_requirements}/{orchestrator.total_requirements}
+              </div>
+              <div className="kpi-meta">Logged experiments: {orchestrator.logged_experiments}</div>
+            </div>
+            <div className="panel" style={{ padding: 10, background: "var(--surface-subtle)" }}>
+              <div className="kpi-label">Bounded Budget Used</div>
+              <div className="kpi-value mono" style={{ fontSize: 18 }}>
+                {orchestrator.iterations_executed}/{orchestrator.max_iterations_budget}
+              </div>
+              <div className="kpi-meta">
+                Stagnant streak: {orchestrator.consecutive_stagnant_iterations}/
+                {orchestrator.max_stagnant_before_halt}
+              </div>
+            </div>
+            <div className="panel" style={{ padding: 10, background: "var(--surface-subtle)" }}>
+              <div className="kpi-label">External Blockers</div>
+              <div className="kpi-value mono" style={{ fontSize: 18 }}>
+                {(orchestrator.external_blockers || []).length}
+              </div>
+              <div className="kpi-meta">Anti-Stagnation (§12) Guarded</div>
+            </div>
+          </div>
+
+          {iterNote && (
+            <div className="panel mono" style={{ padding: 8, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+              {iterNote}
+            </div>
+          )}
+
+          {latestIter && (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Instrument</th>
+                    <th>Provenance</th>
+                    <th>Research Bars</th>
+                    <th>Trades</th>
+                    <th>Win Rate</th>
+                    <th>Expectancy</th>
+                    <th>Max DD</th>
+                    <th>Exact p-value</th>
+                    <th>BH-FDR p</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(latestIter.cross_asset_results || []).map((r: any) => (
+                    <tr key={r.symbol}>
+                      <td className="mono"><strong>{r.symbol}</strong></td>
+                      <td>
+                        <span className={`tag mono ${r.is_synthetic ? "warn" : "ok"}`}>
+                          {r.is_synthetic ? "SYNTHETIC" : "REAL CSV"}
+                        </span>
+                      </td>
+                      <td className="mono">{r.total_bars}</td>
+                      <td className="mono">{r.total_trades}</td>
+                      <td className="mono">{Number(r.win_rate_pct).toFixed(1)}%</td>
+                      <td className="mono">{Number(r.expectancy_r).toFixed(2)}R</td>
+                      <td className="mono">{Number(r.max_drawdown_pct).toFixed(2)}%</td>
+                      <td className="mono">{Number(r.raw_p_value).toFixed(4)}</td>
+                      <td className="mono">
+                        {Number(r.bh_fdr_adjusted_p).toFixed(4)}{" "}
+                        {r.survives_fdr_05 ? "(PASS)" : "(NO PROMO)"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="panel">
         <div className="panel-header">
@@ -676,6 +812,8 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
   const [hits, setHits] = useState<any[] | null>(null);
   const [reflectTopic, setReflectTopic] = useState("London Open wick sweeps");
   const [reflectResult, setReflectResult] = useState<string>("");
+  const [probeReport, setProbeReport] = useState<any>(null);
+  const [probing, setProbing] = useState(false);
 
   if (!memory) return <div className="panel">Loading Hindsight Memory & Knowledge Graph...</div>;
 
@@ -690,6 +828,16 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
     onRefresh();
   };
 
+  const runUpstreamProbe = async () => {
+    setProbing(true);
+    try {
+      const rep = await api.probeHindsightUpstream();
+      setProbeReport(rep);
+    } finally {
+      setProbing(false);
+    }
+  };
+
   return (
     <div className="stack">
       <div className="page-header">
@@ -699,8 +847,22 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
             Upstream: hindsightai/hindsight@{memory.upstream_contract?.pinned_upstream_commit || "fc7ea87f381d"} ({memory.upstream_endpoint}/v1/default/banks/&#123;bank_id&#125;) · Local SQLite WAL + 128-d Vector Fallback · Strict as-of Filter
           </p>
         </div>
-        <span className="tag ok mono">ZERO FUTURE LEAKAGE VERIFIED</span>
+        <div className="row">
+          <button className="btn small" disabled={probing} onClick={runUpstreamProbe}>
+            {probing ? "Probing :8888..." : "Probe Upstream Hindsight (:8888)"}
+          </button>
+          <span className="tag ok mono">ZERO FUTURE LEAKAGE VERIFIED</span>
+        </div>
       </div>
+
+      {probeReport && (
+        <div className="panel mono" style={{ padding: 10, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+          <strong>Upstream Wire Probe ({probeReport.endpoint_url}):</strong>{" "}
+          {probeReport.upstream_reachable
+            ? `HTTP ${probeReport.http_status} SYNCED`
+            : `LOCAL SQLITE WAL FALLBACK ACTIVE (${probeReport.error || "offline"})`}
+        </div>
+      )}
 
       <div className="grid-4">
         {Object.entries(memory.bank_counts || {}).map(([bank, count]) => (

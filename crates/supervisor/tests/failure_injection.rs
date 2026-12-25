@@ -507,3 +507,180 @@ async fn end_to_end_http_router_enforces_kill_switch_experiments_memory_contract
 
     server_handle.abort();
 }
+
+#[test]
+fn toml_config_tampering_aborts_supervisor_boot_fail_closed() {
+    let tmp = unique_temp_dir("toml-boot");
+    let valid_path = tmp.join("valid.toml");
+    let tampered_path = tmp.join("tampered.toml");
+
+    let valid_toml = r#"
+[execution]
+mode = "paper"
+allow_live_proposals = true
+allow_automated_live_submission = false
+require_manual_live_review = true
+proposal_expiry_secs = 30
+
+[models]
+routing_mode = "local-only"
+network_inference = false
+incremental_api_budget_usd = 0.0
+allow_paid_api = false
+text_model = "deterministic-local-fastpath"
+vision_model = "deterministic-local-fastpath"
+
+[risk]
+max_position_quantity = 3.0
+max_risk_pct_per_trade = 0.75
+max_trade_loss_usd = 750.0
+max_daily_loss_pct = 2.5
+max_total_drawdown_pct = 6.0
+max_quote_age_ms = 5000
+max_spread_ticks = 30
+max_slippage_ticks = 10
+
+[wave]
+require_approved_rules = true
+require_closed_bars = true
+allow_wick_only_break = false
+indication_minutes = 15
+confirmation_minutes = 5
+enforce_session_windows = true
+"#;
+    std::fs::write(&valid_path, valid_toml).unwrap();
+    let parsed = traddy_domain::PlatformConfig::from_toml_file(&valid_path).unwrap();
+    assert!(!parsed.execution.allow_automated_live_submission);
+    assert_eq!(parsed.risk.max_risk_pct_per_trade, Some(dec!(0.75)));
+    assert_eq!(parsed.models.incremental_api_budget_usd, Decimal::ZERO);
+
+    let tampered_toml = valid_toml.replace(
+        "allow_automated_live_submission = false",
+        "allow_automated_live_submission = true",
+    );
+    std::fs::write(&tampered_path, tampered_toml).unwrap();
+    let err = traddy_domain::PlatformConfig::from_toml_file(&tampered_path).unwrap_err();
+    assert_eq!(err, traddy_domain::DomainError::AutomatedLiveSubmissionForbidden);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn ohlcv_csv_import_replaces_twin_with_real_non_synthetic_bars_and_rejects_corrupt_csv() {
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_offline_vertical_slice(&workspace_root).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    // Build 30 clean 5-minute TradingView-format ISO-8601 bars
+    let mut csv_lines = vec!["time,open,high,low,close,volume".to_string()];
+    let base_ts = 1_766_500_200i64; // 2025-12-23T14:30:00Z
+    for i in 0..30i64 {
+        let ts = base_ts + i * 300;
+        let open = 2650.0 + (i as f64) * 0.4;
+        let close = open + if i % 3 == 0 { -0.2 } else { 0.5 };
+        let high = open.max(close) + 0.6;
+        let low = open.min(close) - 0.5;
+        csv_lines.push(format!("{ts},{open:.2},{high:.2},{low:.2},{close:.2},180"));
+    }
+    let payload = serde_json::json!({
+        "symbol": "XAUUSD",
+        "timeframe": "M5",
+        "source_label": "TRADINGVIEW_EXPORT_REAL",
+        "csv_text": csv_lines.join("\n")
+    })
+    .to_string();
+
+    let (code, body) = send_http_request(addr, "POST", "/api/market/import-csv", Some(&payload)).await;
+    assert_eq!(code, 200, "expected 200 OK on clean OHLCV CSV import, got {code}: {body}");
+    let resp: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(resp["status"], "IMPORTED_REAL_OHLCV");
+    assert_eq!(resp["report"]["bar_count"], 30);
+    assert_eq!(resp["is_synthetic"], false);
+    assert_eq!(resp["report"]["is_clean"], true);
+
+    // Verify /api/market now reflects non-synthetic real bars!
+    let (code, mkt_body) = send_http_request(addr, "GET", "/api/market?symbol=XAUUSD&tf=M5", None).await;
+    assert_eq!(code, 200);
+    let mkt: serde_json::Value = serde_json::from_str(&mkt_body).unwrap();
+    assert_eq!(mkt["is_synthetic"], false);
+
+    // Now submit corrupt OHLC CSV (high < low) -> MUST reject with HTTP 400
+    let corrupt_payload = serde_json::json!({
+        "symbol": "XAUUSD",
+        "timeframe": "M5",
+        "source_label": "CORRUPT_TEST",
+        "csv_text": "time,open,high,low,close,volume\n2026-12-23T14:30:00Z,2650,2640,2660,2651,100"
+    })
+    .to_string();
+    let (code, body) =
+        send_http_request(addr, "POST", "/api/market/import-csv", Some(&corrupt_payload)).await;
+    assert_eq!(code, 400, "expected 400 BAD_REQUEST on corrupt OHLC, got {code}: {body}");
+
+    server_handle.abort();
+}
+
+#[test]
+fn ralph_loop_orchestrator_persists_wal_checkpoints_and_triggers_anti_stagnation_halt() {
+    let tmp = unique_temp_dir("ralph-wal");
+    let data_dir = tmp.to_str().unwrap().to_string();
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    // Phase 1: Boot with disk WAL -> run Ralph iteration #1 -> verify progress & 5 cross-asset evaluations
+    {
+        let mut engine =
+            SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+        let snap0 = engine.orchestrator_snapshot();
+        assert_eq!(snap0.durable_files_present, 14);
+        assert_eq!(snap0.durable_files_total, 14);
+        assert_eq!(snap0.iterations_executed, 0);
+
+        let rec1 = engine.run_ralph_iteration();
+        assert_eq!(rec1.iteration_num, 1);
+        assert!(rec1.meaningful_progress);
+        assert_eq!(rec1.phase_outcome, "MEANINGFUL_EXPERIMENT_COMPLETED");
+        assert_eq!(rec1.cross_asset_results.len(), 5);
+        assert!(rec1
+            .cross_asset_results
+            .iter()
+            .all(|r| r.total_bars > 0 && r.raw_p_value >= 0.0 && r.raw_p_value <= 1.0));
+    }
+
+    // Phase 2: Cold restart from SQLite WAL -> verify Iteration #1 restored -> Iteration #2 halts on Anti-Stagnation!
+    {
+        let mut recovered =
+            SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+        assert_eq!(recovered.ralph_history.len(), 1);
+        assert_eq!(recovered.ralph_history[0].iteration_num, 1);
+
+        let rec2 = recovered.run_ralph_iteration();
+        assert_eq!(rec2.iteration_num, 2);
+        assert!(
+            !rec2.meaningful_progress,
+            "second run on identical datasets must trigger Protocol §12 anti-stagnation halt"
+        );
+        assert_eq!(rec2.phase_outcome, "HALTED_ANTI_STAGNATION_EXTERNAL_BLOCKERS");
+
+        let snap2 = recovered.orchestrator_snapshot();
+        assert_eq!(snap2.termination_state, "HALTED_EXTERNAL_BLOCKERS_ONLY");
+        assert_eq!(snap2.iterations_executed, 2);
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+

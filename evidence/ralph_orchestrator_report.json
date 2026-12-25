@@ -1,0 +1,253 @@
+{
+  "protocol": "NEON_SWARM_RALPH_KARPATHY_V8",
+  "max_iterations_budget": 10,
+  "iterations_executed": 2,
+  "consecutive_stagnant_iterations": 1,
+  "max_stagnant_before_halt": 1,
+  "termination_state": "HALTED_EXTERNAL_BLOCKERS_ONLY",
+  "durable_files_present": 14,
+  "durable_files_total": 14,
+  "durable_files": [
+    {
+      "file": "MISSION.md",
+      "present": true,
+      "bytes": 1372
+    },
+    {
+      "file": "REQUIREMENTS_MATRIX.json",
+      "present": true,
+      "bytes": 8052
+    },
+    {
+      "file": "ARCHITECTURE.md",
+      "present": true,
+      "bytes": 4370
+    },
+    {
+      "file": "BACKLOG.json",
+      "present": true,
+      "bytes": 2739
+    },
+    {
+      "file": "AGENT_ASSIGNMENTS.json",
+      "present": true,
+      "bytes": 3957
+    },
+    {
+      "file": "PROGRESS.md",
+      "present": true,
+      "bytes": 6223
+    },
+    {
+      "file": "EXPERIMENTS.jsonl",
+      "present": true,
+      "bytes": 8553
+    },
+    {
+      "file": "BENCHMARKS.json",
+      "present": true,
+      "bytes": 2852
+    },
+    {
+      "file": "DECISIONS.md",
+      "present": true,
+      "bytes": 1404
+    },
+    {
+      "file": "BLOCKERS.md",
+      "present": true,
+      "bytes": 1502
+    },
+    {
+      "file": "FAILURES.md",
+      "present": true,
+      "bytes": 3449
+    },
+    {
+      "file": "EVIDENCE_MANIFEST.json",
+      "present": true,
+      "bytes": 3884
+    },
+    {
+      "file": "QUALITY_SCORECARD.json",
+      "present": true,
+      "bytes": 4177
+    },
+    {
+      "file": "NEXT_ITERATION.md",
+      "present": true,
+      "bytes": 2443
+    }
+  ],
+  "verified_requirements": 18,
+  "total_requirements": 18,
+  "logged_experiments": 11,
+  "external_blockers": [
+    "Sami private course videos & PDFs (only Drive sheets recovered)",
+    "SCI original course materials (0 files in Drive; 0 fabricated rules)",
+    "Cue Banks WallStreet Academy portal content (not accessed; 0 fabricated rules)",
+    "2026 live TradingView configuration confirmation (Sep 2021 Drive markup recovered provisionally)",
+    "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification",
+    "Licensed live historical & real-time market data feeds (current datasets explicitly tagged synthetic; OHLCV CSV importer ready for real user exports)"
+  ],
+  "history": [
+    {
+      "iteration_num": 1,
+      "timestamp_utc": "2026-12-25T11:34:10.424246087+00:00",
+      "phase_outcome": "MEANINGFUL_EXPERIMENT_COMPLETED",
+      "meaningful_progress": true,
+      "cross_asset_results": [
+        {
+          "symbol": "MNQ",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 0,
+          "win_rate_pct": 0.0,
+          "expectancy_r": 0.0,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 100.0,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "5a4e4d70d4c5"
+        },
+        {
+          "symbol": "US30",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 0,
+          "win_rate_pct": 0.0,
+          "expectancy_r": 0.0,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 100.0,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "c597902304f1"
+        },
+        {
+          "symbol": "USDJPY",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 1,
+          "win_rate_pct": 100.0,
+          "expectancy_r": 1.38,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 99.67,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "742e668b8311"
+        },
+        {
+          "symbol": "XAGUSD",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 0,
+          "win_rate_pct": 0.0,
+          "expectancy_r": 0.0,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 100.0,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "58029634a72b"
+        },
+        {
+          "symbol": "XAUUSD",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 1,
+          "win_rate_pct": 100.0,
+          "expectancy_r": 1.86,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 99.67,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "97864d60490b"
+        }
+      ],
+      "summary": "Iteration #1: evaluated 5 instruments (0 real CSV, 5 synthetic; 2 total trades on 80% research split, 20% holdout sealed) with exact randomization p-values + BH-FDR."
+    },
+    {
+      "iteration_num": 2,
+      "timestamp_utc": "2026-12-25T11:34:10.442181720+00:00",
+      "phase_outcome": "HALTED_ANTI_STAGNATION_EXTERNAL_BLOCKERS",
+      "meaningful_progress": false,
+      "cross_asset_results": [
+        {
+          "symbol": "MNQ",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 0,
+          "win_rate_pct": 0.0,
+          "expectancy_r": 0.0,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 100.0,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "5a4e4d70d4c5"
+        },
+        {
+          "symbol": "US30",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 0,
+          "win_rate_pct": 0.0,
+          "expectancy_r": 0.0,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 100.0,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "c597902304f1"
+        },
+        {
+          "symbol": "USDJPY",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 1,
+          "win_rate_pct": 100.0,
+          "expectancy_r": 1.38,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 99.67,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "742e668b8311"
+        },
+        {
+          "symbol": "XAGUSD",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 0,
+          "win_rate_pct": 0.0,
+          "expectancy_r": 0.0,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 100.0,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "58029634a72b"
+        },
+        {
+          "symbol": "XAUUSD",
+          "is_synthetic": true,
+          "total_bars": 307,
+          "total_trades": 1,
+          "win_rate_pct": 100.0,
+          "expectancy_r": 1.86,
+          "max_drawdown_pct": 0.0,
+          "abstention_bar_rate_pct": 99.67,
+          "raw_p_value": 1.0,
+          "bh_fdr_adjusted_p": 1.0,
+          "survives_fdr_05": false,
+          "dataset_sha256_short": "97864d60490b"
+        }
+      ],
+      "summary": "Iteration #2: Anti-Stagnation Protocol (§12) triggered — all 5 dataset hashes and cross-asset results are unchanged since Iteration #1. Halting cleanly; import new real OHLCV CSV data or resolve external blockers in BLOCKERS.md before resuming."
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import React from "react";
 
-interface KgNode {
+export interface KgNode {
   id: string;
   node_type: string;
   label: string;
@@ -8,13 +8,13 @@ interface KgNode {
   verified: boolean;
 }
 
-interface KgEdge {
+export interface KgEdge {
   from_id: string;
   to_id: string;
   relation: string;
 }
 
-function wrapLabel(text: string, maxChars = 25): [string, string | null] {
+export function wrapLabel(text: string, maxChars = 25): [string, string | null] {
   if (text.length <= maxChars) return [text, null];
   const words = text.split(/\s+/);
   let line1 = "";
@@ -40,10 +40,17 @@ function evalCubic(t: number, p0: number, p1: number, p2: number, p3: number): n
   return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
 }
 
-export const KnowledgeGraphSvg: React.FC<{
-  nodes: KgNode[];
-  edges: KgEdge[];
-}> = ({ nodes, edges }) => {
+export interface KgEdgeGeom {
+  key: number;
+  pathD: string;
+  relLabel: string;
+  lx: number;
+  ly: number;
+  pillW: number;
+  pillH: number;
+}
+
+export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
   const colFor = (t: string) => {
     switch (t) {
       case "Instructor":
@@ -90,7 +97,7 @@ export const KnowledgeGraphSvg: React.FC<{
 
   // Place edge relation pills with deterministic collision avoidance
   const placedPills: Array<{ x: number; y: number; w: number; h: number }> = [];
-  const edgeGeoms = edges
+  const edgeGeoms: KgEdgeGeom[] = edges
     .map((e, i) => {
       const a = pos[e.from_id];
       const b = pos[e.to_id];
@@ -112,7 +119,7 @@ export const KnowledgeGraphSvg: React.FC<{
       const pillW = Math.min(76, Math.max(44, relLabel.length * 4.8 + 10));
       const pillH = 15;
 
-      // Evaluate curve at t=0.5 (or t=0.72 for multi-column spans so label sits cleanly in last open channel)
+      // Evaluate curve at t=0.5 (or t=0.78 for multi-column spans so label sits cleanly in last open channel)
       const tPos = span > 1 ? 0.78 : 0.5;
       const lx = evalCubic(tPos, x1, cx1, cx2, x2);
       let ly = evalCubic(tPos, y1, cy1, cy2, y2);
@@ -135,6 +142,18 @@ export const KnowledgeGraphSvg: React.FC<{
       return { key: i, pathD, relLabel, lx, ly, pillW, pillH };
     })
     .filter((g): g is NonNullable<typeof g> => g !== null);
+
+  return { NODE_W, NODE_H, width, height, pos, edgeGeoms };
+}
+
+export const KnowledgeGraphSvg: React.FC<{
+  nodes: KgNode[];
+  edges: KgEdge[];
+}> = ({ nodes, edges }) => {
+  const { NODE_W, NODE_H, width, height, pos, edgeGeoms } = computeKnowledgeGraphLayout(
+    nodes,
+    edges,
+  );
 
   return (
     <div style={{ overflowX: "auto", border: "1px solid var(--border)", background: "var(--surface-subtle)" }}>

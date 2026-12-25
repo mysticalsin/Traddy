@@ -74,4 +74,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ csv_text, account_alias }),
     }),
+  importMarketCsv: (
+    symbol: string,
+    timeframe: string,
+    csv_text: string,
+    source_label: string,
+  ) =>
+    request<any>("/api/market/import-csv", {
+      method: "POST",
+      body: JSON.stringify({ symbol, timeframe, csv_text, source_label }),
+    }),
+  orchestrator: () => request<any>("/api/orchestrator"),
+  runOrchestratorIteration: () =>
+    request<any>("/api/orchestrator/run-iteration", {
+      method: "POST",
+    }),
+  probeHindsightUpstream: () =>
+    request<any>("/api/memory/sync-upstream", {
+      method: "POST",
+    }),
 };
+

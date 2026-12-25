@@ -5,6 +5,8 @@
 //! -> 8+1 Adversarial Panel -> Authoritative RiskGate -> Idempotent PaperBroker
 //! -> Hash-Chained AuditLedger -> HindsightMemory & KnowledgeGraph -> 12-Workspace UI.
 
+pub mod ralph;
+
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -14,6 +16,10 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
+};
+use ralph::{
+    run_cross_asset_sweep, scan_durable_memory, RalphIterationRecord, RalphOrchestratorSnapshot,
+    DURABLE_SWARM_FILES,
 };
 use rusqlite::{params, Connection};
 use rust_decimal::Decimal;
@@ -41,7 +47,8 @@ use traddy_inference::{
     run_adversarial_panel, AdversarialVerdict, ModelRouter, PrivacyClass,
 };
 use traddy_market_data::{
-    generate_synthetic_icc_dataset, MarketDigitalTwin, TwinCheckpoint,
+    generate_synthetic_icc_dataset, parse_ohlcv_csv, DataQualityReport, MarketDigitalTwin,
+    TwinCheckpoint,
 };
 use traddy_memory::{
     HindsightMemory, KnowledgeGraph, KnowledgeGraphSnapshot, MemoryBank, MemoryRecord, RecallQuery,
@@ -69,7 +76,8 @@ use traddy_strategy::{
     wave::{RejectedSetup, WaveSetupProposal, WaveState, WaveStateMachine, WaveTransition},
 };
 
-/// Durable SQLite WAL store for supervisor safety flags (`kill_switch_engaged`) and `ACTUAL_BROKER_IMPORT` fills.
+/// Durable SQLite WAL store for supervisor safety flags (`kill_switch_engaged`),
+/// `ACTUAL_BROKER_IMPORT` fills, and Ralph Loop orchestrator checkpoints.
 struct SupervisorStateStore {
     conn: Connection,
 }
@@ -96,6 +104,10 @@ impl SupervisorStateStore {
             CREATE TABLE IF NOT EXISTS actual_broker_fills (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 fill_id TEXT UNIQUE NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ralph_iterations (
+                iteration_num INTEGER PRIMARY KEY,
                 payload_json TEXT NOT NULL
             );",
         )
@@ -148,6 +160,32 @@ impl SupervisorStateStore {
             );
         }
     }
+
+    fn load_ralph_history(&self) -> Vec<RalphIterationRecord> {
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT payload_json FROM ralph_iterations ORDER BY iteration_num ASC")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    if let Ok(rec) = serde_json::from_str::<RalphIterationRecord>(&r) {
+                        out.push(rec);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn save_ralph_iteration(&self, rec: &RalphIterationRecord) {
+        if let Ok(json) = serde_json::to_string(rec) {
+            let _ = self.conn.execute(
+                "INSERT OR REPLACE INTO ralph_iterations (iteration_num, payload_json) VALUES (?1, ?2)",
+                params![rec.iteration_num, json],
+            );
+        }
+    }
 }
 
 /// Actual broker execution record imported via CSV (strictly segregated from `SYNTHETIC_SIMULATION`).
@@ -182,6 +220,7 @@ pub struct ActualFillsSummary {
 pub struct SupervisorEngine {
     pub workspace_root: String,
     pub storage_mode: String,
+    pub config_source: String,
     pub started_at: Instant,
     pub kill_switch_engaged: bool,
     state_store: SupervisorStateStore,
@@ -204,6 +243,8 @@ pub struct SupervisorEngine {
     pub strategy_ir: StrategyIr,
     pub last_live_proposal: Option<ManualLiveProposal>,
     pub imported_actual_fills: Vec<ActualBrokerFill>,
+    pub ralph_history: Vec<RalphIterationRecord>,
+    pub ralph_max_budget: u32,
     pub chart_profiles_json: serde_json::Value,
     pub source_manifest_json: serde_json::Value,
     pub benchmarks_json: Option<serde_json::Value>,
@@ -226,20 +267,34 @@ impl SupervisorEngine {
     }
 
     /// Initializes the full Neon Swarm V8 supervisor.
-    /// Validates non-negotiable `PlatformConfig` safety invariants at boot.
+    /// Loads optional `TRADDY_CONFIG` (or `<workspace>/config.toml`) and strictly enforces
+    /// non-negotiable `PlatformConfig` safety invariants at boot (failing closed on violation).
     /// When `data_dir` is `Some(dir)`, opens disk-backed SQLite WAL databases in `dir` and preserves
-    /// existing state (including an engaged emergency kill switch and imported broker fills) across restarts.
+    /// existing state (orders, audit, Hindsight, kill switch, actual fills, Ralph checkpoints) across restarts.
     pub fn bootstrap_with_storage(
         workspace_root: &str,
         data_dir: Option<&str>,
     ) -> Result<Self, String> {
-        let platform_cfg = PlatformConfig {
-            risk: RiskLimitsConfig::icc_paper_sandbox(),
-            ..Default::default()
+        let explicit_cfg_path = std::env::var("TRADDY_CONFIG").ok();
+        let default_cfg_path = Path::new(workspace_root).join("config.toml");
+        let (platform_cfg, config_source) = if let Some(ref p) = explicit_cfg_path {
+            let loaded = PlatformConfig::from_toml_file(Path::new(p))
+                .map_err(|e| format!("boot config error ({p}): {e}"))?;
+            (loaded, format!("TOML:{p}"))
+        } else if default_cfg_path.exists() {
+            let loaded = PlatformConfig::from_toml_file(&default_cfg_path)
+                .map_err(|e| format!("boot config error ({}): {e}", default_cfg_path.display()))?;
+            (loaded, format!("TOML:{}", default_cfg_path.display()))
+        } else {
+            let fallback = PlatformConfig {
+                risk: RiskLimitsConfig::icc_paper_sandbox(),
+                ..Default::default()
+            };
+            fallback
+                .validate_safety_invariants()
+                .map_err(|e| format!("boot safety invariant violation: {e}"))?;
+            (fallback, "BUILT_IN_PAPER_SANDBOX".to_string())
         };
-        platform_cfg
-            .validate_safety_invariants()
-            .map_err(|e| format!("boot safety invariant violation: {e}"))?;
 
         let instruments = InstrumentRegistry::canonical();
         let rules = RuleRegistry::seeded_from_verified_manifest();
@@ -298,6 +353,7 @@ impl SupervisorEngine {
 
         let restored_kill_switch = state_store.load_kill_switch();
         let restored_actual_fills = state_store.load_actual_fills();
+        let restored_ralph_history = state_store.load_ralph_history();
 
         let knowledge_graph = KnowledgeGraph::seeded_verified();
         let news = NewsIntelligenceEngine::seeded();
@@ -425,6 +481,7 @@ impl SupervisorEngine {
         Ok(Self {
             workspace_root: workspace_root.to_string(),
             storage_mode,
+            config_source,
             started_at: Instant::now(),
             kill_switch_engaged: restored_kill_switch,
             state_store,
@@ -447,6 +504,8 @@ impl SupervisorEngine {
             strategy_ir: StrategyIr::icc_canonical_v1(),
             last_live_proposal: None,
             imported_actual_fills: restored_actual_fills,
+            ralph_history: restored_ralph_history,
+            ralph_max_budget: 10,
             chart_profiles_json: read_json("config/chart_profiles.json"),
             source_manifest_json: read_json("evidence/SOURCE_MANIFEST.json"),
             benchmarks_json,
@@ -458,6 +517,229 @@ impl SupervisorEngine {
     pub fn set_kill_switch(&mut self, engaged: bool) {
         self.kill_switch_engaged = engaged;
         self.state_store.save_kill_switch(engaged);
+    }
+
+    /// Parses and validates real user-supplied TradingView / MT4 / MT5 OHLCV CSV bars (`is_synthetic: false`),
+    /// enforces data-quality gating via `validate_bar_series`, loads them into the active `MarketDigitalTwin`,
+    /// and logs SHA-256 dataset provenance into AuditLedger & HindsightMemory.
+    pub fn import_market_ohlcv_csv(
+        &mut self,
+        symbol: &str,
+        timeframe: Timeframe,
+        csv_text: &str,
+        source_label: &str,
+    ) -> Result<DataQualityReport, String> {
+        let sym = symbol.trim().to_uppercase();
+        // Verify symbol is a resolved canonical instrument (rejects NASDAQ_UNRESOLVED fail-closed)
+        self.instruments
+            .resolve(&sym)
+            .map_err(|e| format!("unresolved instrument '{sym}': {e}"))?;
+
+        let (bars, report) = parse_ohlcv_csv(&sym, timeframe, csv_text, source_label)
+            .map_err(|e| e.to_string())?;
+        if !report.is_clean {
+            return Err(format!(
+                "OHLCV CSV failed data quality gate (duplicates={}, non_monotonic={}, invalid_ohlc={}, unclosed={})",
+                report.duplicate_count,
+                report.non_monotonic_count,
+                report.invalid_ohlc_count,
+                report.unclosed_count
+            ));
+        }
+
+        let bar_count = bars.len();
+        let mut twin = MarketDigitalTwin::new(&sym, bars, 0).map_err(|e| e.to_string())?;
+        // Position cursor at ~80% so replay stepping + hidden future work cleanly on real CSV bars too
+        let initial_cursor = if bar_count > 10 {
+            ((bar_count as f64) * 0.80).floor() as usize
+        } else {
+            bar_count.saturating_sub(1)
+        };
+        twin.seek_index(initial_cursor);
+        let clock = twin.virtual_clock_ms;
+        self.twins.insert(sym.clone(), twin);
+        self.active_symbol = sym.clone();
+
+        let _ = self.audit.append(
+            clock,
+            "market-data-importer",
+            "USER_OHLCV_CSV_IMPORT",
+            &format!(
+                "Imported {} real OHLCV bars for {} (is_synthetic=false, sha256={})",
+                bar_count,
+                sym,
+                &report.dataset_sha256[..12.min(report.dataset_sha256.len())]
+            ),
+            &serde_json::json!({
+                "symbol": sym,
+                "bar_count": bar_count,
+                "gap_count": report.gap_count,
+                "dataset_sha256": report.dataset_sha256,
+                "is_synthetic": false
+            }),
+        );
+        let _ = self.memory.retain(MemoryRecord {
+            id: format!("MEM-OHLCV-{}", uuid::Uuid::new_v4().simple()),
+            bank: MemoryBank::CourseEvidence,
+            instrument: Some(sym.clone()),
+            timeframe: Some(timeframe.label().into()),
+            regime: Some("USER_OHLCV_CSV".into()),
+            strategy_version: "1.0.0".into(),
+            source_hash: report.dataset_sha256.clone(),
+            event_time_ms: clock,
+            outcome_available_at_ms: clock,
+            confidence: 1.0,
+            content: format!(
+                "Loaded {} real OHLCV bars for {} (source={}, sha256={}, is_synthetic=false).",
+                bar_count,
+                sym,
+                source_label,
+                &report.dataset_sha256[..12.min(report.dataset_sha256.len())]
+            ),
+            tags: vec!["USER_OHLCV_CSV".into(), sym],
+        });
+
+        Ok(report)
+    }
+
+    /// Computes live snapshot of the persistent Ralph Loop + Karpathy Orchestrator directly from
+    /// all 14 Section 3 durable swarm files + SQLite WAL checkpoint history.
+    pub fn orchestrator_snapshot(&self) -> RalphOrchestratorSnapshot {
+        let (durable_files, verified_req, total_req, logged_exps, external_blockers) =
+            scan_durable_memory(&self.workspace_root);
+        let present = durable_files.iter().filter(|f| f.present).count();
+        let executed = self.ralph_history.len() as u32;
+        let mut stagnant = 0u32;
+        for rec in self.ralph_history.iter().rev() {
+            if !rec.meaningful_progress {
+                stagnant += 1;
+            } else {
+                break;
+            }
+        }
+        let max_stagnant = 1u32;
+        let termination_state = if executed >= self.ralph_max_budget {
+            "BUDGET_EXHAUSTED".to_string()
+        } else if stagnant >= max_stagnant {
+            "HALTED_EXTERNAL_BLOCKERS_ONLY".to_string()
+        } else if executed > 0 {
+            "COMPLETED_ITERATION".to_string()
+        } else {
+            "READY".to_string()
+        };
+
+        RalphOrchestratorSnapshot {
+            protocol: "NEON_SWARM_RALPH_KARPATHY_V8".into(),
+            max_iterations_budget: self.ralph_max_budget,
+            iterations_executed: executed,
+            consecutive_stagnant_iterations: stagnant,
+            max_stagnant_before_halt: max_stagnant,
+            termination_state,
+            durable_files_present: present,
+            durable_files_total: DURABLE_SWARM_FILES.len(),
+            durable_files,
+            verified_requirements: verified_req,
+            total_requirements: total_req,
+            logged_experiments: logged_exps,
+            external_blockers,
+            history: self.ralph_history.clone(),
+        }
+    }
+
+    /// Executes one bounded, deterministic Ralph Loop + Karpathy cross-asset iteration across all
+    /// loaded Digital Twins (strictly 80% research partition; 20% holdout sealed), enforces Protocol §12
+    /// Anti-Stagnation if no dataset hash/result changed since the previous checkpoint, and persists
+    /// the checkpoint to SQLite WAL + AuditLedger + HindsightMemory.
+    pub fn run_ralph_iteration(&mut self) -> RalphIterationRecord {
+        let iter_num = (self.ralph_history.len() as u32) + 1;
+        let ts = chrono::Utc::now().to_rfc3339();
+        let cfg = Self::default_wave_cfg();
+        let results = run_cross_asset_sweep(&self.twins, &cfg);
+
+        // Signature of current cross-asset dataset hashes + trade counts to enforce Anti-Stagnation (§12)
+        let current_sig: Vec<(String, String, usize)> = results
+            .iter()
+            .map(|r| (r.symbol.clone(), r.dataset_sha256_short.clone(), r.total_trades))
+            .collect();
+        let prev_sig: Option<Vec<(String, String, usize)>> = self.ralph_history.last().map(|prev| {
+            prev.cross_asset_results
+                .iter()
+                .map(|r| (r.symbol.clone(), r.dataset_sha256_short.clone(), r.total_trades))
+                .collect()
+        });
+
+        let meaningful = prev_sig.as_ref() != Some(&current_sig);
+        let total_trades: usize = results.iter().map(|r| r.total_trades).sum();
+        let real_datasets = results.iter().filter(|r| !r.is_synthetic).count();
+
+        let (phase_outcome, summary) = if meaningful {
+            (
+                "MEANINGFUL_EXPERIMENT_COMPLETED".to_string(),
+                format!(
+                    "Iteration #{iter_num}: evaluated {} instruments ({} real CSV, {} synthetic; {} total trades on 80% research split, 20% holdout sealed) with exact randomization p-values + BH-FDR.",
+                    results.len(),
+                    real_datasets,
+                    results.len().saturating_sub(real_datasets),
+                    total_trades
+                ),
+            )
+        } else {
+            (
+                "HALTED_ANTI_STAGNATION_EXTERNAL_BLOCKERS".to_string(),
+                format!(
+                    "Iteration #{iter_num}: Anti-Stagnation Protocol (§12) triggered — all {} dataset hashes and cross-asset results are unchanged since Iteration #{}. Halting cleanly; import new real OHLCV CSV data or resolve external blockers in BLOCKERS.md before resuming.",
+                    results.len(),
+                    iter_num.saturating_sub(1)
+                ),
+            )
+        };
+
+        let record = RalphIterationRecord {
+            iteration_num: iter_num,
+            timestamp_utc: ts,
+            phase_outcome,
+            meaningful_progress: meaningful,
+            cross_asset_results: results,
+            summary,
+        };
+
+        self.state_store.save_ralph_iteration(&record);
+        self.ralph_history.push(record.clone());
+
+        let now_ms = self
+            .twins
+            .get(&self.active_symbol)
+            .map(|t| t.virtual_clock_ms)
+            .unwrap_or(0);
+        let _ = self.audit.append(
+            now_ms,
+            "ralph-orchestrator",
+            "RALPH_ITERATION",
+            &record.summary,
+            &serde_json::json!({
+                "iteration_num": record.iteration_num,
+                "phase_outcome": record.phase_outcome,
+                "meaningful_progress": record.meaningful_progress,
+            }),
+        );
+        if meaningful {
+            let _ = self.memory.retain(MemoryRecord {
+                id: format!("MEM-RALPH-ITER-{iter_num}"),
+                bank: MemoryBank::ResearchHypotheses,
+                instrument: None,
+                timeframe: Some("15m/5m".into()),
+                regime: Some("CROSS_ASSET_SWEEP".into()),
+                strategy_version: "1.0.0".into(),
+                source_hash: "RALPH_ORCHESTRATOR".into(),
+                event_time_ms: now_ms,
+                outcome_available_at_ms: now_ms,
+                confidence: 0.85,
+                content: record.summary.clone(),
+                tags: vec!["RALPH_LOOP".into(), "CROSS_ASSET".into()],
+            });
+        }
+
+        record
     }
 
     pub fn summarize_actual_fills(&self) -> ActualFillsSummary {
@@ -856,6 +1138,7 @@ pub type SharedSupervisor = Arc<Mutex<SupervisorEngine>>;
 struct HealthResponse {
     status: &'static str,
     storage_mode: String,
+    config_source: String,
     uptime_secs: u64,
     execution_mode: &'static str,
     allow_automated_live_submission: bool,
@@ -872,6 +1155,7 @@ async fn get_health(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     Json(HealthResponse {
         status: if guard.kill_switch_engaged { "KILL_SWITCH_HALTED" } else { "HEALTHY_PAPER_ONLY" },
         storage_mode: guard.storage_mode.clone(),
+        config_source: guard.config_source.clone(),
         uptime_secs: guard.started_at.elapsed().as_secs(),
         execution_mode: "PAPER_SIMULATOR_DEFAULT",
         allow_automated_live_submission: false,
@@ -978,6 +1262,7 @@ async fn get_market(
         "total_bars": twin.total_bars(),
         "hidden_future_bars": twin.total_bars().saturating_sub(twin.cursor_index + 1),
         "dataset_sha256": twin.dataset_sha256,
+        "is_synthetic": pipe.snapshot.is_synthetic,
         "bars": twin.visible_bars(tf),
         "m15_bars": twin.visible_bars(Timeframe::M15),
         "h1_bars": twin.visible_bars(Timeframe::H1),
@@ -1657,6 +1942,68 @@ async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
     }
 }
 
+#[derive(Deserialize)]
+struct MarketCsvImportReq {
+    symbol: String,
+    timeframe: Option<String>,
+    csv_text: String,
+    source_label: Option<String>,
+}
+
+async fn post_market_import_csv(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<MarketCsvImportReq>,
+) -> impl IntoResponse {
+    let tf = match req.timeframe.as_deref().unwrap_or("M5").to_uppercase().as_str() {
+        "M1" | "1M" => Timeframe::M1,
+        "M15" | "15M" => Timeframe::M15,
+        "H1" | "1H" => Timeframe::H1,
+        _ => Timeframe::M5,
+    };
+    let src = req
+        .source_label
+        .unwrap_or_else(|| "USER_OHLCV_CSV".to_string());
+    let mut guard = st.lock().unwrap();
+    match guard.import_market_ohlcv_csv(&req.symbol, tf, &req.csv_text, &src) {
+        Ok(report) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "status": "IMPORTED_REAL_OHLCV",
+                "is_synthetic": false,
+                "report": report,
+            })),
+        ),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "status": "REJECTED",
+                "error": err,
+            })),
+        ),
+    }
+}
+
+async fn get_orchestrator(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    Json(guard.orchestrator_snapshot())
+}
+
+async fn post_orchestrator_run_iteration(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    let rec = guard.run_ralph_iteration();
+    let snap = guard.orchestrator_snapshot();
+    Json(serde_json::json!({
+        "iteration": rec,
+        "snapshot": snap,
+    }))
+}
+
+async fn post_memory_sync_upstream(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    let report = guard.memory.probe_upstream_stats(MemoryBank::WaveExamples);
+    Json(report)
+}
+
 pub fn build_router(state: SharedSupervisor) -> Router {
     let allowed_origins = [
         HeaderValue::from_static("http://127.0.0.1:8787"),
@@ -1684,6 +2031,7 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/kill-switch", post(post_kill_switch))
         .route("/api/overview", get(get_overview))
         .route("/api/market", get(get_market))
+        .route("/api/market/import-csv", post(post_market_import_csv))
         .route("/api/replay/control", post(post_replay_control))
         .route("/api/paper/order", post(post_paper_order))
         .route("/api/backtest", get(get_backtest))
@@ -1696,10 +2044,13 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/memory", get(get_memory))
         .route("/api/memory/recall", post(post_memory_recall))
         .route("/api/memory/reflect", post(post_memory_reflect))
+        .route("/api/memory/sync-upstream", post(post_memory_sync_upstream))
         .route("/api/benchmarks", get(get_benchmarks))
         .route("/api/experiments", get(get_experiments))
         .route("/api/journal/import-csv", post(post_journal_import_csv))
         .route("/api/journal/actual-fills", get(get_journal_actual_fills))
+        .route("/api/orchestrator", get(get_orchestrator))
+        .route("/api/orchestrator/run-iteration", post(post_orchestrator_run_iteration))
         .route("/ws/stream", get(ws_stream))
         .fallback_service(static_ui)
         .layer(cors)

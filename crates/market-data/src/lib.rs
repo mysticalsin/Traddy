@@ -457,6 +457,129 @@ pub fn generate_synthetic_icc_dataset(
     bars
 }
 
+/// Parses an external TradingView / MT4 / MT5 OHLCV CSV (`time,open,high,low,close[,volume]`).
+/// Supports RFC3339 / ISO-8601 timestamps, `YYYY-MM-DD HH:MM:SS` UTC, Unix epoch seconds, and Unix milliseconds.
+/// Stamps every bar `is_synthetic: false` and runs `validate_bar_series` for gap/duplicate/OHLC integrity.
+pub fn parse_ohlcv_csv(
+    symbol: &str,
+    timeframe: Timeframe,
+    csv_text: &str,
+    source_label: &str,
+) -> Result<(Vec<Candle>, DataQualityReport), MarketDataError> {
+    use std::str::FromStr;
+
+    let sym = symbol.trim().to_uppercase();
+    if sym.is_empty() {
+        return Err(MarketDataError::Integrity("symbol cannot be empty".into()));
+    }
+    let src = if source_label.trim().is_empty() {
+        "USER_OHLCV_CSV".to_string()
+    } else {
+        source_label.trim().to_string()
+    };
+    let tf_ms = timeframe.duration_ms();
+    let mut candles = Vec::new();
+
+    for (line_idx, raw_line) in csv_text.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_lowercase();
+        if line_idx == 0
+            && (lower.starts_with("time")
+                || lower.starts_with("date")
+                || lower.contains("open,high,low,close"))
+        {
+            continue;
+        }
+        let cols: Vec<&str> = line
+            .split(',')
+            .map(|s| s.trim().trim_matches('"'))
+            .collect();
+        if cols.len() < 5 {
+            return Err(MarketDataError::Integrity(format!(
+                "CSV line {}: expected at least 5 columns (time,open,high,low,close), found {}",
+                line_idx + 1,
+                cols.len()
+            )));
+        }
+        let open_time_ms = parse_timestamp_ms(cols[0]).ok_or_else(|| {
+            MarketDataError::Integrity(format!(
+                "CSV line {}: unparseable timestamp '{}'",
+                line_idx + 1,
+                cols[0]
+            ))
+        })?;
+        let parse_dec = |col_idx: usize, field: &str| -> Result<Decimal, MarketDataError> {
+            Decimal::from_str(cols[col_idx]).map_err(|_| {
+                MarketDataError::Integrity(format!(
+                    "CSV line {}: invalid {} '{}'",
+                    line_idx + 1,
+                    field,
+                    cols[col_idx]
+                ))
+            })
+        };
+        let open = parse_dec(1, "open")?;
+        let high = parse_dec(2, "high")?;
+        let low = parse_dec(3, "low")?;
+        let close = parse_dec(4, "close")?;
+        let volume = if cols.len() >= 6 && !cols[5].is_empty() {
+            parse_dec(5, "volume")?
+        } else {
+            Decimal::ZERO
+        };
+
+        let c = Candle {
+            symbol: sym.clone(),
+            timeframe,
+            open_time_ms,
+            close_time_ms: open_time_ms + tf_ms,
+            open,
+            high,
+            low,
+            close,
+            volume,
+            spread_ticks: 10,
+            is_closed: true,
+            source: src.clone(),
+            is_synthetic: false,
+        };
+        candles.push(c);
+    }
+
+    if candles.is_empty() {
+        return Err(MarketDataError::Integrity(
+            "OHLCV CSV contained zero valid bar rows".into(),
+        ));
+    }
+
+    let report = validate_bar_series(&candles);
+    Ok((candles, report))
+}
+
+fn parse_timestamp_ms(raw: &str) -> Option<i64> {
+    if let Ok(num) = raw.parse::<i64>() {
+        // Distinguish Unix seconds (~1e9..1e11) from Unix milliseconds (>= 1e12)
+        return Some(if num.abs() < 100_000_000_000 {
+            num * 1000
+        } else {
+            num
+        });
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return Some(dt.timestamp_millis());
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
+        return Some(naive.and_utc().timestamp_millis());
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, "%Y.%m.%d %H:%M") {
+        return Some(naive.and_utc().timestamp_millis());
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -496,5 +619,28 @@ mod tests {
             validate_bar_series(&a).dataset_sha256,
             validate_bar_series(&b).dataset_sha256
         );
+    }
+
+    #[test]
+    fn ohlcv_csv_parser_ingests_real_tradingview_format_and_flags_corrupt_ohlc() {
+        let clean_csv = "\
+time,open,high,low,close,volume
+2026-12-20T13:00:00Z,2650.00,2654.20,2649.10,2653.50,412
+2026-12-20T13:05:00Z,2653.50,2657.00,2652.80,2656.40,518
+1797772200,2656.40,2659.10,2655.90,2658.20,390
+";
+        let (bars, rep) =
+            parse_ohlcv_csv("XAUUSD", Timeframe::M5, clean_csv, "TRADINGVIEW_EXPORT").unwrap();
+        assert_eq!(bars.len(), 3);
+        assert!(rep.is_clean);
+        assert!(bars.iter().all(|b| !b.is_synthetic));
+        assert_eq!(bars[0].source, "TRADINGVIEW_EXPORT");
+        assert_eq!(bars[2].open_time_ms, 1_797_772_200_000);
+
+        let dirty_csv = "time,open,high,low,close,volume\n2026-12-20T13:00:00Z,2650.00,2640.00,2649.00,2651.00,10\n";
+        let (_, bad_rep) =
+            parse_ohlcv_csv("XAUUSD", Timeframe::M5, dirty_csv, "DIRTY_TEST").unwrap();
+        assert!(!bad_rep.is_clean);
+        assert_eq!(bad_rep.invalid_ohlc_count, 1);
     }
 }

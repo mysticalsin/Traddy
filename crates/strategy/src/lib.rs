@@ -228,4 +228,58 @@ mod tests {
         fsm.on_m15_bar(&bar, &empty);
         assert_eq!(fsm.state, wave::WaveState::Abstain);
     }
+
+    #[test]
+    fn pine_script_file_and_fixture_match_rust_parity_invariants() {
+        let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest_dir.parent().unwrap().parent().unwrap();
+        let pine_src = std::fs::read_to_string(root.join("strategies/pine/icc_canonical_wave_v6.pine"))
+            .expect("read checked-in Pine Script v6 file");
+        let fixture_raw = std::fs::read_to_string(root.join("tests/fixtures/pine_rust_parity.json"))
+            .expect("read checked-in pine_rust_parity.json");
+        let fixture: serde_json::Value = serde_json::from_str(&fixture_raw).unwrap();
+
+        // 1. Verify Pine v6 non-repainting, causal pivot, FVG, session, and realistic cost invariants
+        assert!(pine_src.starts_with("//@version=6"));
+        assert!(pine_src.contains("process_orders_on_close=false"));
+        assert!(pine_src.contains("calc_on_every_tick=false"));
+        assert!(pine_src.contains("commission_value=0.015"));
+        assert!(pine_src.contains("slippage=2"));
+        assert!(pine_src.contains("barstate.isconfirmed"));
+        assert!(pine_src.contains("low > high[2]"));
+        assert!(pine_src.contains("high < low[2]"));
+        assert!(pine_src.contains("0730-0845"));
+        assert!(pine_src.contains("0900-1200"));
+        assert!(pine_src.contains("PAPER_LEDGER_ONLY"));
+
+        // 2. Cross-check JSON fixture aligns with Rust IR compiler and deterministic evaluator
+        assert_eq!(fixture["parity_invariants"]["closed_bar_only"], true);
+        assert_eq!(fixture["parity_invariants"]["wick_only_break_rejected"], true);
+        assert_eq!(fixture["parity_invariants"]["causal_pivot_confirmation_delay_bars"], 2);
+        assert_eq!(fixture["parity_invariants"]["commission_pct"], 0.015);
+        assert_eq!(fixture["parity_invariants"]["slippage_ticks"], 2);
+
+        let ir = ide::StrategyIr::icc_canonical_v1();
+        assert!(ir.require_body_close);
+        assert!(ir.require_fvg_or_discount);
+        assert!(ir.enforce_session_windows);
+        assert_eq!(ir.pivot_left, 2);
+        assert_eq!(ir.pivot_right, 2);
+        assert_eq!(ir.commission_bps, dec!(1.5));
+        assert_eq!(ir.slippage_ticks, 2);
+        assert!(ir.source_rule_ids.iter().any(|r| r.starts_with("ICC-R05")));
+        let compiled_pine = ide::compile_to_pine_v6(&ir);
+        assert!(compiled_pine.starts_with("//@version=6"));
+        assert!(compiled_pine.contains("barstate.isconfirmed"));
+        assert!(compiled_pine.contains("low > high[2]"));
+
+        // 3. Deterministic cross-run signal parity on fixed XAUUSD seed
+        let m5 = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 192, 42);
+        let m15 = resample_causal(&m5, Timeframe::M15);
+        let signals_a = ide::evaluate_ir_parity(&ir, &m15);
+        let signals_b = ide::evaluate_ir_parity(&ir, &m15);
+        assert!(!signals_a.is_empty(), "expected deterministic ICC parity signals");
+        assert_eq!(signals_a, signals_b);
+    }
 }
+

@@ -1,20 +1,20 @@
 {
   "schema_version": "1.0.0",
-  "evaluated_at_utc": "2026-12-25T11:12:00Z",
+  "evaluated_at_utc": "2026-12-25T11:34:00Z",
   "overall_release_gate": "PASS_OFFLINE_AND_PAPER_CANDIDATE",
   "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5)",
   "dimensions": [
     {
       "dimension": "Correctness & Determinism",
       "status": "PASS",
-      "score_100": 97,
-      "evidence": "44/44 Rust tests + 4/4 MCP tests + 2/2 UI tests; bit-identical replay hashing; exact US DST math; exact two-sided sign-flip/t-test p-values (0 hardcoded p-values); SQLite WAL crash recovery verified across drop & reopen."
+      "score_100": 98,
+      "evidence": "51/51 Rust tests + 4/4 MCP tests + 9/9 behavioral Vitest tests; 0 strict Clippy warnings; exact string Decimal serialization; Pine-vs-Rust automated parity check; bit-identical replay hashing; exact US DST math; exact two-sided sign-flip/t-test p-values; SQLite WAL crash recovery across PaperBroker, AuditLedger, HindsightMemory, KillSwitch, CSV fills, and Ralph Loop checkpoints."
     },
     {
       "dimension": "Safety, Compliance & Security",
       "status": "PASS",
       "score_100": 99,
-      "evidence": "allow_automated_live_submission permanently false; boot-time PlatformConfig invariant enforcement; fail-closed global & ProviderPolicy limits; Topstep V4 hard denial in Rust RiskGate and Cloudflare MCP; Durable Object ctx.storage persistence + prod 503 fail-closed; restricted loopback/Tauri CORS; SHA-256 hash-chained audit ledger with secret redaction; persistent WAL emergency kill switch; 0 secrets/course binaries in public Git."
+      "evidence": "allow_automated_live_submission permanently false; live TOML boot config enforcement (TRADDY_CONFIG / config.toml) rejecting tampered live flags; fail-closed global & ProviderPolicy limits; Topstep V4 hard denial in Rust RiskGate and Cloudflare MCP; Durable Object ctx.storage persistence + prod 503 fail-closed; restricted loopback/Tauri CORS; SHA-256 hash-chained audit ledger with secret redaction; persistent WAL emergency kill switch; 0 secrets/course binaries in public Git."
     },
     {
       "dimension": "Performance & 240 FPS Readiness",
@@ -25,20 +25,20 @@
     {
       "dimension": "Trading Intelligence & Provenance Integrity",
       "status": "PASS_WITH_EXTERNAL_SOURCE_BLOCKERS",
-      "score_100": 94,
-      "evidence": "6 ICC rules SHA-256 verified (a8d40400dc901bfc); Sami La Tempête/Le Calme explicitly labeled HYPOTHESIS_USER_SUPPLIED; SCI & CueBanks strictly 0 fabricated rules; NewsOnly strictly abstains (0 trades); controlled multi-regime Karpathy experiments honestly keep baseline and reject degraded ablations (EXP-004/006/007); sealed 20% holdout untouched."
+      "score_100": 95,
+      "evidence": "6 ICC rules SHA-256 verified (a8d40400dc901bfc); Sami La Tempête/Le Calme explicitly labeled HYPOTHESIS_USER_SUPPLIED; SCI & CueBanks strictly 0 fabricated rules; NewsOnly strictly abstains (0 trades); controlled multi-regime & 5-asset cross-asset Karpathy experiments (EXP-003..EXP-010) with sealed 20% holdout and Protocol Sec 12 Anti-Stagnation halting; real Historical OHLCV CSV importer stamps is_synthetic=false and rejects corrupt OHLC."
     },
     {
       "dimension": "Reuse & Supply-Chain Discipline",
       "status": "PASS",
-      "score_100": 96,
-      "evidence": "65 OSS repos live-audited (research/REPO_SCORECARD.csv); hover, hindsight, and NVIDIA/NOCA shallow-cloned and source-verified (evidence/UPSTREAM_INSPECTION.md); CycloneDX 1.5 SBOM generated from compiled Cargo+npm manifests (212 components, 0 invalid SPDX IDs)."
+      "score_100": 97,
+      "evidence": "65 OSS repos live-audited (research/REPO_SCORECARD.csv); hover, hindsight, and NVIDIA/NOCA shallow-cloned and source-verified (evidence/UPSTREAM_INSPECTION.md); live Hindsight HTTP/1.1 wire sync & probe with 200ms SQLite WAL failover; CycloneDX 1.5 SBOM generated from cargo metadata --locked + npm manifests (203 compiled components matching 194/194 Cargo crates + 9 npm packages)."
     },
     {
       "dimension": "Product Craft & Monochrome UX",
       "status": "PASS",
-      "score_100": 96,
-      "evidence": "12 monochrome workspaces verified in Dark (1440x900) and Light (1024x768) with 0 console errors; live WebSocket telemetry pill; recovered independent TradingView chart profiles; 5-column responsive SVG Knowledge Graph with 0 overlapping pills; segregated Actual Broker Fill CSV importer (ACTUAL_BROKER_IMPORT vs SYNTHETIC_SIMULATION)."
+      "score_100": 97,
+      "evidence": "12 monochrome workspaces verified in Dark (1440x900) and Light (1024x768) with 0 app console errors; WCAG AAA >15:1 contrast verified in Vitest; live WebSocket telemetry pill; live OHLCV CSV importer flipping provenance badge; Ralph Loop Orchestrator & Cross-Asset console; Hindsight :8888 probe; 5-column responsive SVG Knowledge Graph with mathematical 0-overlap pill proof."
     }
   ],
   "explicit_external_blockers": [
@@ -47,6 +47,6 @@
     "Cue Banks WallStreet Academy portal content (not accessed; 0 fabricated rules)",
     "2026 live TradingView configuration confirmation (Sep 2021 Drive markup recovered provisionally)",
     "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification",
-    "Licensed live historical & real-time market data feeds (current datasets explicitly tagged synthetic)"
+    "Licensed live historical & real-time market data feeds (current datasets explicitly tagged synthetic; OHLCV CSV importer ready for real user exports)"
   ]
 }

@@ -593,12 +593,67 @@ fn default_expiry() -> u64 {
     30
 }
 
+fn de_decimal_flexible<'de, D>(deserializer: D) -> Result<Decimal, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct DecVisitor;
+    impl<'de> serde::de::Visitor<'de> for DecVisitor {
+        type Value = Decimal;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a decimal string or number")
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Decimal, E> {
+            Decimal::from_str_exact(v)
+                .or_else(|_| v.parse::<Decimal>())
+                .map_err(E::custom)
+        }
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Decimal, E> {
+            Ok(Decimal::from(v))
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Decimal, E> {
+            Ok(Decimal::from(v))
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Decimal, E> {
+            Decimal::try_from(v).map_err(E::custom)
+        }
+    }
+    deserializer.deserialize_any(DecVisitor)
+}
+
+fn de_opt_decimal_flexible<'de, D>(deserializer: D) -> Result<Option<Decimal>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum DecOrNull {
+        Str(String),
+        Int(i64),
+        Uint(u64),
+        Float(f64),
+    }
+    let opt = Option::<DecOrNull>::deserialize(deserializer)?;
+    match opt {
+        None => Ok(None),
+        Some(DecOrNull::Str(s)) => s.parse::<Decimal>().map(Some).map_err(serde::de::Error::custom),
+        Some(DecOrNull::Int(v)) => Ok(Some(Decimal::from(v))),
+        Some(DecOrNull::Uint(v)) => Ok(Some(Decimal::from(v))),
+        Some(DecOrNull::Float(v)) => Decimal::try_from(v).map(Some).map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RiskLimitsConfig {
+    #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
     pub max_position_quantity: Option<Decimal>,
+    #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
     pub max_risk_pct_per_trade: Option<Decimal>,
+    #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
     pub max_trade_loss_usd: Option<Decimal>,
+    #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
     pub max_daily_loss_pct: Option<Decimal>,
+    #[serde(default, deserialize_with = "de_opt_decimal_flexible")]
     pub max_total_drawdown_pct: Option<Decimal>,
     pub max_quote_age_ms: Option<i64>,
     pub max_spread_ticks: Option<i64>,
@@ -659,6 +714,7 @@ impl RiskLimitsConfig {
 pub struct ModelsConfig {
     pub routing_mode: ModelRoutingMode,
     pub network_inference: bool,
+    #[serde(deserialize_with = "de_decimal_flexible")]
     pub incremental_api_budget_usd: Decimal,
     pub allow_paid_api: bool,
     pub text_model: String,
@@ -717,6 +773,22 @@ impl Default for PlatformConfig {
 }
 
 impl PlatformConfig {
+    /// Parses a TOML configuration string and immediately enforces all non-negotiable safety invariants.
+    pub fn from_toml_str(src: &str) -> Result<Self, DomainError> {
+        let cfg: Self = toml::from_str(src)
+            .map_err(|e| DomainError::InvalidConfig(format!("TOML parse error: {e}")))?;
+        cfg.validate_safety_invariants()?;
+        Ok(cfg)
+    }
+
+    /// Loads a TOML configuration file from disk and immediately enforces all non-negotiable safety invariants.
+    pub fn from_toml_file(path: &std::path::Path) -> Result<Self, DomainError> {
+        let raw = std::fs::read_to_string(path).map_err(|e| {
+            DomainError::InvalidConfig(format!("failed to read config '{}': {e}", path.display()))
+        })?;
+        Self::from_toml_str(&raw)
+    }
+
     pub fn validate_safety_invariants(&self) -> Result<(), DomainError> {
         if self.execution.allow_automated_live_submission {
             return Err(DomainError::AutomatedLiveSubmissionForbidden);
@@ -807,6 +879,26 @@ mod tests {
         let risk = RiskLimitsConfig::default();
         assert!(!risk.is_complete());
         assert_eq!(risk.missing_fields().len(), 8);
+    }
+
+    #[test]
+    fn real_config_example_toml_parses_safely_and_tampered_live_toml_fails_closed() {
+        let example_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../config.example.toml");
+        let cfg = PlatformConfig::from_toml_file(&example_path)
+            .expect("config.example.toml must parse cleanly");
+        assert!(!cfg.execution.allow_automated_live_submission);
+        assert!(cfg.execution.require_manual_live_review);
+        assert_eq!(cfg.models.incremental_api_budget_usd, Decimal::ZERO);
+        assert!(!cfg.risk.is_complete(), "config.example.toml risk limits must remain unset (fail-closed)");
+
+        let tampered = std::fs::read_to_string(&example_path)
+            .unwrap()
+            .replace("allow_automated_live_submission = false", "allow_automated_live_submission = true");
+        assert_eq!(
+            PlatformConfig::from_toml_str(&tampered).unwrap_err(),
+            DomainError::AutomatedLiveSubmissionForbidden
+        );
     }
 
     proptest! {

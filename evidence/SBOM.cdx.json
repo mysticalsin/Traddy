@@ -1,9 +1,9 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 2,
+  "version": 3,
   "metadata": {
-    "timestamp": "2026-12-25T11:06:17.012671+00:00",
+    "timestamp": "2026-12-25T11:28:39.586333+00:00",
     "component": {
       "type": "application",
       "name": "traddy-neon-swarm-v8",
@@ -19,7 +19,7 @@
     "properties": [
       {
         "name": "traddy:generation_method",
-        "value": "Generated directly from compiled cargo metadata + npm package.json manifests"
+        "value": "Generated directly from compiled cargo metadata --locked + npm package.json manifests"
       },
       {
         "name": "traddy:oss_research_scorecard",
@@ -43,14 +43,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -69,14 +61,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -95,14 +79,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -121,14 +97,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -147,14 +115,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -173,14 +133,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -199,14 +151,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -218,23 +162,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -246,23 +180,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -274,23 +198,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -309,14 +223,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -335,14 +241,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -361,14 +259,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -387,14 +277,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -413,14 +295,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -439,14 +313,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -458,23 +324,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "Apache-2.0"
-          }
+          "expression": "Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -493,14 +349,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -519,14 +367,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -538,23 +378,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -573,14 +403,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -599,14 +421,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -618,23 +432,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -653,14 +457,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -679,14 +475,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -705,14 +493,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -724,21 +504,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -757,14 +529,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -783,14 +547,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -809,14 +565,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -835,14 +583,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -861,14 +601,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -887,14 +619,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -906,23 +630,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -941,14 +655,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -967,14 +673,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -993,14 +691,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1019,14 +709,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1038,21 +720,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1064,21 +738,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1097,14 +763,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1123,14 +781,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1142,21 +792,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1168,21 +810,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "Apache-2.0  OR  MIT"
+          "expression": "Apache-2.0 / MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1201,14 +835,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1227,14 +853,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1253,14 +871,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1279,14 +889,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1305,14 +907,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1324,23 +918,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1359,14 +943,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1385,14 +961,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1411,14 +979,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1437,14 +997,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1463,14 +1015,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1489,14 +1033,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1515,14 +1051,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1541,14 +1069,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1560,23 +1080,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1588,23 +1098,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1616,23 +1116,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1651,14 +1141,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1677,14 +1159,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1696,23 +1170,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1724,23 +1188,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1759,14 +1213,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1785,14 +1231,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1811,14 +1249,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1837,14 +1267,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1863,14 +1285,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1889,14 +1303,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1915,14 +1321,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1934,23 +1332,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1969,14 +1357,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -1995,14 +1375,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2014,23 +1386,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2049,14 +1411,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2075,14 +1429,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2101,14 +1447,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2120,23 +1458,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2148,23 +1476,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2176,23 +1494,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2211,14 +1519,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2237,14 +1537,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2263,14 +1555,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2289,14 +1573,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2315,14 +1591,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2341,14 +1609,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2367,14 +1627,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2393,14 +1645,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2419,14 +1663,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2445,14 +1681,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2464,21 +1692,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2497,14 +1717,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2523,14 +1735,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2549,14 +1753,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2575,14 +1771,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2601,14 +1789,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2627,14 +1807,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2653,14 +1825,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2679,14 +1843,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2705,14 +1861,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2731,14 +1879,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2757,14 +1897,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2783,14 +1915,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2809,14 +1933,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2835,14 +1951,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2861,14 +1969,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2887,14 +1987,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2913,14 +2005,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2932,23 +2016,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2960,23 +2034,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -2988,23 +2052,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3023,14 +2077,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3049,14 +2095,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3068,21 +2106,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3101,14 +2131,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3127,14 +2149,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3153,14 +2167,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3179,14 +2185,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3205,14 +2203,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3231,14 +2221,24 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "serde_spanned",
+      "version": "0.6.9",
+      "purl": "pkg:cargo/serde_spanned@0.6.9",
+      "scope": "required",
+      "licenses": [
         {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
         {
-          "name": "traddy:workspace_member",
-          "value": "false"
+          "name": "traddy:ecosystem",
+          "value": "rust-cargo"
         }
       ]
     },
@@ -3250,21 +2250,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3283,14 +2275,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3309,14 +2293,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3328,23 +2304,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3363,14 +2329,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3389,14 +2347,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3408,23 +2358,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3443,14 +2383,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3469,14 +2401,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3495,14 +2419,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3521,14 +2437,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3540,23 +2448,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "Apache-2.0"
-          }
+          "expression": "Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3575,14 +2473,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3601,14 +2491,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3627,14 +2509,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3653,14 +2527,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3679,14 +2545,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3705,14 +2563,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3724,23 +2574,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3752,23 +2592,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3780,23 +2610,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3808,23 +2628,49 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "toml",
+      "version": "0.8.23",
+      "purl": "pkg:cargo/toml@0.8.23",
+      "scope": "required",
+      "licenses": [
         {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
         {
-          "name": "traddy:workspace_member",
-          "value": "false"
+          "name": "traddy:ecosystem",
+          "value": "rust-cargo"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "toml_datetime",
+      "version": "0.6.11",
+      "purl": "pkg:cargo/toml_datetime@0.6.11",
+      "scope": "required",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "traddy:ecosystem",
+          "value": "rust-cargo"
         }
       ]
     },
@@ -3843,14 +2689,24 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "toml_edit",
+      "version": "0.22.27",
+      "purl": "pkg:cargo/toml_edit@0.22.27",
+      "scope": "required",
+      "licenses": [
         {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
         {
-          "name": "traddy:workspace_member",
-          "value": "false"
+          "name": "traddy:ecosystem",
+          "value": "rust-cargo"
         }
       ]
     },
@@ -3869,14 +2725,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3895,14 +2743,24 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "toml_write",
+      "version": "0.1.2",
+      "purl": "pkg:cargo/toml_write@0.1.2",
+      "scope": "required",
+      "licenses": [
         {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "properties": [
         {
-          "name": "traddy:workspace_member",
-          "value": "false"
+          "name": "traddy:ecosystem",
+          "value": "rust-cargo"
         }
       ]
     },
@@ -3914,23 +2772,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3942,23 +2790,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3970,23 +2808,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -3998,23 +2826,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4026,23 +2844,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4054,23 +2862,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4082,23 +2880,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4110,23 +2898,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4138,23 +2916,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4166,443 +2934,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-adapter",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-adapter@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-audit",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-audit@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-desktop",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-desktop@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-domain",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-domain@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-indicators",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-indicators@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-inference",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-inference@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-market-data",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-market-data@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-memory",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-memory@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-observation",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-observation@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-paper-broker",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-paper-broker@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-render-bench",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-render-bench@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-replay",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-replay@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-risk",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-risk@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-strategy",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-strategy@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
-        }
-      ]
-    },
-    {
-      "type": "application",
-      "name": "traddy-supervisor",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/traddy-supervisor@0.8.0",
-      "scope": "required",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "traddy:ecosystem",
-          "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "true"
         }
       ]
     },
@@ -4621,14 +2959,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4647,14 +2977,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4673,14 +2995,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4699,14 +3013,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4725,14 +3031,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4751,14 +3049,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4777,14 +3067,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4796,23 +3078,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4824,21 +3096,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4850,21 +3114,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4876,21 +3132,13 @@
       "scope": "required",
       "licenses": [
         {
-          "expression": "MIT OR Apache-2.0"
+          "expression": "MIT/Apache-2.0"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4909,14 +3157,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4935,14 +3175,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4961,14 +3193,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -4987,14 +3211,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5013,14 +3229,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5039,14 +3247,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5065,14 +3265,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5091,14 +3283,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5117,14 +3301,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5143,14 +3319,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5169,14 +3337,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5195,14 +3355,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5221,14 +3373,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5247,14 +3391,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5273,14 +3409,24 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "winnow",
+      "version": "0.7.15",
+      "purl": "pkg:cargo/winnow@0.7.15",
+      "scope": "required",
+      "licenses": [
         {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
         {
-          "name": "traddy:workspace_member",
-          "value": "false"
+          "name": "traddy:ecosystem",
+          "value": "rust-cargo"
         }
       ]
     },
@@ -5292,23 +3438,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5327,14 +3463,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5353,14 +3481,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5379,14 +3499,6 @@
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5398,23 +3510,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "id": "MIT"
-          }
+          "expression": "MIT"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
           "value": "rust-cargo"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
-        },
-        {
-          "name": "traddy:workspace_member",
-          "value": "false"
         }
       ]
     },
@@ -5426,19 +3528,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "name": "Verified via npm package manifest"
-          }
+          "expression": "See package manifest"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
-          "value": "workstation-npm"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
+          "value": "npm:apps/workstation/package.json"
         }
       ]
     },
@@ -5450,19 +3546,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "name": "Verified via npm package manifest"
-          }
+          "expression": "See package manifest"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
-          "value": "workstation-npm"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
+          "value": "npm:apps/workstation/package.json"
         }
       ]
     },
@@ -5474,19 +3564,13 @@
       "scope": "required",
       "licenses": [
         {
-          "license": {
-            "name": "Verified via npm package manifest"
-          }
+          "expression": "See package manifest"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
-          "value": "workstation-npm"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
+          "value": "npm:apps/workstation/package.json"
         }
       ]
     },
@@ -5494,23 +3578,17 @@
       "type": "library",
       "name": "@types/react",
       "version": "18.3.18",
-      "purl": "pkg:npm/%40types/react@18.3.18",
+      "purl": "pkg:npm/@types/react@18.3.18",
       "scope": "optional",
       "licenses": [
         {
-          "license": {
-            "name": "Verified via npm package manifest"
-          }
+          "expression": "See package manifest"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
-          "value": "workstation-npm"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
+          "value": "npm:apps/workstation/package.json"
         }
       ]
     },
@@ -5518,23 +3596,17 @@
       "type": "library",
       "name": "@types/react-dom",
       "version": "18.3.5",
-      "purl": "pkg:npm/%40types/react-dom@18.3.5",
+      "purl": "pkg:npm/@types/react-dom@18.3.5",
       "scope": "optional",
       "licenses": [
         {
-          "license": {
-            "name": "Verified via npm package manifest"
-          }
+          "expression": "See package manifest"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
-          "value": "workstation-npm"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
+          "value": "npm:apps/workstation/package.json"
         }
       ]
     },
@@ -5542,23 +3614,17 @@
       "type": "library",
       "name": "@vitejs/plugin-react",
       "version": "4.3.4",
-      "purl": "pkg:npm/%40vitejs/plugin-react@4.3.4",
+      "purl": "pkg:npm/@vitejs/plugin-react@4.3.4",
       "scope": "optional",
       "licenses": [
         {
-          "license": {
-            "name": "Verified via npm package manifest"
-          }
+          "expression": "See package manifest"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
-          "value": "workstation-npm"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
+          "value": "npm:apps/workstation/package.json"
         }
       ]
     },
@@ -5570,19 +3636,13 @@
       "scope": "optional",
       "licenses": [
         {
-          "license": {
-            "name": "Verified via npm package manifest"
-          }
+          "expression": "See package manifest"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
-          "value": "workstation-npm"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
+          "value": "npm:apps/workstation/package.json"
         }
       ]
     },
@@ -5594,19 +3654,13 @@
       "scope": "optional",
       "licenses": [
         {
-          "license": {
-            "name": "Verified via npm package manifest"
-          }
+          "expression": "See package manifest"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
-          "value": "workstation-npm"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
+          "value": "npm:apps/workstation/package.json"
         }
       ]
     },
@@ -5618,19 +3672,13 @@
       "scope": "optional",
       "licenses": [
         {
-          "license": {
-            "name": "Verified via npm package manifest"
-          }
+          "expression": "See package manifest"
         }
       ],
       "properties": [
         {
           "name": "traddy:ecosystem",
-          "value": "workstation-npm"
-        },
-        {
-          "name": "traddy:compiled_dependency",
-          "value": "true"
+          "value": "npm:apps/workstation/package.json"
         }
       ]
     }

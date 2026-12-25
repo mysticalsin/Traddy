@@ -478,6 +478,146 @@ impl HindsightMemory {
         }
         Ok(affected > 0)
     }
+
+    /// Attempts live HTTP/1.1 wire delivery to upstream `hindsightai/hindsight@fc7ea87f381d`
+    /// (`POST /v1/default/banks/{bank_id}/memories`) with a strict 200ms timeout.
+    /// Automatically fails over to embedded SQLite WAL (`local_fallback_active = true`) if unreachable.
+    pub fn try_sync_retain_upstream(&mut self, record: &MemoryRecord) -> HindsightSyncReport {
+        let url = self.upstream_contract.retain_url(record.bank);
+        let payload = serde_json::json!({
+            "items": [{
+                "content": redact_secrets(&record.content),
+                "context": format!(
+                    "bank={} instrument={} timeframe={} regime={} strategy={} source_sha256={}",
+                    record.bank.as_str(),
+                    record.instrument.as_deref().unwrap_or("GLOBAL"),
+                    record.timeframe.as_deref().unwrap_or("MULTI"),
+                    record.regime.as_deref().unwrap_or("UNSPECIFIED"),
+                    record.strategy_version,
+                    record.source_hash
+                ),
+                "timestamp": record.event_time_ms,
+                "metadata": {
+                    "record_id": record.id,
+                    "outcome_available_at_ms": record.outcome_available_at_ms,
+                    "confidence": record.confidence,
+                    "tags": record.tags,
+                }
+            }]
+        })
+        .to_string();
+
+        self.send_upstream_http("POST", &url, Some(&payload))
+    }
+
+    /// Probes upstream `hindsightai/hindsight@fc7ea87f381d` (`GET /v1/default/banks/{bank_id}/stats`).
+    pub fn probe_upstream_stats(&mut self, bank: MemoryBank) -> HindsightSyncReport {
+        let url = self.upstream_contract.stats_url(bank);
+        self.send_upstream_http("GET", &url, None)
+    }
+
+    fn send_upstream_http(
+        &mut self,
+        method: &str,
+        full_url: &str,
+        body: Option<&str>,
+    ) -> HindsightSyncReport {
+        use std::io::{Read, Write};
+        use std::net::{TcpStream, ToSocketAddrs};
+        use std::time::Duration;
+
+        let stripped = full_url.strip_prefix("http://").unwrap_or(full_url);
+        let (host_port, path) = match stripped.find('/') {
+            Some(idx) => (&stripped[..idx], &stripped[idx..]),
+            None => (stripped, "/"),
+        };
+
+        let timeout = Duration::from_millis(200);
+        let addr = match host_port.to_socket_addrs().ok().and_then(|mut it| it.next()) {
+            Some(a) => a,
+            None => {
+                self.local_fallback_active = true;
+                return HindsightSyncReport {
+                    attempted_upstream: true,
+                    upstream_reachable: false,
+                    http_status: None,
+                    endpoint_url: full_url.to_string(),
+                    fallback_used: true,
+                    error: Some(format!("unresolvable upstream host '{host_port}'")),
+                };
+            }
+        };
+
+        let mut stream = match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(s) => s,
+            Err(e) => {
+                self.local_fallback_active = true;
+                return HindsightSyncReport {
+                    attempted_upstream: true,
+                    upstream_reachable: false,
+                    http_status: None,
+                    endpoint_url: full_url.to_string(),
+                    fallback_used: true,
+                    error: Some(format!("upstream unreachable (SQLite WAL fallback active): {e}")),
+                };
+            }
+        };
+        let _ = stream.set_read_timeout(Some(timeout));
+        let _ = stream.set_write_timeout(Some(timeout));
+
+        let req = if let Some(b) = body {
+            format!(
+                "{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+                b.len()
+            )
+        } else {
+            format!("{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n")
+        };
+
+        if let Err(e) = stream.write_all(req.as_bytes()) {
+            self.local_fallback_active = true;
+            return HindsightSyncReport {
+                attempted_upstream: true,
+                upstream_reachable: false,
+                http_status: None,
+                endpoint_url: full_url.to_string(),
+                fallback_used: true,
+                error: Some(format!("upstream write error: {e}")),
+            };
+        }
+
+        let mut resp = String::new();
+        let _ = stream.read_to_string(&mut resp);
+        let code = resp
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse::<u16>().ok());
+        let ok = matches!(code, Some(200..=299));
+        self.local_fallback_active = !ok;
+        HindsightSyncReport {
+            attempted_upstream: true,
+            upstream_reachable: ok,
+            http_status: code,
+            endpoint_url: full_url.to_string(),
+            fallback_used: !ok,
+            error: if ok {
+                None
+            } else {
+                Some(format!("upstream returned status {:?}", code))
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HindsightSyncReport {
+    pub attempted_upstream: bool,
+    pub upstream_reachable: bool,
+    pub http_status: Option<u16>,
+    pub endpoint_url: String,
+    pub fallback_used: bool,
+    pub error: Option<String>,
 }
 
 /// Typed Knowledge Graph (`KNOWLEDGE_GRAPH.md`) backed by `petgraph::DiGraph`.
@@ -671,5 +811,65 @@ mod tests {
         let counts = mem.bank_counts();
         assert_eq!(counts["APPROVED_RULES"], 0);
         assert_eq!(counts["RESEARCH_HYPOTHESES"], 1);
+    }
+
+    #[test]
+    fn upstream_http_wire_sync_delivers_and_fails_over_cleanly_to_local_wal() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        // Spin up a real local mock Hindsight v1 listener on an ephemeral port
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut captured_req = String::new();
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(250)));
+                let mut buf = [0u8; 4096];
+                if let Ok(n) = stream.read(&mut buf) {
+                    captured_req = String::from_utf8_lossy(&buf[..n]).to_string();
+                }
+                let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+                let _ = stream.write_all(resp.as_bytes());
+            }
+            captured_req
+        });
+
+        let mut mem = HindsightMemory::open_in_memory(&format!("http://{addr}")).unwrap();
+        let rec = mem
+            .retain(MemoryRecord {
+                id: "MEM-HTTP-WIRE-01".into(),
+                bank: MemoryBank::WaveExamples,
+                instrument: Some("XAUUSD".into()),
+                timeframe: Some("15m".into()),
+                regime: Some("TREND".into()),
+                strategy_version: "1.0.0".into(),
+                source_hash: "a8d40400dc901bfc".into(),
+                event_time_ms: 10_000,
+                outcome_available_at_ms: 12_000,
+                confidence: 0.91,
+                content: "Wire sync test with secret=sk-ant-neverleak9999999".into(),
+                tags: vec!["WIRE_TEST".into()],
+            })
+            .unwrap();
+        let sync = mem.try_sync_retain_upstream(&rec);
+        let captured = server.join().unwrap();
+        assert!(sync.upstream_reachable);
+        assert_eq!(sync.http_status, Some(200));
+        assert!(!sync.fallback_used);
+        assert!(!mem.local_fallback_active);
+        assert!(captured.starts_with("POST /v1/default/banks/traddy-wave-examples/memories HTTP/1.1"));
+        assert!(!captured.contains("sk-ant-neverleak"));
+
+        // Now test unreachable port -> automatic failover back to local SQLite WAL
+        let dead_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_addr = dead_listener.local_addr().unwrap();
+        drop(dead_listener);
+        let mut offline_mem =
+            HindsightMemory::open_in_memory(&format!("http://{dead_addr}")).unwrap();
+        let fail_sync = offline_mem.probe_upstream_stats(MemoryBank::WaveExamples);
+        assert!(!fail_sync.upstream_reachable);
+        assert!(fail_sync.fallback_used);
+        assert!(offline_mem.local_fallback_active);
     }
 }

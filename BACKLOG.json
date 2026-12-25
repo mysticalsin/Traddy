@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-12-25T11:12:00Z",
+  "updated_at_utc": "2026-12-25T11:34:00Z",
   "backlog": [
     {
       "id": "B-01",
@@ -11,7 +11,7 @@
     {
       "id": "B-02",
       "priority": "P0",
-      "title": "Align Hindsight Rust adapter to verified upstream HTTP endpoints + add SQLite WAL disk crash-recovery mode to supervisor",
+      "title": "Align Hindsight Rust adapter to verified upstream HTTP endpoints + live 200ms wire sync/probe with SQLite WAL failover + crash-recovery mode",
       "status": "DONE"
     },
     {
@@ -23,31 +23,43 @@
     {
       "id": "B-04",
       "priority": "P0",
-      "title": "Karpathy Quant Loop: run 6 controlled multi-regime trading experiments with sealed holdout, exact randomization p-values & BH-FDR; record kept & rejected hypotheses",
+      "title": "Karpathy Quant Loop: run controlled multi-regime & 5-instrument cross-asset experiments (EXP-003..EXP-010) with sealed holdout, exact randomization p-values & BH-FDR",
       "status": "DONE"
     },
     {
       "id": "B-05",
       "priority": "P0",
-      "title": "Build comprehensive failure-injection & HTTP/WS integration test suite + eliminate all Cargo/Clippy warnings",
+      "title": "Build comprehensive failure-injection, TOML boot fail-closed, OHLCV CSV import, Pine parity & Ralph WAL tests (51/51 Rust, 0 Clippy warnings)",
       "status": "DONE"
     },
     {
       "id": "B-06",
       "priority": "P1",
-      "title": "Add WebSocket live stream (/ws/stream), Actual Broker Fill CSV importer, Live Experiments panel, and responsive 5-col SVG Knowledge Graph",
+      "title": "Add WebSocket live stream (/ws/stream), Actual Broker Fill & Historical OHLCV CSV importers, Ralph Orchestrator console, Hindsight probe, and 9 behavioral Vitest tests",
       "status": "DONE"
     },
     {
       "id": "B-07",
       "priority": "P0",
-      "title": "Launch fresh independent final audit subagents (code/security + dark/light visual QA), remediate all High/Medium findings, and obtain independent PASS sign-off",
+      "title": "Build standalone persistent Ralph Loop + Karpathy CLI (traddy_ralph) with SQLite WAL checkpoints and Protocol Sec 12 Anti-Stagnation halting",
       "status": "DONE"
     },
     {
       "id": "B-08",
+      "priority": "P0",
+      "title": "Execute fresh independent Iteration 3 audits (code/security/protocol + dark/light browser visual QA) and obtain independent PASS sign-off (0 Critical/High/Medium)",
+      "status": "DONE"
+    },
+    {
+      "id": "B-09",
+      "priority": "P2_POLISH",
+      "title": "Optional Iteration 4 hardening from Audit Low observations: tag sample TV CSV fixture explicitly, enforce addr.ip().is_loopback() + tag redaction in Hindsight wire client, wire TOML [wave]/[models] overrides, allow leading blank line in OHLCV CSV parser",
+      "status": "DEFERRED_POST_EXTERNAL_BLOCKERS"
+    },
+    {
+      "id": "B-10",
       "priority": "EXTERNAL_BLOCKED",
-      "title": "Human inputs required for next phase: Sami/SCI/CueBanks missing course originals, 2026 TV confirmation, Apple Silicon 240Hz Metal capture, licensed market data credentials",
+      "title": "Human inputs required for next phase: Sami/SCI/CueBanks missing course originals, 2026 TV confirmation, Apple Silicon 240Hz Metal capture, licensed historical OHLCV/real-time market data feeds",
       "status": "BLOCKED_EXTERNAL_HUMAN"
     }
   ]

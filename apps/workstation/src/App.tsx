@@ -106,6 +106,7 @@ export const App: React.FC = () => {
   const [funded, setFunded] = useState<any>(null);
   const [library, setLibrary] = useState<any>(null);
   const [swarm, setSwarm] = useState<any>(null);
+  const [orchestrator, setOrchestrator] = useState<any>(null);
   const [memory, setMemory] = useState<any>(null);
   const [benchmarks, setBenchmarks] = useState<any>(null);
   const [experiments, setExperiments] = useState<any>(null);
@@ -191,6 +192,7 @@ export const App: React.FC = () => {
       api.library().then((d) => { setLibrary(d); setErrorBanner(""); }).catch(fail("Course Library"));
     } else if (workspace === "swarm") {
       api.swarm().then((d) => { setSwarm(d); setErrorBanner(""); }).catch(fail("Swarm & CLIs"));
+      api.orchestrator().then(setOrchestrator).catch(fail("Ralph Orchestrator"));
     } else if (workspace === "memory") {
       api.memory().then((d) => { setMemory(d); setErrorBanner(""); }).catch(fail("Hindsight Memory"));
     }
@@ -276,8 +278,17 @@ export const App: React.FC = () => {
             <option value="US30">US30 · Dow CFD</option>
             <option value="USDJPY">USDJPY · Spot FX</option>
           </select>
-          <span className="provenance-pill warn mono" title="Synthetic Replay · Paper-Only Default">
-            SYNTHETIC · PAPER ONLY
+          <span
+            className={`provenance-pill mono ${market?.is_synthetic === false ? "ok" : "warn"}`}
+            title={
+              market?.is_synthetic === false
+                ? "Real Imported OHLCV CSV · Paper-Only Default"
+                : "Synthetic Replay · Paper-Only Default"
+            }
+          >
+            {market?.is_synthetic === false
+              ? "REAL OHLCV CSV · PAPER ONLY"
+              : "SYNTHETIC · PAPER ONLY"}
           </span>
           <span className="provenance-pill ok mono" title="Default incremental API budget is $0.00">
             API $0.00
@@ -362,7 +373,9 @@ export const App: React.FC = () => {
             onRefresh={loadCore}
           />
         )}
-        {workspace === "market" && <MarketWorkspace market={market} />}
+        {workspace === "market" && (
+          <MarketWorkspace market={market} symbol={symbol} onRefresh={loadCore} />
+        )}
         {workspace === "news" && <NewsWorkspace news={news} />}
         {workspace === "strategy-ide" && (
           <StrategyIdeWorkspace ideData={ideData} onCompiled={setIdeData} />
@@ -392,7 +405,15 @@ export const App: React.FC = () => {
         )}
         {workspace === "funded-accounts" && <FundedAccountsWorkspace funded={funded} />}
         {workspace === "library" && <LibraryWorkspace library={library} />}
-        {workspace === "swarm" && <SwarmWorkspace swarm={swarm} />}
+        {workspace === "swarm" && (
+          <SwarmWorkspace
+            swarm={swarm}
+            orchestrator={orchestrator}
+            onRefreshOrchestrator={() =>
+              api.orchestrator().then(setOrchestrator).catch(() => {})
+            }
+          />
+        )}
         {workspace === "memory" && (
           <MemoryWorkspace
             memory={memory}

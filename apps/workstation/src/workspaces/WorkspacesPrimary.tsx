@@ -3,6 +3,7 @@ import { api } from "../api";
 import { CanvasChart, type ChartLayerToggles } from "../components/CanvasChart";
 import { EquityChart } from "../components/EquityChart";
 import type { ChartProfile, StrategyIr } from "../types";
+import { buildSampleTvOhlcvCsv, validateOhlcvCsvPreview } from "../utils/format";
 
 export const DEFAULT_LAYERS: ChartLayerToggles = {
   levels: true,
@@ -412,10 +413,40 @@ export const TerminalWorkspace: React.FC<{
 };
 
 /* ==================== 3. MARKET STATE ENGINE & CANONICAL SYMBOLS ==================== */
-export const MarketWorkspace: React.FC<{ market: any }> = ({ market }) => {
+export const MarketWorkspace: React.FC<{
+  market: any;
+  symbol: string;
+  onRefresh: () => void;
+}> = ({ market, symbol, onRefresh }) => {
+  const [csvText, setCsvText] = useState("");
+  const [sourceLabel, setSourceLabel] = useState("TRADINGVIEW_OHLCV_EXPORT");
+  const [importMsg, setImportMsg] = useState("");
+  const [importErr, setImportErr] = useState("");
+  const [importing, setImporting] = useState(false);
+
   if (!market) return <div className="panel">Loading Market State Engine...</div>;
   const s = market.snapshot;
   const wq = s.wave_quality;
+  const preview = csvText.trim() ? validateOhlcvCsvPreview(csvText) : null;
+
+  const submitOhlcvCsv = async () => {
+    setImporting(true);
+    setImportErr("");
+    setImportMsg("");
+    try {
+      const res = await api.importMarketCsv(symbol, "M5", csvText, sourceLabel);
+      const rep = res.report;
+      setImportMsg(
+        `IMPORTED ${rep.bar_count} REAL M5 BARS for ${rep.symbol} (is_synthetic=false, clean=${rep.is_clean}, gaps=${rep.gap_count}, SHA-256 ${String(rep.dataset_sha256).slice(0, 12)})`,
+      );
+      onRefresh();
+    } catch (e: any) {
+      setImportErr(`OHLCV CSV Rejected: ${e?.message || "invalid format"}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div className="stack">
       <div className="page-header">
@@ -425,7 +456,12 @@ export const MarketWorkspace: React.FC<{ market: any }> = ({ market }) => {
             Spot, CFD, Futures & ETF symbols strictly separated · NASDAQ_UNRESOLVED fails closed
           </p>
         </div>
-        <span className="tag mono">Snapshot {s.snapshot_id} · Feed Age {s.feed_age_ms}ms</span>
+        <div className="row">
+          <span className={`tag mono ${s.is_synthetic ? "warn" : "ok"}`}>
+            {s.is_synthetic ? "SYNTHETIC_SEED" : "USER_OHLCV_CSV (REAL)"}
+          </span>
+          <span className="tag mono">Snapshot {s.snapshot_id} · Feed Age {s.feed_age_ms}ms</span>
+        </div>
       </div>
 
       <div className="grid-4">
@@ -445,10 +481,77 @@ export const MarketWorkspace: React.FC<{ market: any }> = ({ market }) => {
           <div className="kpi-meta">Overlap ratio: {(wq.bar_overlap_ratio * 100).toFixed(1)}%</div>
         </div>
         <div className="panel">
-          <div className="kpi-label">Uncertainty Index</div>
-          <div className="kpi-value mono">{(s.uncertainty * 100).toFixed(0)}%</div>
-          <div className="kpi-meta">Synthetic provenance: {String(s.is_synthetic)}</div>
+          <div className="kpi-label">Data Provenance</div>
+          <div className="kpi-value mono" style={{ fontSize: 16 }}>
+            {s.is_synthetic ? "SYNTHETIC" : "REAL CSV"}
+          </div>
+          <div className="kpi-meta">
+            SHA-256: {String(market.dataset_sha256 || "").slice(0, 12)} · {market.total_bars} bars
+          </div>
         </div>
+      </div>
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">
+            Historical OHLCV CSV Market Data Importer — {symbol} (M5)
+          </h2>
+          <div className="row">
+            <button
+              className="btn small"
+              onClick={() => {
+                setCsvText(buildSampleTvOhlcvCsv(symbol, 40));
+                setImportErr("");
+                setImportMsg("");
+              }}
+            >
+              Load Sample 40-Bar TV CSV
+            </button>
+            <button
+              className="btn small primary"
+              disabled={importing || !csvText.trim()}
+              onClick={submitOhlcvCsv}
+            >
+              {importing ? "Validating..." : "Import Real OHLCV Bars"}
+            </button>
+          </div>
+        </div>
+        <div className="row" style={{ gap: 10 }}>
+          <input
+            className="input mono"
+            style={{ maxWidth: 260 }}
+            value={sourceLabel}
+            onChange={(e) => setSourceLabel(e.target.value)}
+            aria-label="OHLCV Source Label"
+            placeholder="Source provenance label"
+          />
+          {preview && (
+            <span className={`tag mono ${preview.malformedRows === 0 ? "ok" : "err"}`}>
+              Preview: {preview.validRows} valid · {preview.malformedRows} malformed
+            </span>
+          )}
+          <span className="text-muted" style={{ fontSize: 11.5 }}>
+            Supports TradingView ISO-8601 / Unix epoch and MT4 CSV (`time,open,high,low,close,volume`). Replaces active Digital Twin with `is_synthetic: false` and logs SHA-256 provenance.
+          </span>
+        </div>
+        <textarea
+          className="input mono"
+          rows={4}
+          aria-label="Historical OHLCV CSV Payload"
+          placeholder="time,open,high,low,close,volume&#10;2026-12-23T14:30:00Z,2652.00,2653.40,2651.20,2652.95,210"
+          value={csvText}
+          onChange={(e) => setCsvText(e.target.value)}
+        />
+        {importMsg && (
+          <div className="panel mono text-pos" style={{ padding: 8, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+            {importMsg}
+          </div>
+        )}
+        {importErr && (
+          <div className="panel mono text-neg" style={{ padding: 8, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+            {importErr}
+          </div>
+        )}
       </div>
 
       <div className="panel">
