@@ -127,8 +127,33 @@ mod tests {
         let news = news::NewsIntelligenceEngine::seeded();
         let t0 = news.vintages[0].vintage_time_ms;
         assert_eq!(news.events_as_of(t0 - 1).len(), 0);
-        assert_eq!(news.events_as_of(t0).len(), 1);
+        let at_t0 = news.events_as_of(t0);
+        // Simultaneous CPI + Core CPI releases are both visible at t0 and flag overlap
+        assert_eq!(at_t0.len(), 2);
+        assert!(!at_t0[0].overlapping_events.is_empty());
+        // Future BLS revision (+30d) MUST remain hidden at t0, then appear after revision_time_ms
+        assert!(at_t0[0].revised_prior.is_none());
+        assert!(at_t0[0].revision_history.is_empty());
+        let after_rev = news.events_as_of(t0 + 2_600_000_000);
+        assert_eq!(after_rev[0].revised_prior, Some(0.1));
+        assert_eq!(after_rev[0].revision_history.len(), 1);
         assert_eq!(news.vintages[0].sami_intensity(), Some(3)); // |0.1 - 0.3| / 0.12 = 1.67 => Intensity 3 (Fort)
+
+        // Bar-driven event study computes empirical returns + matched non-event control windows from real M5 bars!
+        let m5_bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 1152, 42);
+        let as_of_end = m5_bars.last().unwrap().close_time_ms;
+        let study = news.compute_bar_driven_event_study(&m5_bars, "XAUUSD", as_of_end, "ALL", "ALL");
+        assert!(study.summary.computed_from_bars);
+        assert!(study.summary.sample_size >= 5);
+        assert!(study.summary.overlapping_event_count >= 2);
+        assert!(study.observations.iter().all(|o| o.computed_from_bars));
+        // Future leakage check: evaluating strictly BEFORE Day 2 Claims excludes Day 2+ releases!
+        let study_early = news.compute_bar_driven_event_study(&m5_bars, "XAUUSD", t0 + 10_800_000, "ALL", "ALL");
+        assert!(study_early.summary.sample_size < study.summary.sample_size);
+        // Speech event carries qualitative transcript segments with explicit wave-confirmation requirement
+        let powell = news.vintages.iter().find(|v| v.is_speech).unwrap();
+        assert!(powell.transcript_segments.len() >= 2);
+        assert!(powell.transcript_segments.iter().all(|s| s.requires_wave_confirmation));
     }
 
     #[test]

@@ -1254,5 +1254,95 @@ async fn iteration6_strategy_ide_evolution_wal_lifecycle_and_calibration_api() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[tokio::test]
+async fn iteration7_arrow_parquet_bar_driven_news_and_observation_aria_api() {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_offline_vertical_slice(&workspace_root).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // 1. TRDYCOL2 is honest (`arrow_duckdb_compatible: false`), while Arrow IPC (`ARROW1`) and Parquet (`PAR1`) are genuinely compatible & round-trip verified!
+    let (code, col_body) = send_http_request(addr, "GET", "/api/market/export-columnar?symbol=XAUUSD", None).await;
+    assert_eq!(code, 200);
+    let col_json: serde_json::Value = serde_json::from_str(&col_body).unwrap();
+    assert_eq!(col_json["magic"], "TRDYCOL2");
+    assert_eq!(col_json["arrow_duckdb_compatible"], false);
+
+    let (code, arrow_body) = send_http_request(addr, "GET", "/api/market/export-arrow?symbol=XAUUSD", None).await;
+    assert_eq!(code, 200);
+    let arrow_json: serde_json::Value = serde_json::from_str(&arrow_body).unwrap();
+    assert_eq!(arrow_json["magic"], "ARROW1");
+    assert_eq!(arrow_json["round_trip_verified"], true);
+    assert_eq!(arrow_json["arrow_duckdb_compatible"], true);
+
+    let (code, pq_body) = send_http_request(addr, "GET", "/api/market/export-parquet?symbol=XAUUSD", None).await;
+    assert_eq!(code, 200);
+    let pq_json: serde_json::Value = serde_json::from_str(&pq_body).unwrap();
+    assert_eq!(pq_json["magic"], "PAR1");
+    assert_eq!(pq_json["compression"], "SNAPPY");
+    assert_eq!(pq_json["round_trip_verified"], true);
+    assert_eq!(pq_json["arrow_duckdb_compatible"], true);
+
+    // 2. Data quality & RawIngestManifest endpoint
+    let (code, dq_body) = send_http_request(addr, "GET", "/api/market/data-quality?symbol=XAUUSD", None).await;
+    assert_eq!(code, 200);
+    let dq_json: serde_json::Value = serde_json::from_str(&dq_body).unwrap();
+    assert_eq!(dq_json["quality_report"]["is_clean"], true);
+    assert!(dq_json["ingest_manifests"].as_array().unwrap().len() >= 5);
+
+    // 3. Bar-driven News Event Study with matched non-event controls & sealed holdout exclusion
+    let (code, news_body) = send_http_request(addr, "GET", "/api/news?symbol=XAUUSD&regime=ALL&surprise=ALL", None).await;
+    assert_eq!(code, 200);
+    let news_json: serde_json::Value = serde_json::from_str(&news_body).unwrap();
+    assert_eq!(news_json["sealed_holdout_excluded"], true);
+    let obs = news_json["observations"].as_array().unwrap();
+    assert!(!obs.is_empty());
+    assert!(obs.iter().all(|o| o["computed_from_bars"] == true));
+    // Verify Day 4 NFP (inside sealed holdout) is NOT leaked in point-in-time vintages!
+    let vintages = news_json["vintages"].as_array().unwrap();
+    assert!(!vintages.iter().any(|v| v["event_id"] == "EVT-US-NFP-2026-11-05"));
+
+    // 4. Broker adapter 9-method contracts & live health
+    let (code, adap_body) = send_http_request(addr, "GET", "/api/adapter/status", None).await;
+    assert_eq!(code, 200);
+    let adap_json: serde_json::Value = serde_json::from_str(&adap_body).unwrap();
+    let contracts = adap_json["broker_adapter_contracts"].as_array().unwrap();
+    assert_eq!(contracts.len(), 3);
+    assert!(contracts.iter().all(|c| c["capabilities"]["live_order_endpoint_exposed"] == false));
+
+    // 5. Semantic ARIA observation endpoint passes clean tree and fails closed on 2FA dialog!
+    let (code, obs_body) = send_http_request(addr, "GET", "/api/observation/status", None).await;
+    assert_eq!(code, 200);
+    let obs_json: serde_json::Value = serde_json::from_str(&obs_body).unwrap();
+    assert_eq!(obs_json["healthy"], true);
+    assert_eq!(obs_json["live_submit_click_allowed"], false);
+
+    let bad_aria = serde_json::json!({
+        "expected_account_alias": "LOCAL-PAPER-01",
+        "aria_tree": {
+            "role": "window",
+            "label": "Broker",
+            "focused": true,
+            "children": [
+                {"role": "alertdialog", "label": "2FA MFA Challenge", "focused": true, "children": []}
+            ]
+        }
+    })
+    .to_string();
+    let (code, bad_obs_body) = send_http_request(addr, "POST", "/api/observation/verify", Some(&bad_aria)).await;
+    assert_eq!(code, 422, "2FA dialog must fail closed: {bad_obs_body}");
+
+    server.abort();
+}
+
+
 
 

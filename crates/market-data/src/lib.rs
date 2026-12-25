@@ -8,6 +8,15 @@
 //!   and guaranteed hidden-future enforcement (no future bar or economic revision leakage!)
 //! - Deterministic seeded synthetic multi-regime dataset generator explicitly flagged `is_synthetic: true`.
 
+use arrow_array::{Array, Float64Array, Int64Array, RecordBatch};
+use arrow_ipc::reader::FileReader as ArrowFileReader;
+use arrow_ipc::writer::FileWriter as ArrowFileWriter;
+use arrow_schema::{DataType, Field, Schema};
+use bytes::Bytes;
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::ArrowWriter;
+use parquet::basic::Compression;
+use parquet::file::properties::WriterProperties;
 use rand::Rng;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -16,7 +25,9 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Cursor;
+use std::sync::Arc;
 use thiserror::Error;
 use traddy_domain::{Candle, InstrumentRegistry, InstrumentSpec, Quote, Timeframe};
 
@@ -28,7 +39,8 @@ pub enum MarketDataError {
     NotFound(String, Timeframe),
 }
 
-/// Zero-copy friendly columnar OHLCV arrays (Arrow/Parquet layout parity) for GPU/LOD rendering & analytics.
+/// Zero-copy friendly columnar OHLCV arrays with native Apache Arrow IPC (`ARROW1`),
+/// Snappy-compressed Apache Parquet (`PAR1`), and fast internal binary (`TRDYCOL2`) codecs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ColumnarBars {
     pub symbol: String,
@@ -98,6 +110,239 @@ impl ColumnarBars {
         self.open_times_ms.is_empty()
     }
 
+    fn timeframe_from_ms(tf_ms: i64) -> Result<Timeframe, MarketDataError> {
+        match tf_ms {
+            60_000 => Ok(Timeframe::M1),
+            300_000 => Ok(Timeframe::M5),
+            900_000 => Ok(Timeframe::M15),
+            1_800_000 => Ok(Timeframe::M30),
+            3_600_000 => Ok(Timeframe::H1),
+            14_400_000 => Ok(Timeframe::H4),
+            86_400_000 => Ok(Timeframe::D1),
+            other => Err(MarketDataError::Integrity(format!(
+                "unknown timeframe duration_ms {other}"
+            ))),
+        }
+    }
+
+    /// Converts OHLCV columns into a standard Apache Arrow `RecordBatch` with provenance metadata.
+    pub fn to_record_batch(&self) -> Result<RecordBatch, MarketDataError> {
+        let mut meta = HashMap::new();
+        meta.insert("traddy.symbol".into(), self.symbol.clone());
+        meta.insert(
+            "traddy.timeframe_ms".into(),
+            self.timeframe.duration_ms().to_string(),
+        );
+        meta.insert("traddy.dataset_sha256".into(), self.dataset_sha256.clone());
+        meta.insert("traddy.is_synthetic".into(), self.is_synthetic.to_string());
+
+        let schema = Arc::new(Schema::new_with_metadata(
+            vec![
+                Field::new("open_time_ms", DataType::Int64, false),
+                Field::new("close_time_ms", DataType::Int64, false),
+                Field::new("open", DataType::Float64, false),
+                Field::new("high", DataType::Float64, false),
+                Field::new("low", DataType::Float64, false),
+                Field::new("close", DataType::Float64, false),
+                Field::new("volume", DataType::Float64, false),
+            ],
+            meta,
+        ));
+
+        RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(self.open_times_ms.clone())),
+                Arc::new(Int64Array::from(self.close_times_ms.clone())),
+                Arc::new(Float64Array::from(self.opens.clone())),
+                Arc::new(Float64Array::from(self.highs.clone())),
+                Arc::new(Float64Array::from(self.lows.clone())),
+                Arc::new(Float64Array::from(self.closes.clone())),
+                Arc::new(Float64Array::from(self.volumes.clone())),
+            ],
+        )
+        .map_err(|e| MarketDataError::Integrity(format!("Arrow RecordBatch build error: {e}")))
+    }
+
+    fn from_record_batches(
+        schema: &Schema,
+        batches: &[RecordBatch],
+    ) -> Result<Self, MarketDataError> {
+        let meta = schema.metadata();
+        let symbol = meta
+            .get("traddy.symbol")
+            .cloned()
+            .unwrap_or_else(|| "UNKNOWN".into());
+        let tf_ms: i64 = meta
+            .get("traddy.timeframe_ms")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300_000);
+        let timeframe = Self::timeframe_from_ms(tf_ms)?;
+        let dataset_sha256 = meta.get("traddy.dataset_sha256").cloned().unwrap_or_default();
+        let is_synthetic = meta
+            .get("traddy.is_synthetic")
+            .map(|v| v == "true")
+            .unwrap_or(false);
+
+        let total_rows: usize = batches.iter().map(RecordBatch::num_rows).sum();
+        let mut open_times_ms = Vec::with_capacity(total_rows);
+        let mut close_times_ms = Vec::with_capacity(total_rows);
+        let mut opens = Vec::with_capacity(total_rows);
+        let mut highs = Vec::with_capacity(total_rows);
+        let mut lows = Vec::with_capacity(total_rows);
+        let mut closes = Vec::with_capacity(total_rows);
+        let mut volumes = Vec::with_capacity(total_rows);
+
+        for batch in batches {
+            if batch.num_columns() < 7 {
+                return Err(MarketDataError::Integrity(
+                    "Arrow/Parquet batch has fewer than 7 OHLCV columns".into(),
+                ));
+            }
+            let c_open_t = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .ok_or_else(|| MarketDataError::Integrity("open_time_ms is not Int64".into()))?;
+            let c_close_t = batch
+                .column(1)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .ok_or_else(|| MarketDataError::Integrity("close_time_ms is not Int64".into()))?;
+            let c_o = batch
+                .column(2)
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .ok_or_else(|| MarketDataError::Integrity("open is not Float64".into()))?;
+            let c_h = batch
+                .column(3)
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .ok_or_else(|| MarketDataError::Integrity("high is not Float64".into()))?;
+            let c_l = batch
+                .column(4)
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .ok_or_else(|| MarketDataError::Integrity("low is not Float64".into()))?;
+            let c_c = batch
+                .column(5)
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .ok_or_else(|| MarketDataError::Integrity("close is not Float64".into()))?;
+            let c_v = batch
+                .column(6)
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .ok_or_else(|| MarketDataError::Integrity("volume is not Float64".into()))?;
+
+            if c_open_t.null_count() > 0 || c_c.null_count() > 0 {
+                return Err(MarketDataError::Integrity(
+                    "null values encountered in non-nullable OHLCV Arrow columns".into(),
+                ));
+            }
+            open_times_ms.extend_from_slice(c_open_t.values());
+            close_times_ms.extend_from_slice(c_close_t.values());
+            opens.extend_from_slice(c_o.values());
+            highs.extend_from_slice(c_h.values());
+            lows.extend_from_slice(c_l.values());
+            closes.extend_from_slice(c_c.values());
+            volumes.extend_from_slice(c_v.values());
+        }
+
+        Ok(Self {
+            symbol,
+            timeframe,
+            open_times_ms,
+            close_times_ms,
+            opens,
+            highs,
+            lows,
+            closes,
+            volumes,
+            dataset_sha256,
+            is_synthetic,
+        })
+    }
+
+    /// Serializes to standard Apache Arrow IPC File Format (`ARROW1` header/footer, zero-copy compatible with DuckDB/Polars/PyArrow).
+    pub fn to_arrow_ipc_bytes(&self) -> Result<Vec<u8>, MarketDataError> {
+        let batch = self.to_record_batch()?;
+        let mut out = Vec::new();
+        {
+            let mut writer = ArrowFileWriter::try_new(&mut out, &batch.schema())
+                .map_err(|e| MarketDataError::Integrity(format!("Arrow IPC writer init: {e}")))?;
+            writer
+                .write(&batch)
+                .map_err(|e| MarketDataError::Integrity(format!("Arrow IPC write: {e}")))?;
+            writer
+                .finish()
+                .map_err(|e| MarketDataError::Integrity(format!("Arrow IPC finish: {e}")))?;
+        }
+        Ok(out)
+    }
+
+    /// Decodes a standard Apache Arrow IPC File (`ARROW1`), failing closed on corruption or schema mismatch.
+    pub fn from_arrow_ipc_bytes(bytes: &[u8]) -> Result<Self, MarketDataError> {
+        if bytes.len() < 12 || &bytes[0..6] != b"ARROW1" {
+            return Err(MarketDataError::Integrity(
+                "invalid Apache Arrow IPC magic header (expected ARROW1)".into(),
+            ));
+        }
+        let cursor = Cursor::new(bytes);
+        let reader = ArrowFileReader::try_new(cursor, None)
+            .map_err(|e| MarketDataError::Integrity(format!("Arrow IPC reader error: {e}")))?;
+        let schema = reader.schema();
+        let mut batches = Vec::new();
+        for batch_res in reader {
+            let batch = batch_res
+                .map_err(|e| MarketDataError::Integrity(format!("Arrow IPC batch decode: {e}")))?;
+            batches.push(batch);
+        }
+        Self::from_record_batches(&schema, &batches)
+    }
+
+    /// Serializes to standard Snappy-compressed Apache Parquet (`PAR1` header/footer, DuckDB & Polars native).
+    pub fn to_parquet_bytes(&self) -> Result<Vec<u8>, MarketDataError> {
+        let batch = self.to_record_batch()?;
+        let props = WriterProperties::builder()
+            .set_compression(Compression::SNAPPY)
+            .build();
+        let mut out = Vec::new();
+        {
+            let mut writer = ArrowWriter::try_new(&mut out, batch.schema(), Some(props))
+                .map_err(|e| MarketDataError::Integrity(format!("Parquet writer init: {e}")))?;
+            writer
+                .write(&batch)
+                .map_err(|e| MarketDataError::Integrity(format!("Parquet write: {e}")))?;
+            writer
+                .close()
+                .map_err(|e| MarketDataError::Integrity(format!("Parquet close: {e}")))?;
+        }
+        Ok(out)
+    }
+
+    /// Decodes a standard Apache Parquet file (`PAR1`), failing closed on corrupt footers or pages.
+    pub fn from_parquet_bytes(bytes: &[u8]) -> Result<Self, MarketDataError> {
+        if bytes.len() < 12 || &bytes[0..4] != b"PAR1" || &bytes[bytes.len() - 4..] != b"PAR1" {
+            return Err(MarketDataError::Integrity(
+                "invalid Apache Parquet magic header/footer (expected PAR1)".into(),
+            ));
+        }
+        let builder = ParquetRecordBatchReaderBuilder::try_new(Bytes::from(bytes.to_vec()))
+            .map_err(|e| MarketDataError::Integrity(format!("Parquet reader init: {e}")))?;
+        let schema = builder.schema().clone();
+        let reader = builder
+            .build()
+            .map_err(|e| MarketDataError::Integrity(format!("Parquet reader build: {e}")))?;
+        let mut batches = Vec::new();
+        for batch_res in reader {
+            let batch = batch_res
+                .map_err(|e| MarketDataError::Integrity(format!("Parquet batch decode: {e}")))?;
+            batches.push(batch);
+        }
+        Self::from_record_batches(&schema, &batches)
+    }
+
     /// Fast 4-way unrolled 64-bit frame integrity hash (detects single-bit corruption & truncation
     /// at >1 GB/s without paying ~31 ms pure-software SHA-256 per 5.6 MB buffer; cryptographic
     /// dataset provenance remains embedded in `dataset_sha256`).
@@ -138,9 +383,9 @@ impl ColumnarBars {
         h ^ (h >> 32)
     }
 
-    /// Serializes columnar Struct-of-Arrays OHLCV buffers into a compact little-endian binary format
-    /// (`TRDYCOL2` magic + metadata + packed contiguous arrays + 64-bit unrolled frame checksum)
-    /// for high-throughput Arrow/DuckDB interchange and zero-parse reload.
+    /// Serializes columnar Struct-of-Arrays OHLCV buffers into Traddy's compact internal little-endian
+    /// binary snapshot format (`TRDYCOL2`). For standard cross-tool interchange with DuckDB, Polars,
+    /// or PyArrow, use `to_arrow_ipc_bytes()` (`ARROW1`) or `to_parquet_bytes()` (`PAR1`).
     pub fn to_binary_bytes(&self) -> Vec<u8> {
         let n = self.len();
         let sym_bytes = self.symbol.as_bytes();
@@ -212,19 +457,7 @@ impl ColumnarBars {
         let symbol = String::from_utf8(take(&mut pos, sym_len)?.to_vec())
             .map_err(|_| MarketDataError::Integrity("invalid UTF-8 symbol".into()))?;
         let tf_ms = i64::from_le_bytes(take(&mut pos, 8)?.try_into().unwrap());
-        let timeframe = match tf_ms {
-            60_000 => Timeframe::M1,
-            300_000 => Timeframe::M5,
-            900_000 => Timeframe::M15,
-            3_600_000 => Timeframe::H1,
-            14_400_000 => Timeframe::H4,
-            86_400_000 => Timeframe::D1,
-            other => {
-                return Err(MarketDataError::Integrity(format!(
-                    "unknown TRDYCOL2 timeframe duration_ms {other}"
-                )));
-            }
-        };
+        let timeframe = Self::timeframe_from_ms(tf_ms)?;
         let is_synthetic = take(&mut pos, 1)?[0] != 0;
         let sha_len = u32::from_le_bytes(take(&mut pos, 4)?.try_into().unwrap()) as usize;
         let dataset_sha256 = String::from_utf8(take(&mut pos, sha_len)?.to_vec())
@@ -286,6 +519,23 @@ impl ColumnarBars {
     }
 }
 
+/// Immutable raw-ingest provenance manifest per `DATA_INFRASTRUCTURE.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RawIngestManifest {
+    pub dataset_id: String,
+    pub symbol: String,
+    pub timeframe: Timeframe,
+    pub source: String,
+    pub license_metadata: String,
+    pub utc_offset_minutes: i32,
+    pub exchange_tz: String,
+    pub ingested_at_ms: i64,
+    pub bar_count: usize,
+    pub dataset_sha256: String,
+    pub is_synthetic: bool,
+    pub is_clean: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DataQualityReport {
     pub symbol: String,
@@ -296,12 +546,31 @@ pub struct DataQualityReport {
     pub unclosed_count: usize,
     pub non_monotonic_count: usize,
     pub invalid_ohlc_count: usize,
+    pub rollover_jump_count: usize,
+    pub rollover_jump_indices: Vec<usize>,
+    pub staleness_ms: Option<i64>,
+    pub is_stale: bool,
     pub cross_source_disagreement_bps: Option<f64>,
+    pub cross_source_exceeded: bool,
     pub dataset_sha256: String,
     pub is_clean: bool,
 }
 
 pub fn validate_bar_series(candles: &[Candle]) -> DataQualityReport {
+    validate_bar_series_with_options(candles, None, 0, 3.0, None, 25.0)
+}
+
+/// Full data-quality gate (`DATA_INFRASTRUCTURE.md`): detects OHLC corruption, unclosed bars,
+/// duplicates, non-monotonic timestamps, intraday gaps, futures contract rollover price-jump gaps,
+/// feed staleness, and cross-source price disagreement (fails closed when breached).
+pub fn validate_bar_series_with_options(
+    candles: &[Candle],
+    now_ms: Option<i64>,
+    max_age_ms: i64,
+    rollover_jump_threshold_pct: f64,
+    cross_source_quotes: Option<(&Quote, &Quote)>,
+    max_disagreement_bps: f64,
+) -> DataQualityReport {
     let symbol = candles.first().map(|c| c.symbol.clone()).unwrap_or_default();
     let timeframe = candles.first().map(|c| c.timeframe).unwrap_or(Timeframe::M5);
     let tf_ms = timeframe.duration_ms();
@@ -311,9 +580,11 @@ pub fn validate_bar_series(candles: &[Candle]) -> DataQualityReport {
     let mut unclosed_count = 0;
     let mut non_monotonic_count = 0;
     let mut invalid_ohlc_count = 0;
+    let mut rollover_jump_indices = Vec::new();
     let mut prev_open: Option<i64> = None;
+    let mut prev_close: Option<f64> = None;
 
-    for c in candles {
+    for (idx, c) in candles.iter().enumerate() {
         if c.validate().is_err() {
             invalid_ohlc_count += 1;
         }
@@ -331,14 +602,39 @@ pub fn validate_bar_series(candles: &[Candle]) -> DataQualityReport {
                 gap_count += 1;
             }
         }
+        if let Some(pc) = prev_close {
+            let cur_o = c.open.to_f64().unwrap_or(0.0);
+            if pc > 0.0 && cur_o > 0.0 {
+                let jump_pct = ((cur_o - pc).abs() / pc) * 100.0;
+                if jump_pct >= rollover_jump_threshold_pct {
+                    rollover_jump_indices.push(idx);
+                }
+            }
+        }
         prev_open = Some(c.open_time_ms);
+        prev_close = c.close.to_f64();
     }
+
+    let staleness_ms = now_ms.and_then(|now| {
+        candles
+            .last()
+            .map(|last| (now - last.close_time_ms).max(0))
+    });
+    let is_stale = staleness_ms.is_some_and(|age| max_age_ms > 0 && age > max_age_ms);
+
+    let cross_source_disagreement_bps =
+        cross_source_quotes.map(|(p, s)| cross_source_disagreement_bps(p, s));
+    let cross_source_exceeded =
+        cross_source_disagreement_bps.is_some_and(|bps| bps > max_disagreement_bps);
 
     let col = ColumnarBars::from_candles(&symbol, timeframe, candles);
     let is_clean = duplicate_count == 0
         && non_monotonic_count == 0
         && invalid_ohlc_count == 0
-        && unclosed_count == 0;
+        && unclosed_count == 0
+        && rollover_jump_indices.is_empty()
+        && !is_stale
+        && !cross_source_exceeded;
 
     DataQualityReport {
         symbol,
@@ -349,7 +645,12 @@ pub fn validate_bar_series(candles: &[Candle]) -> DataQualityReport {
         unclosed_count,
         non_monotonic_count,
         invalid_ohlc_count,
-        cross_source_disagreement_bps: None,
+        rollover_jump_count: rollover_jump_indices.len(),
+        rollover_jump_indices,
+        staleness_ms,
+        is_stale,
+        cross_source_disagreement_bps,
+        cross_source_exceeded,
         dataset_sha256: col.dataset_sha256,
         is_clean,
     }
@@ -1002,4 +1303,81 @@ time,open,high,low,close,volume
         let research = xag_twin.research_bars_excluding_holdout(0.20);
         assert_eq!(research.len(), 320);
     }
+
+    #[test]
+    fn arrow_ipc_and_parquet_round_trip_and_rollover_staleness_checks() {
+        let mut bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 320, 42);
+        let col = ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &bars);
+
+        // 1. Standard Apache Arrow IPC (`ARROW1`) round-trip & corruption rejection
+        let arrow_bytes = col.to_arrow_ipc_bytes().expect("serialize Arrow IPC");
+        assert!(arrow_bytes.starts_with(b"ARROW1"));
+        let dec_arrow = ColumnarBars::from_arrow_ipc_bytes(&arrow_bytes).expect("decode Arrow IPC");
+        assert_eq!(dec_arrow.symbol, col.symbol);
+        assert_eq!(dec_arrow.timeframe, col.timeframe);
+        assert_eq!(dec_arrow.dataset_sha256, col.dataset_sha256);
+        assert_eq!(dec_arrow.open_times_ms, col.open_times_ms);
+        assert_eq!(dec_arrow.closes, col.closes);
+        assert!(ColumnarBars::from_arrow_ipc_bytes(b"NOT_ARROW_DATA").is_err());
+
+        // 2. Standard Snappy Apache Parquet (`PAR1`) round-trip & corruption rejection
+        let pq_bytes = col.to_parquet_bytes().expect("serialize Parquet");
+        assert!(pq_bytes.starts_with(b"PAR1"));
+        assert!(pq_bytes.ends_with(b"PAR1"));
+        let dec_pq = ColumnarBars::from_parquet_bytes(&pq_bytes).expect("decode Parquet");
+        assert_eq!(dec_pq.symbol, col.symbol);
+        assert_eq!(dec_pq.timeframe, col.timeframe);
+        assert_eq!(dec_pq.dataset_sha256, col.dataset_sha256);
+        assert_eq!(dec_pq.open_times_ms, col.open_times_ms);
+        assert_eq!(dec_pq.closes, col.closes);
+        let mut bad_pq = pq_bytes.clone();
+        bad_pq[0] = b'X';
+        assert!(ColumnarBars::from_parquet_bytes(&bad_pq).is_err());
+
+        // 3. Rollover price-jump gap detection (+5% jump on bar 20)
+        let prev_c = bars[19].close;
+        bars[20].open = (prev_c * dec!(1.05)).round_dp(2);
+        bars[20].high = bars[20].open + dec!(2.00);
+        bars[20].low = bars[20].open - dec!(1.00);
+        bars[20].close = bars[20].open + dec!(0.50);
+        let rollover_rep = validate_bar_series(&bars);
+        assert!(!rollover_rep.is_clean);
+        assert!(rollover_rep.rollover_jump_count >= 1);
+        assert!(rollover_rep.rollover_jump_indices.contains(&20));
+
+        // 4. Staleness & cross-source disagreement fail closed
+        let clean_bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 64, 9);
+        let last_close_ms = clean_bars.last().unwrap().close_time_ms;
+        let q1 = Quote {
+            symbol: "XAUUSD".into(),
+            bid: dec!(2650.00),
+            ask: dec!(2650.20),
+            event_time_ms: last_close_ms,
+            ingestion_time_ms: last_close_ms + 5,
+            source: "FEED_A".into(),
+            is_synthetic: true,
+        };
+        let q2 = Quote {
+            symbol: "XAUUSD".into(),
+            bid: dec!(2665.00), // > 56 bps divergence!
+            ask: dec!(2665.20),
+            event_time_ms: last_close_ms,
+            ingestion_time_ms: last_close_ms + 5,
+            source: "FEED_B".into(),
+            is_synthetic: true,
+        };
+        let dq = validate_bar_series_with_options(
+            &clean_bars,
+            Some(last_close_ms + 60_000),
+            10_000,
+            3.0,
+            Some((&q1, &q2)),
+            25.0,
+        );
+        assert!(!dq.is_clean);
+        assert!(dq.is_stale);
+        assert!(dq.cross_source_exceeded);
+        assert!(dq.cross_source_disagreement_bps.unwrap() > 50.0);
+    }
 }
+

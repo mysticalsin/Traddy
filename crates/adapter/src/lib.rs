@@ -1,27 +1,41 @@
 //! Broker, Funded Account & TradingView Alert Adapter Contracts.
 //!
-//! Enforces BROKER_AND_FUNDED_ACCOUNTS.md & TRADINGVIEW_VALIDATION.md:
-//! - Standard typed contract (`capabilities`, `connection_status`, `list_accounts_readonly`,
-//!   `instrument_metadata`, `market_snapshot`, `positions_readonly`, `fills_readonly`, `paper_simulate`, `health`).
-//! - Zero real-money execution endpoints; Topstep remote triggers strictly forbidden.
+//! Enforces `BROKER_AND_FUNDED_ACCOUNTS.md` & `TRADINGVIEW_VALIDATION.md`:
+//! - Full 9-method typed `BrokerAdapter` trait (`capabilities`, `connection_status`,
+//!   `list_accounts_readonly`, `instrument_metadata`, `market_snapshot`, `positions_readonly`,
+//!   `fills_readonly`, `paper_simulate`, `health`) with provenance, freshness, and currency envelopes.
+//! - Zero real-money execution endpoints; Topstep remote triggers and Live Funded API strictly denied.
+//! - Concrete implementations: `LocalPaperSimAdapter`, `MockMt5ReadOnlyAdapter`, and
+//!   `MockTopstepPolicyLockedAdapter` verified by a comprehensive 7-mode contract failure test suite.
 //! - TradingView forward-paper alert receiver deduplicates event IDs and rejects stale/malformed alerts.
 
 use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
-use traddy_domain::Side;
+use traddy_domain::{InstrumentRegistry, Side};
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum AdapterError {
-    #[error("duplicate TradingView alert event_id '{0}' rejected")]
+    #[error("duplicate event_id '{0}' rejected")]
     DuplicateAlert(String),
-    #[error("stale alert: arrival delay {delay_ms}ms exceeds limit {max_ms}ms")]
+    #[error("stale feed/alert: delay {delay_ms}ms exceeds limit {max_ms}ms")]
     StaleAlert { delay_ms: i64, max_ms: i64 },
-    #[error("malformed alert payload: {0}")]
+    #[error("malformed payload: {0}")]
     MalformedAlert(String),
     #[error("live execution forbidden on adapter '{0}'")]
     LiveExecutionForbidden(String),
+    #[error("adapter '{0}' is disconnected")]
+    Disconnected(String),
+    #[error("wrong account isolation violation: expected '{expected}', got '{actual}'")]
+    WrongAccountIsolation { expected: String, actual: String },
+    #[error("symbol mismatch or unknown instrument '{0}'")]
+    SymbolMismatch(String),
+    #[error("account '{0}' was reset or liquidated — manual reconciliation required")]
+    AccountResetDetected(String),
+    #[error("provider policy denied action on '{adapter}': {reason}")]
+    PolicyDenied { adapter: String, reason: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +50,613 @@ pub struct AdapterDescriptor {
     pub status: String,
     pub verified_by_auditor: bool,
     pub compliance_notes: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ConnectionStatus {
+    Connected,
+    Degraded,
+    Disconnected,
+    PolicyLockedReadOnly,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdapterCapabilities {
+    pub adapter_id: String,
+    pub read_only_supported: bool,
+    pub paper_simulation_supported: bool,
+    pub live_order_endpoint_exposed: bool, // MUST ALWAYS be false
+    pub remote_order_trigger_allowed: bool,
+    pub max_feed_age_ms: i64,
+    pub supports_account_isolation: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdapterAccountInfo {
+    pub account_id: String,
+    pub provider: String,
+    pub account_type: String, // "LOCAL_PAPER" | "BROKER_DEMO" | "PROP_EVAL_READONLY" | "LIVE_FUNDED_POLICY_LOCKED"
+    pub currency: String,
+    pub balance: Decimal,
+    pub equity: Decimal,
+    pub is_reset_flagged: bool,
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdapterInstrumentInfo {
+    pub symbol: String,
+    pub broker_symbol: String,
+    pub tick_size: Decimal,
+    pub contract_multiplier: Decimal,
+    pub currency: String,
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdapterMarketSnapshot {
+    pub adapter_id: String,
+    pub symbol: String,
+    pub currency: String,
+    pub bid: Decimal,
+    pub ask: Decimal,
+    pub event_time_ms: i64,
+    pub freshness_age_ms: i64,
+    pub provenance: String,
+    pub is_synthetic: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdapterPosition {
+    pub account_id: String,
+    pub symbol: String,
+    pub side: Side,
+    pub quantity: Decimal,
+    pub entry_price: Decimal,
+    pub unrealized_pnl: Decimal,
+    pub currency: String,
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdapterFill {
+    pub fill_id: String,
+    pub account_id: String,
+    pub symbol: String,
+    pub side: Side,
+    pub quantity: Decimal,
+    pub fill_price: Decimal,
+    pub commission: Decimal,
+    pub currency: String,
+    pub filled_at_ms: i64,
+    pub is_paper_simulation: bool,
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PaperSimRequest {
+    pub idempotency_key: String,
+    pub account_id: String,
+    pub symbol: String,
+    pub side: Side,
+    pub quantity: Decimal,
+    pub requested_at_ms: i64,
+    pub is_remote_trigger: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdapterHealth {
+    pub adapter_id: String,
+    pub status: ConnectionStatus,
+    pub healthy: bool,
+    pub last_heartbeat_ms: i64,
+    pub feed_age_ms: i64,
+    pub alerts: Vec<String>,
+}
+
+/// Canonical 9-method Broker & Funded Account Adapter Contract (`BROKER_AND_FUNDED_ACCOUNTS.md`).
+/// Intentionally omits any live real-money order submission method at the Rust type level.
+pub trait BrokerAdapter: Send + Sync {
+    fn capabilities(&self) -> AdapterCapabilities;
+    fn connection_status(&self) -> ConnectionStatus;
+    fn list_accounts_readonly(&self) -> Result<Vec<AdapterAccountInfo>, AdapterError>;
+    fn instrument_metadata(&self, symbol: &str) -> Result<AdapterInstrumentInfo, AdapterError>;
+    fn market_snapshot(
+        &self,
+        symbol: &str,
+        now_ms: i64,
+    ) -> Result<AdapterMarketSnapshot, AdapterError>;
+    fn positions_readonly(&self, account_id: &str) -> Result<Vec<AdapterPosition>, AdapterError>;
+    fn fills_readonly(&self, account_id: &str) -> Result<Vec<AdapterFill>, AdapterError>;
+    fn paper_simulate(&mut self, req: PaperSimRequest) -> Result<AdapterFill, AdapterError>;
+    fn health(&self, now_ms: i64) -> AdapterHealth;
+}
+
+/// Active default in-process local paper simulation adapter.
+#[derive(Debug, Clone)]
+pub struct LocalPaperSimAdapter {
+    pub account: AdapterAccountInfo,
+    pub last_quote_ms: i64,
+    pub bid: Decimal,
+    pub ask: Decimal,
+    pub symbol: String,
+    pub seen_keys: HashSet<String>,
+    pub fills: Vec<AdapterFill>,
+    pub positions: Vec<AdapterPosition>,
+}
+
+impl LocalPaperSimAdapter {
+    pub fn new(account_id: &str, symbol: &str, bid: Decimal, ask: Decimal, now_ms: i64) -> Self {
+        Self {
+            account: AdapterAccountInfo {
+                account_id: account_id.into(),
+                provider: "NeonSwarmLocalPaper".into(),
+                account_type: "LOCAL_PAPER".into(),
+                currency: "USD".into(),
+                balance: dec!(100000),
+                equity: dec!(100000),
+                is_reset_flagged: false,
+                provenance: "LOCAL_PAPER_SIM_WAL".into(),
+            },
+            last_quote_ms: now_ms,
+            bid,
+            ask,
+            symbol: symbol.into(),
+            seen_keys: HashSet::new(),
+            fills: Vec::new(),
+            positions: Vec::new(),
+        }
+    }
+}
+
+impl BrokerAdapter for LocalPaperSimAdapter {
+    fn capabilities(&self) -> AdapterCapabilities {
+        AdapterCapabilities {
+            adapter_id: "local-paper-sim".into(),
+            read_only_supported: true,
+            paper_simulation_supported: true,
+            live_order_endpoint_exposed: false,
+            remote_order_trigger_allowed: false,
+            max_feed_age_ms: 5_000,
+            supports_account_isolation: true,
+        }
+    }
+
+    fn connection_status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+
+    fn list_accounts_readonly(&self) -> Result<Vec<AdapterAccountInfo>, AdapterError> {
+        Ok(vec![self.account.clone()])
+    }
+
+    fn instrument_metadata(&self, symbol: &str) -> Result<AdapterInstrumentInfo, AdapterError> {
+        let reg = InstrumentRegistry::canonical();
+        let spec = reg
+            .resolve(symbol)
+            .map_err(|_| AdapterError::SymbolMismatch(symbol.into()))?;
+        Ok(AdapterInstrumentInfo {
+            symbol: spec.symbol.clone(),
+            broker_symbol: spec.symbol.clone(),
+            tick_size: spec.tick_size,
+            contract_multiplier: spec.contract_multiplier,
+            currency: "USD".into(),
+            provenance: "CANONICAL_INSTRUMENT_REGISTRY".into(),
+        })
+    }
+
+    fn market_snapshot(
+        &self,
+        symbol: &str,
+        now_ms: i64,
+    ) -> Result<AdapterMarketSnapshot, AdapterError> {
+        if symbol != self.symbol {
+            return Err(AdapterError::SymbolMismatch(symbol.into()));
+        }
+        let age = (now_ms - self.last_quote_ms).max(0);
+        if age > 5_000 {
+            return Err(AdapterError::StaleAlert {
+                delay_ms: age,
+                max_ms: 5_000,
+            });
+        }
+        Ok(AdapterMarketSnapshot {
+            adapter_id: "local-paper-sim".into(),
+            symbol: self.symbol.clone(),
+            currency: "USD".into(),
+            bid: self.bid,
+            ask: self.ask,
+            event_time_ms: self.last_quote_ms,
+            freshness_age_ms: age,
+            provenance: "LOCAL_PAPER_SIM_TWIN".into(),
+            is_synthetic: true,
+        })
+    }
+
+    fn positions_readonly(&self, account_id: &str) -> Result<Vec<AdapterPosition>, AdapterError> {
+        if account_id != self.account.account_id {
+            return Err(AdapterError::WrongAccountIsolation {
+                expected: self.account.account_id.clone(),
+                actual: account_id.into(),
+            });
+        }
+        Ok(self.positions.clone())
+    }
+
+    fn fills_readonly(&self, account_id: &str) -> Result<Vec<AdapterFill>, AdapterError> {
+        if account_id != self.account.account_id {
+            return Err(AdapterError::WrongAccountIsolation {
+                expected: self.account.account_id.clone(),
+                actual: account_id.into(),
+            });
+        }
+        Ok(self.fills.clone())
+    }
+
+    fn paper_simulate(&mut self, req: PaperSimRequest) -> Result<AdapterFill, AdapterError> {
+        if req.is_remote_trigger {
+            return Err(AdapterError::PolicyDenied {
+                adapter: "local-paper-sim".into(),
+                reason: "remote order triggers are denied by default".into(),
+            });
+        }
+        if req.account_id != self.account.account_id {
+            return Err(AdapterError::WrongAccountIsolation {
+                expected: self.account.account_id.clone(),
+                actual: req.account_id,
+            });
+        }
+        if req.symbol != self.symbol {
+            return Err(AdapterError::SymbolMismatch(req.symbol));
+        }
+        if !self.seen_keys.insert(req.idempotency_key.clone()) {
+            return Err(AdapterError::DuplicateAlert(req.idempotency_key));
+        }
+        let px = match req.side {
+            Side::Buy => self.ask,
+            Side::Sell => self.bid,
+        };
+        let fill = AdapterFill {
+            fill_id: format!("SIM-FILL-{}", self.fills.len() + 1),
+            account_id: req.account_id,
+            symbol: req.symbol,
+            side: req.side,
+            quantity: req.quantity,
+            fill_price: px,
+            commission: dec!(1.50),
+            currency: "USD".into(),
+            filled_at_ms: req.requested_at_ms,
+            is_paper_simulation: true,
+            provenance: "LOCAL_PAPER_SIM_WAL".into(),
+        };
+        self.fills.push(fill.clone());
+        Ok(fill)
+    }
+
+    fn health(&self, now_ms: i64) -> AdapterHealth {
+        let age = (now_ms - self.last_quote_ms).max(0);
+        let mut alerts = Vec::new();
+        if age > 5_000 {
+            alerts.push(format!("STALE_FEED_{age}ms"));
+        }
+        AdapterHealth {
+            adapter_id: "local-paper-sim".into(),
+            status: if alerts.is_empty() {
+                ConnectionStatus::Connected
+            } else {
+                ConnectionStatus::Degraded
+            },
+            healthy: alerts.is_empty(),
+            last_heartbeat_ms: self.last_quote_ms,
+            feed_age_ms: age,
+            alerts,
+        }
+    }
+}
+
+/// Fault-injectable MetaTrader 5 Read-Only Exporter adapter for contract failure testing.
+#[derive(Debug, Clone)]
+pub struct MockMt5ReadOnlyAdapter {
+    pub connected: bool,
+    pub account: AdapterAccountInfo,
+    pub symbol: String,
+    pub bid: Decimal,
+    pub ask: Decimal,
+    pub last_quote_ms: i64,
+    pub max_feed_age_ms: i64,
+    pub seen_events: HashSet<String>,
+}
+
+impl MockMt5ReadOnlyAdapter {
+    pub fn demo(account_id: &str, symbol: &str, now_ms: i64) -> Self {
+        Self {
+            connected: true,
+            account: AdapterAccountInfo {
+                account_id: account_id.into(),
+                provider: "MetaTrader5_Demo".into(),
+                account_type: "BROKER_DEMO".into(),
+                currency: "USD".into(),
+                balance: dec!(100000),
+                equity: dec!(100125),
+                is_reset_flagged: false,
+                provenance: "MT5_MQL5_READONLY_EXPORTER".into(),
+            },
+            symbol: symbol.into(),
+            bid: dec!(2650.10),
+            ask: dec!(2650.30),
+            last_quote_ms: now_ms,
+            max_feed_age_ms: 5_000,
+            seen_events: HashSet::new(),
+        }
+    }
+}
+
+impl BrokerAdapter for MockMt5ReadOnlyAdapter {
+    fn capabilities(&self) -> AdapterCapabilities {
+        AdapterCapabilities {
+            adapter_id: "mt5-mql5-bridge".into(),
+            read_only_supported: true,
+            paper_simulation_supported: false,
+            live_order_endpoint_exposed: false,
+            remote_order_trigger_allowed: false,
+            max_feed_age_ms: self.max_feed_age_ms,
+            supports_account_isolation: true,
+        }
+    }
+
+    fn connection_status(&self) -> ConnectionStatus {
+        if self.connected {
+            ConnectionStatus::Connected
+        } else {
+            ConnectionStatus::Disconnected
+        }
+    }
+
+    fn list_accounts_readonly(&self) -> Result<Vec<AdapterAccountInfo>, AdapterError> {
+        if !self.connected {
+            return Err(AdapterError::Disconnected("mt5-mql5-bridge".into()));
+        }
+        if self.account.is_reset_flagged {
+            return Err(AdapterError::AccountResetDetected(
+                self.account.account_id.clone(),
+            ));
+        }
+        Ok(vec![self.account.clone()])
+    }
+
+    fn instrument_metadata(&self, symbol: &str) -> Result<AdapterInstrumentInfo, AdapterError> {
+        if !self.connected {
+            return Err(AdapterError::Disconnected("mt5-mql5-bridge".into()));
+        }
+        if symbol != self.symbol {
+            return Err(AdapterError::SymbolMismatch(symbol.into()));
+        }
+        Ok(AdapterInstrumentInfo {
+            symbol: self.symbol.clone(),
+            broker_symbol: format!("{}.m", self.symbol),
+            tick_size: dec!(0.01),
+            contract_multiplier: dec!(100),
+            currency: "USD".into(),
+            provenance: "MT5_MQL5_READONLY_EXPORTER".into(),
+        })
+    }
+
+    fn market_snapshot(
+        &self,
+        symbol: &str,
+        now_ms: i64,
+    ) -> Result<AdapterMarketSnapshot, AdapterError> {
+        if !self.connected {
+            return Err(AdapterError::Disconnected("mt5-mql5-bridge".into()));
+        }
+        if symbol != self.symbol {
+            return Err(AdapterError::SymbolMismatch(symbol.into()));
+        }
+        let age = (now_ms - self.last_quote_ms).max(0);
+        if age > self.max_feed_age_ms {
+            return Err(AdapterError::StaleAlert {
+                delay_ms: age,
+                max_ms: self.max_feed_age_ms,
+            });
+        }
+        Ok(AdapterMarketSnapshot {
+            adapter_id: "mt5-mql5-bridge".into(),
+            symbol: self.symbol.clone(),
+            currency: "USD".into(),
+            bid: self.bid,
+            ask: self.ask,
+            event_time_ms: self.last_quote_ms,
+            freshness_age_ms: age,
+            provenance: "MT5_MQL5_READONLY_EXPORTER".into(),
+            is_synthetic: true,
+        })
+    }
+
+    fn positions_readonly(&self, account_id: &str) -> Result<Vec<AdapterPosition>, AdapterError> {
+        if !self.connected {
+            return Err(AdapterError::Disconnected("mt5-mql5-bridge".into()));
+        }
+        if self.account.is_reset_flagged {
+            return Err(AdapterError::AccountResetDetected(account_id.into()));
+        }
+        if account_id != self.account.account_id {
+            return Err(AdapterError::WrongAccountIsolation {
+                expected: self.account.account_id.clone(),
+                actual: account_id.into(),
+            });
+        }
+        Ok(vec![])
+    }
+
+    fn fills_readonly(&self, account_id: &str) -> Result<Vec<AdapterFill>, AdapterError> {
+        if !self.connected {
+            return Err(AdapterError::Disconnected("mt5-mql5-bridge".into()));
+        }
+        if account_id != self.account.account_id {
+            return Err(AdapterError::WrongAccountIsolation {
+                expected: self.account.account_id.clone(),
+                actual: account_id.into(),
+            });
+        }
+        Ok(vec![])
+    }
+
+    fn paper_simulate(&mut self, req: PaperSimRequest) -> Result<AdapterFill, AdapterError> {
+        if !self.seen_events.insert(req.idempotency_key.clone()) {
+            return Err(AdapterError::DuplicateAlert(req.idempotency_key));
+        }
+        Err(AdapterError::LiveExecutionForbidden(
+            "mt5-mql5-bridge (read-only exporter)".into(),
+        ))
+    }
+
+    fn health(&self, now_ms: i64) -> AdapterHealth {
+        let age = (now_ms - self.last_quote_ms).max(0);
+        let mut alerts = Vec::new();
+        if !self.connected {
+            alerts.push("DISCONNECTED".into());
+        }
+        if age > self.max_feed_age_ms {
+            alerts.push(format!("STALE_FEED_{age}ms"));
+        }
+        if self.account.is_reset_flagged {
+            alerts.push("ACCOUNT_RESET_RECONCILIATION_REQUIRED".into());
+        }
+        AdapterHealth {
+            adapter_id: "mt5-mql5-bridge".into(),
+            status: if !self.connected {
+                ConnectionStatus::Disconnected
+            } else if !alerts.is_empty() {
+                ConnectionStatus::Degraded
+            } else {
+                ConnectionStatus::Connected
+            },
+            healthy: alerts.is_empty(),
+            last_heartbeat_ms: self.last_quote_ms,
+            feed_age_ms: age,
+            alerts,
+        }
+    }
+}
+
+/// Policy-locked TopstepX / ProjectX adapter enforcing Mandatory V4 Compliance Override.
+#[derive(Debug, Clone)]
+pub struct MockTopstepPolicyLockedAdapter {
+    pub account_id: String,
+    pub last_quote_ms: i64,
+}
+
+impl MockTopstepPolicyLockedAdapter {
+    pub fn new(account_id: &str, now_ms: i64) -> Self {
+        Self {
+            account_id: account_id.into(),
+            last_quote_ms: now_ms,
+        }
+    }
+}
+
+impl BrokerAdapter for MockTopstepPolicyLockedAdapter {
+    fn capabilities(&self) -> AdapterCapabilities {
+        AdapterCapabilities {
+            adapter_id: "topstepx-projectx".into(),
+            read_only_supported: true,
+            paper_simulation_supported: false,
+            live_order_endpoint_exposed: false,
+            remote_order_trigger_allowed: false,
+            max_feed_age_ms: 5_000,
+            supports_account_isolation: true,
+        }
+    }
+
+    fn connection_status(&self) -> ConnectionStatus {
+        ConnectionStatus::PolicyLockedReadOnly
+    }
+
+    fn list_accounts_readonly(&self) -> Result<Vec<AdapterAccountInfo>, AdapterError> {
+        Ok(vec![AdapterAccountInfo {
+            account_id: self.account_id.clone(),
+            provider: "TopstepX_ProjectX".into(),
+            account_type: "LIVE_FUNDED_POLICY_LOCKED".into(),
+            currency: "USD".into(),
+            balance: dec!(50000),
+            equity: dec!(50000),
+            is_reset_flagged: false,
+            provenance: "TOPSTEP_POLICY_LOCKED_OBSERVATION_ONLY".into(),
+        }])
+    }
+
+    fn instrument_metadata(&self, symbol: &str) -> Result<AdapterInstrumentInfo, AdapterError> {
+        let reg = InstrumentRegistry::canonical();
+        let spec = reg
+            .resolve(symbol)
+            .map_err(|_| AdapterError::SymbolMismatch(symbol.into()))?;
+        Ok(AdapterInstrumentInfo {
+            symbol: spec.symbol.clone(),
+            broker_symbol: spec.symbol.clone(),
+            tick_size: spec.tick_size,
+            contract_multiplier: spec.contract_multiplier,
+            currency: "USD".into(),
+            provenance: "TOPSTEP_OBSERVATION_ONLY".into(),
+        })
+    }
+
+    fn market_snapshot(
+        &self,
+        symbol: &str,
+        now_ms: i64,
+    ) -> Result<AdapterMarketSnapshot, AdapterError> {
+        let age = (now_ms - self.last_quote_ms).max(0);
+        Ok(AdapterMarketSnapshot {
+            adapter_id: "topstepx-projectx".into(),
+            symbol: symbol.into(),
+            currency: "USD".into(),
+            bid: dec!(21150.00),
+            ask: dec!(21150.50),
+            event_time_ms: self.last_quote_ms,
+            freshness_age_ms: age,
+            provenance: "TOPSTEP_POLICY_LOCKED_READONLY".into(),
+            is_synthetic: true,
+        })
+    }
+
+    fn positions_readonly(&self, account_id: &str) -> Result<Vec<AdapterPosition>, AdapterError> {
+        if account_id != self.account_id {
+            return Err(AdapterError::WrongAccountIsolation {
+                expected: self.account_id.clone(),
+                actual: account_id.into(),
+            });
+        }
+        Ok(vec![])
+    }
+
+    fn fills_readonly(&self, account_id: &str) -> Result<Vec<AdapterFill>, AdapterError> {
+        if account_id != self.account_id {
+            return Err(AdapterError::WrongAccountIsolation {
+                expected: self.account_id.clone(),
+                actual: account_id.into(),
+            });
+        }
+        Ok(vec![])
+    }
+
+    fn paper_simulate(&mut self, _req: PaperSimRequest) -> Result<AdapterFill, AdapterError> {
+        Err(AdapterError::PolicyDenied {
+            adapter: "topstepx-projectx".into(),
+            reason: "Topstep Mandatory V4 Override: Live Funded ProjectX API & remote/automated order triggers are HARD DENIED; use LocalPaperSimAdapter for paper simulation.".into(),
+        })
+    }
+
+    fn health(&self, now_ms: i64) -> AdapterHealth {
+        AdapterHealth {
+            adapter_id: "topstepx-projectx".into(),
+            status: ConnectionStatus::PolicyLockedReadOnly,
+            healthy: true,
+            last_heartbeat_ms: self.last_quote_ms,
+            feed_age_ms: (now_ms - self.last_quote_ms).max(0),
+            alerts: vec!["POLICY_LOCKED_OBSERVATION_ONLY".into()],
+        }
+    }
 }
 
 pub fn default_adapter_registry() -> Vec<AdapterDescriptor> {
@@ -158,21 +779,34 @@ impl ForwardPaperLedger {
         max_delay_ms: i64,
     ) -> Result<(), AdapterError> {
         if alert.event_id.trim().is_empty() || alert.strategy_hash.trim().is_empty() {
-            self.rejected.push((alert.event_id.clone(), "MALFORMED_MISSING_ID_OR_HASH".into()));
-            return Err(AdapterError::MalformedAlert("missing event_id or strategy_hash".into()));
+            self.rejected
+                .push((alert.event_id.clone(), "MALFORMED_MISSING_ID_OR_HASH".into()));
+            return Err(AdapterError::MalformedAlert(
+                "missing event_id or strategy_hash".into(),
+            ));
         }
         if !alert.is_closed_bar {
-            self.rejected.push((alert.event_id.clone(), "UNCLOSED_INTRABAR_ALERT_REJECTED".into()));
-            return Err(AdapterError::MalformedAlert("only closed-bar alerts accepted by default".into()));
+            self.rejected.push((
+                alert.event_id.clone(),
+                "UNCLOSED_INTRABAR_ALERT_REJECTED".into(),
+            ));
+            return Err(AdapterError::MalformedAlert(
+                "only closed-bar alerts accepted by default".into(),
+            ));
         }
         if !self.seen_event_ids.insert(alert.event_id.clone()) {
-            self.rejected.push((alert.event_id.clone(), "DUPLICATE_ALERT".into()));
+            self.rejected
+                .push((alert.event_id.clone(), "DUPLICATE_ALERT".into()));
             return Err(AdapterError::DuplicateAlert(alert.event_id));
         }
         let delay = (alert.arrival_time_ms - alert.bar_time_ms).max(0);
         if delay > max_delay_ms {
-            self.rejected.push((alert.event_id.clone(), format!("STALE_ALERT_{delay}ms")));
-            return Err(AdapterError::StaleAlert { delay_ms: delay, max_ms: max_delay_ms });
+            self.rejected
+                .push((alert.event_id.clone(), format!("STALE_ALERT_{delay}ms")));
+            return Err(AdapterError::StaleAlert {
+                delay_ms: delay,
+                max_ms: max_delay_ms,
+            });
         }
         self.accepted.push(alert);
         Ok(())
@@ -240,7 +874,6 @@ impl MtReadOnlySnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rust_decimal_macros::dec;
 
     #[test]
     fn no_adapter_exposes_live_order_endpoint() {
@@ -306,5 +939,92 @@ mod tests {
             AdapterError::LiveExecutionForbidden("mt5-mql5-readonly".into())
         );
     }
-}
 
+    #[test]
+    fn broker_adapter_contract_enforces_all_seven_failure_modes() {
+        let now = 1_798_200_000_000i64;
+        // 1. LocalPaperSimAdapter happy path + duplicate + wrong account + remote trigger denial
+        let mut local = LocalPaperSimAdapter::new("LOCAL-PAPER-01", "XAUUSD", dec!(2650.00), dec!(2650.20), now);
+        assert!(!local.capabilities().live_order_endpoint_exposed);
+        assert_eq!(local.connection_status(), ConnectionStatus::Connected);
+        assert!(local.health(now + 100).healthy);
+        assert!(local.instrument_metadata("XAUUSD").is_ok());
+        assert!(local.market_snapshot("XAUUSD", now + 200).is_ok());
+
+        let req = PaperSimRequest {
+            idempotency_key: "K-1".into(),
+            account_id: "LOCAL-PAPER-01".into(),
+            symbol: "XAUUSD".into(),
+            side: Side::Buy,
+            quantity: dec!(0.10),
+            requested_at_ms: now + 300,
+            is_remote_trigger: false,
+        };
+        assert!(local.paper_simulate(req.clone()).is_ok());
+        // Duplicate event
+        assert_eq!(
+            local.paper_simulate(req.clone()).unwrap_err(),
+            AdapterError::DuplicateAlert("K-1".into())
+        );
+        // Remote trigger hard denied
+        let mut remote_req = req.clone();
+        remote_req.idempotency_key = "K-2".into();
+        remote_req.is_remote_trigger = true;
+        assert!(matches!(
+            local.paper_simulate(remote_req),
+            Err(AdapterError::PolicyDenied { .. })
+        ));
+
+        // 2. MockMt5ReadOnlyAdapter: disconnect, stale feed, wrong account, symbol mismatch, account reset
+        let mut mt5 = MockMt5ReadOnlyAdapter::demo("MT5-DEMO-01", "XAUUSD", now);
+        assert_eq!(mt5.list_accounts_readonly().unwrap().len(), 1);
+        // Symbol mismatch
+        assert!(matches!(
+            mt5.market_snapshot("NASDAQ_UNRESOLVED", now + 100),
+            Err(AdapterError::SymbolMismatch(_))
+        ));
+        // Stale feed (>5000ms)
+        assert!(matches!(
+            mt5.market_snapshot("XAUUSD", now + 15_000),
+            Err(AdapterError::StaleAlert { .. })
+        ));
+        assert!(!mt5.health(now + 15_000).healthy);
+        // Wrong account isolation
+        assert!(matches!(
+            mt5.positions_readonly("LIVE-99"),
+            Err(AdapterError::WrongAccountIsolation { .. })
+        ));
+        // Account reset detection
+        mt5.account.is_reset_flagged = true;
+        assert!(matches!(
+            mt5.list_accounts_readonly(),
+            Err(AdapterError::AccountResetDetected(_))
+        ));
+        mt5.account.is_reset_flagged = false;
+        // Disconnect
+        mt5.connected = false;
+        assert_eq!(mt5.connection_status(), ConnectionStatus::Disconnected);
+        assert!(matches!(
+            mt5.market_snapshot("XAUUSD", now + 100),
+            Err(AdapterError::Disconnected(_))
+        ));
+
+        // 3. MockTopstepPolicyLockedAdapter: hard denies automated/paper API & exposes read-only observation only
+        let mut topstep = MockTopstepPolicyLockedAdapter::new("TOPSTEP-XFA-01", now);
+        assert_eq!(topstep.connection_status(), ConnectionStatus::PolicyLockedReadOnly);
+        assert!(!topstep.capabilities().paper_simulation_supported);
+        assert!(!topstep.capabilities().remote_order_trigger_allowed);
+        assert!(matches!(
+            topstep.paper_simulate(PaperSimRequest {
+                idempotency_key: "TS-1".into(),
+                account_id: "TOPSTEP-XFA-01".into(),
+                symbol: "MNQ".into(),
+                side: Side::Buy,
+                quantity: dec!(1),
+                requested_at_ms: now + 100,
+                is_remote_trigger: false,
+            }),
+            Err(AdapterError::PolicyDenied { .. })
+        ));
+    }
+}

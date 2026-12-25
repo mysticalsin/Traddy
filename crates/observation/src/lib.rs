@@ -161,6 +161,205 @@ pub fn validate_observation(
     Ok(())
 }
 
+/// Semantic W3C ARIA / macOS AXUI accessibility tree node (`OBSERVATION_AND_HOVER.md`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AriaNode {
+    pub role: String,
+    pub label: Option<String>,
+    pub value: Option<String>,
+    #[serde(default)]
+    pub focused: bool,
+    #[serde(default)]
+    pub children: Vec<AriaNode>,
+}
+
+/// Parses a semantic ARIA / AXUI accessibility tree into a strictly typed `BrokerUiSnapshot`,
+/// failing closed on missing semantic labels, lost focus, or unexpected auth/MFA dialogs.
+pub fn parse_broker_aria_tree(
+    root: &AriaNode,
+    backend: ObservationBackend,
+    observed_at_ms: i64,
+) -> Result<BrokerUiSnapshot, ObservationError> {
+    use std::str::FromStr;
+
+    struct AriaAcc {
+        account_alias: Option<String>,
+        account_type: ObservedAccountType,
+        symbol: Option<String>,
+        currency: String,
+        bid: Option<Decimal>,
+        ask: Option<Decimal>,
+        open_qty: Decimal,
+        window_focused: bool,
+        modal: Option<String>,
+    }
+
+    fn walk(node: &AriaNode, acc: &mut AriaAcc) {
+        if node.focused {
+            acc.window_focused = true;
+        }
+        let role_l = node.role.to_lowercase();
+        let label_l = node.label.as_deref().unwrap_or("").to_lowercase();
+        let val_s = node.value.as_deref().unwrap_or("").trim();
+
+        if role_l == "dialog"
+            || role_l == "alertdialog"
+            || label_l.contains("2fa")
+            || label_l.contains("mfa")
+            || label_l.contains("captcha")
+            || label_l.contains("login")
+        {
+            acc.modal = Some(
+                node.label
+                    .clone()
+                    .unwrap_or_else(|| format!("Unexpected {role_l} modal")),
+            );
+        }
+
+        if label_l.contains("account alias") || label_l == "account" {
+            if !val_s.is_empty() {
+                acc.account_alias = Some(val_s.to_string());
+            }
+        } else if label_l.contains("account type") {
+            acc.account_type = match val_s.to_uppercase().as_str() {
+                "PAPER_DEMO" | "DEMO" | "PAPER" => ObservedAccountType::PaperDemo,
+                "PROP_SIMULATED" | "COMBINE" | "EVAL" => ObservedAccountType::PropSimulated,
+                "LIVE_READ_ONLY" | "LIVE" => ObservedAccountType::LiveReadOnly,
+                _ => ObservedAccountType::Unknown,
+            };
+        } else if label_l == "symbol" || label_l.contains("instrument") {
+            if !val_s.is_empty() {
+                acc.symbol = Some(val_s.to_uppercase());
+            }
+        } else if label_l == "currency" && !val_s.is_empty() {
+            acc.currency = val_s.to_uppercase();
+        } else if label_l == "bid" {
+            if let Ok(d) = Decimal::from_str(val_s) {
+                acc.bid = Some(d);
+            }
+        } else if label_l == "ask" {
+            if let Ok(d) = Decimal::from_str(val_s) {
+                acc.ask = Some(d);
+            }
+        } else if label_l.contains("position qty") || label_l == "position" {
+            if let Ok(d) = Decimal::from_str(val_s) {
+                acc.open_qty = d;
+            }
+        }
+
+        for child in &node.children {
+            walk(child, acc);
+        }
+    }
+
+    let mut acc = AriaAcc {
+        account_alias: None,
+        account_type: ObservedAccountType::Unknown,
+        symbol: None,
+        currency: "USD".to_string(),
+        bid: None,
+        ask: None,
+        open_qty: Decimal::ZERO,
+        window_focused: root.focused,
+        modal: None,
+    };
+
+    walk(root, &mut acc);
+
+    if let Some(m) = acc.modal {
+        return Err(ObservationError::UnexpectedModalOrAuth(m));
+    }
+    if !acc.window_focused {
+        return Err(ObservationError::FocusLostOrDisconnected);
+    }
+    let Some(alias) = acc.account_alias else {
+        return Err(ObservationError::WrongAccount {
+            expected: "<semantic account alias>".into(),
+            observed: "<missing>".into(),
+        });
+    };
+    let (Some(sym), Some(b), Some(a)) = (acc.symbol, acc.bid, acc.ask) else {
+        return Err(ObservationError::UncorroboratedOcr);
+    };
+
+    Ok(BrokerUiSnapshot {
+        backend,
+        observed_at_ms,
+        account_alias: alias,
+        account_type: acc.account_type,
+        symbol: sym,
+        currency: acc.currency,
+        bid: b,
+        ask: a,
+        open_position_qty: acc.open_qty,
+        window_focused: acc.window_focused,
+        modal_or_auth_present: None,
+        used_ocr_fallback: false,
+        semantic_corroborated: true,
+    })
+}
+
+/// Deterministic synthetic broker ARIA tree fixture for local/CI verification without real broker credentials.
+pub fn synthetic_broker_aria_fixture(account_alias: &str, symbol: &str, bid: &str, ask: &str) -> AriaNode {
+    AriaNode {
+        role: "window".into(),
+        label: Some("Synthetic Broker Paper Terminal (Read-Only)".into()),
+        value: None,
+        focused: true,
+        children: vec![
+            AriaNode {
+                role: "status".into(),
+                label: Some("Account Alias".into()),
+                value: Some(account_alias.into()),
+                focused: false,
+                children: vec![],
+            },
+            AriaNode {
+                role: "status".into(),
+                label: Some("Account Type".into()),
+                value: Some("PAPER_DEMO".into()),
+                focused: false,
+                children: vec![],
+            },
+            AriaNode {
+                role: "heading".into(),
+                label: Some("Symbol".into()),
+                value: Some(symbol.into()),
+                focused: false,
+                children: vec![],
+            },
+            AriaNode {
+                role: "text".into(),
+                label: Some("Currency".into()),
+                value: Some("USD".into()),
+                focused: false,
+                children: vec![],
+            },
+            AriaNode {
+                role: "text".into(),
+                label: Some("Bid".into()),
+                value: Some(bid.into()),
+                focused: false,
+                children: vec![],
+            },
+            AriaNode {
+                role: "text".into(),
+                label: Some("Ask".into()),
+                value: Some(ask.into()),
+                focused: false,
+                children: vec![],
+            },
+            AriaNode {
+                role: "text".into(),
+                label: Some("Position Qty".into()),
+                value: Some("0.20".into()),
+                focused: false,
+                children: vec![],
+            },
+        ],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +411,38 @@ mod tests {
         assert_eq!(
             validate_observation(&ocr, "DEMO-01", 10_000, 1_000).unwrap_err(),
             ObservationError::UncorroboratedOcr
+        );
+    }
+
+    #[test]
+    fn parses_semantic_aria_tree_and_blocks_auth_dialogs_fail_closed() {
+        let tree = synthetic_broker_aria_fixture("LOCAL-PAPER-01", "XAUUSD", "2650.10", "2650.30");
+        let snap = parse_broker_aria_tree(&tree, ObservationBackend::BrowserAccessibilityTree, 9_900).unwrap();
+        assert_eq!(snap.account_alias, "LOCAL-PAPER-01");
+        assert_eq!(snap.bid, dec!(2650.10));
+        assert_eq!(snap.open_position_qty, dec!(0.20));
+        assert!(validate_observation(&snap, "LOCAL-PAPER-01", 10_000, 2_000).is_ok());
+
+        // Inject unexpected 2FA modal -> MUST fail closed
+        let mut with_modal = tree.clone();
+        with_modal.children.push(AriaNode {
+            role: "alertdialog".into(),
+            label: Some("2FA Verification Required".into()),
+            value: None,
+            focused: true,
+            children: vec![],
+        });
+        assert!(matches!(
+            parse_broker_aria_tree(&with_modal, ObservationBackend::BrowserAccessibilityTree, 9_900),
+            Err(ObservationError::UnexpectedModalOrAuth(_))
+        ));
+
+        // Lost focus -> MUST fail closed
+        let mut unfocused = tree;
+        unfocused.focused = false;
+        assert_eq!(
+            parse_broker_aria_tree(&unfocused, ObservationBackend::BrowserAccessibilityTree, 9_900).unwrap_err(),
+            ObservationError::FocusLostOrDisconnected
         );
     }
 }

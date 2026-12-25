@@ -82,6 +82,27 @@ fn main() {
     assert_eq!(decoded.dataset_sha256, col.dataset_sha256);
     assert_eq!(decoded.len(), 100_000);
 
+    // --- EXP-017: 100,000-bar Standard Apache Arrow IPC (ARROW1) & Apache Parquet (Snappy PAR1) ---
+    let t_arrow_enc = Instant::now();
+    let arrow_bytes = col.to_arrow_ipc_bytes().unwrap();
+    let arrow_enc_ms = t_arrow_enc.elapsed().as_secs_f64() * 1000.0;
+
+    let t_arrow_dec = Instant::now();
+    let dec_arrow = ColumnarBars::from_arrow_ipc_bytes(&arrow_bytes).unwrap();
+    let arrow_dec_ms = t_arrow_dec.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(dec_arrow.dataset_sha256, col.dataset_sha256);
+    assert_eq!(dec_arrow.len(), 100_000);
+
+    let t_pq_enc = Instant::now();
+    let pq_bytes = col.to_parquet_bytes().unwrap();
+    let pq_enc_ms = t_pq_enc.elapsed().as_secs_f64() * 1000.0;
+
+    let t_pq_dec = Instant::now();
+    let dec_pq = ColumnarBars::from_parquet_bytes(&pq_bytes).unwrap();
+    let pq_dec_ms = t_pq_dec.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(dec_pq.dataset_sha256, col.dataset_sha256);
+    assert_eq!(dec_pq.len(), 100_000);
+
     let report = serde_json::json!({
         "exp_011_parallel_cross_asset": {
             "total_bars_evaluated": 40_000,
@@ -104,7 +125,21 @@ fn main() {
             "binary_decode_with_checksum_ms": (bin_dec_ms * 100.0).round() / 100.0,
             "decode_speedup_x": ((json_dec_ms / bin_dec_ms.max(1e-6)) * 100.0).round() / 100.0,
             "binary_decode_throughput_mb_s": (((bin_bytes.len() as f64 / (1024.0 * 1024.0)) / (bin_dec_ms / 1000.0)) * 100.0).round() / 100.0
+        },
+        "exp_017_arrow_parquet_100k": {
+            "bars": 100_000,
+            "json_bytes": json_bytes.len(),
+            "arrow_ipc_bytes": arrow_bytes.len(),
+            "parquet_snappy_bytes": pq_bytes.len(),
+            "arrow_vs_json_reduction_pct": (((1.0 - (arrow_bytes.len() as f64 / json_bytes.len() as f64)) * 10000.0).round() / 100.0),
+            "parquet_vs_json_reduction_pct": (((1.0 - (pq_bytes.len() as f64 / json_bytes.len() as f64)) * 10000.0).round() / 100.0),
+            "arrow_encode_ms": (arrow_enc_ms * 100.0).round() / 100.0,
+            "arrow_decode_ms": (arrow_dec_ms * 100.0).round() / 100.0,
+            "parquet_encode_ms": (pq_enc_ms * 100.0).round() / 100.0,
+            "parquet_decode_ms": (pq_dec_ms * 100.0).round() / 100.0,
+            "parquet_decode_throughput_mb_s": (((pq_bytes.len() as f64 / (1024.0 * 1024.0)) / (pq_dec_ms / 1000.0)) * 100.0).round() / 100.0
         }
     });
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
 }
+

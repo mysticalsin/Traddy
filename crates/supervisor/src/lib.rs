@@ -33,8 +33,9 @@ use std::time::{Duration, Instant};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use traddy_adapter::{
-    default_adapter_registry, AdapterDescriptor, ForwardPaperLedger, MtReadOnlySnapshot,
-    TradingViewPaperAlert,
+    default_adapter_registry, AdapterDescriptor, BrokerAdapter, ForwardPaperLedger,
+    LocalPaperSimAdapter, MockMt5ReadOnlyAdapter, MockTopstepPolicyLockedAdapter,
+    MtReadOnlySnapshot, TradingViewPaperAlert,
 };
 use traddy_audit::AuditLedger;
 use traddy_desktop::{desktop_capabilities, DesktopShellCapabilities};
@@ -52,13 +53,17 @@ use traddy_inference::{
     WorkloadKind,
 };
 use traddy_market_data::{
-    generate_synthetic_icc_dataset, parse_ohlcv_csv, ColumnarBars, DataQualityReport,
-    MarketDigitalTwin, TwinCheckpoint,
+    generate_synthetic_icc_dataset, parse_ohlcv_csv, validate_bar_series_with_options,
+    ColumnarBars, DataQualityReport, MarketDigitalTwin, RawIngestManifest, TwinCheckpoint,
 };
 use traddy_memory::{
     HindsightMemory, KnowledgeGraph, KnowledgeGraphSnapshot, MemoryBank, MemoryRecord, RecallQuery,
 };
-use traddy_observation::{verified_observation_manifests, ObservationCapabilityManifest};
+use traddy_observation::{
+    parse_broker_aria_tree, synthetic_broker_aria_fixture, validate_observation,
+    verified_observation_manifests, AriaNode, BrokerUiSnapshot, ObservationBackend,
+    ObservationCapabilityManifest,
+};
 use traddy_paper_broker::{
     ManualLiveProposal, OrderType, PaperBroker, PaperExecutionEvent, PaperOrder,
 };
@@ -370,6 +375,9 @@ pub struct SupervisorEngine {
     pub forward_ledger: ForwardPaperLedger,
     pub mt_snapshots: Vec<MtReadOnlySnapshot>,
     pub observation_manifests: Vec<ObservationCapabilityManifest>,
+    pub last_observation_snapshot: Option<BrokerUiSnapshot>,
+    pub last_observation_error: Option<String>,
+    pub ingest_manifests: Vec<RawIngestManifest>,
     pub adapter_descriptors: Vec<AdapterDescriptor>,
     pub strategy_ir: StrategyIr,
     pub prev_strategy_ir: StrategyIr,
@@ -635,6 +643,53 @@ impl SupervisorEngine {
         let champion_registry = state_store.load_champion_registry();
         let initial_ir = StrategyIr::icc_canonical_v1();
 
+        let ingest_manifests: Vec<RawIngestManifest> = twins
+            .iter()
+            .map(|(sym, twin)| RawIngestManifest {
+                dataset_id: format!("DS-SYNTH-{sym}-{}", &twin.dataset_sha256[..8]),
+                symbol: sym.clone(),
+                timeframe: Timeframe::M5,
+                source: format!("SYNTHETIC_TWIN_SEED_{}", twin.seed),
+                license_metadata: "INTERNAL_SYNTHETIC_OFFLINE_SIMULATION_ONLY".into(),
+                utc_offset_minutes: 0,
+                exchange_tz: "America/New_York".into(),
+                ingested_at_ms: seed_ts,
+                bar_count: twin.total_bars(),
+                dataset_sha256: twin.dataset_sha256.clone(),
+                is_synthetic: true,
+                is_clean: true,
+            })
+            .collect();
+
+        // Run initial fail-closed synthetic broker ARIA observation check so supervisor health is live
+        let init_q = twins
+            .get("XAUUSD")
+            .map(|t| t.current_quote())
+            .unwrap();
+        let init_aria = synthetic_broker_aria_fixture(
+            "LOCAL-PAPER-01",
+            "XAUUSD",
+            &init_q.bid.to_string(),
+            &init_q.ask.to_string(),
+        );
+        let (last_observation_snapshot, last_observation_error) =
+            match parse_broker_aria_tree(
+                &init_aria,
+                ObservationBackend::BrowserAccessibilityTree,
+                init_q.event_time_ms,
+            ) {
+                Ok(snap) => match validate_observation(
+                    &snap,
+                    "LOCAL-PAPER-01",
+                    init_q.event_time_ms + 25,
+                    5_000,
+                ) {
+                    Ok(()) => (Some(snap), None),
+                    Err(e) => (None, Some(e.to_string())),
+                },
+                Err(e) => (None, Some(e.to_string())),
+            };
+
         Ok(Self {
             workspace_root: workspace_root.to_string(),
             storage_mode,
@@ -660,6 +715,9 @@ impl SupervisorEngine {
             forward_ledger,
             mt_snapshots: restored_mt_snapshots,
             observation_manifests: verified_observation_manifests(),
+            last_observation_snapshot,
+            last_observation_error,
+            ingest_manifests,
             adapter_descriptors: default_adapter_registry(),
             strategy_ir: initial_ir.clone(),
             prev_strategy_ir: initial_ir,
@@ -702,11 +760,12 @@ impl SupervisorEngine {
             .map_err(|e| e.to_string())?;
         if !report.is_clean {
             return Err(format!(
-                "OHLCV CSV failed data quality gate (duplicates={}, non_monotonic={}, invalid_ohlc={}, unclosed={})",
+                "OHLCV CSV failed data quality gate (duplicates={}, non_monotonic={}, invalid_ohlc={}, unclosed={}, rollover_jumps={})",
                 report.duplicate_count,
                 report.non_monotonic_count,
                 report.invalid_ohlc_count,
-                report.unclosed_count
+                report.unclosed_count,
+                report.rollover_jump_count
             ));
         }
 
@@ -726,8 +785,27 @@ impl SupervisorEngine {
         };
         twin.seek_index(initial_cursor);
         let clock = twin.virtual_clock_ms;
+        let ds_sha = twin.dataset_sha256.clone();
         self.twins.insert(sym.clone(), twin);
         self.active_symbol = sym.clone();
+        self.ingest_manifests.push(RawIngestManifest {
+            dataset_id: format!("DS-CSV-{sym}-{}", &ds_sha[..ds_sha.len().min(8)]),
+            symbol: sym.clone(),
+            timeframe,
+            source: provenance_tag.to_string(),
+            license_metadata: if is_synthetic {
+                "SYNTHETIC_SAMPLE_FIXTURE".into()
+            } else {
+                "USER_AUTHORIZED_EXPORT_PRIVATE_USE".into()
+            },
+            utc_offset_minutes: 0,
+            exchange_tz: "America/New_York".into(),
+            ingested_at_ms: clock,
+            bar_count,
+            dataset_sha256: ds_sha,
+            is_synthetic,
+            is_clean: report.is_clean,
+        });
 
         let _ = self.audit.append(
             clock,
@@ -2252,18 +2330,71 @@ async fn get_backtest(
     })
 }
 
-async fn get_news(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+#[derive(Deserialize)]
+struct NewsQuery {
+    symbol: Option<String>,
+    regime: Option<String>,
+    surprise: Option<String>,
+}
+
+async fn get_news(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<NewsQuery>,
+) -> impl IntoResponse {
     let guard = st.lock().unwrap();
-    let summaries: Vec<EventStudySummary> = ["XAUUSD", "USDJPY", "US30"]
-        .iter()
-        .map(|inst| guard.news.summarize_event_study(inst, "ALL"))
-        .collect();
+    let active_sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let regime = q.regime.unwrap_or_else(|| "ALL".into());
+    let surprise = q.surprise.unwrap_or_else(|| "ALL".into());
+
+    // Run real bar-driven event study strictly on research bars (excluding sealed holdout!)
+    let mut summaries: Vec<EventStudySummary> = Vec::new();
+    let mut active_observations = Vec::new();
+    let mut active_as_of_ms = 0i64;
+
+    for inst in ["XAUUSD", "USDJPY", "US30", "MNQ", "XAGUSD"] {
+        if let Some(twin) = guard.twins.get(inst) {
+            let research = twin.research_bars_excluding_holdout(0.20);
+            let as_of = research
+                .last()
+                .map(|b| b.close_time_ms)
+                .unwrap_or(twin.virtual_clock_ms);
+            let study = guard.news.compute_bar_driven_event_study(
+                research,
+                inst,
+                as_of,
+                &regime,
+                &surprise,
+            );
+            if inst == active_sym {
+                active_observations = study.observations.clone();
+                active_as_of_ms = as_of;
+            }
+            if matches!(inst, "XAUUSD" | "USDJPY" | "US30") || inst == active_sym {
+                summaries.push(study.summary);
+            }
+        }
+    }
+    if active_as_of_ms == 0 {
+        active_as_of_ms = guard
+            .twins
+            .get("XAUUSD")
+            .and_then(|t| t.research_bars_excluding_holdout(0.20).last().map(|b| b.close_time_ms))
+            .unwrap_or(i64::MAX);
+    }
+
+    let point_in_time_vintages = guard.news.events_as_of(active_as_of_ms);
+
     Json(serde_json::json!({
+        "symbol": active_sym,
+        "regime_filter": regime,
+        "surprise_filter": surprise,
+        "as_of_research_ms": active_as_of_ms,
+        "sealed_holdout_excluded": true,
         "hypotheses": guard.news.hypotheses,
-        "vintages": guard.news.vintages,
+        "vintages": point_in_time_vintages,
         "event_studies": summaries,
-        "observations": guard.news.observations,
-        "caveat": "All Sami directional mappings are explicitly labeled HYPOTHESIS_USER_SUPPLIED. News provides regime/context only; genuine confirmed wave required for paper entries."
+        "observations": active_observations,
+        "caveat": "All Sami directional mappings are explicitly labeled HYPOTHESIS_USER_SUPPLIED. Event-study returns & matched non-event control windows are computed directly from research bars (sealed holdout excluded). News provides regime/context only; genuine confirmed wave required for paper entries."
     }))
 }
 
@@ -2955,6 +3086,12 @@ async fn post_market_import_csv(
     }
 }
 
+#[derive(Deserialize)]
+struct ExportQuery {
+    symbol: Option<String>,
+    raw: Option<u8>,
+}
+
 async fn get_market_export_columnar(
     State(st): State<SharedSupervisor>,
     Query(q): Query<SymbolQuery>,
@@ -2982,7 +3119,169 @@ async fn get_market_export_columnar(
         "json_bytes": json_len,
         "size_reduction_pct": size_reduction_pct,
         "round_trip_verified": round_trip_ok,
+        "arrow_duckdb_compatible": false,
+        "note": "Custom internal TRDYCOL2 snapshot format; use /api/market/export-arrow (ARROW1) or /api/market/export-parquet (PAR1 Snappy) for standard Apache Arrow / Parquet / DuckDB interchange."
+    }))
+}
+
+async fn get_market_export_arrow(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<ExportQuery>,
+) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let bars = twin.visible_bars(Timeframe::M5);
+    let col = ColumnarBars::from_candles(&sym, Timeframe::M5, &bars);
+    let arrow_bytes = match col.to_arrow_ipc_bytes() {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": e.to_string()})),
+            )
+                .into_response();
+        }
+    };
+    if q.raw == Some(1) {
+        return (
+            StatusCode::OK,
+            [
+                (
+                    axum::http::header::CONTENT_TYPE,
+                    "application/vnd.apache.arrow.file",
+                ),
+                (
+                    axum::http::header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"traddy_bars.arrow\"",
+                ),
+            ],
+            arrow_bytes,
+        )
+            .into_response();
+    }
+    let json_len = serde_json::to_vec(&col).map(|v| v.len()).unwrap_or(1);
+    let round_trip_ok = ColumnarBars::from_arrow_ipc_bytes(&arrow_bytes)
+        .map(|d| d.dataset_sha256 == col.dataset_sha256 && d.len() == col.len())
+        .unwrap_or(false);
+    let size_reduction_pct =
+        ((1.0 - (arrow_bytes.len() as f64 / json_len.max(1) as f64)) * 10_000.0).round() / 100.0;
+
+    Json(serde_json::json!({
+        "format": "APACHE_ARROW_IPC",
+        "magic": "ARROW1",
+        "symbol": sym,
+        "timeframe": "5m",
+        "bar_count": col.len(),
+        "is_synthetic": col.is_synthetic,
+        "dataset_sha256": col.dataset_sha256,
+        "arrow_ipc_bytes": arrow_bytes.len(),
+        "json_bytes": json_len,
+        "size_reduction_pct": size_reduction_pct,
+        "round_trip_verified": round_trip_ok,
         "arrow_duckdb_compatible": true,
+        "schema_columns": ["open_time_ms:Int64", "close_time_ms:Int64", "open:Float64", "high:Float64", "low:Float64", "close:Float64", "volume:Float64"]
+    }))
+    .into_response()
+}
+
+async fn get_market_export_parquet(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<ExportQuery>,
+) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let bars = twin.visible_bars(Timeframe::M5);
+    let col = ColumnarBars::from_candles(&sym, Timeframe::M5, &bars);
+    let pq_bytes = match col.to_parquet_bytes() {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": e.to_string()})),
+            )
+                .into_response();
+        }
+    };
+    if q.raw == Some(1) {
+        return (
+            StatusCode::OK,
+            [
+                (
+                    axum::http::header::CONTENT_TYPE,
+                    "application/vnd.apache.parquet",
+                ),
+                (
+                    axum::http::header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"traddy_bars.parquet\"",
+                ),
+            ],
+            pq_bytes,
+        )
+            .into_response();
+    }
+    let json_len = serde_json::to_vec(&col).map(|v| v.len()).unwrap_or(1);
+    let round_trip_ok = ColumnarBars::from_parquet_bytes(&pq_bytes)
+        .map(|d| d.dataset_sha256 == col.dataset_sha256 && d.len() == col.len())
+        .unwrap_or(false);
+    let size_reduction_pct =
+        ((1.0 - (pq_bytes.len() as f64 / json_len.max(1) as f64)) * 10_000.0).round() / 100.0;
+
+    Json(serde_json::json!({
+        "format": "APACHE_PARQUET",
+        "magic": "PAR1",
+        "compression": "SNAPPY",
+        "symbol": sym,
+        "timeframe": "5m",
+        "bar_count": col.len(),
+        "is_synthetic": col.is_synthetic,
+        "dataset_sha256": col.dataset_sha256,
+        "parquet_bytes": pq_bytes.len(),
+        "json_bytes": json_len,
+        "size_reduction_pct": size_reduction_pct,
+        "round_trip_verified": round_trip_ok,
+        "arrow_duckdb_compatible": true,
+        "duckdb_sql_example": "SELECT * FROM read_parquet('traddy_bars.parquet') ORDER BY open_time_ms;"
+    }))
+    .into_response()
+}
+
+async fn get_market_data_quality(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<SymbolQuery>,
+) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let bars = twin.visible_bars(Timeframe::M5);
+    let primary_q = twin.current_quote();
+    let secondary_q = guard
+        .mt_snapshots
+        .iter()
+        .rev()
+        .find(|s| s.symbol.eq_ignore_ascii_case(&sym))
+        .map(|s| traddy_domain::Quote {
+            symbol: s.symbol.clone(),
+            bid: s.bid,
+            ask: s.ask,
+            event_time_ms: s.timestamp_utc * 1000,
+            ingestion_time_ms: s.timestamp_utc * 1000,
+            source: s.adapter.clone(),
+            is_synthetic: false,
+        });
+    let report = validate_bar_series_with_options(
+        &bars,
+        Some(twin.virtual_clock_ms),
+        600_000,
+        3.0,
+        secondary_q.as_ref().map(|sq| (&primary_q, sq)),
+        25.0,
+    );
+    Json(serde_json::json!({
+        "symbol": sym,
+        "quality_report": report,
+        "ingest_manifests": guard.ingest_manifests,
     }))
 }
 
@@ -3039,9 +3338,39 @@ async fn post_adapter_mt_snapshot(
 
 async fn get_adapter_status(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     let guard = st.lock().unwrap();
+    let sym = &guard.active_symbol;
+    let q = guard
+        .twins
+        .get(sym)
+        .or_else(|| guard.twins.get("XAUUSD"))
+        .map(|t| t.current_quote())
+        .unwrap();
+    let now_ms = q.event_time_ms + 50;
+    let local_adapter = LocalPaperSimAdapter::new(&guard.active_account_id, sym, q.bid, q.ask, q.event_time_ms);
+    let mt5_adapter = MockMt5ReadOnlyAdapter::demo("MT5-DEMO-01", sym, q.event_time_ms);
+    let topstep_adapter = MockTopstepPolicyLockedAdapter::new("TOPSTEP-XFA-01", q.event_time_ms);
+    let contracts = vec![
+        serde_json::json!({
+            "capabilities": local_adapter.capabilities(),
+            "connection_status": local_adapter.connection_status(),
+            "health": local_adapter.health(now_ms),
+        }),
+        serde_json::json!({
+            "capabilities": mt5_adapter.capabilities(),
+            "connection_status": mt5_adapter.connection_status(),
+            "health": mt5_adapter.health(now_ms),
+        }),
+        serde_json::json!({
+            "capabilities": topstep_adapter.capabilities(),
+            "connection_status": topstep_adapter.connection_status(),
+            "health": topstep_adapter.health(now_ms),
+        }),
+    ];
+
     Json(serde_json::json!({
         "execution_policy": "READ_ONLY_AND_PAPER_LEDGER_ONLY",
         "live_order_endpoints_exposed": 0,
+        "broker_adapter_contracts": contracts,
         "forward_tv_alerts": {
             "accepted_count": guard.forward_ledger.accepted.len(),
             "rejected_count": guard.forward_ledger.rejected.len(),
@@ -3054,6 +3383,97 @@ async fn get_adapter_status(State(st): State<SharedSupervisor>) -> impl IntoResp
             "recent": guard.mt_snapshots.iter().rev().take(10).cloned().collect::<Vec<_>>(),
         }
     }))
+}
+
+async fn get_observation_status(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    Json(serde_json::json!({
+        "manifests": guard.observation_manifests,
+        "last_verified_snapshot": guard.last_observation_snapshot,
+        "last_error": guard.last_observation_error,
+        "healthy": guard.last_observation_error.is_none() && guard.last_observation_snapshot.is_some(),
+        "live_submit_click_allowed": false,
+    }))
+}
+
+#[derive(Deserialize)]
+struct ObservationVerifyReq {
+    expected_account_alias: Option<String>,
+    max_age_ms: Option<i64>,
+    observed_at_ms: Option<i64>,
+    now_ms: Option<i64>,
+    aria_tree: Option<AriaNode>,
+}
+
+async fn post_observation_verify(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<ObservationVerifyReq>,
+) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    let expected = req
+        .expected_account_alias
+        .unwrap_or_else(|| guard.active_account_id.clone());
+    let sym = guard.active_symbol.clone();
+    let q = guard
+        .twins
+        .get(&sym)
+        .or_else(|| guard.twins.get("XAUUSD"))
+        .map(|t| t.current_quote())
+        .unwrap();
+    let obs_ms = req.observed_at_ms.unwrap_or(q.event_time_ms);
+    let now_ms = req.now_ms.unwrap_or(obs_ms + 30);
+    let max_age_ms = req.max_age_ms.unwrap_or(5_000);
+    let tree = req.aria_tree.unwrap_or_else(|| {
+        synthetic_broker_aria_fixture(
+            &expected,
+            &sym,
+            &q.bid.to_string(),
+            &q.ask.to_string(),
+        )
+    });
+
+    match parse_broker_aria_tree(&tree, ObservationBackend::BrowserAccessibilityTree, obs_ms)
+        .and_then(|snap| validate_observation(&snap, &expected, now_ms, max_age_ms).map(|()| snap))
+    {
+        Ok(snap) => {
+            guard.last_observation_snapshot = Some(snap.clone());
+            guard.last_observation_error = None;
+            let _ = guard.audit.append(
+                now_ms,
+                "observation-aria",
+                "OBSERVATION_VERIFIED",
+                &format!("Read-only ARIA snapshot verified for {} ({})", snap.account_alias, snap.symbol),
+                &serde_json::json!({"bid": snap.bid, "ask": snap.ask, "semantic_corroborated": snap.semantic_corroborated}),
+            );
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "VERIFIED_READONLY",
+                    "snapshot": snap,
+                    "live_submit_click_allowed": false
+                })),
+            )
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            guard.last_observation_error = Some(msg.clone());
+            let _ = guard.audit.append(
+                now_ms,
+                "observation-aria",
+                "OBSERVATION_FAIL_CLOSED",
+                &format!("Read-only ARIA verification rejected fail-closed: {msg}"),
+                &serde_json::json!({"expected_account_alias": expected}),
+            );
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({
+                    "status": "REJECTED_FAIL_CLOSED",
+                    "error": msg,
+                    "live_submit_click_allowed": false
+                })),
+            )
+        }
+    }
 }
 
 async fn get_orchestrator(State(st): State<SharedSupervisor>) -> impl IntoResponse {
@@ -3106,6 +3526,9 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/market", get(get_market))
         .route("/api/market/import-csv", post(post_market_import_csv))
         .route("/api/market/export-columnar", get(get_market_export_columnar))
+        .route("/api/market/export-arrow", get(get_market_export_arrow))
+        .route("/api/market/export-parquet", get(get_market_export_parquet))
+        .route("/api/market/data-quality", get(get_market_data_quality))
         .route("/api/replay/control", post(post_replay_control))
         .route("/api/paper/order", post(post_paper_order))
         .route("/api/paper/order/cancel", post(post_paper_order_cancel))
@@ -3123,6 +3546,8 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/adapter/status", get(get_adapter_status))
         .route("/api/adapter/tv-alert", post(post_adapter_tv_alert))
         .route("/api/adapter/mt-snapshot", post(post_adapter_mt_snapshot))
+        .route("/api/observation/status", get(get_observation_status))
+        .route("/api/observation/verify", post(post_observation_verify))
         .route("/api/library", get(get_library))
         .route("/api/swarm", get(get_swarm))
         .route("/api/swarm/calibration", get(get_swarm_calibration))
