@@ -26,10 +26,16 @@ use traddy_indicators::{
 };
 use traddy_market_data::{resample_causal, validate_bar_series};
 use traddy_risk::{AccountState, FundedAccountRegistry, RiskDecision, RiskGate, TradeIntent};
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha8Rng;
 use traddy_strategy::confluence::{
     AblationMode, ConfluenceEngine, DecisionPosture, EvidenceGroupKind, Polarity, RawSignal,
 };
-use traddy_strategy::evolution::{build_chronological_splits, ResearchSplitPlan};
+use traddy_strategy::evolution::{
+    build_chronological_splits, compute_exact_two_sided_p_value, CostSensitivityCell,
+    EvolutionCandidateResult, NestedEvolutionReport, RegimeStratificationRow, ResearchSplitPlan,
+    WalkForwardFoldOutcome,
+};
 use traddy_strategy::rules::RuleRegistry;
 use traddy_strategy::wave::WaveStateMachine;
 
@@ -1032,6 +1038,332 @@ pub fn run_research_ablation_matrix_excluding_holdout(
     (matrix, split_plan)
 }
 
+/// Executes a real nested purged & embargoed walk-forward optimization with deterministic seeded
+/// evolutionary candidate search, 4-point cost/slippage stress sensitivity matrix, and 3-regime
+/// stratification — STRICTLY excluding the sealed final holdout (`STRATEGY_EVOLUTION.md`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_nested_walk_forward_and_evolution(
+    symbol: &str,
+    all_m5_bars: &[Candle],
+    starting_equity_usd: Decimal,
+    base_wave_cfg: WaveConfig,
+    generations: usize,
+    population_size: usize,
+    seed: u64,
+) -> NestedEvolutionReport {
+    let split_plan = build_chronological_splits(all_m5_bars.len(), 3, 0.20, 12, 6);
+    let holdout_excluded = all_m5_bars
+        .len()
+        .saturating_sub(split_plan.sealed_holdout_start);
+    let research_end = split_plan
+        .sealed_holdout_start
+        .saturating_sub(6)
+        .max(1)
+        .min(all_m5_bars.len());
+    let research_bars = &all_m5_bars[..research_end];
+
+    let gens = generations.clamp(1, 5);
+    let pop = population_size.clamp(3, 12);
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+
+    #[derive(Clone)]
+    struct Genome {
+        id: String,
+        generation: usize,
+        partial_tp1: f64,
+        enforce_sessions: bool,
+        slippage_ticks: i64,
+    }
+
+    // Seed initial preregistered population including ICC canonical baseline
+    let mut population = vec![
+        Genome {
+            id: "GEN0-ICC-CANONICAL".into(),
+            generation: 0,
+            partial_tp1: 0.60,
+            enforce_sessions: true,
+            slippage_ticks: 2,
+        },
+        Genome {
+            id: "GEN0-PARTIAL-50".into(),
+            generation: 0,
+            partial_tp1: 0.50,
+            enforce_sessions: true,
+            slippage_ticks: 2,
+        },
+        Genome {
+            id: "GEN0-PARTIAL-70".into(),
+            generation: 0,
+            partial_tp1: 0.70,
+            enforce_sessions: true,
+            slippage_ticks: 2,
+        },
+    ];
+    while population.len() < pop {
+        let idx = population.len();
+        population.push(Genome {
+            id: format!("GEN0-CAND-{idx}"),
+            generation: 0,
+            partial_tp1: (rng.gen_range(0.45f64..0.75f64) * 100.0).round() / 100.0,
+            enforce_sessions: rng.gen_bool(0.75),
+            slippage_ticks: 2,
+        });
+    }
+
+    let eval_genome_on_slice = |g: &Genome, slice: &[Candle]| -> BacktestReport {
+        let mut cfg = base_wave_cfg.clone();
+        cfg.enforce_session_windows = g.enforce_sessions;
+        let cost = SimulationCostModel {
+            partial_tp1_fraction: Decimal::try_from(g.partial_tp1).unwrap_or(dec!(0.60)),
+            slippage_ticks: g.slippage_ticks,
+            ..SimulationCostModel::default()
+        };
+        run_deterministic_backtest(
+            symbol,
+            slice,
+            starting_equity_usd,
+            &cost,
+            AblationMode::ConfluenceFull,
+            cfg,
+        )
+    };
+
+    let eval_oos_window = |g: &Genome, val_start: usize, val_end: usize| -> (Vec<f64>, f64, f64) {
+        let val_start_ms = research_bars[val_start].open_time_ms;
+        // Run causally from bar 0..val_end so higher-TF swings & structure warm up naturally
+        // with ZERO future leakage past val_end, then score STRICTLY trades entered inside [val_start, val_end).
+        let causal_rep = eval_genome_on_slice(g, &research_bars[..val_end]);
+        let oos_trades: Vec<&SimulatedTrade> = causal_rep
+            .trades
+            .iter()
+            .filter(|t| t.entry_time_ms >= val_start_ms)
+            .collect();
+        let oos_r: Vec<f64> = oos_trades.iter().map(|t| t.r_multiple).collect();
+        let mean_r = if oos_r.is_empty() {
+            0.0
+        } else {
+            oos_r.iter().sum::<f64>() / oos_r.len() as f64
+        };
+        let mut eq = starting_equity_usd.to_f64().unwrap_or(100_000.0);
+        let mut peak = eq;
+        let mut max_dd_pct = 0.0f64;
+        for t in &oos_trades {
+            eq += t.net_pnl_usd.to_f64().unwrap_or(0.0);
+            if eq > peak {
+                peak = eq;
+            }
+            if peak > 0.0 {
+                max_dd_pct = max_dd_pct.max(((peak - eq) / peak) * 100.0);
+            }
+        }
+        (oos_r, mean_r, max_dd_pct)
+    };
+
+    let mut all_evaluated: Vec<EvolutionCandidateResult> = Vec::new();
+    let mut best_genome = population[0].clone();
+
+    for gen in 0..gens {
+        let scored: Vec<(Genome, EvolutionCandidateResult)> = population
+            .par_iter()
+            .map(|g| {
+                let mut oos_r_all = Vec::new();
+                let mut worst_dd = 0.0f64;
+                let mut fold_exp_sum = 0.0f64;
+                let mut fold_cnt = 0usize;
+                for fold in &split_plan.folds {
+                    if fold.val_end <= research_bars.len() && fold.val_end > fold.val_start {
+                        let (fold_r, fold_mean, fold_dd) =
+                            eval_oos_window(g, fold.val_start, fold.val_end);
+                        fold_exp_sum += fold_mean;
+                        worst_dd = worst_dd.max(fold_dd);
+                        oos_r_all.extend(fold_r);
+                        fold_cnt += 1;
+                    }
+                }
+                let mean_exp = if fold_cnt > 0 {
+                    fold_exp_sum / fold_cnt as f64
+                } else {
+                    0.0
+                };
+                // Multi-objective fitness: net OOS expectancy minus drawdown penalty (never win-rate only!)
+                let fitness = mean_exp - 0.15 * worst_dd;
+                let p_val = compute_exact_two_sided_p_value(&oos_r_all);
+                (
+                    g.clone(),
+                    EvolutionCandidateResult {
+                        candidate_id: g.id.clone(),
+                        generation: g.generation,
+                        partial_tp1_fraction: g.partial_tp1,
+                        enforce_session_windows: g.enforce_sessions,
+                        slippage_ticks_tested: g.slippage_ticks,
+                        oos_mean_expectancy_r: (mean_exp * 1000.0).round() / 1000.0,
+                        oos_total_trades: oos_r_all.len(),
+                        oos_worst_dd_pct: (worst_dd * 100.0).round() / 100.0,
+                        fitness_score: (fitness * 1000.0).round() / 1000.0,
+                        raw_p_value: p_val,
+                    },
+                )
+            })
+            .collect();
+
+        let mut ranked = scored;
+        ranked.sort_by(|a, b| {
+            b.1.fitness_score
+                .partial_cmp(&a.1.fitness_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        if let Some((top_g, _)) = ranked.first() {
+            best_genome = top_g.clone();
+        }
+        for (_, res) in &ranked {
+            all_evaluated.push(res.clone());
+        }
+
+        // Next generation: elitism (keep top 2) + bounded mutation around elite genomes
+        if gen + 1 < gens {
+            let elites: Vec<Genome> = ranked.iter().take(2).map(|(g, _)| g.clone()).collect();
+            let mut next_pop = elites.clone();
+            while next_pop.len() < pop {
+                let parent = &elites[next_pop.len() % elites.len()];
+                let delta: f64 = rng.gen_range(-0.08..0.08);
+                let mutated_tp1 = ((parent.partial_tp1 + delta).clamp(0.45, 0.75) * 100.0).round() / 100.0;
+                next_pop.push(Genome {
+                    id: format!("GEN{}-MUT-{}", gen + 1, next_pop.len()),
+                    generation: gen + 1,
+                    partial_tp1: mutated_tp1,
+                    enforce_sessions: parent.enforce_sessions,
+                    slippage_ticks: parent.slippage_ticks,
+                });
+            }
+            population = next_pop;
+        }
+    }
+
+    // Nested walk-forward fold outcomes: evaluate train slice & strictly OOS validation window!
+    let mut fold_outcomes = Vec::new();
+    for fold in &split_plan.folds {
+        if fold.train_end <= research_bars.len()
+            && fold.val_end <= research_bars.len()
+            && fold.val_end > fold.val_start
+        {
+            let train_slice = &research_bars[fold.train_start..fold.train_end];
+            let train_rep = eval_genome_on_slice(&best_genome, train_slice);
+            let (oos_r, oos_mean, oos_dd) =
+                eval_oos_window(&best_genome, fold.val_start, fold.val_end);
+            fold_outcomes.push(WalkForwardFoldOutcome {
+                fold_index: fold.fold_index,
+                train_bars: train_slice.len(),
+                val_bars: fold.val_end - fold.val_start,
+                selected_candidate_id: best_genome.id.clone(),
+                train_expectancy_r: train_rep.expectancy_r,
+                val_expectancy_r: (oos_mean * 1000.0).round() / 1000.0,
+                val_trades: oos_r.len(),
+                val_max_dd_pct: (oos_dd * 100.0).round() / 100.0,
+            });
+        }
+    }
+
+    let mean_oos_exp = if !fold_outcomes.is_empty() {
+        (fold_outcomes.iter().map(|f| f.val_expectancy_r).sum::<f64>() / fold_outcomes.len() as f64
+            * 1000.0)
+            .round()
+            / 1000.0
+    } else {
+        0.0
+    };
+    let worst_oos_dd = fold_outcomes
+        .iter()
+        .map(|f| f.val_max_dd_pct)
+        .fold(0.0f64, f64::max);
+
+    // 4-point Cost / Slippage / Spread Sensitivity Matrix on research slice (holdout untouched!)
+    let stress_specs = [
+        ("BASELINE_1X", dec!(1.5), 2i64, dec!(1.0)),
+        ("STRESS_1.5X", dec!(2.25), 3i64, dec!(1.5)),
+        ("STRESS_2X_ADVERSE", dec!(3.0), 4i64, dec!(2.0)),
+        ("STRESS_3X_EXTREME", dec!(4.5), 6i64, dec!(3.0)),
+    ];
+    let cost_sensitivity: Vec<CostSensitivityCell> = stress_specs
+        .par_iter()
+        .map(|(label, comm, slip, smult)| {
+            let cost = SimulationCostModel {
+                commission_bps: *comm,
+                exit_commission_bps: *comm,
+                slippage_ticks: *slip,
+                spread_multiplier: *smult,
+                partial_tp1_fraction: Decimal::try_from(best_genome.partial_tp1)
+                    .unwrap_or(dec!(0.60)),
+                ..SimulationCostModel::default()
+            };
+            let rep = run_deterministic_backtest(
+                symbol,
+                research_bars,
+                starting_equity_usd,
+                &cost,
+                AblationMode::ConfluenceFull,
+                base_wave_cfg.clone(),
+            );
+            CostSensitivityCell {
+                label: (*label).into(),
+                commission_bps: comm.to_f64().unwrap_or(1.5),
+                slippage_ticks: *slip,
+                spread_multiplier: smult.to_f64().unwrap_or(1.0),
+                expectancy_r: rep.expectancy_r,
+                net_pnl_usd: rep.net_pnl_usd,
+                max_drawdown_pct: rep.max_drawdown_pct,
+                total_trades: rep.total_trades,
+            }
+        })
+        .collect();
+
+    // Regime Stratification across 3 chronological research segments (Trending / Range / Expansion)
+    let seg_len = (research_bars.len() / 3).max(20);
+    let regime_names = ["TRENDING_SEGMENT", "CONSOLIDATION_SEGMENT", "HIGH_VOL_SEGMENT"];
+    let mut regime_breakdown = Vec::new();
+    for (idx, rname) in regime_names.iter().enumerate() {
+        let start = (idx * seg_len).min(research_bars.len());
+        let end = if idx == 2 {
+            research_bars.len()
+        } else {
+            ((idx + 1) * seg_len).min(research_bars.len())
+        };
+        if end > start {
+            let rep = eval_genome_on_slice(&best_genome, &research_bars[start..end]);
+            regime_breakdown.push(RegimeStratificationRow {
+                regime: (*rname).into(),
+                bar_count: end - start,
+                trades: rep.total_trades,
+                win_rate_pct: rep.win_rate,
+                expectancy_r: rep.expectancy_r,
+                max_drawdown_pct: rep.max_drawdown_pct,
+            });
+        }
+    }
+
+    all_evaluated.sort_by(|a, b| {
+        b.fitness_score
+            .partial_cmp(&a.fitness_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    all_evaluated.truncate(10);
+
+    NestedEvolutionReport {
+        symbol: symbol.into(),
+        seed,
+        generations: gens,
+        population_size: pop,
+        holdout_sealed: true,
+        sealed_holdout_bars_excluded: holdout_excluded,
+        split_plan,
+        fold_outcomes,
+        mean_oos_expectancy_r: mean_oos_exp,
+        worst_oos_dd_pct: worst_oos_dd,
+        leaderboard: all_evaluated,
+        cost_sensitivity,
+        regime_breakdown,
+    }
+}
+
 fn traddy_date_utc(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let days = secs.div_euclid(86_400);
@@ -1208,5 +1540,28 @@ mod tests {
         };
         let r_lim = run_deterministic_backtest("XAUUSD", &bars, dec!(100000), &deep_limit, AblationMode::WaveOnly, cfg);
         assert!(r_lim.limit_non_fill_count > 0 || r_lim.total_trades < r0.total_trades);
+    }
+
+    #[test]
+    fn nested_walk_forward_and_evolution_is_deterministic_and_seals_holdout() {
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 600, 42);
+        let cfg = WaveConfig {
+            require_approved_rules: true,
+            require_closed_bars: true,
+            allow_wick_only_break: false,
+            indication_minutes: 15,
+            confirmation_minutes: 5,
+            enforce_session_windows: true,
+        };
+        let a = run_nested_walk_forward_and_evolution("XAUUSD", &bars, dec!(100000), cfg.clone(), 2, 5, 1337);
+        let b = run_nested_walk_forward_and_evolution("XAUUSD", &bars, dec!(100000), cfg, 2, 5, 1337);
+        assert!(a.holdout_sealed);
+        assert!(a.sealed_holdout_bars_excluded > 0);
+        assert_eq!(a.fold_outcomes.len(), 3);
+        assert_eq!(a.cost_sensitivity.len(), 4);
+        assert_eq!(a.regime_breakdown.len(), 3);
+        assert_eq!(a.mean_oos_expectancy_r, b.mean_oos_expectancy_r);
+        assert_eq!(a.leaderboard[0].candidate_id, b.leaderboard[0].candidate_id);
+        assert_eq!(a.leaderboard[0].fitness_score, b.leaderboard[0].fitness_score);
     }
 }

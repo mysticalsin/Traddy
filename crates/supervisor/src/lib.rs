@@ -47,7 +47,9 @@ use traddy_indicators::{
     CausalSwingDetector, IncrementalAtr, LevelReaction, LevelReactionKind,
 };
 use traddy_inference::{
-    run_adversarial_panel, AdversarialVerdict, ModelRouter, PrivacyClass,
+    run_adversarial_calibration_suite, run_adversarial_panel_with_evidence,
+    AdversarialEvidenceBundle, AdversarialVerdict, CliInferenceRequest, ModelRouter, PrivacyClass,
+    WorkloadKind,
 };
 use traddy_market_data::{
     generate_synthetic_icc_dataset, parse_ohlcv_csv, ColumnarBars, DataQualityReport,
@@ -61,7 +63,7 @@ use traddy_paper_broker::{
     ManualLiveProposal, OrderType, PaperBroker, PaperExecutionEvent, PaperOrder,
 };
 use traddy_replay::{
-    run_ai_trading_coach, run_deterministic_backtest,
+    run_ai_trading_coach, run_deterministic_backtest, run_nested_walk_forward_and_evolution,
     run_research_ablation_matrix_excluding_holdout, BacktestReport, CoachFinding,
     SimulationCostModel,
 };
@@ -75,9 +77,13 @@ use traddy_strategy::{
     },
     evolution::{
         apply_multiple_testing_correction, block_bootstrap_monte_carlo,
-        compute_exact_two_sided_p_value, MonteCarloBand, ResearchSplitPlan, TrialRecord,
+        compute_exact_two_sided_p_value, ChampionRegistry, MonteCarloBand, ResearchSplitPlan,
+        TrialRecord,
     },
-    ide::{compile_to_pine_v6, evaluate_ir_parity, IrParitySignal, StrategyIr},
+    ide::{
+        compile_to_pine_v6, compile_to_rust_research, diff_strategy_ir, evaluate_ir_parity,
+        evaluate_ir_parity_with_trace, IrParityReport, IrParitySignal, StrategyIr, StrategyIrDiff,
+    },
     news::{EventStudySummary, NewsIntelligenceEngine},
     rules::RuleRegistry,
     wave::{RejectedSetup, WaveSetupProposal, WaveState, WaveStateMachine, WaveTransition},
@@ -286,6 +292,28 @@ impl SupervisorStateStore {
             );
         }
     }
+
+    fn load_champion_registry(&self) -> ChampionRegistry {
+        self.conn
+            .query_row(
+                "SELECT val FROM supervisor_kv WHERE key = 'champion_registry_json'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_champion_registry(&self, reg: &ChampionRegistry) {
+        if let Ok(json) = serde_json::to_string(reg) {
+            let _ = self.conn.execute(
+                "INSERT INTO supervisor_kv (key, val) VALUES ('champion_registry_json', ?1)
+                 ON CONFLICT(key) DO UPDATE SET val = excluded.val",
+                params![json],
+            );
+        }
+    }
 }
 
 /// Actual broker execution record imported via CSV (strictly segregated from `SYNTHETIC_SIMULATION`).
@@ -344,6 +372,8 @@ pub struct SupervisorEngine {
     pub observation_manifests: Vec<ObservationCapabilityManifest>,
     pub adapter_descriptors: Vec<AdapterDescriptor>,
     pub strategy_ir: StrategyIr,
+    pub prev_strategy_ir: StrategyIr,
+    pub champion_registry: ChampionRegistry,
     pub last_live_proposal: Option<ManualLiveProposal>,
     pub imported_actual_fills: Vec<ActualBrokerFill>,
     pub ralph_history: Vec<RalphIterationRecord>,
@@ -424,7 +454,7 @@ impl SupervisorEngine {
             ("US30", dec!(43850.00), 204u64),
             ("USDJPY", dec!(153.40), 309u64),
         ] {
-            let bars = generate_synthetic_icc_dataset(sym, base_px, 384, seed);
+            let bars = generate_synthetic_icc_dataset(sym, base_px, 1152, seed);
             let mut twin = MarketDigitalTwin::new(sym, bars, seed).map_err(|e| e.to_string())?;
             // Position replay cursor at bar 160 so rich history + waves + hidden future exist immediately
             twin.seek_index(160);
@@ -602,6 +632,9 @@ impl SupervisorEngine {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok());
 
+        let champion_registry = state_store.load_champion_registry();
+        let initial_ir = StrategyIr::icc_canonical_v1();
+
         Ok(Self {
             workspace_root: workspace_root.to_string(),
             storage_mode,
@@ -628,7 +661,9 @@ impl SupervisorEngine {
             mt_snapshots: restored_mt_snapshots,
             observation_manifests: verified_observation_manifests(),
             adapter_descriptors: default_adapter_registry(),
-            strategy_ir: StrategyIr::icc_canonical_v1(),
+            strategy_ir: initial_ir.clone(),
+            prev_strategy_ir: initial_ir,
+            champion_registry,
             last_live_proposal: None,
             imported_actual_fills: restored_actual_fills,
             ralph_history: restored_ralph_history,
@@ -1321,12 +1356,56 @@ impl SupervisorEngine {
             true,
         );
 
-        let adversarial = run_adversarial_panel(
-            recent_proposal.as_ref(),
-            &confluence,
-            &active_news.join(" ; "),
-            18,
-        );
+        let high_impact_news_15m = self
+            .news
+            .events_as_of(twin.virtual_clock_ms)
+            .iter()
+            .any(|v| v.importance_stars >= 3 && (twin.virtual_clock_ms - v.release_time_ms).abs() <= 900_000);
+        let analogues_count = self
+            .memory
+            .recall(&RecallQuery {
+                text: format!("{symbol} 15m body close BOS FVG continuation"),
+                banks: vec![MemoryBank::WaveExamples],
+                instrument: Some(symbol.into()),
+                timeframe: Some("15m".into()),
+                regime: None,
+                as_of_ms: twin.virtual_clock_ms,
+                top_k: 5,
+            })
+            .len();
+        let counterex_count = self
+            .memory
+            .recall(&RecallQuery {
+                text: format!("{symbol} wick sweep rejected counterexample"),
+                banks: vec![MemoryBank::Counterexamples, MemoryBank::RejectedSetups],
+                instrument: Some(symbol.into()),
+                timeframe: None,
+                regime: None,
+                as_of_ms: twin.virtual_clock_ms,
+                top_k: 5,
+            })
+            .len();
+        let (hist_n, hist_exp_r) = self
+            .champion_registry
+            .trials
+            .iter()
+            .max_by_key(|t| t.sample_size)
+            .map(|t| (t.sample_size, t.net_expectancy_r))
+            .unwrap_or((fsm.proposals.len(), 0.0));
+        let news_ctx_joined = active_news.join(" ; ");
+        let adversarial = run_adversarial_panel_with_evidence(&AdversarialEvidenceBundle {
+            proposal: recent_proposal.as_ref(),
+            confluence: &confluence,
+            wave_quality: Some(&wave_quality),
+            level_reactions: &recent_reactions,
+            news_context: &active_news,
+            has_high_impact_news_within_15m: high_impact_news_15m,
+            hindsight_analogues_count: analogues_count,
+            hindsight_counterexamples_count: counterex_count,
+            historical_sample_size: hist_n,
+            historical_expectancy_r: hist_exp_r,
+            external_context_text: &news_ctx_joined,
+        });
 
         let snapshot = MarketStateSnapshot {
             schema_version: "1.0.0".into(),
@@ -2193,18 +2272,33 @@ struct IdeCompileResponse {
     ir: StrategyIr,
     ir_hash: String,
     pine_v6_source: String,
+    rust_source: String,
     parity_signals: Vec<IrParitySignal>,
+    parity_report: IrParityReport,
+    ir_diff: StrategyIrDiff,
 }
 
 async fn get_strategy_ide(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     let guard = st.lock().unwrap();
     let ir = guard.strategy_ir.clone();
-    let twin = guard.twins.get(&guard.active_symbol).unwrap();
+    let prev = guard.prev_strategy_ir.clone();
+    let sym = guard.active_symbol.clone();
+    let tick_size = guard
+        .instruments
+        .resolve(&sym)
+        .ok()
+        .and_then(|i| i.tick_size.to_string().parse::<f64>().ok())
+        .unwrap_or(0.01);
+    let twin = guard.twins.get(&sym).unwrap();
     let m15 = twin.visible_bars(Timeframe::M15);
+    let parity_report = evaluate_ir_parity_with_trace(&ir, &m15, tick_size);
     Json(IdeCompileResponse {
         ir_hash: ir.ir_hash(),
         pine_v6_source: compile_to_pine_v6(&ir),
+        rust_source: compile_to_rust_research(&ir),
         parity_signals: evaluate_ir_parity(&ir, &m15),
+        parity_report,
+        ir_diff: diff_strategy_ir(&prev, &ir),
         ir,
     })
 }
@@ -2214,15 +2308,283 @@ async fn post_strategy_ide_compile(
     Json(ir): Json<StrategyIr>,
 ) -> impl IntoResponse {
     let mut guard = st.lock().unwrap();
+    let prev = guard.strategy_ir.clone();
+    guard.prev_strategy_ir = prev.clone();
     guard.strategy_ir = ir.clone();
-    let twin = guard.twins.get(&guard.active_symbol).unwrap();
+    let sym = guard.active_symbol.clone();
+    let tick_size = guard
+        .instruments
+        .resolve(&sym)
+        .ok()
+        .and_then(|i| i.tick_size.to_string().parse::<f64>().ok())
+        .unwrap_or(0.01);
+    let twin = guard.twins.get(&sym).unwrap();
     let m15 = twin.visible_bars(Timeframe::M15);
+    let parity_report = evaluate_ir_parity_with_trace(&ir, &m15, tick_size);
     Json(IdeCompileResponse {
         ir_hash: ir.ir_hash(),
         pine_v6_source: compile_to_pine_v6(&ir),
+        rust_source: compile_to_rust_research(&ir),
         parity_signals: evaluate_ir_parity(&ir, &m15),
+        parity_report,
+        ir_diff: diff_strategy_ir(&prev, &ir),
         ir,
     })
+}
+
+async fn post_strategy_ide_backtest(
+    State(st): State<SharedSupervisor>,
+    Json(ir): Json<StrategyIr>,
+) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    let sym = guard.active_symbol.clone();
+    let twin = guard.twins.get(&sym).unwrap();
+    let research_bars = twin.research_bars_excluding_holdout(0.20);
+    let mut cfg = guard.wave_config.clone();
+    cfg.enforce_session_windows = ir.enforce_session_windows;
+    cfg.allow_wick_only_break = !ir.require_body_close;
+    let cost = SimulationCostModel {
+        commission_bps: ir.commission_bps,
+        exit_commission_bps: ir.commission_bps,
+        slippage_ticks: ir.slippage_ticks,
+        ..SimulationCostModel::default()
+    };
+    let report = run_deterministic_backtest(
+        &sym,
+        research_bars,
+        dec!(100000),
+        &cost,
+        AblationMode::ConfluenceFull,
+        cfg,
+    );
+    Json(serde_json::json!({
+        "ir_hash": ir.ir_hash(),
+        "sealed_holdout_excluded": true,
+        "research_bars_used": research_bars.len(),
+        "report": report,
+    }))
+}
+
+#[derive(Deserialize)]
+struct EvolutionRunReq {
+    symbol: Option<String>,
+    generations: Option<usize>,
+    population_size: Option<usize>,
+    seed: Option<u64>,
+}
+
+async fn get_evolution(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<SymbolQuery>,
+) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let evo = run_nested_walk_forward_and_evolution(
+        &sym,
+        twin.all_m5_bars_for_sealed_audit(),
+        dec!(100000),
+        guard.wave_config.clone(),
+        2,
+        5,
+        42,
+    );
+    Json(serde_json::json!({
+        "evolution": evo,
+        "champion_registry": guard.champion_registry,
+    }))
+}
+
+async fn post_evolution_run(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<EvolutionRunReq>,
+) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    let sym = req.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let (all_bars, ds_hash, now_ms) = {
+        let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+        (
+            twin.all_m5_bars_for_sealed_audit().to_vec(),
+            twin.dataset_sha256.clone(),
+            twin.virtual_clock_ms,
+        )
+    };
+    let gens = req.generations.unwrap_or(2).clamp(1, 5);
+    let pop = req.population_size.unwrap_or(5).clamp(3, 12);
+    let seed = req.seed.unwrap_or(42);
+    let evo = run_nested_walk_forward_and_evolution(
+        &sym,
+        &all_bars,
+        dec!(100000),
+        guard.wave_config.clone(),
+        gens,
+        pop,
+        seed,
+    );
+
+    // Register top discovered evolutionary candidates into persistent WAL ChampionRegistry!
+    let ir_hash_short = guard.strategy_ir.ir_hash()[..12].to_string();
+    for cand in evo.leaderboard.iter().take(4) {
+        guard.champion_registry.register_trial(TrialRecord {
+            trial_id: format!("EVO-{sym}-{}-S{seed}", cand.candidate_id),
+            hypothesis_id: format!("HYP-EVO-GEN{}", cand.generation),
+            strategy_version: format!("evo-tp1-{:.2}", cand.partial_tp1_fraction),
+            strategy_hash: ir_hash_short.clone(),
+            dataset_hash: ds_hash[..12].to_string(),
+            raw_p_value: cand.raw_p_value,
+            bonferroni_p_value: 1.0,
+            bh_fdr_adjusted_p: 1.0,
+            survives_fdr_05: false,
+            net_expectancy_r: cand.oos_mean_expectancy_r,
+            max_drawdown_pct: cand.oos_worst_dd_pct,
+            sample_size: cand.oos_total_trades,
+            status: "CHALLENGER".into(),
+        });
+    }
+    let total_trials = guard.champion_registry.trials.len();
+    guard.state_store.save_champion_registry(&guard.champion_registry);
+    let _ = guard.audit.append(
+        now_ms,
+        "strategy-evolution",
+        "EVOLUTION_RUN",
+        &format!("Nested WF evolution on {sym} (gens={gens}, pop={pop}, seed={seed}, holdout sealed)"),
+        &serde_json::json!({"mean_oos_r": evo.mean_oos_expectancy_r, "trials": total_trials}),
+    );
+
+    Json(serde_json::json!({
+        "evolution": evo,
+        "champion_registry": guard.champion_registry,
+    }))
+}
+
+#[derive(Deserialize)]
+struct EvolutionLifecycleReq {
+    action: String, // "promote" | "rollback" | "retire"
+    trial_id: Option<String>,
+    operator_approved: Option<bool>,
+    independent_repro_hash: Option<String>,
+    allow_synthetic_sandbox_override: Option<bool>,
+    reason: Option<String>,
+}
+
+async fn post_evolution_lifecycle(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<EvolutionLifecycleReq>,
+) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    let now_ms = guard
+        .twins
+        .get(&guard.active_symbol)
+        .map(|t| t.virtual_clock_ms)
+        .unwrap_or(0);
+    let reason = req.reason.unwrap_or_else(|| "Operator governance action".into());
+    let res = match req.action.as_str() {
+        "promote" => {
+            let tid = req.trial_id.unwrap_or_default();
+            let approved = req.operator_approved.unwrap_or(false);
+            let hash = req.independent_repro_hash.unwrap_or_default();
+            let sandbox = req.allow_synthetic_sandbox_override.unwrap_or(false);
+            let min_n = if sandbox { 1 } else { 30 };
+            guard
+                .champion_registry
+                .promote_to_champion(&tid, approved, &hash, min_n, sandbox, now_ms, &reason)
+                .cloned()
+        }
+        "rollback" => guard
+            .champion_registry
+            .rollback_champion(now_ms, &reason)
+            .cloned(),
+        "retire" => {
+            let tid = req.trial_id.unwrap_or_default();
+            guard
+                .champion_registry
+                .retire_strategy(&tid, now_ms, &reason)
+                .cloned()
+        }
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"status": "REJECTED", "error": format!("Unknown lifecycle action '{other}'")})),
+            );
+        }
+    };
+    match res {
+        Ok(trial) => {
+            guard.state_store.save_champion_registry(&guard.champion_registry);
+            let _ = guard.audit.append(
+                now_ms,
+                "strategy-evolution",
+                "CHAMPION_LIFECYCLE",
+                &format!("Lifecycle {} -> {} ({})", req.action, trial.trial_id, trial.status),
+                &serde_json::json!({"trial_id": trial.trial_id, "status": trial.status, "reason": reason}),
+            );
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "OK",
+                    "trial": trial,
+                    "champion_registry": guard.champion_registry,
+                })),
+            )
+        }
+        Err(err) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({
+                "status": "REJECTED",
+                "error": err.to_string(),
+                "champion_registry": guard.champion_registry,
+            })),
+        ),
+    }
+}
+
+async fn get_swarm_calibration() -> impl IntoResponse {
+    Json(run_adversarial_calibration_suite())
+}
+
+#[derive(Deserialize)]
+struct CliTestReq {
+    prompt: Option<String>,
+    provider: Option<String>,
+    privacy: Option<PrivacyClass>,
+}
+
+async fn post_swarm_cli_test(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<CliTestReq>,
+) -> impl IntoResponse {
+    // Clone router out of Mutex before awaiting so MutexGuard is NEVER held across .await!
+    let mut router_clone = {
+        let guard = st.lock().unwrap();
+        guard.model_router.clone()
+    };
+    let cli_req = CliInferenceRequest {
+        task_id: format!("CLI-TEST-{}", uuid::Uuid::new_v4().simple()),
+        evidence_ids: vec!["ICC-R05-5M-CHOCH-SESSION".into()],
+        prompt_payload: req
+            .prompt
+            .unwrap_or_else(|| "Validate XAUUSD 15m wave structure in analysis-only JSON mode.".into()),
+        required_json_keys: vec!["stance".into(), "confidence".into()],
+        deadline_ms: 2_000,
+        estimated_paid_cost_usd: Decimal::ZERO,
+        privacy: req.privacy.unwrap_or(PrivacyClass::PublicMarketData),
+        workload: WorkloadKind::RuntimeMarketAnalysis,
+    };
+    let res = router_clone
+        .infer(&cli_req, req.provider.as_deref(), None)
+        .await;
+    // Sync updated metrics & circuit-breaker state back into SupervisorEngine
+    {
+        let mut guard = st.lock().unwrap();
+        guard.model_router = router_clone;
+    }
+    match res {
+        Ok(resp) => (StatusCode::OK, Json(serde_json::json!({"status": "OK", "response": resp}))),
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"status": "REJECTED", "error": e.to_string()})),
+        ),
+    }
 }
 
 async fn get_funded_accounts(State(st): State<SharedSupervisor>) -> impl IntoResponse {
@@ -2752,6 +3114,10 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/news", get(get_news))
         .route("/api/strategy-ide", get(get_strategy_ide))
         .route("/api/strategy-ide/compile", post(post_strategy_ide_compile))
+        .route("/api/strategy-ide/backtest", post(post_strategy_ide_backtest))
+        .route("/api/evolution", get(get_evolution))
+        .route("/api/evolution/run", post(post_evolution_run))
+        .route("/api/evolution/lifecycle", post(post_evolution_lifecycle))
         .route("/api/funded-accounts", get(get_funded_accounts))
         .route("/api/funded-accounts/policy", post(post_funded_account_policy))
         .route("/api/adapter/status", get(get_adapter_status))
@@ -2759,6 +3125,8 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/adapter/mt-snapshot", post(post_adapter_mt_snapshot))
         .route("/api/library", get(get_library))
         .route("/api/swarm", get(get_swarm))
+        .route("/api/swarm/calibration", get(get_swarm_calibration))
+        .route("/api/swarm/cli-test", post(post_swarm_cli_test))
         .route("/api/memory", get(get_memory))
         .route("/api/memory/recall", post(post_memory_recall))
         .route("/api/memory/reflect", post(post_memory_reflect))

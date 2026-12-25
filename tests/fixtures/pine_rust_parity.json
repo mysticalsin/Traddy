@@ -1,21 +1,50 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
   "strategy_id": "icc-canonical-wave",
   "strategy_version": "1.0.0",
   "pine_script_path": "strategies/pine/icc_canonical_wave_v6.pine",
-  "rust_evaluator_path": "crates/strategy/src/ide.rs::evaluate_ir_parity",
+  "rust_evaluator_path": "crates/strategy/src/ide.rs::evaluate_ir_parity_with_trace",
   "parity_invariants": {
     "closed_bar_only": true,
     "causal_pivot_confirmation_delay_bars": 2,
+    "pivot_update_before_bos_parity": true,
+    "mutually_exclusive_bull_else_bear_bos": true,
     "wick_only_break_rejected": true,
     "three_candle_fvg_rule": "bull: low > high[2]; bear: high < low[2]",
     "session_windows_est": ["07:30-08:45", "09:00-12:00"],
     "commission_pct": 0.015,
     "slippage_ticks": 2,
-    "conservative_stop_before_target": true
+    "conservative_stop_before_target": true,
+    "tp1_60pct_partial_moves_runner_stop_to_break_even": true,
+    "htf_request_security_lookahead_off": true
+  },
+  "golden_m15_fixture": {
+    "symbol": "XAUUSD",
+    "timeframe": "M15",
+    "tick_size": 0.01,
+    "bars": [
+      {"open_ms": 1793622600000, "o": "2650.00", "h": "2651.00", "l": "2649.00", "c": "2650.20"},
+      {"open_ms": 1793623500000, "o": "2650.20", "h": "2651.50", "l": "2649.40", "c": "2651.00"},
+      {"open_ms": 1793624400000, "o": "2651.00", "h": "2654.00", "l": "2650.80", "c": "2652.00"},
+      {"open_ms": 1793625300000, "o": "2652.00", "h": "2652.20", "l": "2648.00", "c": "2649.00"},
+      {"open_ms": 1793626200000, "o": "2649.00", "h": "2651.00", "l": "2648.60", "c": "2650.50"},
+      {"open_ms": 1793627100000, "o": "2650.50", "h": "2655.20", "l": "2650.20", "c": "2653.50"},
+      {"open_ms": 1793628000000, "o": "2653.50", "h": "2658.00", "l": "2653.20", "c": "2657.40"},
+      {"open_ms": 1793628900000, "o": "2657.40", "h": "2657.50", "l": "2653.80", "c": "2654.20"},
+      {"open_ms": 1793629800000, "o": "2654.20", "h": "2658.40", "l": "2654.10", "c": "2658.20"},
+      {"open_ms": 1793630700000, "o": "2658.20", "h": "2666.00", "l": "2658.00", "c": "2665.20"},
+      {"open_ms": 1793631600000, "o": "2665.20", "h": "2673.50", "l": "2664.80", "c": "2672.80"}
+    ],
+    "expected": {
+      "wick_sweep_rejected_at_bar": 5,
+      "bull_bos_at_bar": 6,
+      "long_signal_at_bar": 8,
+      "min_simulated_trades": 1,
+      "expect_tp1_be_shift": true
+    }
   },
   "verification_status": {
-    "rust_deterministic_parity_test": "PASSED (strategy::tests::strategy_ide_compiles_valid_pine_v6_and_deterministic_parity)",
+    "rust_deterministic_parity_test": "PASSED (strategy::tests::pine_script_file_and_fixture_match_rust_parity_invariants)",
     "tradingview_live_broker_emulator_export": "PENDING_USER_TRADINGVIEW_ACCOUNT_IMPORT"
   }
 }

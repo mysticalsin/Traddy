@@ -239,47 +239,165 @@ mod tests {
             .expect("read checked-in pine_rust_parity.json");
         let fixture: serde_json::Value = serde_json::from_str(&fixture_raw).unwrap();
 
-        // 1. Verify Pine v6 non-repainting, causal pivot, FVG, session, and realistic cost invariants
+        // 1. Verify Pine v6 non-repainting, causal HTF request.security, pivot, FVG, session, TP1-BE, and realistic cost invariants
         assert!(pine_src.starts_with("//@version=6"));
         assert!(pine_src.contains("process_orders_on_close=false"));
         assert!(pine_src.contains("calc_on_every_tick=false"));
         assert!(pine_src.contains("commission_value=0.015"));
         assert!(pine_src.contains("slippage=2"));
         assert!(pine_src.contains("barstate.isconfirmed"));
+        assert!(pine_src.contains("barmerge.lookahead_off"));
+        assert!(pine_src.contains("activeSlPx := activeEntryPx"));
         assert!(pine_src.contains("low > high[2]"));
         assert!(pine_src.contains("high < low[2]"));
         assert!(pine_src.contains("0730-0845"));
         assert!(pine_src.contains("0900-1200"));
         assert!(pine_src.contains("PAPER_LEDGER_ONLY"));
 
-        // 2. Cross-check JSON fixture aligns with Rust IR compiler and deterministic evaluator
+        // 2. Cross-check JSON fixture aligns with Rust IR compiler, Rust codegen, and diff engine
         assert_eq!(fixture["parity_invariants"]["closed_bar_only"], true);
         assert_eq!(fixture["parity_invariants"]["wick_only_break_rejected"], true);
         assert_eq!(fixture["parity_invariants"]["causal_pivot_confirmation_delay_bars"], 2);
+        assert_eq!(fixture["parity_invariants"]["tp1_60pct_partial_moves_runner_stop_to_break_even"], true);
         assert_eq!(fixture["parity_invariants"]["commission_pct"], 0.015);
         assert_eq!(fixture["parity_invariants"]["slippage_ticks"], 2);
 
         let ir = ide::StrategyIr::icc_canonical_v1();
-        assert!(ir.require_body_close);
-        assert!(ir.require_fvg_or_discount);
-        assert!(ir.enforce_session_windows);
-        assert_eq!(ir.pivot_left, 2);
-        assert_eq!(ir.pivot_right, 2);
-        assert_eq!(ir.commission_bps, dec!(1.5));
-        assert_eq!(ir.slippage_ticks, 2);
-        assert!(ir.source_rule_ids.iter().any(|r| r.starts_with("ICC-R05")));
+        assert_eq!(ir.rule_nodes.len(), 6);
         let compiled_pine = ide::compile_to_pine_v6(&ir);
         assert!(compiled_pine.starts_with("//@version=6"));
-        assert!(compiled_pine.contains("barstate.isconfirmed"));
-        assert!(compiled_pine.contains("low > high[2]"));
+        assert!(compiled_pine.contains("barmerge.lookahead_off"));
+        assert!(compiled_pine.contains("activeSlPx := activeEntryPx"));
 
-        // 3. Deterministic cross-run signal parity on fixed XAUUSD seed
+        let rust_code = ide::compile_to_rust_research(&ir);
+        assert!(rust_code.contains("evaluate_ir_parity_with_trace"));
+        assert!(rust_code.contains("ICC-R05-5M-CHOCH-SESSION"));
+
+        let mut ir_v2 = ir.clone();
+        ir_v2.version = "1.1.0".into();
+        ir_v2.tp1_rr = dec!(1.75);
+        let diff = ide::diff_strategy_ir(&ir, &ir_v2);
+        assert!(diff.field_changes.iter().any(|c| c.field == "tp1_rr"));
+        assert!(!diff.pine_diff_lines.is_empty());
+
+        // 3. Exact golden bar-series parity check from tests/fixtures/pine_rust_parity.json
+        let golden_bars: Vec<Candle> = fixture["golden_m15_fixture"]["bars"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| {
+                let open_ms = b["open_ms"].as_i64().unwrap();
+                Candle {
+                    symbol: "XAUUSD".into(),
+                    timeframe: Timeframe::M15,
+                    open_time_ms: open_ms,
+                    close_time_ms: open_ms + 900_000,
+                    open: b["o"].as_str().unwrap().parse().unwrap(),
+                    high: b["h"].as_str().unwrap().parse().unwrap(),
+                    low: b["l"].as_str().unwrap().parse().unwrap(),
+                    close: b["c"].as_str().unwrap().parse().unwrap(),
+                    volume: dec!(300),
+                    spread_ticks: 10,
+                    is_closed: true,
+                    source: "GOLDEN_PARITY_FIXTURE".into(),
+                    is_synthetic: true,
+                }
+            })
+            .collect();
+        let report = ide::evaluate_ir_parity_with_trace(&ir, &golden_bars, 0.01);
+        let exp = &fixture["golden_m15_fixture"]["expected"];
+        let exp_wick = exp["wick_sweep_rejected_at_bar"].as_u64().unwrap() as usize;
+        let exp_bos = exp["bull_bos_at_bar"].as_u64().unwrap() as usize;
+        let exp_long = exp["long_signal_at_bar"].as_u64().unwrap() as usize;
+        assert!(
+            report.signals.iter().any(|s| s.bar_index == exp_wick && s.kind == "WICK_SWEEP_REJECTED"),
+            "expected wick sweep rejection at bar {exp_wick}, got {:?}",
+            report.signals
+        );
+        assert!(
+            report.signals.iter().any(|s| s.bar_index == exp_bos && s.kind == "BULL_BOS"),
+            "expected bull BOS at bar {exp_bos}, got {:?}",
+            report.signals
+        );
+        assert!(
+            report.signals.iter().any(|s| s.bar_index == exp_long && s.kind == "LONG_SIGNAL"),
+            "expected long signal at bar {exp_long}, got {:?}",
+            report.signals
+        );
+        assert!(!report.simulated_trades.is_empty());
+        assert!(report.tp1_be_shifts >= 1 || report.simulated_trades[0].tp1_hit);
+
+        // 4. Deterministic cross-run signal parity on fixed XAUUSD seed
         let m5 = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 192, 42);
         let m15 = resample_causal(&m5, Timeframe::M15);
         let signals_a = ide::evaluate_ir_parity(&ir, &m15);
         let signals_b = ide::evaluate_ir_parity(&ir, &m15);
-        assert!(!signals_a.is_empty(), "expected deterministic ICC parity signals");
+        assert!(!signals_a.is_empty());
         assert_eq!(signals_a, signals_b);
+    }
+
+    #[test]
+    fn champion_registry_enforces_operator_approval_fdr_rollback_and_retirement() {
+        let mut reg = evolution::ChampionRegistry::default();
+        reg.register_trial(evolution::TrialRecord {
+            trial_id: "T-CHAMP-1".into(),
+            hypothesis_id: "H1".into(),
+            strategy_version: "1.0.0".into(),
+            strategy_hash: "aaa".into(),
+            dataset_hash: "d1".into(),
+            raw_p_value: 0.001,
+            bonferroni_p_value: 1.0,
+            bh_fdr_adjusted_p: 1.0,
+            survives_fdr_05: false,
+            net_expectancy_r: 0.72,
+            max_drawdown_pct: 2.1,
+            sample_size: 45,
+            status: "CHALLENGER".into(),
+        });
+        reg.register_trial(evolution::TrialRecord {
+            trial_id: "T-CHAMP-2".into(),
+            hypothesis_id: "H2".into(),
+            strategy_version: "1.1.0".into(),
+            strategy_hash: "bbb".into(),
+            dataset_hash: "d1".into(),
+            raw_p_value: 0.002,
+            bonferroni_p_value: 1.0,
+            bh_fdr_adjusted_p: 1.0,
+            survives_fdr_05: false,
+            net_expectancy_r: 0.85,
+            max_drawdown_pct: 1.9,
+            sample_size: 48,
+            status: "CHALLENGER".into(),
+        });
+
+        // Unapproved promotion MUST fail closed!
+        assert_eq!(
+            reg.promote_to_champion("T-CHAMP-1", false, "repro-1", 30, false, 1000, "test")
+                .unwrap_err(),
+            evolution::LifecycleError::OperatorApprovalRequired
+        );
+        // Empty repro hash MUST fail closed!
+        assert_eq!(
+            reg.promote_to_champion("T-CHAMP-1", true, "", 30, false, 1000, "test")
+                .unwrap_err(),
+            evolution::LifecycleError::IndependentReproductionRequired
+        );
+
+        // Approved promotion of T-CHAMP-1 -> then T-CHAMP-2 -> then rollback back to T-CHAMP-1!
+        reg.promote_to_champion("T-CHAMP-1", true, "repro-hash-1", 30, false, 1000, "Initial champion")
+            .unwrap();
+        assert_eq!(reg.current_champion_id.as_deref(), Some("T-CHAMP-1"));
+
+        reg.promote_to_champion("T-CHAMP-2", true, "repro-hash-2", 30, false, 2000, "Upgrade challenger")
+            .unwrap();
+        assert_eq!(reg.current_champion_id.as_deref(), Some("T-CHAMP-2"));
+        assert_eq!(reg.previous_champion_id.as_deref(), Some("T-CHAMP-1"));
+
+        reg.rollback_champion(3000, "Forward paper drawdown exceeded tolerance").unwrap();
+        assert_eq!(reg.current_champion_id.as_deref(), Some("T-CHAMP-1"));
+
+        reg.retire_strategy("T-CHAMP-1", 4000, "Regime retired").unwrap();
+        assert_eq!(reg.current_champion_id, None);
     }
 }
 

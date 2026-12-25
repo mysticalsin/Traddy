@@ -1,16 +1,20 @@
 //! Strategy Evolution Laboratory.
 //!
-//! Implements rigorous anti-overfitting quantitative research protocols:
-//! - Preregistered hypotheses & complete trial registry
+//! Implements rigorous anti-overfitting quantitative research protocols (`STRATEGY_EVOLUTION.md`):
+//! - Preregistered hypotheses & complete persistent trial registry
 //! - Chronological train / validation / sealed-holdout splits with purge & embargo gaps
+//! - Nested walk-forward fold evaluation & deterministic seeded evolutionary candidate search
+//! - Cost / slippage / delay sensitivity matrix & volatility-regime stratification
 //! - Multiple-testing correction (Bonferroni & Benjamini-Hochberg FDR)
 //! - Block-bootstrap Monte Carlo drawdown & expectancy uncertainty bands
-//! - Champion / Challenger versioning with explicit approval, rollback & retirement.
+//! - Champion / Challenger versioning with explicit operator approval, independent reproduction hash,
+//!   1-click rollback, and degraded-version retirement.
 
 use rand::Rng;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WalkForwardFold {
@@ -72,6 +76,32 @@ pub fn build_chronological_splits(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum StrategyLifecycleState {
+    Preregistered,
+    Challenger,
+    Champion,
+    Retired,
+    Rejected,
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum LifecycleError {
+    #[error("strategy trial '{0}' not found in registry")]
+    NotFound(String),
+    #[error("promotion requires explicit human operator approval")]
+    OperatorApprovalRequired,
+    #[error("promotion requires non-empty independent reproduction hash")]
+    IndependentReproductionRequired,
+    #[error("promotion blocked: sample size {0} < minimum {1}")]
+    InsufficientSampleSize(usize, usize),
+    #[error("promotion blocked: failed Benjamini-Hochberg FDR 0.05 gate (q={0})")]
+    FailedMultipleTestingGate(String),
+    #[error("no previous champion available for rollback")]
+    NoRollbackTarget,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrialRecord {
     pub trial_id: String,
@@ -87,6 +117,261 @@ pub struct TrialRecord {
     pub max_drawdown_pct: f64,
     pub sample_size: usize,
     pub status: String, // "PREREGISTERED" | "CHALLENGER" | "CHAMPION" | "RETIRED" | "REJECTED"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LifecycleAuditEntry {
+    pub timestamp_ms: i64,
+    pub trial_id: String,
+    pub from_state: StrategyLifecycleState,
+    pub to_state: StrategyLifecycleState,
+    pub operator_approved: bool,
+    pub reproduction_hash: Option<String>,
+    pub reason: String,
+}
+
+/// Persistent Champion/Challenger/Rollback/Retire governance registry (`STRATEGY_EVOLUTION.md`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChampionRegistry {
+    pub current_champion_id: Option<String>,
+    pub previous_champion_id: Option<String>,
+    pub trials: Vec<TrialRecord>,
+    pub history: Vec<LifecycleAuditEntry>,
+}
+
+impl ChampionRegistry {
+    pub fn register_trial(&mut self, trial: TrialRecord) {
+        if let Some(existing) = self.trials.iter_mut().find(|t| t.trial_id == trial.trial_id) {
+            *existing = trial;
+        } else {
+            self.trials.push(trial);
+        }
+        apply_multiple_testing_correction(&mut self.trials);
+    }
+
+    fn parse_state(s: &str) -> StrategyLifecycleState {
+        match s {
+            "CHAMPION" => StrategyLifecycleState::Champion,
+            "CHALLENGER" | "BASELINE_CHALLENGER" | "SYNTHETIC_CANDIDATE_UNPROMOTED" => {
+                StrategyLifecycleState::Challenger
+            }
+            "RETIRED" => StrategyLifecycleState::Retired,
+            "REJECTED" | "ABSTAIN_CONTEXT_ONLY" => StrategyLifecycleState::Rejected,
+            _ => StrategyLifecycleState::Preregistered,
+        }
+    }
+
+    /// Promotes a validated Challenger to Champion ONLY with explicit operator approval,
+    /// an independent reproduction hash, and statistical / sample-size compliance.
+    #[allow(clippy::too_many_arguments)]
+    pub fn promote_to_champion(
+        &mut self,
+        trial_id: &str,
+        operator_approved: bool,
+        independent_repro_hash: &str,
+        min_sample_size: usize,
+        allow_synthetic_sandbox_override: bool,
+        now_ms: i64,
+        reason: &str,
+    ) -> Result<&TrialRecord, LifecycleError> {
+        if !operator_approved {
+            return Err(LifecycleError::OperatorApprovalRequired);
+        }
+        if independent_repro_hash.trim().is_empty() {
+            return Err(LifecycleError::IndependentReproductionRequired);
+        }
+
+        let idx = self
+            .trials
+            .iter()
+            .position(|t| t.trial_id == trial_id)
+            .ok_or_else(|| LifecycleError::NotFound(trial_id.into()))?;
+
+        let sample = self.trials[idx].sample_size;
+        let survives_fdr = self.trials[idx].survives_fdr_05;
+        let bh_q = self.trials[idx].bh_fdr_adjusted_p;
+        if sample < min_sample_size {
+            return Err(LifecycleError::InsufficientSampleSize(sample, min_sample_size));
+        }
+        if !survives_fdr && !allow_synthetic_sandbox_override {
+            return Err(LifecycleError::FailedMultipleTestingGate(format!("{bh_q:.4}")));
+        }
+
+        // Demote previous Champion cleanly to Retired and store it as rollback target
+        if let Some(prev_id) = self.current_champion_id.clone() {
+            if prev_id != trial_id {
+                if let Some(prev) = self.trials.iter_mut().find(|t| t.trial_id == prev_id) {
+                    prev.status = "RETIRED".into();
+                }
+                self.history.push(LifecycleAuditEntry {
+                    timestamp_ms: now_ms,
+                    trial_id: prev_id.clone(),
+                    from_state: StrategyLifecycleState::Champion,
+                    to_state: StrategyLifecycleState::Retired,
+                    operator_approved: true,
+                    reproduction_hash: Some(independent_repro_hash.into()),
+                    reason: format!("Superseded by promoted champion {trial_id}"),
+                });
+                self.previous_champion_id = Some(prev_id);
+            }
+        }
+
+        let from = Self::parse_state(&self.trials[idx].status);
+        self.trials[idx].status = "CHAMPION".into();
+        self.current_champion_id = Some(trial_id.into());
+        self.history.push(LifecycleAuditEntry {
+            timestamp_ms: now_ms,
+            trial_id: trial_id.into(),
+            from_state: from,
+            to_state: StrategyLifecycleState::Champion,
+            operator_approved: true,
+            reproduction_hash: Some(independent_repro_hash.into()),
+            reason: reason.into(),
+        });
+
+        Ok(&self.trials[idx])
+    }
+
+    /// 1-click rollback to previous Champion when the active Champion degrades in forward paper testing.
+    pub fn rollback_champion(
+        &mut self,
+        now_ms: i64,
+        reason: &str,
+    ) -> Result<&TrialRecord, LifecycleError> {
+        let prev_id = self
+            .previous_champion_id
+            .clone()
+            .ok_or(LifecycleError::NoRollbackTarget)?;
+        let prev_idx = self
+            .trials
+            .iter()
+            .position(|t| t.trial_id == prev_id)
+            .ok_or_else(|| LifecycleError::NotFound(prev_id.clone()))?;
+
+        if let Some(curr_id) = self.current_champion_id.clone() {
+            if let Some(curr) = self.trials.iter_mut().find(|t| t.trial_id == curr_id) {
+                curr.status = "RETIRED".into();
+            }
+            self.history.push(LifecycleAuditEntry {
+                timestamp_ms: now_ms,
+                trial_id: curr_id,
+                from_state: StrategyLifecycleState::Champion,
+                to_state: StrategyLifecycleState::Retired,
+                operator_approved: true,
+                reproduction_hash: None,
+                reason: format!("Rolled back: {reason}"),
+            });
+        }
+
+        self.trials[prev_idx].status = "CHAMPION".into();
+        self.current_champion_id = Some(prev_id.clone());
+        self.previous_champion_id = None;
+        self.history.push(LifecycleAuditEntry {
+            timestamp_ms: now_ms,
+            trial_id: prev_id,
+            from_state: StrategyLifecycleState::Retired,
+            to_state: StrategyLifecycleState::Champion,
+            operator_approved: true,
+            reproduction_hash: None,
+            reason: format!("Restored via rollback: {reason}"),
+        });
+
+        Ok(&self.trials[prev_idx])
+    }
+
+    /// Retires a degraded strategy version permanently from active paper/research rotation.
+    pub fn retire_strategy(
+        &mut self,
+        trial_id: &str,
+        now_ms: i64,
+        reason: &str,
+    ) -> Result<&TrialRecord, LifecycleError> {
+        let idx = self
+            .trials
+            .iter()
+            .position(|t| t.trial_id == trial_id)
+            .ok_or_else(|| LifecycleError::NotFound(trial_id.into()))?;
+        let from = Self::parse_state(&self.trials[idx].status);
+        self.trials[idx].status = "RETIRED".into();
+        if self.current_champion_id.as_deref() == Some(trial_id) {
+            self.current_champion_id = None;
+        }
+        self.history.push(LifecycleAuditEntry {
+            timestamp_ms: now_ms,
+            trial_id: trial_id.into(),
+            from_state: from,
+            to_state: StrategyLifecycleState::Retired,
+            operator_approved: true,
+            reproduction_hash: None,
+            reason: reason.into(),
+        });
+        Ok(&self.trials[idx])
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WalkForwardFoldOutcome {
+    pub fold_index: usize,
+    pub train_bars: usize,
+    pub val_bars: usize,
+    pub selected_candidate_id: String,
+    pub train_expectancy_r: f64,
+    pub val_expectancy_r: f64,
+    pub val_trades: usize,
+    pub val_max_dd_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvolutionCandidateResult {
+    pub candidate_id: String,
+    pub generation: usize,
+    pub partial_tp1_fraction: f64,
+    pub enforce_session_windows: bool,
+    pub slippage_ticks_tested: i64,
+    pub oos_mean_expectancy_r: f64,
+    pub oos_total_trades: usize,
+    pub oos_worst_dd_pct: f64,
+    pub fitness_score: f64,
+    pub raw_p_value: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CostSensitivityCell {
+    pub label: String,
+    pub commission_bps: f64,
+    pub slippage_ticks: i64,
+    pub spread_multiplier: f64,
+    pub expectancy_r: f64,
+    pub net_pnl_usd: f64,
+    pub max_drawdown_pct: f64,
+    pub total_trades: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegimeStratificationRow {
+    pub regime: String, // "TRENDING_LOW_OVERLAP" | "RANGE_CHOP" | "HIGH_VOL_EXPANSION"
+    pub bar_count: usize,
+    pub trades: usize,
+    pub win_rate_pct: f64,
+    pub expectancy_r: f64,
+    pub max_drawdown_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NestedEvolutionReport {
+    pub symbol: String,
+    pub seed: u64,
+    pub generations: usize,
+    pub population_size: usize,
+    pub holdout_sealed: bool,
+    pub sealed_holdout_bars_excluded: usize,
+    pub split_plan: ResearchSplitPlan,
+    pub fold_outcomes: Vec<WalkForwardFoldOutcome>,
+    pub mean_oos_expectancy_r: f64,
+    pub worst_oos_dd_pct: f64,
+    pub leaderboard: Vec<EvolutionCandidateResult>,
+    pub cost_sensitivity: Vec<CostSensitivityCell>,
+    pub regime_breakdown: Vec<RegimeStratificationRow>,
 }
 
 /// Deterministic complementary error function approximation (Abramowitz & Stegun 7.1.26, max err < 1.5e-7).
@@ -106,10 +391,6 @@ fn approx_erfc(x: f64) -> f64 {
 }
 
 /// Computes a deterministic two-sided p-value for H0: mean(R) == 0 directly from trade R-multiples.
-/// - For `n == 0`: returns `1.0`.
-/// - For `1 <= n <= 16`: exact two-sided sign-flip randomization test enumerating all `2^n` sign flips
-///   (guaranteed lower bound `2 / 2^n`, e.g., `0.125` for `n = 4`).
-/// - For `n > 16`: two-sided one-sample t-statistic normal-tail approximation.
 pub fn compute_exact_two_sided_p_value(r_multiples: &[f64]) -> f64 {
     let n = r_multiples.len();
     if n == 0 {

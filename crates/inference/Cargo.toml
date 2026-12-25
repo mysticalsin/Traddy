@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 traddy-domain = { path = "../domain" }
+traddy-indicators = { path = "../indicators" }
 traddy-strategy = { path = "../strategy" }
 traddy-audit = { path = "../audit" }
 serde.workspace = true
@@ -14,3 +15,6 @@ rust_decimal.workspace = true
 rust_decimal_macros.workspace = true
 thiserror.workspace = true
 regex.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+uuid.workspace = true

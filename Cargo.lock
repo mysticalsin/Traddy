@@ -1621,15 +1621,19 @@ dependencies = [
 name = "traddy-inference"
 version = "0.8.0"
 dependencies = [
+ "chrono",
  "regex",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
+ "tokio",
  "traddy-audit",
  "traddy-domain",
+ "traddy-indicators",
  "traddy-strategy",
+ "uuid",
 ]
 
 [[package]]

@@ -1,10 +1,11 @@
 //@version=6
 // Neon Swarm V8 — Canonical ICC Wave Strategy & Overlay (TradingView Validation Artifact)
 // Source Provenance: ICC_MANUAL_FR (SHA-256 a8d40400dc901bfccd60f3a402b513a9ecf3c316e70a7d076ca54a4615a36fc5)
-// Parity Target: crates/strategy/src/ide.rs::evaluate_ir_parity (closed-bar confirmation only, zero repainting)
+// Parity Target: crates/strategy/src/ide.rs::evaluate_ir_parity_with_trace (closed-bar confirmation only, zero repainting, TP1->BE parity)
 // WARNING: Research, replay, and paper alert routing ONLY. Never wire alerts to unattended live execution.
 strategy("Neon Swarm ICC Canonical Wave [v1.0.0]", overlay=true, process_orders_on_close=false, calc_on_every_tick=false, commission_type=strategy.commission.percent, commission_value=0.015, slippage=2, initial_capital=100000)
 
+indicationTf   = input.timeframe("15", "Higher-TF Indication Timeframe")
 pivotLeft      = input.int(2, "Causal Pivot Left Bars", minval=1)
 pivotRight     = input.int(2, "Causal Pivot Right Bars", minval=1)
 requireBodyBos = input.bool(true, "Require 15M Body Close BOS (Reject Wick-Only)")
@@ -12,6 +13,9 @@ requireFvg     = input.bool(true, "Require 3-Candle FVG / Discount Pullback")
 useSessions    = input.bool(true, "Enforce London (~08:00 EST) & NY (~09:30 EST) Windows")
 tp1RR          = input.float(1.5, "TP1 Partial Close R:R (60% + Move SL to BE)")
 tp2RR          = input.float(3.0, "TP2 Runner Target R:R (ICC Sec 4.2: 1:3-1:4)")
+
+// --- Strictly Causal HTF Close Reference (zero lookahead: barmerge.lookahead_off + confirmed prior bar) ---
+htfCloseConfirmed = request.security(syminfo.tickerid, indicationTf, close[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
 
 // --- Strictly Causal Pivots (confirmed ONLY after pivotRight closed bars — zero lookahead) ---
 ph = ta.pivothigh(high, pivotLeft, pivotRight)
@@ -43,10 +47,12 @@ inNyWin     = not na(time(timeframe.period, "0900-1200", "America/New_York"))
 sessionOk   = not useSessions or inLondonWin or inNyWin
 
 // --- Phase 1: Indication BOS (Body Close Only; Wick Sweeps Explicitly Rejected) ---
+var float lastBrokenHigh  = na
+var float lastBrokenLow   = na
 wickSweepHigh = barstate.isconfirmed and not na(lastSwingHigh) and high > lastSwingHigh and close <= lastSwingHigh
 wickSweepLow  = barstate.isconfirmed and not na(lastSwingLow)  and low < lastSwingLow  and close >= lastSwingLow
-bullBos       = barstate.isconfirmed and not na(lastSwingHigh) and (requireBodyBos ? close > lastSwingHigh : high > lastSwingHigh)
-bearBos       = barstate.isconfirmed and not na(lastSwingLow)  and (requireBodyBos ? close < lastSwingLow  : low < lastSwingLow)
+bullBos       = barstate.isconfirmed and not na(lastSwingHigh) and (na(lastBrokenHigh) or lastSwingHigh != lastBrokenHigh) and (requireBodyBos ? close > lastSwingHigh : high > lastSwingHigh)
+bearBos       = barstate.isconfirmed and not na(lastSwingLow)  and (na(lastBrokenLow)  or lastSwingLow  != lastBrokenLow)  and (requireBodyBos ? close < lastSwingLow  : low < lastSwingLow)
 
 var int   waveBias        = 0      // 0 = No-Trade Zone (WAIT), 1 = Bullish, -1 = Bearish
 var float originalCreator = na
@@ -55,11 +61,13 @@ var float localCreator    = na
 
 if bullBos
     waveBias        := 1
+    lastBrokenHigh  := lastSwingHigh
     originalCreator := lastSwingLow
     correctionSeen  := false
     localCreator    := na
 else if bearBos
     waveBias        := -1
+    lastBrokenLow   := lastSwingLow
     originalCreator := lastSwingHigh
     correctionSeen  := false
     localCreator    := na
@@ -69,9 +77,9 @@ if waveBias == 1 and barstate.isconfirmed and not na(originalCreator) and close 
 if waveBias == -1 and barstate.isconfirmed and not na(originalCreator) and close > originalCreator
     waveBias := 0
 
-// --- Phase 2: Correction into FVG or BOS Retest ---
-bullInZone = waveBias == 1 and (not requireFvg or (not na(activeBullFvgHigh) and low <= activeBullFvgHigh) or low <= lastSwingHigh)
-bearInZone = waveBias == -1 and (not requireFvg or (not na(activeBearFvgLow) and high >= activeBearFvgLow) or high >= lastSwingLow)
+// --- Phase 2: Correction into FVG or BOS Retest (strictly subsequent to BOS bar) ---
+bullInZone = waveBias == 1 and not bullBos and (not requireFvg or (not na(activeBullFvgHigh) and low <= activeBullFvgHigh) or low <= lastSwingHigh)
+bearInZone = waveBias == -1 and not bearBos and (not requireFvg or (not na(activeBearFvgLow) and high >= activeBearFvgLow) or high >= lastSwingLow)
 if bullInZone and barstate.isconfirmed
     correctionSeen := true
     localCreator   := na(localCreator) ? low : math.min(localCreator, low)
@@ -83,27 +91,56 @@ if bearInZone and barstate.isconfirmed
 longSignal  = barstate.isconfirmed and waveBias == 1  and correctionSeen and sessionOk and close > open and close > high[1]
 shortSignal = barstate.isconfirmed and waveBias == -1 and correctionSeen and sessionOk and close < open and close < low[1]
 
+// --- Dynamic Position Management: TP1 60% Partial Close + Break-Even Runner Stop Shift ---
+var float activeEntryPx = na
+var float activeSlPx    = na
+var float activeTp1Px   = na
+var float activeTp2Px   = na
+var bool  tp1Hit        = false
+
+if strategy.position_size == 0
+    tp1Hit := false
+
 if longSignal and strategy.position_size == 0 and not na(localCreator)
-    sl   = localCreator - syminfo.mintick * 20
-    risk = math.max(close - sl, syminfo.mintick)
+    activeEntryPx := close
+    activeSlPx    := localCreator - syminfo.mintick * 20
+    risk           = math.max(activeEntryPx - activeSlPx, syminfo.mintick)
+    activeTp1Px   := activeEntryPx + risk * tp1RR
+    activeTp2Px   := activeEntryPx + risk * tp2RR
+    tp1Hit        := false
     strategy.entry("ICC_LONG", strategy.long, comment="EVIDENCE:ICC-R05")
-    strategy.exit("ICC_L_TP1", "ICC_LONG", qty_percent=60, stop=sl, limit=close + risk * tp1RR)
-    strategy.exit("ICC_L_TP2", "ICC_LONG", qty_percent=40, stop=sl, limit=close + risk * tp2RR)
     alert('{"event_id":"' + str.tostring(time_close) + '","symbol":"' + syminfo.ticker + '","side":"BUY","evidence_id":"ICC-R05","is_closed_bar":true,"mode":"PAPER_LEDGER_ONLY"}', alert.freq_once_per_bar_close)
     waveBias := 0
 
 if shortSignal and strategy.position_size == 0 and not na(localCreator)
-    sl   = localCreator + syminfo.mintick * 20
-    risk = math.max(sl - close, syminfo.mintick)
+    activeEntryPx := close
+    activeSlPx    := localCreator + syminfo.mintick * 20
+    risk           = math.max(activeSlPx - activeEntryPx, syminfo.mintick)
+    activeTp1Px   := activeEntryPx - risk * tp1RR
+    activeTp2Px   := activeEntryPx - risk * tp2RR
+    tp1Hit        := false
     strategy.entry("ICC_SHORT", strategy.short, comment="EVIDENCE:ICC-R05")
-    strategy.exit("ICC_S_TP1", "ICC_SHORT", qty_percent=60, stop=sl, limit=close - risk * tp1RR)
-    strategy.exit("ICC_S_TP2", "ICC_SHORT", qty_percent=40, stop=sl, limit=close - risk * tp2RR)
     alert('{"event_id":"' + str.tostring(time_close) + '","symbol":"' + syminfo.ticker + '","side":"SELL","evidence_id":"ICC-R05","is_closed_bar":true,"mode":"PAPER_LEDGER_ONLY"}', alert.freq_once_per_bar_close)
     waveBias := 0
+
+if strategy.position_size > 0
+    if not tp1Hit and high >= activeTp1Px
+        tp1Hit     := true
+        activeSlPx := activeEntryPx
+    strategy.exit("ICC_L_TP1", "ICC_LONG", qty_percent=60, stop=activeSlPx, limit=activeTp1Px)
+    strategy.exit("ICC_L_TP2", "ICC_LONG", qty_percent=100, stop=activeSlPx, limit=activeTp2Px)
+
+if strategy.position_size < 0
+    if not tp1Hit and low <= activeTp1Px
+        tp1Hit     := true
+        activeSlPx := activeEntryPx
+    strategy.exit("ICC_S_TP1", "ICC_SHORT", qty_percent=60, stop=activeSlPx, limit=activeTp1Px)
+    strategy.exit("ICC_S_TP2", "ICC_SHORT", qty_percent=100, stop=activeSlPx, limit=activeTp2Px)
 
 // --- Toggleable Overlays (Recovered TradingView Markup Level Colors: Red/Green/Orange) ---
 plot(lastSwingHigh, "Swing High Boss (Red)", color=color.new(#EF5350, 15), style=plot.style_stepline)
 plot(lastSwingLow,  "Swing Low Boss (Green)", color=color.new(#4CAF50, 15), style=plot.style_stepline)
+plot(htfCloseConfirmed, "HTF Confirmed Close", color=color.new(#9E9E9E, 75), display=display.none)
 plotshape(wickSweepHigh, "Wick Sweep Rejected (H)", shape.xcross, location.abovebar, #FF9800, size=size.tiny)
 plotshape(wickSweepLow,  "Wick Sweep Rejected (L)", shape.xcross, location.belowbar, #FF9800, size=size.tiny)
 plotshape(longSignal,  "ICC Wave Confirmed Long",  shape.triangleup,   location.belowbar, #26A69A, size=size.small)
