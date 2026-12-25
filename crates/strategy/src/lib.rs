@@ -479,5 +479,70 @@ mod tests {
             assert_eq!(buf, dec!(0.50), "MNQ buffer must be tick-aligned 2 * 0.25 = 0.50");
         }
     }
+
+    #[test]
+    fn wave12_strategy_ide_ast_nodes_indicator_and_nl_draft_work() {
+        let base = ide::StrategyIr::icc_canonical_v1();
+        let m5 = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 384, 42);
+        let m15 = resample_causal(&m5, Timeframe::M15);
+
+        // 1. Disabling IndicationBos AST node must suppress BOS signals in Rust parity AND emit useIndication = input.bool(false, ...) in Pine!
+        let mut no_ind = base.clone();
+        no_ind
+            .rule_nodes
+            .iter_mut()
+            .find(|n| n.kind == ide::RuleNodeKind::IndicationBos)
+            .unwrap()
+            .enabled = false;
+        let rep_base = ide::evaluate_ir_parity_with_trace(&base, &m15, 0.01);
+        let rep_no_ind = ide::evaluate_ir_parity_with_trace(&no_ind, &m15, 0.01);
+        assert!(!rep_base.signals.is_empty());
+        assert!(
+            rep_no_ind
+                .signals
+                .iter()
+                .all(|s| s.kind != "BULL_BOS" && s.kind != "BEAR_BOS" && s.kind != "LONG_SIGNAL" && s.kind != "SHORT_SIGNAL"),
+            "disabling IndicationBos AST node must prevent BOS & entry signals"
+        );
+        let pine_no_ind = ide::compile_to_pine_v6(&no_ind);
+        assert!(pine_no_ind.contains("useIndication  = input.bool(false"));
+        assert!(pine_no_ind.contains("targetsLocked"));
+
+        // 2. Pine v6 Indicator compiler emits valid indicator(...) + alertcondition(...) + barmerge.lookahead_off
+        let ind_src = ide::compile_to_pine_v6_indicator(&base);
+        assert!(ind_src.starts_with("//@version=6"));
+        assert!(ind_src.contains("indicator("));
+        assert!(ind_src.contains("alertcondition("));
+        assert!(ind_src.contains("barmerge.lookahead_off"));
+
+        // 3. Diff captures individual AST node flag & param edits
+        let diff = ide::diff_strategy_ir(&base, &no_ind);
+        assert!(diff
+            .field_changes
+            .iter()
+            .any(|c| c.field == "ast.N1-INDICATION.enabled" && c.before == "true" && c.after == "false"));
+
+        // 4. NL-to-IR Draft translates parameters, flags unrecovered SCI/Cue Banks teachings, and requires operator review
+        let draft = ide::draft_ir_from_natural_language(
+            "Disable session filter, set tp1 2.0R, tp2 4.0R, risk 0.75%, partial 50%, stop buffer 10 ticks, and add SCI rules",
+            &base,
+        );
+        assert!(draft.requires_operator_review);
+        assert!(!draft.draft_ir.effective_enforce_sessions());
+        assert_eq!(draft.draft_ir.tp1_rr, dec!(2.0));
+        assert_eq!(draft.draft_ir.tp2_rr, dec!(4.0));
+        assert_eq!(draft.draft_ir.risk_pct_per_trade, dec!(0.75));
+        assert_eq!(draft.draft_ir.effective_tp1_partial_pct(), 50);
+        assert_eq!(draft.draft_ir.effective_stop_buffer_ticks(), 10);
+        assert!(
+            draft
+                .provenance_warnings
+                .iter()
+                .any(|w| w.contains("PROVENANCE_BLOCKED")),
+            "must block fabricating SCI rules"
+        );
+        assert!(draft.pine_v6_indicator_preview.contains("indicator("));
+    }
 }
+
 

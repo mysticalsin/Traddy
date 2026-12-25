@@ -1649,6 +1649,80 @@ async fn wave11_multi_account_partial_close_stop_modify_and_funded_simulator_e2e
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[tokio::test]
+async fn wave12_strategy_ide_indicator_nl_draft_and_watchdog_pipeline_cache_e2e() {
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_offline_vertical_slice(&workspace_root).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // 1. Strategy IDE returns BOTH Pine v6 strategy AND Pine v6 indicator with alertcondition()
+    let (code, ide_body) = send_http_request(addr, "GET", "/api/strategy-ide", None).await;
+    assert_eq!(code, 200);
+    let ide: serde_json::Value = serde_json::from_str(&ide_body).unwrap();
+    assert!(ide["pine_v6_source"].as_str().unwrap().contains("strategy("));
+    assert!(ide["pine_v6_indicator_source"].as_str().unwrap().contains("indicator("));
+    assert!(ide["pine_v6_indicator_source"].as_str().unwrap().contains("alertcondition("));
+
+    // 2. NL-to-IR Draft proposes edits + flags unrecovered SCI/Cue Banks without mutating live StrategyIr!
+    let nl_req = serde_json::json!({
+        "prompt": "Disable session filter, set tp1 2.2R and partial 50%, and add Cue Banks rules"
+    })
+    .to_string();
+    let (code, nl_body) =
+        send_http_request(addr, "POST", "/api/strategy-ide/nl-draft", Some(&nl_req)).await;
+    assert_eq!(code, 200, "nl-draft failed: {nl_body}");
+    let nl: serde_json::Value = serde_json::from_str(&nl_body).unwrap();
+    assert_eq!(nl["requires_operator_review"], true);
+    assert_eq!(nl["draft_ir"]["enforce_session_windows"], false);
+    assert!(nl["provenance_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w.as_str().unwrap_or("").contains("PROVENANCE_BLOCKED")));
+
+    // Confirm active StrategyIr was NOT silently mutated by drafting!
+    let (code, ide2_body) = send_http_request(addr, "GET", "/api/strategy-ide", None).await;
+    assert_eq!(code, 200);
+    let ide2: serde_json::Value = serde_json::from_str(&ide2_body).unwrap();
+    assert_eq!(ide2["ir"]["enforce_session_windows"], true);
+
+    // 3. Call /api/overview twice at unchanged cursor -> Watchdog MUST show 1 cache miss + >=1 cache hit + 6-stage timings!
+    let (code, _) = send_http_request(addr, "GET", "/api/overview?symbol=XAUUSD", None).await;
+    assert_eq!(code, 200);
+    let (code, _) = send_http_request(addr, "GET", "/api/overview?symbol=XAUUSD", None).await;
+    assert_eq!(code, 200);
+
+    let (code, wd_body) = send_http_request(addr, "GET", "/api/supervisor/watchdog", None).await;
+    assert_eq!(code, 200);
+    let wd: serde_json::Value = serde_json::from_str(&wd_body).unwrap();
+    assert_eq!(wd["state"], "HEALTHY_ASYNC_BOUNDED");
+    assert_eq!(wd["bus_capacity"], 64);
+    assert!(wd["pipeline_cache_misses"].as_u64().unwrap() >= 1);
+    assert!(wd["pipeline_cache_hits"].as_u64().unwrap() >= 1);
+    assert!(wd["last_stage_latencies_us"]["total_us"].as_u64().unwrap() > 0);
+
+    // Replay step publishes onto bounded bus and increments bus_events_published
+    let step_req = serde_json::json!({ "action": "step", "symbol": "XAUUSD", "steps": 1 }).to_string();
+    let (code, _) = send_http_request(addr, "POST", "/api/replay/control", Some(&step_req)).await;
+    assert_eq!(code, 200);
+    let (code, wd2_body) = send_http_request(addr, "GET", "/api/supervisor/watchdog", None).await;
+    assert_eq!(code, 200);
+    let wd2: serde_json::Value = serde_json::from_str(&wd2_body).unwrap();
+    assert!(wd2["bus_events_published"].as_u64().unwrap() >= 1);
+
+    server.abort();
+}
+
+
 
 
 

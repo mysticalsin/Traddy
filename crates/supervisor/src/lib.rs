@@ -89,7 +89,8 @@ use traddy_strategy::{
         TrialRecord,
     },
     ide::{
-        compile_to_pine_v6, compile_to_rust_research, diff_strategy_ir, evaluate_ir_parity,
+        compile_to_pine_v6, compile_to_pine_v6_indicator, compile_to_rust_research,
+        diff_strategy_ir, draft_ir_from_natural_language, evaluate_ir_parity,
         evaluate_ir_parity_with_trace, IrParityReport, IrParitySignal, StrategyIr, StrategyIrDiff,
     },
     news::{EventStudySummary, NewsIntelligenceEngine},
@@ -616,8 +617,95 @@ pub struct SupervisorEngine {
     pub source_manifest_json: serde_json::Value,
     pub benchmarks_json: Option<serde_json::Value>,
     pub saved_checkpoint: Option<TwinCheckpoint>,
+    pipeline_cache: Mutex<HashMap<String, CachedPipelineEntry>>,
+    latency_tracker: Mutex<PipelineLatencyTracker>,
+    event_bus: tokio::sync::broadcast::Sender<SupervisorBusEvent>,
+    bus_published_count: std::sync::atomic::AtomicU64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PipelineStageLatenciesUs {
+    pub stage1_data_twin_us: u64,
+    pub stage2_indicators_us: u64,
+    pub stage3_wave_fsm_us: u64,
+    pub stage4_confluence_us: u64,
+    pub stage5_adversarial_us: u64,
+    pub stage6_snapshot_emit_us: u64,
+    pub total_us: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PipelineLatencyTracker {
+    pub total_evaluations: u64,
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+    pub last_stages: PipelineStageLatenciesUs,
+    recent_totals_us: Vec<u64>,
+}
+
+impl PipelineLatencyTracker {
+    fn record_hit(&mut self) {
+        self.total_evaluations += 1;
+        self.cache_hits += 1;
+    }
+
+    fn record_miss(&mut self, stages: PipelineStageLatenciesUs) {
+        self.total_evaluations += 1;
+        self.cache_misses += 1;
+        let tot = stages.total_us;
+        self.last_stages = stages;
+        if self.recent_totals_us.len() >= 128 {
+            self.recent_totals_us.remove(0);
+        }
+        self.recent_totals_us.push(tot);
+    }
+
+    fn percentiles_us(&self) -> (u64, u64, u64) {
+        if self.recent_totals_us.is_empty() {
+            return (0, 0, 0);
+        }
+        let mut sorted = self.recent_totals_us.clone();
+        sorted.sort_unstable();
+        let n = sorted.len();
+        let p50 = sorted[(n * 50 / 100).min(n - 1)];
+        let p95 = sorted[(n * 95 / 100).min(n - 1)];
+        let p99 = sorted[(n * 99 / 100).min(n - 1)];
+        (p50, p95, p99)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchdogStatus {
+    pub state: String,
+    pub bus_capacity: usize,
+    pub bus_subscribers: usize,
+    pub bus_events_published: u64,
+    pub pipeline_total_evaluations: u64,
+    pub pipeline_cache_hits: u64,
+    pub pipeline_cache_misses: u64,
+    pub pipeline_cache_hit_rate_pct: f64,
+    pub pipeline_p50_us: u64,
+    pub pipeline_p95_us: u64,
+    pub pipeline_p99_us: u64,
+    pub last_stage_latencies_us: PipelineStageLatenciesUs,
+    pub cached_symbols: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SupervisorBusEvent {
+    pub event_type: String,
+    pub symbol: String,
+    pub virtual_clock_ms: i64,
+    pub detail: String,
+}
+
+#[derive(Clone)]
+struct CachedPipelineEntry {
+    cache_key: String,
+    computed: ComputedPipeline,
+}
+
+#[derive(Clone)]
 pub struct ComputedPipeline {
     pub snapshot: MarketStateSnapshot,
     pub wave_transitions: Vec<WaveTransition>,
@@ -1035,6 +1123,10 @@ impl SupervisorEngine {
             source_manifest_json: read_json("evidence/SOURCE_MANIFEST.json"),
             benchmarks_json,
             saved_checkpoint: None,
+            pipeline_cache: Mutex::new(HashMap::new()),
+            latency_tracker: Mutex::new(PipelineLatencyTracker::default()),
+            event_bus: tokio::sync::broadcast::channel(64).0,
+            bus_published_count: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -1576,13 +1668,101 @@ impl SupervisorEngine {
         }
     }
 
-    /// Evaluates the full deterministic pipeline strictly up to the current Digital Twin virtual clock.
+    /// Publishes an event onto the bounded Tokio broadcast channel (capacity 64; non-blocking).
+    pub fn publish_bus_event(&self, event_type: &str, symbol: &str, virtual_clock_ms: i64, detail: &str) {
+        self.bus_published_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.event_bus.send(SupervisorBusEvent {
+            event_type: event_type.to_string(),
+            symbol: symbol.to_string(),
+            virtual_clock_ms,
+            detail: detail.to_string(),
+        });
+    }
+
+    pub fn subscribe_bus(&self) -> tokio::sync::broadcast::Receiver<SupervisorBusEvent> {
+        self.event_bus.subscribe()
+    }
+
+    pub fn watchdog_status(&self) -> WatchdogStatus {
+        let tracker = self
+            .latency_tracker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let (p50, p95, p99) = tracker.percentiles_us();
+        let hit_rate = if tracker.total_evaluations > 0 {
+            ((tracker.cache_hits as f64 / tracker.total_evaluations as f64) * 1000.0).round() / 10.0
+        } else {
+            0.0
+        };
+        let cached_symbols: Vec<String> = self
+            .pipeline_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        WatchdogStatus {
+            state: if self.kill_switch_engaged {
+                "SAFE_HALTED_KILL_SWITCH".into()
+            } else {
+                "HEALTHY_ASYNC_BOUNDED".into()
+            },
+            bus_capacity: 64,
+            bus_subscribers: self.event_bus.receiver_count(),
+            bus_events_published: self
+                .bus_published_count
+                .load(std::sync::atomic::Ordering::Relaxed),
+            pipeline_total_evaluations: tracker.total_evaluations,
+            pipeline_cache_hits: tracker.cache_hits,
+            pipeline_cache_misses: tracker.cache_misses,
+            pipeline_cache_hit_rate_pct: hit_rate,
+            pipeline_p50_us: p50,
+            pipeline_p95_us: p95,
+            pipeline_p99_us: p99,
+            last_stage_latencies_us: tracker.last_stages.clone(),
+            cached_symbols,
+        }
+    }
+
+    /// Evaluates the full deterministic 6-stage pipeline strictly up to the current Digital Twin virtual clock,
+    /// using per-symbol incremental memoization and recording exact microsecond timings for all 6 stages.
     pub fn evaluate_current_pipeline(&self, symbol: &str) -> ComputedPipeline {
+        let t_total = Instant::now();
         let twin = self
             .twins
             .get(symbol)
             .or_else(|| self.twins.get("XAUUSD"))
             .expect("at least one twin loaded");
+        let cache_key = format!(
+            "{}:{}:{}:{}:{}:{}:{}:{}:{}",
+            twin.dataset_sha256,
+            twin.cursor_index,
+            self.rules.rules.len(),
+            self.champion_registry.trials.len(),
+            self.memory.bank_counts().values().sum::<usize>(),
+            self.wave_config.allow_wick_only_break,
+            self.wave_config.enforce_session_windows,
+            self.wave_config.indication_minutes,
+            self.wave_config.confirmation_minutes,
+        );
+        if let Some(entry) = self
+            .pipeline_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(symbol)
+        {
+            if entry.cache_key == cache_key {
+                self.latency_tracker
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .record_hit();
+                return entry.computed.clone();
+            }
+        }
+
+        // Stage 1: Market Digital Twin visible bars & quote
+        let t1 = Instant::now();
         let m5_vis = twin.visible_bars(Timeframe::M5);
         let m15_vis = twin.visible_bars(Timeframe::M15);
         let h1_vis = twin.visible_bars(Timeframe::H1);
@@ -1591,25 +1771,18 @@ impl SupervisorEngine {
             .instruments
             .resolve(symbol)
             .unwrap_or_else(|_| self.instruments.resolve("XAUUSD").unwrap());
+        let s1_us = t1.elapsed().as_micros() as u64;
 
-        let mut fsm = WaveStateMachine::new(symbol, self.wave_config.clone());
+        // Stage 2 & 3: Incremental Indicators (ATR, Causal Swings, Wave Quality, Level Reactions) & WaveStateMachine
+        let t2 = Instant::now();
         let mut atr = IncrementalAtr::new(14);
         let mut m15_swings = CausalSwingDetector::new(2, 2);
-        let mut m15_idx = 0usize;
-        let mut latest_proposal: Option<WaveSetupProposal> = None;
-
-        for b5 in &m5_vis {
-            while m15_idx < m15_vis.len() && m15_vis[m15_idx].close_time_ms <= b5.close_time_ms {
-                fsm.on_m15_bar(&m15_vis[m15_idx], &self.rules);
-                m15_swings.push_closed(&m15_vis[m15_idx]);
-                m15_idx += 1;
-            }
-            atr.update(b5);
-            if let Some(p) = fsm.on_m5_bar(b5, &self.rules) {
-                latest_proposal = Some(p);
-            }
+        for b15 in &m15_vis {
+            m15_swings.push_closed(b15);
         }
-
+        for b5 in &m5_vis {
+            atr.update(b5);
+        }
         let atr_val = atr.current().unwrap_or(2.0);
         let recent_slice = &m5_vis[m5_vis.len().saturating_sub(12)..];
         let wave_quality = compute_wave_quality(recent_slice, atr_val, inst.tick_size);
@@ -1637,7 +1810,26 @@ impl SupervisorEngine {
                 });
             }
         }
+        let s2_us = t2.elapsed().as_micros() as u64;
 
+        // Stage 3: WaveStateMachine deterministic progression
+        let t3 = Instant::now();
+        let mut fsm = WaveStateMachine::new(symbol, self.wave_config.clone());
+        let mut m15_idx = 0usize;
+        let mut latest_proposal: Option<WaveSetupProposal> = None;
+        for b5 in &m5_vis {
+            while m15_idx < m15_vis.len() && m15_vis[m15_idx].close_time_ms <= b5.close_time_ms {
+                fsm.on_m15_bar(&m15_vis[m15_idx], &self.rules);
+                m15_idx += 1;
+            }
+            if let Some(p) = fsm.on_m5_bar(b5, &self.rules) {
+                latest_proposal = Some(p);
+            }
+        }
+        let s3_us = t3.elapsed().as_micros() as u64;
+
+        // Stage 4: ConfluenceEngine independent-group scoring
+        let t4 = Instant::now();
         // Higher-timeframe bias from H1 closed bars
         let htf_bias = if h1_vis.len() >= 3 {
             let first = h1_vis[h1_vis.len() - 3].close;
@@ -1738,7 +1930,10 @@ impl SupervisorEngine {
             recent_proposal.as_ref(),
             true,
         );
+        let s4_us = t4.elapsed().as_micros() as u64;
 
+        // Stage 5: Hindsight recall + 8+1 Adversarial Research Panel
+        let t5 = Instant::now();
         let high_impact_news_15m = self
             .news
             .events_as_of(twin.virtual_clock_ms)
@@ -1789,7 +1984,10 @@ impl SupervisorEngine {
             historical_expectancy_r: hist_exp_r,
             external_context_text: &news_ctx_joined,
         });
+        let s5_us = t5.elapsed().as_micros() as u64;
 
+        // Stage 6: Canonical MarketStateSnapshot emission + cache persist
+        let t6 = Instant::now();
         let snapshot = MarketStateSnapshot {
             schema_version: "1.0.0".into(),
             snapshot_id: format!("SNAP-{}-{}", symbol, twin.cursor_index),
@@ -1817,7 +2015,7 @@ impl SupervisorEngine {
         };
 
         let fvgs = fsm.active_fvgs().into_iter().cloned().collect();
-        ComputedPipeline {
+        let computed = ComputedPipeline {
             snapshot,
             wave_transitions: fsm.transitions,
             rejected_setups: fsm.rejected_setups,
@@ -1825,7 +2023,33 @@ impl SupervisorEngine {
             adversarial,
             fvgs,
             swings_m15: m15_swings.swings().to_vec(),
-        }
+        };
+        let s6_us = t6.elapsed().as_micros() as u64;
+        let total_us = t_total.elapsed().as_micros() as u64;
+
+        self.latency_tracker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .record_miss(PipelineStageLatenciesUs {
+                stage1_data_twin_us: s1_us,
+                stage2_indicators_us: s2_us,
+                stage3_wave_fsm_us: s3_us,
+                stage4_confluence_us: s4_us,
+                stage5_adversarial_us: s5_us,
+                stage6_snapshot_emit_us: s6_us,
+                total_us,
+            });
+        self.pipeline_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(
+                symbol.to_string(),
+                CachedPipelineEntry {
+                    cache_key,
+                    computed: computed.clone(),
+                },
+            );
+        computed
     }
 }
 
@@ -1849,6 +2073,7 @@ struct HealthResponse {
     incremental_api_spend_usd: String,
     incremental_api_budget_usd: String,
     desktop: DesktopShellCapabilities,
+    watchdog: WatchdogStatus,
 }
 
 async fn get_health(State(st): State<SharedSupervisor>) -> impl IntoResponse {
@@ -1874,7 +2099,13 @@ async fn get_health(State(st): State<SharedSupervisor>) -> impl IntoResponse {
         incremental_api_spend_usd: guard.model_router.spent_today_usd.to_string(),
         incremental_api_budget_usd: guard.model_router.incremental_api_budget_usd.to_string(),
         desktop: desktop_capabilities(),
+        watchdog: guard.watchdog_status(),
     })
+}
+
+async fn get_supervisor_watchdog(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = lock_state(&st);
+    Json(guard.watchdog_status())
 }
 
 #[derive(Deserialize)]
@@ -1901,6 +2132,13 @@ async fn post_kill_switch(
         "KILL_SWITCH",
         &format!("Kill switch set to {}: {}", req.engaged, reason),
         &serde_json::json!({"engaged": req.engaged, "reason": reason}),
+    );
+    let active_sym = guard.active_symbol.clone();
+    guard.publish_bus_event(
+        "KILL_SWITCH_CHANGED",
+        &active_sym,
+        now_ms,
+        &format!("Kill switch set to {}: {}", req.engaged, reason),
     );
     Json(serde_json::json!({"kill_switch_engaged": guard.kill_switch_engaged}))
 }
@@ -2203,6 +2441,12 @@ async fn post_replay_control(
         "REPLAY_CONTROL",
         &format!("Digital Twin {} -> {} (cursor {}/{})", sym, req.action, cursor, total),
         &serde_json::json!({"symbol": sym, "action": req.action, "cursor": cursor, "execution_events": exec_events.len()}),
+    );
+    guard.publish_bus_event(
+        "REPLAY_CONTROL",
+        &sym,
+        clock,
+        &format!("{} cursor {}/{} (exec_events={})", req.action, cursor, total, exec_events.len()),
     );
 
     Json(serde_json::json!({
@@ -3037,6 +3281,7 @@ struct IdeCompileResponse {
     ir: StrategyIr,
     ir_hash: String,
     pine_v6_source: String,
+    pine_v6_indicator_source: String,
     rust_source: String,
     parity_signals: Vec<IrParitySignal>,
     parity_report: IrParityReport,
@@ -3066,6 +3311,7 @@ async fn get_strategy_ide(State(st): State<SharedSupervisor>) -> impl IntoRespon
     Json(IdeCompileResponse {
         ir_hash: ir.ir_hash(),
         pine_v6_source: compile_to_pine_v6(&ir),
+        pine_v6_indicator_source: compile_to_pine_v6_indicator(&ir),
         rust_source: compile_to_rust_research(&ir),
         parity_signals: evaluate_ir_parity(&ir, &m15),
         parity_report,
@@ -3102,6 +3348,7 @@ async fn post_strategy_ide_compile(
     Json(IdeCompileResponse {
         ir_hash: ir.ir_hash(),
         pine_v6_source: compile_to_pine_v6(&ir),
+        pine_v6_indicator_source: compile_to_pine_v6_indicator(&ir),
         rust_source: compile_to_rust_research(&ir),
         parity_signals: evaluate_ir_parity(&ir, &m15),
         parity_report,
@@ -3109,6 +3356,23 @@ async fn post_strategy_ide_compile(
         ir,
     })
     .into_response()
+}
+
+#[derive(Deserialize)]
+struct NlDraftReq {
+    prompt: String,
+    base_ir: Option<StrategyIr>,
+}
+
+async fn post_strategy_ide_nl_draft(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<NlDraftReq>,
+) -> impl IntoResponse {
+    let guard = lock_state(&st);
+    let base = req.base_ir.unwrap_or_else(|| guard.strategy_ir.clone());
+    // Purely produces a reviewed draft without mutating guard.strategy_ir!
+    let draft = draft_ir_from_natural_language(&req.prompt, &base);
+    Json(draft).into_response()
 }
 
 async fn post_strategy_ide_backtest(
@@ -3126,12 +3390,13 @@ async fn post_strategy_ide_backtest(
     };
     let research_bars = twin.research_bars_excluding_holdout(0.20);
     let mut cfg = guard.wave_config.clone();
-    cfg.enforce_session_windows = ir.enforce_session_windows;
+    cfg.enforce_session_windows = ir.effective_enforce_sessions();
     cfg.allow_wick_only_break = !ir.require_body_close;
     let cost = SimulationCostModel {
         commission_bps: ir.commission_bps,
         exit_commission_bps: ir.commission_bps,
         slippage_ticks: ir.slippage_ticks,
+        partial_tp1_fraction: Decimal::from(ir.effective_tp1_partial_pct()) / dec!(100),
         ..SimulationCostModel::default()
     };
     let report = run_deterministic_backtest(
@@ -3737,9 +4002,28 @@ async fn ws_stream(ws: WebSocketUpgrade, State(st): State<SharedSupervisor>) -> 
 }
 
 async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
+    let mut bus_rx = {
+        let guard = lock_state(&state);
+        guard.subscribe_bus()
+    };
     let mut interval = tokio::time::interval(Duration::from_secs(2));
     loop {
         tokio::select! {
+            bus_msg = bus_rx.recv() => {
+                if let Ok(ev) = bus_msg {
+                    let payload = serde_json::json!({
+                        "event": "SUPERVISOR_EVENT",
+                        "event_type": ev.event_type,
+                        "symbol": ev.symbol,
+                        "virtual_clock_ms": ev.virtual_clock_ms,
+                        "detail": ev.detail,
+                    })
+                    .to_string();
+                    if socket.send(Message::Text(payload)).await.is_err() {
+                        break;
+                    }
+                }
+            }
             _ = interval.tick() => {
                 let payload = {
                     let guard = lock_state(&state);
@@ -3752,21 +4036,27 @@ async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
                         (0, 0, 0, String::new())
                     };
                     let audit_count = guard.audit.verify_chain().unwrap_or(0);
+                    let active_metrics = guard.paper_broker.account_metrics_for(&guard.active_account_id);
+                    let wd = guard.watchdog_status();
                     serde_json::json!({
                         "event": "TELEMETRY_TICK",
                         "active_symbol": sym,
+                        "active_account_id": guard.active_account_id,
                         "last_price": last_price,
                         "virtual_clock_ms": virtual_clock_ms,
                         "cursor_index": cursor_index,
                         "total_bars": total_bars,
                         "kill_switch_engaged": guard.kill_switch_engaged,
                         "execution_mode": "PAPER_ONLY",
-                        "paper_cash_usd": guard.paper_broker.cash_usd.to_string(),
+                        "paper_cash_usd": active_metrics.cash_usd.to_string(),
                         "paper_order_count": guard.paper_broker.list_orders().len(),
                         "actual_imported_fills": guard.imported_actual_fills.len(),
                         "audit_chain_verified_count": audit_count,
                         "storage_mode": guard.storage_mode,
                         "uptime_secs": guard.started_at.elapsed().as_secs(),
+                        "watchdog_state": wd.state,
+                        "pipeline_p50_us": wd.pipeline_p50_us,
+                        "pipeline_cache_hit_rate_pct": wd.pipeline_cache_hit_rate_pct,
                     })
                     .to_string()
                 };
@@ -4865,6 +5155,7 @@ pub fn build_router(state: SharedSupervisor) -> Router {
 
     Router::new()
         .route("/api/health", get(get_health))
+        .route("/api/supervisor/watchdog", get(get_supervisor_watchdog))
         .route("/api/kill-switch", post(post_kill_switch))
         .route("/api/overview", get(get_overview))
         .route("/api/market", get(get_market))
@@ -4884,6 +5175,7 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/news", get(get_news))
         .route("/api/strategy-ide", get(get_strategy_ide))
         .route("/api/strategy-ide/compile", post(post_strategy_ide_compile))
+        .route("/api/strategy-ide/nl-draft", post(post_strategy_ide_nl_draft))
         .route("/api/strategy-ide/backtest", post(post_strategy_ide_backtest))
         .route("/api/evolution", get(get_evolution))
         .route("/api/evolution/run", post(post_evolution_run))
