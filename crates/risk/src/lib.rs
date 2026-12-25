@@ -832,17 +832,7 @@ impl RiskGate {
         let max_leverage = policy
             .and_then(|p| p.max_exposure_leverage)
             .unwrap_or(dec!(20));
-        let proposed_notional = if instrument.quote_currency != "USD"
-            && instrument.symbol.starts_with("USD")
-        {
-            // USD-base FX spot/CFD (e.g., USDJPY: 1 lot = 100,000 USD base notional)
-            qty * instrument.contract_multiplier
-        } else if instrument.quote_currency != "USD" && !instrument.tick_size.is_zero() {
-            // Non-USD cross fallback using USD tick value conversion
-            (intent.entry_price / instrument.tick_size) * instrument.tick_value_usd * qty
-        } else {
-            intent.entry_price * qty * instrument.contract_multiplier
-        };
+        let proposed_notional = instrument.notional_usd(intent.entry_price, qty);
         let max_exposure_usd = account.equity_usd * max_leverage;
         if account.open_exposure_usd + proposed_notional > max_exposure_usd {
             return RiskDecision::Vetoed(vec![RiskVeto {

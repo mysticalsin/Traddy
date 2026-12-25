@@ -16,7 +16,7 @@
     {
       "file": "REQUIREMENTS_MATRIX.json",
       "present": true,
-      "bytes": 9601
+      "bytes": 9681
     },
     {
       "file": "ARCHITECTURE.md",
@@ -36,12 +36,12 @@
     {
       "file": "PROGRESS.md",
       "present": true,
-      "bytes": 14392
+      "bytes": 16091
     },
     {
       "file": "EXPERIMENTS.jsonl",
       "present": true,
-      "bytes": 17334
+      "bytes": 17380
     },
     {
       "file": "BENCHMARKS.json",
@@ -61,22 +61,22 @@
     {
       "file": "FAILURES.md",
       "present": true,
-      "bytes": 6749
+      "bytes": 8186
     },
     {
       "file": "EVIDENCE_MANIFEST.json",
       "present": true,
-      "bytes": 5227
+      "bytes": 5560
     },
     {
       "file": "QUALITY_SCORECARD.json",
       "present": true,
-      "bytes": 5622
+      "bytes": 5637
     },
     {
       "file": "NEXT_ITERATION.md",
       "present": true,
-      "bytes": 2428
+      "bytes": 2674
     }
   ],
   "verified_requirements": 17,
@@ -93,7 +93,7 @@
   "history": [
     {
       "iteration_num": 1,
-      "timestamp_utc": "2026-12-25T16:33:19.697911204+00:00",
+      "timestamp_utc": "2026-12-25T16:49:05.521280520+00:00",
       "phase_outcome": "MEANINGFUL_EXPERIMENT_COMPLETED",
       "meaningful_progress": true,
       "cross_asset_results": [
@@ -131,7 +131,7 @@
           "total_bars": 921,
           "total_trades": 3,
           "win_rate_pct": 100.0,
-          "expectancy_r": 1.09,
+          "expectancy_r": 2.14,
           "max_drawdown_pct": 0.0,
           "abstention_bar_rate_pct": 99.67,
           "raw_p_value": 0.25,
@@ -172,7 +172,7 @@
     },
     {
       "iteration_num": 2,
-      "timestamp_utc": "2026-12-25T16:33:19.713203489+00:00",
+      "timestamp_utc": "2026-12-25T16:49:05.533902392+00:00",
       "phase_outcome": "HALTED_ANTI_STAGNATION_EXTERNAL_BLOCKERS",
       "meaningful_progress": false,
       "cross_asset_results": [
@@ -210,7 +210,7 @@
           "total_bars": 921,
           "total_trades": 3,
           "win_rate_pct": 100.0,
-          "expectancy_r": 1.09,
+          "expectancy_r": 2.14,
           "max_drawdown_pct": 0.0,
           "abstention_bar_rate_pct": 99.67,
           "raw_p_value": 0.25,

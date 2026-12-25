@@ -77,7 +77,8 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
 
   const NODE_W = 190;
   const NODE_H = 66;
-  const COL_PITCH = 268;
+  const COL_PITCH = 308;
+  const CHANNEL_W = COL_PITCH - NODE_W; // 118 SVG units -> >= 21 units whitespace on both sides of 76-unit pills
   const ROW_PITCH = 92;
   const PAD_X = 18;
   const PAD_Y = 24;
@@ -95,7 +96,7 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
   const maxRows = Math.max(1, ...Object.values(cols).map((l) => l.length));
   const height = Math.max(320, PAD_Y * 2 + (maxRows - 1) * ROW_PITCH + NODE_H + 16);
 
-  // Place edge relation pills with deterministic collision avoidance
+  // Place edge relation pills with deterministic collision avoidance strictly centered in open inter-column channels
   const placedPills: Array<{ x: number; y: number; w: number; h: number }> = [];
   const edgeGeoms: KgEdgeGeom[] = edges
     .map((e, i) => {
@@ -119,9 +120,10 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
       const pillW = Math.min(76, Math.max(44, relLabel.length * 4.8 + 10));
       const pillH = 15;
 
-      // Evaluate curve at t=0.5 (or t=0.78 for multi-column spans so label sits cleanly in last open channel)
-      const tPos = span > 1 ? 0.78 : 0.5;
-      const lx = evalCubic(tPos, x1, cx1, cx2, x2);
+      // Center pill horizontally inside the open inter-column channel before target column `b`
+      // so pill edges keep >= 21 SVG units clearance from every node border on both left and right.
+      const tPos = span > 1 ? 0.85 : 0.5;
+      const lx = span > 1 ? b.x - CHANNEL_W / 2 : (a.x + NODE_W + b.x) / 2;
       let ly = evalCubic(tPos, y1, cy1, cy2, y2);
 
       // Deterministic collision de-confliction against BOTH already-placed pills AND all node bounding boxes
@@ -132,10 +134,10 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
         ) ||
         nodeRects.some(
           (n) =>
-            cx + pillW / 2 + 5 > n.x &&
-            cx - pillW / 2 - 5 < n.x + NODE_W &&
-            cy + pillH / 2 + 5 > n.y &&
-            cy - pillH / 2 - 5 < n.y + NODE_H,
+            cx + pillW / 2 + 10 > n.x &&
+            cx - pillW / 2 - 10 < n.x + NODE_W &&
+            cy + pillH / 2 + 6 > n.y &&
+            cy - pillH / 2 - 6 < n.y + NODE_H,
         );
       if (collides(lx, ly)) {
         for (const offset of [-18, 18, -34, 34, -50, 50, -68, 68]) {

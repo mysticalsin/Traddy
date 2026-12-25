@@ -347,7 +347,7 @@ pub fn run_deterministic_backtest(
                         Side::Buy => bar.open.min(pend.limit_price),
                         Side::Sell => bar.open.max(pend.limit_price),
                     };
-                    let notional = fill_entry * pend.qty * inst.contract_multiplier;
+                    let notional = inst.notional_usd(fill_entry, pend.qty);
                     let entry_comm = (notional * cost_model.commission_bps) / dec!(10000);
                     trade_seq += 1;
                     open_pos = Some(OpenPos {
@@ -429,7 +429,7 @@ pub fn run_deterministic_backtest(
                     Side::Buy => (exit_px - pos.entry_price) / inst.tick_size,
                     Side::Sell => (pos.entry_price - exit_px) / inst.tick_size,
                 };
-                let exit_notional = exit_px * pos.remaining_qty * inst.contract_multiplier;
+                let exit_notional = inst.notional_usd(exit_px, pos.remaining_qty);
                 let exit_comm = (exit_notional * cost_model.exit_commission_bps) / dec!(10000);
                 let total_costs = pos.costs_usd + exit_comm;
                 let gross = pos.realized_partial_usd + ticks_pnl * inst.tick_value_usd * pos.remaining_qty;
@@ -480,7 +480,7 @@ pub fn run_deterministic_backtest(
                     Side::Buy => (exit_px - pos.entry_price) / inst.tick_size,
                     Side::Sell => (pos.entry_price - exit_px) / inst.tick_size,
                 };
-                let exit_notional = exit_px * pos.remaining_qty * inst.contract_multiplier;
+                let exit_notional = inst.notional_usd(exit_px, pos.remaining_qty);
                 let exit_comm = (exit_notional * cost_model.exit_commission_bps) / dec!(10000);
                 let total_costs = pos.costs_usd + exit_comm;
                 let gross = pos.realized_partial_usd + ticks_pnl * inst.tick_value_usd * pos.remaining_qty;
@@ -529,7 +529,7 @@ pub fn run_deterministic_backtest(
                             Side::Buy => (pos.tp1 - pos.entry_price) / inst.tick_size,
                             Side::Sell => (pos.entry_price - pos.tp1) / inst.tick_size,
                         };
-                        let part_comm = ((pos.tp1 * close_qty * inst.contract_multiplier) * cost_model.exit_commission_bps) / dec!(10000);
+                        let part_comm = (inst.notional_usd(pos.tp1, close_qty) * cost_model.exit_commission_bps) / dec!(10000);
                         pos.realized_partial_usd += ticks_pnl * inst.tick_value_usd * close_qty;
                         pos.costs_usd += part_comm;
                         pos.remaining_qty -= close_qty;
@@ -830,7 +830,7 @@ pub fn run_deterministic_backtest(
                                 Side::Buy => quote.ask + slip_px,
                                 Side::Sell => quote.bid - slip_px,
                             };
-                            let notional = fill_entry * sizing.quantity * inst.contract_multiplier;
+                            let notional = inst.notional_usd(fill_entry, sizing.quantity);
                             let entry_comm = (notional * cost_model.commission_bps) / dec!(10000);
                             trade_seq += 1;
                             open_pos = Some(OpenPos {
@@ -1196,113 +1196,123 @@ pub fn run_nested_walk_forward_and_evolution(
         (oos_r, mean_r, max_dd_pct)
     };
 
-    let mut all_evaluated: Vec<EvolutionCandidateResult> = Vec::new();
-    let mut best_genome = population[0].clone();
+    // STRICT PER-FOLD NESTED WALK-FORWARD (ZERO CROSS-FOLD OR OUTER-VALIDATION LEAKAGE):
+    // Each outer fold `f` independently evolves & selects its own candidate genome strictly
+    // inside `[fold.train_start..fold.train_end)` (inner train + inner val tail), NEVER inspecting
+    // any bar at or after `fold.train_end` (nor any later fold's bars). The fold's selected genome
+    // is then evaluated ONCE on its untouched outer OOS window `[fold.val_start..fold.val_end)`.
+    let initial_population = population;
+    let evolve_on_train_window = |train_start: usize,
+                                  train_end: usize,
+                                  fold_seed: u64,
+                                  fold_prefix: &str|
+     -> (Genome, Vec<EvolutionCandidateResult>) {
+        let mut fold_rng = ChaCha8Rng::seed_from_u64(fold_seed);
+        let mut pop_cur = initial_population.clone();
+        let mut best_g = pop_cur[0].clone();
+        let mut evals: Vec<EvolutionCandidateResult> = Vec::new();
+        let train_len = train_end.saturating_sub(train_start);
+        let inner_val_start = train_start + (train_len * 65) / 100;
 
-    for gen in 0..gens {
-        // STRICT NESTED WALK-FORWARD (NO OUTER-VALIDATION SELECTION LEAKAGE):
-        // Evolutionary selection scores genomes ONLY on each fold's inner validation tail
-        // inside `[fold.train_start..fold.train_end)`, NEVER reading outer OOS folds `[fold.val_start..fold.val_end)`.
-        let scored: Vec<(Genome, EvolutionCandidateResult)> = population
-            .par_iter()
-            .map(|g| {
-                let mut inner_r_all = Vec::new();
-                let mut worst_dd = 0.0f64;
-                let mut fold_exp_sum = 0.0f64;
-                let mut fold_cnt = 0usize;
-                for fold in &split_plan.folds {
-                    if fold.train_end <= research_bars.len() && fold.train_end > fold.train_start + 30
-                    {
-                        let train_len = fold.train_end - fold.train_start;
-                        let inner_val_start = fold.train_start + (train_len * 65) / 100;
-                        let (fold_r, fold_mean, fold_dd) =
-                            eval_oos_window(g, inner_val_start, fold.train_end);
-                        fold_exp_sum += fold_mean;
-                        worst_dd = worst_dd.max(fold_dd);
-                        inner_r_all.extend(fold_r);
-                        fold_cnt += 1;
-                    }
-                }
-                let mean_exp = if fold_cnt > 0 {
-                    fold_exp_sum / fold_cnt as f64
-                } else {
-                    0.0
-                };
-                // Multi-objective fitness: inner-OOS expectancy minus drawdown penalty (never win-rate only!)
-                let fitness = mean_exp - 0.15 * worst_dd;
-                let p_val = compute_exact_two_sided_p_value(&inner_r_all);
-                (
-                    g.clone(),
-                    EvolutionCandidateResult {
-                        candidate_id: g.id.clone(),
-                        generation: g.generation,
-                        partial_tp1_fraction: g.partial_tp1,
-                        enforce_session_windows: g.enforce_sessions,
-                        slippage_ticks_tested: g.slippage_ticks,
-                        oos_mean_expectancy_r: (mean_exp * 1000.0).round() / 1000.0,
-                        oos_total_trades: inner_r_all.len(),
-                        oos_worst_dd_pct: (worst_dd * 100.0).round() / 100.0,
-                        fitness_score: (fitness * 1000.0).round() / 1000.0,
-                        raw_p_value: p_val,
-                    },
-                )
-            })
-            .collect();
+        for gen in 0..gens {
+            let scored: Vec<(Genome, EvolutionCandidateResult)> = pop_cur
+                .par_iter()
+                .map(|g| {
+                    let (fold_r, mean_exp, worst_dd) = if train_end > inner_val_start + 5 {
+                        eval_oos_window(g, inner_val_start, train_end)
+                    } else {
+                        (Vec::new(), 0.0, 0.0)
+                    };
+                    // Multi-objective fitness: inner-OOS expectancy minus drawdown penalty (never win-rate only!)
+                    let fitness = mean_exp - 0.15 * worst_dd;
+                    let p_val = compute_exact_two_sided_p_value(&fold_r);
+                    (
+                        g.clone(),
+                        EvolutionCandidateResult {
+                            candidate_id: format!("{fold_prefix}-{}", g.id),
+                            generation: g.generation,
+                            partial_tp1_fraction: g.partial_tp1,
+                            enforce_session_windows: g.enforce_sessions,
+                            slippage_ticks_tested: g.slippage_ticks,
+                            oos_mean_expectancy_r: (mean_exp * 1000.0).round() / 1000.0,
+                            oos_total_trades: fold_r.len(),
+                            oos_worst_dd_pct: (worst_dd * 100.0).round() / 100.0,
+                            fitness_score: (fitness * 1000.0).round() / 1000.0,
+                            raw_p_value: p_val,
+                        },
+                    )
+                })
+                .collect();
 
-        let mut ranked = scored;
-        ranked.sort_by(|a, b| {
-            b.1.fitness_score
-                .partial_cmp(&a.1.fitness_score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if let Some((top_g, _)) = ranked.first() {
-            best_genome = top_g.clone();
-        }
-        for (_, res) in &ranked {
-            all_evaluated.push(res.clone());
-        }
-
-        // Next generation: elitism (keep top 2) + bounded mutation around elite genomes
-        if gen + 1 < gens {
-            let elites: Vec<Genome> = ranked.iter().take(2).map(|(g, _)| g.clone()).collect();
-            let mut next_pop = elites.clone();
-            while next_pop.len() < pop {
-                let parent = &elites[next_pop.len() % elites.len()];
-                let delta: f64 = rng.gen_range(-0.08..0.08);
-                let mutated_tp1 = ((parent.partial_tp1 + delta).clamp(0.45, 0.75) * 100.0).round() / 100.0;
-                next_pop.push(Genome {
-                    id: format!("GEN{}-MUT-{}", gen + 1, next_pop.len()),
-                    generation: gen + 1,
-                    partial_tp1: mutated_tp1,
-                    enforce_sessions: parent.enforce_sessions,
-                    slippage_ticks: parent.slippage_ticks,
-                });
+            let mut ranked = scored;
+            ranked.sort_by(|a, b| {
+                b.1.fitness_score
+                    .partial_cmp(&a.1.fitness_score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            if let Some((top_g, _)) = ranked.first() {
+                best_g = top_g.clone();
             }
-            population = next_pop;
-        }
-    }
+            for (_, res) in &ranked {
+                evals.push(res.clone());
+            }
 
-    // Outer Nested Walk-Forward Evaluation: evaluate selected best_genome ONCE on untouched outer OOS folds!
+            if gen + 1 < gens {
+                let elites: Vec<Genome> = ranked.iter().take(2).map(|(g, _)| g.clone()).collect();
+                let mut next_pop = elites.clone();
+                while next_pop.len() < pop {
+                    let parent = &elites[next_pop.len() % elites.len()];
+                    let delta: f64 = fold_rng.gen_range(-0.08..0.08);
+                    let mutated_tp1 =
+                        ((parent.partial_tp1 + delta).clamp(0.45, 0.75) * 100.0).round() / 100.0;
+                    next_pop.push(Genome {
+                        id: format!("GEN{}-MUT-{}", gen + 1, next_pop.len()),
+                        generation: gen + 1,
+                        partial_tp1: mutated_tp1,
+                        enforce_sessions: parent.enforce_sessions,
+                        slippage_ticks: parent.slippage_ticks,
+                    });
+                }
+                pop_cur = next_pop;
+            }
+        }
+        (best_g, evals)
+    };
+
+    let mut all_evaluated: Vec<EvolutionCandidateResult> = Vec::new();
+    let mut best_genome = initial_population[0].clone();
     let mut fold_outcomes = Vec::new();
+
     for fold in &split_plan.folds {
         if fold.train_end <= research_bars.len()
             && fold.val_end <= research_bars.len()
             && fold.val_end > fold.val_start
+            && fold.train_end > fold.train_start + 30
         {
+            let fold_prefix = format!("F{}", fold.fold_index);
+            let fold_seed = seed.wrapping_add((fold.fold_index as u64 + 1) * 997);
+            let (fold_best, fold_evals) =
+                evolve_on_train_window(fold.train_start, fold.train_end, fold_seed, &fold_prefix);
+
+            // Evaluate fold_best ONCE on its untouched outer OOS window [fold.val_start..fold.val_end)
             let train_slice = &research_bars[fold.train_start..fold.train_end];
-            let train_rep = eval_genome_on_slice(&best_genome, train_slice);
+            let train_rep = eval_genome_on_slice(&fold_best, train_slice);
             let (oos_r, oos_mean, oos_dd) =
-                eval_oos_window(&best_genome, fold.val_start, fold.val_end);
+                eval_oos_window(&fold_best, fold.val_start, fold.val_end);
             fold_outcomes.push(WalkForwardFoldOutcome {
                 fold_index: fold.fold_index,
                 train_bars: train_slice.len(),
                 val_bars: fold.val_end - fold.val_start,
-                selected_candidate_id: best_genome.id.clone(),
+                selected_candidate_id: format!("{fold_prefix}-{}", fold_best.id),
                 train_expectancy_r: train_rep.expectancy_r,
                 val_expectancy_r: (oos_mean * 1000.0).round() / 1000.0,
                 val_trades: oos_r.len(),
-                val_max_dd_pct: (oos_dd * 100.0).round() / 100.0,
+                val_max_dd_pct: (oos_dd * 1000.0).round() / 1000.0,
             });
+
+            // Track latest fold's train-selected winner for downstream stress/regime profiling
+            best_genome = fold_best;
+            all_evaluated.extend(fold_evals);
         }
     }
 
@@ -1697,5 +1707,55 @@ mod tests {
         assert_eq!(a.mean_oos_expectancy_r, b.mean_oos_expectancy_r);
         assert_eq!(a.leaderboard[0].candidate_id, b.leaderboard[0].candidate_id);
         assert_eq!(a.leaderboard[0].fitness_score, b.leaderboard[0].fitness_score);
+    }
+
+    #[test]
+    fn nested_wf_has_zero_cross_fold_leakage_and_usdjpy_notional_is_usd_base() {
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 600, 42);
+        let cfg = WaveConfig {
+            require_approved_rules: true,
+            require_closed_bars: true,
+            allow_wick_only_break: false,
+            indication_minutes: 15,
+            confirmation_minutes: 5,
+            enforce_session_windows: true,
+        };
+        let baseline = run_nested_walk_forward_and_evolution("XAUUSD", &bars, dec!(100000), cfg.clone(), 2, 5, 42);
+        // Mutate ALL bars after fold 0's outer validation window ends -> fold 0 MUST be bit-identical!
+        let f0_val_end = baseline.split_plan.folds[0].val_end;
+        let mut mutated = bars.clone();
+        for c in mutated.iter_mut().skip(f0_val_end) {
+            c.open += dec!(500.00);
+            c.high += dec!(505.00);
+            c.low += dec!(495.00);
+            c.close += dec!(502.00);
+        }
+        let after = run_nested_walk_forward_and_evolution("XAUUSD", &mutated, dec!(100000), cfg.clone(), 2, 5, 42);
+        assert_eq!(baseline.fold_outcomes[0].selected_candidate_id, after.fold_outcomes[0].selected_candidate_id);
+        assert_eq!(baseline.fold_outcomes[0].train_expectancy_r, after.fold_outcomes[0].train_expectancy_r);
+        assert_eq!(baseline.fold_outcomes[0].val_expectancy_r, after.fold_outcomes[0].val_expectancy_r);
+        assert_eq!(baseline.fold_outcomes[0].val_trades, after.fold_outcomes[0].val_trades);
+
+        // Verify USDJPY replay uses USD base notional (not JPY-multiplied ~155x inflation!)
+        let jpy_bars = generate_synthetic_icc_dataset("USDJPY", dec!(155.00), 900, 77);
+        let jpy_rep = run_deterministic_backtest(
+            "USDJPY",
+            &jpy_bars,
+            dec!(100000),
+            &SimulationCostModel::default(),
+            AblationMode::WaveOnly,
+            cfg,
+        );
+        assert!(jpy_rep.total_trades > 0, "expected USDJPY synthetic trades");
+        for t in &jpy_rep.trades {
+            // Each USDJPY trade risk is ~0.5% ($500) -> ~0.05..0.50 lots = $5k..$50k USD notional -> comm < $40 (never $787!)
+            assert!(
+                t.costs_usd < dec!(100.00),
+                "USDJPY trade {} had inflated costs_usd={} (qty={})",
+                t.trade_id,
+                t.costs_usd,
+                t.quantity
+            );
+        }
     }
 }

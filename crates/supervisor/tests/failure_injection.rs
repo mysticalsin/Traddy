@@ -1423,10 +1423,11 @@ async fn iteration8_tradezella_journal_wal_blind_practice_coach_and_settings_api
     let exp_json: serde_json::Value = serde_json::from_str(&exp_body).unwrap();
     assert!(exp_json["exported_count"].as_u64().unwrap() >= 5);
 
-    // 4. Verify NASDAQ_UNRESOLVED fails closed (HTTP 422) across ALL read/backtest/evolution/export endpoints!
+    // 4. Verify NASDAQ_UNRESOLVED fails closed (HTTP 422) across ALL read/news/backtest/evolution/export/replay endpoints!
     for bad_path in [
         "/api/overview?symbol=NASDAQ_UNRESOLVED",
         "/api/market?symbol=NASDAQ_UNRESOLVED",
+        "/api/news?symbol=NASDAQ_UNRESOLVED",
         "/api/backtest?symbol=NASDAQ_UNRESOLVED",
         "/api/evolution?symbol=NASDAQ_UNRESOLVED",
         "/api/market/export-columnar?symbol=NASDAQ_UNRESOLVED",
@@ -1439,7 +1440,17 @@ async fn iteration8_tradezella_journal_wal_blind_practice_coach_and_settings_api
         assert!(body.contains("FAIL_CLOSED_UNRESOLVED_INSTRUMENT"), "body={body}");
     }
 
-    // 5. Verify seek_timestamp actually moves Digital Twin cursor & lowercase "xauusd" LIMIT order works with limit_or_stop_price!
+    let bad_replay_req = serde_json::json!({
+        "action": "symbol",
+        "symbol": "NASDAQ_UNRESOLVED"
+    })
+    .to_string();
+    let (code, bad_replay_body) =
+        send_http_request(addr, "POST", "/api/replay/control", Some(&bad_replay_req)).await;
+    assert_eq!(code, 422, "POST /api/replay/control MUST fail closed 422 on NASDAQ_UNRESOLVED: {bad_replay_body}");
+    assert!(bad_replay_body.contains("FAIL_CLOSED_UNRESOLVED_INSTRUMENT"));
+
+    // 5. Verify seek_timestamp actually moves Digital Twin cursor & lowercase "xauusd" orders normalize to canonical "XAUUSD"!
     let seek_req = serde_json::json!({
         "action": "seek_timestamp",
         "symbol": "XAUUSD",
@@ -1462,6 +1473,29 @@ async fn iteration8_tradezella_journal_wal_blind_practice_coach_and_settings_api
     .to_string();
     let (code, lim_body) = send_http_request(addr, "POST", "/api/paper/order", Some(&lim_req)).await;
     assert_eq!(code, 200, "lowercase xauusd LIMIT order failed: {lim_body}");
+    let lim_json: serde_json::Value = serde_json::from_str(&lim_body).unwrap();
+    assert_eq!(lim_json["order"]["symbol"], "XAUUSD", "must normalize lowercase symbol to XAUUSD");
+
+    // Lowercase "xauusd" MARKET order must open a canonical "XAUUSD" position that closes cleanly with HTTP 200!
+    let mkt_req = serde_json::json!({
+        "symbol": "xauusd",
+        "side": "BUY",
+        "order_type": "MARKET",
+        "stop_loss": "2635.00",
+        "take_profit": "2750.00",
+        "risk_pct": "0.5",
+        "mode": "paper"
+    })
+    .to_string();
+    let (code, mkt_body) = send_http_request(addr, "POST", "/api/paper/order", Some(&mkt_req)).await;
+    assert_eq!(code, 200, "lowercase xauusd MARKET order failed: {mkt_body}");
+    let mkt_json: serde_json::Value = serde_json::from_str(&mkt_body).unwrap();
+    assert_eq!(mkt_json["position"]["symbol"], "XAUUSD");
+    let pos_id = mkt_json["position"]["position_id"].as_str().unwrap().to_string();
+    let close_req = serde_json::json!({ "position_id": pos_id, "reason": "Test canonical close" }).to_string();
+    let (code, close_body) =
+        send_http_request(addr, "POST", "/api/paper/position/close", Some(&close_req)).await;
+    assert_eq!(code, 200, "closing position opened via lowercase xauusd MUST succeed: {close_body}");
 
     server.abort();
 

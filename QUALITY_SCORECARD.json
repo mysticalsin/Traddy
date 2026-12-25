@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "evaluated_at_utc": "2026-12-25T16:30:00Z",
+  "evaluated_at_utc": "2026-12-25T16:48:00Z",
   "overall_release_gate": "PASS_OFFLINE_AND_PAPER_CANDIDATE",
   "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, Google Chrome Playwright)",
   "dimensions": [
@@ -8,19 +8,19 @@
       "dimension": "Correctness & Determinism",
       "status": "PASS",
       "score_100": 99,
-      "evidence": "96/96 automated tests passed (77/77 Rust across 15 crates: 61 unit + 16 integration tests, 14/14 behavioral Vitest, 5/5 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; exact string Decimal serialization; canonical tick-aligned structural stops (20 fine ticks / 2 wide ticks) & USD-base FX notional; true inner-train-only nested purged/embargoed WF evolution with empirical ATR/efficiency regimes; poison-safe supervisor locking; fail-closed HTTP 422 on NASDAQ_UNRESOLVED across all 9 market/backtest/evolution/export endpoints; SQLite WAL crash recovery across PaperBroker, AuditLedger, Hindsight, KillSwitch, RuntimeSettings, ChampionRegistry, CSV fills, Ralph checkpoints, TV forward alerts, and MT4/MT5 snapshots."
+      "evidence": "98/98 automated tests passed (79/79 Rust across 15 crates: 63 unit + 16 integration tests, 14/14 behavioral Vitest, 5/5 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; exact string Decimal serialization; canonical InstrumentSpec::notional_usd across risk/replay/paper-broker/supervisor & tick-aligned structural stops; strictly per-fold causal nested purged/embargoed WF evolution (proven invariant to future bar mutation) with empirical ATR/efficiency regimes; poison-safe supervisor locking; canonical uppercase symbol normalization across orders & positions; fail-closed HTTP 422 on NASDAQ_UNRESOLVED across all 11 market/news/backtest/evolution/export/replay endpoints; SQLite WAL crash recovery."
     },
     {
       "dimension": "Safety, Compliance & Security",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "All 17 Pass 1 Code/Security/Quant findings and all 10 Pass 1 Visual/UI findings remediated & unit-tested; ModelRouter preferred_provider enforces full opt-in/workload/quota/$0-budget guardrails; bounded-stdin/timeout subprocess CLI runners; Observation future-timestamp clock-skew rejection; Cloudflare MCP 60s rolling-window rate limiter, null-body HTTP 400, unified body/header tenant DO routing, and bounded DO storage collections (<128 KiB); Hindsight loopback-only SSRF guard + content & tag secret redaction; MT4 & MT5 strictly read-only exporters; Topstep V4 hard denial; 0 secrets or private binaries in Git."
+      "evidence": "All Pass 1 (27) and Pass 2 (8) Code/Security/Quant and Visual/UI findings remediated & regression-tested; ModelRouter preferred_provider enforces full opt-in/workload/quota/$0-budget guardrails + full touched-provider telemetry merge; bounded-stdin/timeout subprocess CLI runners; Observation future-timestamp clock-skew rejection; Cloudflare MCP 60s rolling-window rate limiter, null-body HTTP 400, unified body/header tenant DO routing, and bounded DO storage collections (<128 KiB); Hindsight loopback-only SSRF guard + tag secret redaction; MT4 & MT5 strictly read-only exporters; Topstep V4 hard denial; 0 secrets or private binaries in Git."
     },
     {
       "dimension": "Performance & 240 FPS Readiness",
       "status": "PASS_WITH_MAC_HARDWARE_GATE",
       "score_100": 98,
-      "evidence": "EXP-001B 94.6x indicator speedup (44.24ms on 100k bars, 2.26M bars/s); EXP-002 2.35x Hindsight 2k recall (0.3392ms p95); 4x100k+concurrent backtest LOD prep 0.1298ms p95; EXP-017 real Apache Arrow IPC (11.7ms decode) & Parquet Snappy (34.88% smaller, 14.54ms decode, 295.15 MB/s) alongside TRDYCOL2 (5.29ms decode, 1,009.66 MB/s); EXP-018 headless RGBA8 pixel rasterization 1x1280x720 p50 0.775ms / p99 0.9617ms (1,302.5 MPix/s, 0 drops > 4.167ms) and 4x640x360 p99 0.9607ms; EXP-019 headless Chromium E2E cold boot 749.85ms, 12-ws nav p50 46.4ms, Canvas draw p50 0.7ms, JS Heap 12.25 MB, 0 console/page errors; peak Rust RSS 42.64 MB. Apple Metal 240 Hz display-to-glass remains explicitly gated on target Apple Silicon hardware."
+      "evidence": "EXP-001B 94.6x indicator speedup (44.24ms on 100k bars, 2.26M bars/s); EXP-002 2.35x Hindsight 2k recall (0.3392ms p95); 4x100k+concurrent backtest LOD prep 0.1298ms p95; EXP-017 real Apache Arrow IPC (11.7ms decode) & Parquet Snappy (34.88% smaller, 14.54ms decode, 295.15 MB/s) alongside TRDYCOL2 (5.29ms decode, 1,009.66 MB/s); EXP-018 headless RGBA8 pixel rasterization 1x1280x720 p50 0.775ms / p99 0.9617ms (1,302.5 MPix/s, 0 drops > 4.167ms) and 4x640x360 p99 0.9607ms; EXP-019 headless Chromium E2E cold boot 796.02ms, 12-ws nav p50 49.63ms, Canvas draw p50 0.6ms, JS Heap 11.58 MB, 0 console/page errors; peak Rust RSS 42.64 MB. Apple Metal 240 Hz display-to-glass remains explicitly gated on target Apple Silicon hardware."
     },
     {
       "dimension": "Trading Intelligence & Provenance Integrity",

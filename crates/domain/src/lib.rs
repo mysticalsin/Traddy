@@ -222,6 +222,20 @@ impl InstrumentSpec {
         let ticks = distance / self.tick_size;
         ticks * self.tick_value_usd * quantity
     }
+
+    /// Computes USD notional exposure for leverage caps and commission calculation.
+    /// USD-base FX pairs (e.g., USDJPY where quote_currency != "USD" and symbol starts with "USD")
+    /// use base USD notional (`qty * contract_multiplier`) rather than multiplying by the JPY quote rate.
+    pub fn notional_usd(&self, price: Decimal, quantity: Decimal) -> Decimal {
+        let q = quantity.abs();
+        if self.quote_currency != "USD" && self.symbol.starts_with("USD") {
+            q * self.contract_multiplier
+        } else if self.quote_currency != "USD" && !self.tick_size.is_zero() {
+            (price.abs() / self.tick_size) * self.tick_value_usd * q
+        } else {
+            price.abs() * q * self.contract_multiplier
+        }
+    }
 }
 
 /// Canonical instrument registry strictly separating spot, CFD, futures, and ETF symbols.

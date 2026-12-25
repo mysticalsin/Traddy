@@ -2040,8 +2040,11 @@ async fn post_replay_control(
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
     if let Some(ref sym_raw) = req.symbol {
-        if let Ok(resolved) = resolve_canonical_twin_symbol(&guard, Some(sym_raw)) {
-            guard.active_symbol = resolved;
+        match resolve_canonical_twin_symbol(&guard, Some(sym_raw)) {
+            Ok(resolved) => {
+                guard.active_symbol = resolved;
+            }
+            Err(err) => return err.into_response(),
         }
     }
     let sym = guard.active_symbol.clone();
@@ -2241,7 +2244,7 @@ async fn post_paper_order(
     let acc_state = build_live_account_state(&guard, &acc_id, now_ms);
     let intent = TradeIntent {
         account_id: acc_id.clone(),
-        symbol: req.symbol.clone(),
+        symbol: inst.symbol.clone(),
         side: req.side,
         entry_price: entry_px,
         stop_loss: req.stop_loss,
@@ -2268,7 +2271,7 @@ async fn post_paper_order(
                 now_ms,
                 "risk-gate",
                 "RISK_VETO",
-                &format!("Order vetoed on {} ({})", req.symbol, acc_id),
+                &format!("Order vetoed on {} ({})", inst.symbol, acc_id),
                 &serde_json::json!({"vetoes": vetoes}),
             );
             (
@@ -2281,7 +2284,7 @@ async fn post_paper_order(
                 let expiry_secs = guard.execution_config.proposal_expiry_secs;
                 let ticket = PaperBroker::build_manual_live_proposal(
                     policy.as_ref().map(|p| p.account_alias.as_str()).unwrap_or(&acc_id),
-                    &req.symbol,
+                    &inst.symbol,
                     req.side,
                     order_type,
                     sizing.quantity,
@@ -2312,7 +2315,7 @@ async fn post_paper_order(
             match guard.paper_broker.submit_resting_order(
                 &idem,
                 &acc_id,
-                &req.symbol,
+                &inst.symbol,
                 req.side,
                 order_type,
                 req.limit_or_stop_price,
@@ -2325,7 +2328,7 @@ async fn post_paper_order(
                 Ok(ord) => {
                     if order_type == OrderType::Market {
                         let cost = SimulationCostModel::default();
-                        let notional = entry_px * sizing.quantity * inst.contract_multiplier;
+                        let notional = inst.notional_usd(entry_px, sizing.quantity);
                         let comm = ((notional * cost.commission_bps) / dec!(10000)).round_dp(2);
                         let (filled, position): (PaperOrder, _) = match guard
                             .paper_broker
@@ -2678,7 +2681,10 @@ async fn get_news(
     Query(q): Query<NewsQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
-    let active_sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let active_sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
     let regime = q.regime.unwrap_or_else(|| "ALL".into());
     let surprise = q.surprise.unwrap_or_else(|| "ALL".into());
 
@@ -2732,6 +2738,7 @@ async fn get_news(
         "observations": active_observations,
         "caveat": "All Sami directional mappings are explicitly labeled HYPOTHESIS_USER_SUPPLIED. Event-study returns & matched non-event control windows are computed directly from research bars (sealed holdout excluded). News provides regime/context only; genuine confirmed wave required for paper entries."
     }))
+    .into_response()
 }
 
 #[derive(Serialize)]
@@ -3062,9 +3069,26 @@ async fn post_swarm_cli_test(
     Json(req): Json<CliTestReq>,
 ) -> impl IntoResponse {
     // Snapshot router before awaiting so MutexGuard is NEVER held across .await!
-    let mut router_snapshot = {
+    type ProviderCounters = (u64, u32, bool, u32);
+    let (mut router_snapshot, pre_state): (_, std::collections::HashMap<String, ProviderCounters>) = {
         let guard = lock_state(&st);
-        guard.model_router.clone()
+        let pre = guard
+            .model_router
+            .providers
+            .iter()
+            .map(|(k, p)| {
+                (
+                    k.clone(),
+                    (
+                        p.metrics.total_calls,
+                        p.metrics.consecutive_failures,
+                        p.circuit_open,
+                        p.requests_used_today,
+                    ),
+                )
+            })
+            .collect();
+        (guard.model_router.clone(), pre)
     };
     let cli_req = CliInferenceRequest {
         task_id: format!("CLI-TEST-{}", uuid::Uuid::new_v4().simple()),
@@ -3081,22 +3105,24 @@ async fn post_swarm_cli_test(
     let res = router_snapshot
         .infer(&cli_req, req.provider.as_deref(), None)
         .await;
-    // Merge ONLY the updated provider telemetry/quota/circuit back (never clobber concurrent /api/settings!)
+    // Merge ONLY updated provider telemetry/quota/circuit for EVERY provider touched during inference
+    // (preserves failed primary provider circuit-breaker updates while never clobbering concurrent /api/settings!)
     {
         let mut guard = lock_state(&st);
-        let touched_id = match &res {
-            Ok(resp) => Some(resp.provider_id.as_str()),
-            Err(_) => req.provider.as_deref(),
-        };
-        if let Some(pid) = touched_id {
-            if let (Some(updated_p), Some(live_p)) = (
-                router_snapshot.providers.get(pid),
-                guard.model_router.providers.get_mut(pid),
-            ) {
-                live_p.metrics = updated_p.metrics.clone();
-                live_p.circuit_open = updated_p.circuit_open;
-                live_p.requests_used_today = updated_p.requests_used_today;
-                live_p.quota_date_utc = updated_p.quota_date_utc.clone();
+        for (pid, updated_p) in &router_snapshot.providers {
+            let cur_tuple = (
+                updated_p.metrics.total_calls,
+                updated_p.metrics.consecutive_failures,
+                updated_p.circuit_open,
+                updated_p.requests_used_today,
+            );
+            if pre_state.get(pid).copied() != Some(cur_tuple) {
+                if let Some(live_p) = guard.model_router.providers.get_mut(pid) {
+                    live_p.metrics = updated_p.metrics.clone();
+                    live_p.circuit_open = updated_p.circuit_open;
+                    live_p.requests_used_today = updated_p.requests_used_today;
+                    live_p.quota_date_utc = updated_p.quota_date_utc.clone();
+                }
             }
         }
     }

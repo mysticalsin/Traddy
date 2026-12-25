@@ -276,7 +276,8 @@ export const ReplayWorkspace: React.FC<{
               <div className="panel-header">
                 <h2 className="panel-title">Blind Practice Learning Curve (WAL Persisted)</h2>
                 <span className="tag ok mono">
-                  Avg Score: {blindDrill.learning_curve?.average_grade_score ?? 0}/100 ({blindDrill.history.length} drills)
+                  Avg Score: {blindDrill.learning_curve?.average_grade_score ?? 0}/100 ({blindDrill.history.length}{" "}
+                  {blindDrill.history.length === 1 ? "drill" : "drills"})
                 </span>
               </div>
               <div className="table-wrap">
@@ -967,7 +968,7 @@ export const FundedAccountsWorkspace: React.FC<{
           account_id: policyAcct,
           firm: "Local Paper",
           terminal: "In-Process Rust WAL",
-          stage: "PaperDefault",
+          stage: "LOCAL_PAPER_SIMULATOR",
           review_status: "VERIFIED_USER_SIGNED",
           remote_mcp_order_trigger_allowed: false,
           notes: "Updated via Funded Account Center",
@@ -1075,7 +1076,9 @@ export const FundedAccountsWorkspace: React.FC<{
             const ddPct = hasDdLim ? Math.min(100, Math.max(0, Number(h.drawdown_used_pct || 0))) : 0;
             const dailyCls = dailyPct >= 80 ? "err" : dailyPct >= 50 ? "warn" : "";
             const ddCls = ddPct >= 80 ? "err" : ddPct >= 50 ? "warn" : "";
-            const isPaper = h.effective_capability === "PAPER_ONLY" || h.effective_capability === "PAPER_SIMULATION";
+            const isPaper =
+              h.effective_capability === "LOCAL_PAPER_ONLY" ||
+              h.effective_capability === "PERMITTED_DEMO_PAPER_API";
             return (
               <div key={h.account_id} className="panel stack" style={{ gap: 6 }}>
                 <div className="row" style={{ justifyContent: "space-between" }}>

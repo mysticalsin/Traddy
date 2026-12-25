@@ -92,18 +92,18 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
       { from_id: "I1", to_id: "L1", relation: "DERIVED_FROM" },
       { from_id: "L1", to_id: "R1", relation: "SPECIFIES" },
       { from_id: "L1", to_id: "R2", relation: "SPECIFIES" },
-      { from_id: "R1", to_id: "E1", relation: "EXCLUDES" },
-      { from_id: "R1", to_id: "S1", relation: "ENFORCED_BY" },
-      { from_id: "R2", to_id: "S1", relation: "ENFORCED_BY" },
+      { from_id: "R1", to_id: "E1", relation: "INVALIDATED_BY" },
+      { from_id: "R1", to_id: "S1", relation: "COMPILED_INTO" },
+      { from_id: "R2", to_id: "S1", relation: "COMPILED_INTO" },
       { from_id: "I1", to_id: "S1", relation: "GROUNDED_IN" },
       { from_id: "S1", to_id: "X1", relation: "EVALUATED_BY" },
     ];
 
     const layout = computeKnowledgeGraphLayout(nodes, edges);
     expect(layout.edgeGeoms.length).toBe(edges.length);
-    expect(layout.width).toBeGreaterThan(900);
+    expect(layout.width).toBeGreaterThan(1000);
 
-    // Pairwise bounding-box non-overlap invariant across ALL placed relation pills AND node boxes
+    // Pairwise bounding-box non-overlap invariant across ALL placed relation pills AND >=10 SVG unit clearance from every node border
     for (let i = 0; i < layout.edgeGeoms.length; i++) {
       const a = layout.edgeGeoms[i]!;
       for (let j = i + 1; j < layout.edgeGeoms.length; j++) {
@@ -113,8 +113,8 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
         expect(xOverlap && yOverlap).toBe(false);
       }
       for (const n of Object.values(layout.pos)) {
-        const xHit = a.lx + a.pillW / 2 > n.x && a.lx - a.pillW / 2 < n.x + layout.NODE_W;
-        const yHit = a.ly + a.pillH / 2 > n.y && a.ly - a.pillH / 2 < n.y + layout.NODE_H;
+        const xHit = a.lx + a.pillW / 2 + 10 > n.x && a.lx - a.pillW / 2 - 10 < n.x + layout.NODE_W;
+        const yHit = a.ly + a.pillH / 2 + 4 > n.y && a.ly - a.pillH / 2 - 4 < n.y + layout.NODE_H;
         expect(xHit && yHit).toBe(false);
       }
     }

@@ -86,7 +86,7 @@
       "id": "V8-R11",
       "spec": "STRATEGY_IDE.md, STRATEGY_EVOLUTION.md & TRADINGVIEW_VALIDATION.md",
       "area": "IDE, Pine v6 & Evolution",
-      "requirement": "Typed IR -> Pine v6 & Rust next-bar-open parity + interactive bar debugger; inner-train-only nested purged/embargoed WF evolution + empirical ATR/efficiency regimes (EXP-015) + WAL ChampionRegistry; exact randomization/t-test p-values, sealed holdout, BH-FDR, block MC",
+      "requirement": "Typed IR -> Pine v6 & Rust next-bar-open parity + interactive bar debugger; strictly per-fold causal nested purged/embargoed WF evolution + empirical ATR/efficiency regimes (EXP-015) + WAL ChampionRegistry; exact randomization/t-test p-values, sealed holdout, BH-FDR, block MC",
       "status": "VERIFIED",
       "evidence": ["crates/strategy/src/ide.rs", "crates/strategy/src/evolution.rs", "crates/replay/src/lib.rs", "EXPERIMENTS.jsonl", "strategies/pine/icc_canonical_wave_v6.pine"]
     },
@@ -94,7 +94,7 @@
       "id": "V8-R12",
       "spec": "MARKET_DIGITAL_TWIN.md & DATA_INFRASTRUCTURE.md",
       "area": "Digital Twin & Data",
-      "requirement": "Virtual clock pause/seek/seek_timestamp/step/checkpoint/hidden future; canonical symbols (NASDAQ_UNRESOLVED fails closed HTTP 422 across all 9 endpoints); real Apache Arrow IPC & Parquet Snappy exports (EXP-017) + TRDYCOL2; data-quality checks; segregated Actual Broker Fill & Historical OHLCV CSV importers",
+      "requirement": "Virtual clock pause/seek/seek_timestamp/step/checkpoint/hidden future; canonical symbols (NASDAQ_UNRESOLVED fails closed HTTP 422 across all 11 endpoints); real Apache Arrow IPC & Parquet Snappy exports (EXP-017) + TRDYCOL2; data-quality checks; segregated Actual Broker Fill & Historical OHLCV CSV importers",
       "status": "VERIFIED",
       "evidence": ["crates/domain/src/lib.rs", "crates/market-data/src/lib.rs", "crates/supervisor/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
     },
@@ -102,9 +102,9 @@
       "id": "V8-R13",
       "spec": "BROKER_AND_FUNDED_ACCOUNTS.md & FUNDED_ACCOUNT_CENTER.md",
       "area": "Risk & Funded Accounts",
-      "requirement": "Fail-closed global & ProviderPolicy limits, USD-base FX notional fix, ICC lot sizing, Topstep V4 override (remote & live funded denied), unknown policy -> observation only, idempotent WAL PaperBroker + PaperPosition orderbook, manual-only live proposals",
+      "requirement": "Fail-closed global & ProviderPolicy limits, canonical InstrumentSpec::notional_usd across risk/replay/paper-broker/supervisor, ICC lot sizing, Topstep V4 override (remote & live funded denied), unknown policy -> observation only, idempotent WAL PaperBroker + PaperPosition orderbook, manual-only live proposals",
       "status": "VERIFIED",
-      "evidence": ["crates/risk/src/lib.rs", "crates/paper-broker/src/lib.rs", "crates/adapter/src/lib.rs"]
+      "evidence": ["crates/domain/src/lib.rs", "crates/risk/src/lib.rs", "crates/paper-broker/src/lib.rs", "crates/adapter/src/lib.rs"]
     },
     {
       "id": "V8-R14",
@@ -126,7 +126,7 @@
       "id": "V8-R16",
       "spec": "PERFORMANCE_240FPS.md",
       "area": "240 FPS & Profiling",
-      "requirement": "Measured 1/4/8x100k bars LOD prep, headless RGBA8 pixel rasterization (EXP-018: 1x1280x720 p99 0.9617ms, 1,302.5 MPix/s, 0 drops > 4.167ms), Chromium Playwright E2E (EXP-019: 0 errors, Canvas draw p50 0.7ms), 94.6x indicator optimization, RSS memory, Hindsight retrieval latency, honest Mac Metal hardware caveat",
+      "requirement": "Measured 1/4/8x100k bars LOD prep, headless RGBA8 pixel rasterization (EXP-018: 1x1280x720 p99 0.9617ms, 1,302.5 MPix/s, 0 drops > 4.167ms), Chromium Playwright E2E (EXP-019: 0 errors, Canvas draw p50 0.6ms), 94.6x indicator optimization, RSS memory, Hindsight retrieval latency, honest Mac Metal hardware caveat",
       "status": "VERIFIED_CPU_RASTER_AND_E2E_MAC_METAL_GATED",
       "evidence": ["crates/render-bench/src/lib.rs", "BENCHMARKS.json", "evidence/browser_bench_exp019.json", "EXPERIMENTS.jsonl"]
     },
@@ -142,8 +142,8 @@
       "id": "V8-R18",
       "spec": "QUALITY_SCORECARD.md & PROTOCOL §14",
       "area": "Independent Final Audit",
-      "requirement": "Fresh independent code/security/quant auditor + visual browser QA auditor inspect actual code, reproduce tests/benchmarks/UI, remediate all Pass 1 findings, and issue zero-defect Pass 2 PASS sign-off",
-      "status": "READY_FOR_PASS_2_AUDIT",
+      "requirement": "Fresh independent code/security/quant auditor + visual browser QA auditor inspect actual code, reproduce tests/benchmarks/UI, remediate all findings, and issue zero-defect PASS sign-off",
+      "status": "READY_FOR_PASS_3_AUDIT",
       "evidence": ["evidence/QA_AUDIT_REPORT.md", "QUALITY_SCORECARD.json", "EVIDENCE_MANIFEST.json"]
     }
   ]

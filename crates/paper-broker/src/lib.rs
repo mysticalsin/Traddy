@@ -425,7 +425,7 @@ impl PaperBroker {
             order_id: format!("PORD-{}", uuid::Uuid::new_v4().simple()),
             idempotency_key: idempotency_key.into(),
             account_id: account_id.into(),
-            symbol: symbol.into(),
+            symbol: symbol.trim().to_uppercase(),
             side,
             order_type,
             limit_or_stop_price,
@@ -643,7 +643,7 @@ impl PaperBroker {
             Side::Sell => (pos.avg_entry_price - exit_px) / inst.tick_size,
         };
         let gross = ticks_pnl * inst.tick_value_usd * pos.quantity;
-        let exit_comm = ((exit_px * pos.quantity * inst.contract_multiplier) * commission_bps) / dec!(10000);
+        let exit_comm = (inst.notional_usd(exit_px, pos.quantity) * commission_bps) / dec!(10000);
         let net = (gross - exit_comm).round_dp(2);
 
         self.cash_usd += net;
@@ -761,7 +761,7 @@ impl PaperBroker {
                 } else {
                     remaining
                 };
-                let notional = fill_px * fill_qty * inst.contract_multiplier;
+                let notional = inst.notional_usd(fill_px, fill_qty);
                 let comm = ((notional * commission_bps) / dec!(10000)).round_dp(2);
                 let slip_cost = if matches!(ord.order_type, OrderType::Limit) {
                     Decimal::ZERO
@@ -845,7 +845,7 @@ impl PaperBroker {
                     Side::Sell => (pos.avg_entry_price - exit_px) / inst.tick_size,
                 };
                 let gross = ticks_pnl * inst.tick_value_usd * pos.quantity;
-                let exit_comm = ((exit_px * pos.quantity * inst.contract_multiplier) * commission_bps) / dec!(10000);
+                let exit_comm = (inst.notional_usd(exit_px, pos.quantity) * commission_bps) / dec!(10000);
                 let net = (gross - exit_comm).round_dp(2);
 
                 self.cash_usd += net;
@@ -881,7 +881,7 @@ impl PaperBroker {
                     Side::Sell => (pos.avg_entry_price - exit_px) / inst.tick_size,
                 };
                 let gross = ticks_pnl * inst.tick_value_usd * pos.quantity;
-                let exit_comm = ((exit_px * pos.quantity * inst.contract_multiplier) * commission_bps) / dec!(10000);
+                let exit_comm = (inst.notional_usd(exit_px, pos.quantity) * commission_bps) / dec!(10000);
                 let net = (gross - exit_comm).round_dp(2);
 
                 self.cash_usd += net;
@@ -915,7 +915,7 @@ impl PaperBroker {
                         };
                         let gross = ticks_pnl * inst.tick_value_usd * close_qty;
                         let exit_comm =
-                            ((pos.tp1_price * close_qty * inst.contract_multiplier) * commission_bps) / dec!(10000);
+                            (inst.notional_usd(pos.tp1_price, close_qty) * commission_bps) / dec!(10000);
                         let net = (gross - exit_comm).round_dp(2);
                         pos.quantity -= close_qty;
                         pos.realized_partial_pnl_usd += net;
@@ -1034,11 +1034,10 @@ impl PaperBroker {
             .values()
             .filter(|p| p.account_id == account_id)
             .map(|p| {
-                let mult = instruments
+                instruments
                     .resolve(&p.symbol)
-                    .map(|i| i.contract_multiplier)
-                    .unwrap_or(Decimal::ONE);
-                p.mark_price * p.quantity * mult
+                    .map(|i| i.notional_usd(p.mark_price, p.quantity))
+                    .unwrap_or(p.mark_price * p.quantity)
             })
             .sum::<Decimal>()
             .round_dp(2)
@@ -1311,5 +1310,55 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn usdjpy_notional_and_lowercase_symbol_normalization_work() {
+        let reg = InstrumentRegistry::canonical();
+        let usdjpy = reg.resolve("USDJPY").unwrap();
+        let mut broker = PaperBroker::open_in_memory(dec!(100000)).unwrap();
+
+        // Submit with lowercase "usdjpy" -> must normalize to "USDJPY"
+        let ord = broker
+            .submit_resting_order(
+                "idem-usdjpy-1",
+                "ACC-1",
+                "usdjpy",
+                Side::Buy,
+                OrderType::Limit,
+                Some(dec!(155.00)),
+                dec!(0.15),
+                dec!(154.50),
+                dec!(156.50),
+                "EV-JPY",
+                1_700_000_000_000,
+            )
+            .unwrap();
+        assert_eq!(ord.symbol, "USDJPY");
+
+        // Bar triggers fill on "USDJPY" (matching normalized symbol!)
+        let bar = Candle {
+            symbol: "USDJPY".into(),
+            timeframe: Timeframe::M5,
+            open_time_ms: 1_700_000_000_000,
+            close_time_ms: 1_700_000_300_000,
+            open: dec!(155.10),
+            high: dec!(155.20),
+            low: dec!(154.90),
+            close: dec!(155.05),
+            volume: dec!(500),
+            spread_ticks: 2,
+            is_closed: true,
+            is_synthetic: true,
+            source: "TEST_SYNTHETIC".into(),
+        };
+        let evs = broker
+            .process_closed_bar(&bar, usdjpy, dec!(1.5), 2, true)
+            .unwrap();
+        assert!(evs.iter().any(|e| e.event_type == "LIMIT_FILL"));
+        // 0.15 lots USDJPY = $15,000 USD base notional -> 1.5 bps entry comm = $2.25 (NOT ~$348.75!)
+        assert_eq!(evs[0].costs_usd, dec!(2.25));
+        // Open exposure must be $15,000.00 (NOT $2,325,750!)
+        assert_eq!(broker.open_exposure_usd("ACC-1", &reg), dec!(15000.00));
     }
 }
