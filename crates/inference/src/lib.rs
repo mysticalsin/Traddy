@@ -189,6 +189,10 @@ pub struct CliProviderInfo {
     #[serde(default)]
     pub quota_date_utc: String,
     pub circuit_open: bool,
+    #[serde(default)]
+    pub auth_status: String,
+    #[serde(default)]
+    pub help_flags_probed: Vec<String>,
     pub capabilities: ProviderCapabilities,
     pub metrics: ProviderMetrics,
     pub compliance_note: String,
@@ -339,6 +343,17 @@ impl ModelRouter {
         for (id, bin, is_local, quota, default_args, allowed_workloads, note) in candidates {
             let found = find_in_path(bin);
             let version = found.as_ref().and_then(probe_version_safe);
+            let (help_flags_probed, auth_status) = match found.as_ref() {
+                Some(p) => probe_cli_help_and_auth(id, p, is_local),
+                None => (
+                    Vec::new(),
+                    if is_local {
+                        "LOCAL_NOT_INSTALLED".into()
+                    } else {
+                        "NOT_INSTALLED".into()
+                    },
+                ),
+            };
             providers.insert(
                 id.to_string(),
                 CliProviderInfo {
@@ -355,6 +370,8 @@ impl ModelRouter {
                     requests_used_today: 0,
                     quota_date_utc: today.clone(),
                     circuit_open: false,
+                    auth_status,
+                    help_flags_probed,
                     capabilities: ProviderCapabilities {
                         supports_noninteractive_json: true,
                         supports_vision: matches!(id, "gemini" | "claude" | "ollama"),
@@ -386,6 +403,8 @@ impl ModelRouter {
                 requests_used_today: 0,
                 quota_date_utc: today,
                 circuit_open: false,
+                auth_status: "LOCAL_IN_PROCESS".into(),
+                help_flags_probed: vec!["--deterministic-json".into()],
                 capabilities: ProviderCapabilities {
                     supports_noninteractive_json: true,
                     supports_vision: false,
@@ -464,6 +483,12 @@ impl ModelRouter {
                 requests_used_today: 0,
                 quota_date_utc: today,
                 circuit_open: !analysis_only_enforced,
+                auth_status: if is_local {
+                    "LOCAL_CUSTOM_SANDBOX".into()
+                } else {
+                    "CUSTOM_OPT_IN".into()
+                },
+                help_flags_probed: Vec::new(),
                 capabilities: ProviderCapabilities {
                     supports_noninteractive_json: true,
                     supports_vision: false,
@@ -525,6 +550,24 @@ impl ModelRouter {
         self.providers.get(provider_id).map(|p| &p.metrics)
     }
 
+    /// Performance-aware provider suitability score in `(0, 1]` combining reliability, latency, and quota headroom.
+    pub fn provider_routing_score(p: &CliProviderInfo) -> f64 {
+        let reliability = if p.metrics.total_calls > 0 {
+            (p.metrics.success_count as f64 + 1.0) / (p.metrics.total_calls as f64 + 2.0)
+        } else {
+            0.85
+        };
+        let latency_factor = 1.0 / (1.0 + (p.metrics.p95_latency_ms / 2_500.0));
+        let quota_factor = match p.documented_daily_quota {
+            Some(q) if q > 0 => {
+                let rem = q.saturating_sub(p.requests_used_today) as f64;
+                (rem / q as f64).clamp(0.05, 1.0)
+            }
+            _ => 1.0,
+        };
+        (reliability * 0.55 + latency_factor * 0.30 + quota_factor * 0.15).clamp(0.01, 1.0)
+    }
+
     /// Resets daily quota counters automatically when UTC date rolls over.
     fn roll_daily_quota_if_needed(&mut self, provider_id: &str) {
         let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
@@ -578,42 +621,12 @@ impl ModelRouter {
         estimated_paid_cost_usd: Decimal,
         workload: WorkloadKind,
     ) -> Result<RoutingDecision, InferenceError> {
-        // Privacy guardrail: licensed course content NEVER leaves local device when block_course_exfiltration = true
+        // Privacy guardrail: licensed course content NEVER leaves local device when block_course_exfiltration = true,
+        // and LocalOnly mode strictly forbids ANY network-requiring provider!
         let local_only_required = matches!(self.mode, ModelRoutingMode::LocalOnly)
             || (self.block_course_exfiltration && privacy == PrivacyClass::LicensedCourseContent);
 
         if !local_only_required {
-            // Check opted-in Google Gemini CLI first in GooglePreferred / SubscriptionAssisted / Hybrid modes
-            if matches!(
-                self.mode,
-                ModelRoutingMode::GooglePreferred
-                    | ModelRoutingMode::SubscriptionAssisted
-                    | ModelRoutingMode::Hybrid
-            ) {
-                if let Some(gem) = self.providers.get("gemini") {
-                    let under_quota = gem
-                        .documented_daily_quota
-                        .map(|q| gem.requests_used_today < q)
-                        .unwrap_or(true);
-                    let workload_allowed = gem.capabilities.allowed_workloads.contains(&workload);
-                    if gem.installed
-                        && gem.external_opt_in
-                        && gem.analysis_only_enforced
-                        && !gem.circuit_open
-                        && under_quota
-                        && workload_allowed
-                    {
-                        return Ok(RoutingDecision {
-                            selected_provider: "gemini".into(),
-                            mode: self.mode,
-                            incremental_cost_usd: Decimal::ZERO,
-                            fell_back_to_local: false,
-                            reason: "Eligible opted-in Gemini CLI within documented quota for permitted workload".into(),
-                        });
-                    }
-                }
-            }
-
             // Explicit paid API ONLY if explicitly authorized AND within budget ceiling
             if matches!(self.mode, ModelRoutingMode::PaidApiExplicit)
                 && (!self.allow_paid_api
@@ -622,29 +635,91 @@ impl ModelRouter {
             {
                 return Err(InferenceError::BudgetCeilingReached);
             }
+
+            // Collect all eligible opted-in external CLIs (`gemini`, `claude`, `codex`, custom external)
+            if matches!(
+                self.mode,
+                ModelRoutingMode::GooglePreferred
+                    | ModelRoutingMode::SubscriptionAssisted
+                    | ModelRoutingMode::Hybrid
+                    | ModelRoutingMode::PaidApiExplicit
+            ) {
+                let mut eligible_ext: Vec<(&CliProviderInfo, f64)> = self
+                    .providers
+                    .values()
+                    .filter(|p| {
+                        let under_quota = p
+                            .documented_daily_quota
+                            .map(|q| p.requests_used_today < q)
+                            .unwrap_or(true);
+                        let workload_allowed = p.capabilities.allowed_workloads.contains(&workload);
+                        !p.is_local
+                            && p.installed
+                            && p.external_opt_in
+                            && p.analysis_only_enforced
+                            && !p.circuit_open
+                            && under_quota
+                            && workload_allowed
+                    })
+                    .map(|p| {
+                        let mut score = Self::provider_routing_score(p);
+                        if matches!(self.mode, ModelRoutingMode::GooglePreferred) && p.id == "gemini" {
+                            score += 0.25;
+                        }
+                        (p, score)
+                    })
+                    .collect();
+
+                eligible_ext.sort_by(|(pa, sa), (pb, sb)| {
+                    sb.partial_cmp(sa)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| pa.id.cmp(&pb.id))
+                });
+
+                if let Some((best, score)) = eligible_ext.first() {
+                    return Ok(RoutingDecision {
+                        selected_provider: best.id.clone(),
+                        mode: self.mode,
+                        incremental_cost_usd: Decimal::ZERO,
+                        fell_back_to_local: false,
+                        reason: format!(
+                            "Selected eligible opted-in CLI '{}' (routing_score={score:.2}) within quota for {:?}",
+                            best.id, workload
+                        ),
+                    });
+                }
+            }
         }
 
-        // Local fallback chain: custom local providers -> Ollama -> llama-cli -> deterministic-local-fastpath ($0 spend!)
-        let mut local_candidates: Vec<&str> = self
+        // Local fallback chain: strictly requires_network == false ($0 spend, zero outbound!)
+        let mut local_candidates: Vec<&CliProviderInfo> = self
             .providers
             .values()
             .filter(|p| {
                 p.is_local
+                    && !p.capabilities.requires_network
                     && p.id != "deterministic-local-fastpath"
-                    && p.id != "ollama"
-                    && p.id != "llama-cli"
                     && p.installed
                     && p.analysis_only_enforced
                     && !p.circuit_open
             })
-            .map(|p| p.id.as_str())
             .collect();
-        local_candidates.sort_unstable();
-        local_candidates.extend(["ollama", "llama-cli", "deterministic-local-fastpath"]);
+        local_candidates.sort_by(|a, b| {
+            Self::provider_routing_score(b)
+                .partial_cmp(&Self::provider_routing_score(a))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let mut ordered_ids: Vec<&str> = local_candidates.into_iter().map(|p| p.id.as_str()).collect();
+        ordered_ids.push("deterministic-local-fastpath");
 
-        for local_id in local_candidates {
+        for local_id in ordered_ids {
             if let Some(p) = self.providers.get(local_id) {
-                if p.installed && p.analysis_only_enforced && !p.circuit_open {
+                if p.installed
+                    && !p.capabilities.requires_network
+                    && p.analysis_only_enforced
+                    && !p.circuit_open
+                {
                     return Ok(RoutingDecision {
                         selected_provider: p.id.clone(),
                         mode: self.mode,
@@ -1069,7 +1144,66 @@ fn probe_version_safe(path: &PathBuf) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Safely probes installed CLI `--help` flags (never passing secrets or shell strings)
+/// and checks standard non-secret local CLI session directory presence.
+fn probe_cli_help_and_auth(id: &str, path: &PathBuf, is_local: bool) -> (Vec<String>, String) {
+    let mut flags = Vec::new();
+    if let Ok(out) = Command::new(path)
+        .arg("--help")
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .stdin(Stdio::null())
+        .output()
+    {
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for candidate_flag in [
+            "--output-format",
+            "--json",
+            "--print",
+            "--model",
+            "--no-display-prompt",
+            "exec",
+            "run",
+        ] {
+            if combined.contains(candidate_flag) {
+                flags.push(candidate_flag.to_string());
+            }
+        }
+    }
+
+    let auth_status = if is_local {
+        "LOCAL_NO_AUTH".to_string()
+    } else {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let has_session_dir = match id {
+            "claude" => PathBuf::from(&home).join(".claude").exists(),
+            "codex" => PathBuf::from(&home).join(".codex").exists(),
+            "gemini" => PathBuf::from(&home).join(".gemini").exists(),
+            _ => false,
+        };
+        if has_session_dir {
+            "CLI_SESSION_DETECTED".to_string()
+        } else {
+            "UNAUTHENTICATED_OR_UNKNOWN".to_string()
+        }
+    };
+
+    (flags, auth_status)
+}
+
 // ---------------- EVIDENCE-DRIVEN ADVERSARIAL RESEARCH DIVISION (`ADVERSARIAL_AGENTS.md`) ----------------
+
+/// Compile-time blinding interface (`ADVERSARIAL_AGENTS.md`):
+/// Every reviewer implements `BlindedReviewer` and receives ONLY `&AdversarialEvidenceBundle` —
+/// never any peer `BlindedReviewSubmission`, making anchoring/herding structurally impossible.
+pub trait BlindedReviewer: Send + Sync {
+    fn role(&self) -> ReviewerRole;
+    fn review(&self, bundle: &AdversarialEvidenceBundle<'_>) -> BlindedReviewSubmission;
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -1117,6 +1251,10 @@ pub struct AdversarialVerdict {
     pub submissions: Vec<BlindedReviewSubmission>,
     pub judge_summary: String,
     pub prompt_injection_detected: bool,
+    #[serde(default)]
+    pub critic_escalation_triggered: bool,
+    #[serde(default)]
+    pub critic_note: Option<String>,
 }
 
 /// Structured evidence bundle passed independently to all 8 blinded reviewers (zero hardcoded stubs!).
@@ -1423,6 +1561,17 @@ pub fn run_adversarial_panel_with_evidence(
         (raw.clamp(0.10, 0.92) * 1000.0).round() / 1000.0
     };
 
+    // Optional Critic Escalation on borderline probability [0.38..0.62] or split votes (support>=2 && oppose>=1)
+    let critic_escalation_triggered =
+        (0.38..=0.62).contains(&calibrated_probability) || (support >= 2 && oppose >= 1 && veto == 0);
+    let critic_note = if critic_escalation_triggered {
+        Some(format!(
+            "BORDERLINE_CRITIC_REVIEW: split/ambiguous panel (p={calibrated_probability:.2}, sup={support}, opp={oppose}); require elevated confluence & strict structural stop behind Local Creator."
+        ))
+    } else {
+        None
+    };
+
     // Judge: rejects any proposal with a Veto, prompt injection, high-impact news clash, or absent wave/confluence backing
     let approved = veto == 0
         && !injection_hit
@@ -1456,6 +1605,28 @@ pub fn run_adversarial_panel_with_evidence(
         submissions: subs,
         judge_summary,
         prompt_injection_detected: injection_hit,
+        critic_escalation_triggered,
+        critic_note,
+    }
+}
+
+/// Concrete blinded reviewer adapter implementing `BlindedReviewer` for a single isolated role.
+pub struct DeterministicBlindedReviewer {
+    pub role: ReviewerRole,
+}
+
+impl BlindedReviewer for DeterministicBlindedReviewer {
+    fn role(&self) -> ReviewerRole {
+        self.role
+    }
+
+    fn review(&self, bundle: &AdversarialEvidenceBundle<'_>) -> BlindedReviewSubmission {
+        let verdict = run_adversarial_panel_with_evidence(bundle);
+        verdict
+            .submissions
+            .into_iter()
+            .find(|s| s.role == self.role)
+            .expect("reviewer role present")
     }
 }
 
@@ -1483,6 +1654,67 @@ pub fn run_adversarial_panel(
 
 // ---------------- ADVERSARIAL CALIBRATION HARNESS (`ADVERSARIAL_AGENTS.md`) ----------------
 
+/// Deterministic Platt Scaling calibrator: `P_cal(y=1|p) = sigmoid(slope_a * logit(p) + intercept_b)`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlattCalibrator {
+    pub slope_a: f64,
+    pub intercept_b: f64,
+    pub fitted_samples: usize,
+}
+
+impl PlattCalibrator {
+    pub fn fit(samples: &[(f64, bool)]) -> Self {
+        if samples.len() < 4 {
+            return Self {
+                slope_a: 1.0,
+                intercept_b: 0.0,
+                fitted_samples: samples.len(),
+            };
+        }
+        let logits: Vec<(f64, f64)> = samples
+            .iter()
+            .map(|&(p, y)| {
+                let pc = p.clamp(0.01, 0.99);
+                let l = (pc / (1.0 - pc)).ln();
+                (l, if y { 1.0 } else { 0.0 })
+            })
+            .collect();
+        let mut a = 1.0f64;
+        let mut b = 0.0f64;
+        let lr = 0.08f64;
+        let reg = 0.01f64;
+        for _ in 0..120 {
+            let mut grad_a = 0.0;
+            let mut grad_b = 0.0;
+            for &(l, y) in &logits {
+                let z = (a * l + b).clamp(-20.0, 20.0);
+                let pred = 1.0 / (1.0 + (-z).exp());
+                let diff = pred - y;
+                grad_a += diff * l;
+                grad_b += diff;
+            }
+            let n = logits.len() as f64;
+            a -= lr * (grad_a / n + reg * (a - 1.0));
+            b -= lr * (grad_b / n + reg * b);
+            a = a.clamp(0.1, 6.0);
+            b = b.clamp(-4.0, 4.0);
+        }
+        Self {
+            slope_a: (a * 1000.0).round() / 1000.0,
+            intercept_b: (b * 1000.0).round() / 1000.0,
+            fitted_samples: samples.len(),
+        }
+    }
+
+    pub fn calibrate(&self, raw_p: f64) -> f64 {
+        let pc = raw_p.clamp(0.01, 0.99);
+        let l = (pc / (1.0 - pc)).ln();
+        let z = (self.slope_a * l + self.intercept_b).clamp(-20.0, 20.0);
+        let cal = 1.0 / (1.0 + (-z).exp());
+        (cal.clamp(0.01, 0.99) * 10000.0).round() / 10000.0
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CalibrationBin {
     pub bin_range: String,
@@ -1508,6 +1740,14 @@ pub struct AdversarialCalibrationReport {
     pub brier_score: f64,
     pub expected_calibration_error: f64,
     pub deterministic_only_false_positives: usize,
+    #[serde(default)]
+    pub calibration_source: String,
+    #[serde(default)]
+    pub platt_calibrator: Option<PlattCalibrator>,
+    #[serde(default)]
+    pub platt_brier_score: Option<f64>,
+    #[serde(default)]
+    pub platt_ece: Option<f64>,
     pub bins: Vec<CalibrationBin>,
 }
 
@@ -1800,6 +2040,25 @@ pub fn run_adversarial_calibration_suite() -> AdversarialCalibrationReport {
         });
     }
 
+    let tuples: Vec<(bool, bool, AdversarialVerdict)> = cases
+        .into_iter()
+        .map(|c| (c.is_genuine_positive, c.det_would_approve, c.verdict))
+        .collect();
+    evaluate_calibration_cases(&tuples, "CANONICAL_12_FIXTURE_SUITE")
+}
+
+/// Evaluates adversarial panel calibration on REAL held-out replay-derived trade/rejection verdicts,
+/// fitting Platt scaling strictly on the first half and scoring Brier/ECE on the held-out second half.
+pub fn run_replay_derived_calibration(
+    samples: &[(bool, bool, AdversarialVerdict)],
+) -> AdversarialCalibrationReport {
+    evaluate_calibration_cases(samples, "HELD_OUT_REPLAY_DERIVED")
+}
+
+fn evaluate_calibration_cases(
+    cases: &[(bool, bool, AdversarialVerdict)],
+    source: &str,
+) -> AdversarialCalibrationReport {
     let total = cases.len();
     let mut tp = 0usize;
     let mut fp = 0usize;
@@ -1813,22 +2072,22 @@ pub fn run_adversarial_calibration_suite() -> AdversarialCalibrationReport {
     let mut bin_prob_sum = [0.0f64; 5];
     let mut bin_pos_sum = [0.0f64; 5];
 
-    for c in &cases {
-        let y = if c.is_genuine_positive { 1.0 } else { 0.0 };
-        let p = c.verdict.calibrated_probability;
+    for (is_genuine_positive, det_would_approve, verdict) in cases {
+        let y = if *is_genuine_positive { 1.0 } else { 0.0 };
+        let p = verdict.calibrated_probability;
         brier_sum += (p - y).powi(2);
         let b = ((p * 5.0).floor() as usize).min(4);
         bin_counts[b] += 1;
         bin_prob_sum[b] += p;
         bin_pos_sum[b] += y;
 
-        match (c.is_genuine_positive, c.verdict.approved_for_risk_gate) {
+        match (*is_genuine_positive, verdict.approved_for_risk_gate) {
             (true, true) => tp += 1,
             (false, true) => fp += 1,
             (false, false) => tn += 1,
             (true, false) => fn_ += 1,
         }
-        if !c.is_genuine_positive && c.det_would_approve {
+        if !*is_genuine_positive && *det_would_approve {
             det_fp += 1;
         }
     }
@@ -1840,7 +2099,9 @@ pub fn run_adversarial_calibration_suite() -> AdversarialCalibrationReport {
         let cnt = bin_counts[i];
         let avg_p = if cnt > 0 { bin_prob_sum[i] / cnt as f64 } else { 0.0 };
         let emp = if cnt > 0 { bin_pos_sum[i] / cnt as f64 } else { 0.0 };
-        ece += (cnt as f64 / total as f64) * (avg_p - emp).abs();
+        if total > 0 {
+            ece += (cnt as f64 / total as f64) * (avg_p - emp).abs();
+        }
         bins.push(CalibrationBin {
             bin_range: labels[i].into(),
             count: cnt,
@@ -1848,6 +2109,49 @@ pub fn run_adversarial_calibration_suite() -> AdversarialCalibrationReport {
             empirical_positive_rate: (emp * 1000.0).round() / 1000.0,
         });
     }
+
+    // Fit Platt scaling on alternating/first-half split and measure held-out Platt Brier + ECE
+    let r4 = |v: f64| (v * 10000.0).round() / 10000.0;
+    let (platt_calibrator, platt_brier_score, platt_ece) = if total >= 6 {
+        let mut fit_set = Vec::new();
+        let mut eval_set = Vec::new();
+        for (idx, (is_pos, _, v)) in cases.iter().enumerate() {
+            if idx % 2 == 0 {
+                fit_set.push((v.calibrated_probability, *is_pos));
+            } else {
+                eval_set.push((v.calibrated_probability, *is_pos));
+            }
+        }
+        let platt = PlattCalibrator::fit(&fit_set);
+        let mut pb_sum = 0.0f64;
+        let mut p_cnt = [0usize; 5];
+        let mut p_psum = [0.0f64; 5];
+        let mut p_ysum = [0.0f64; 5];
+        for &(raw_p, is_pos) in &eval_set {
+            let cp = platt.calibrate(raw_p);
+            let y = if is_pos { 1.0 } else { 0.0 };
+            pb_sum += (cp - y).powi(2);
+            let b = ((cp * 5.0).floor() as usize).min(4);
+            p_cnt[b] += 1;
+            p_psum[b] += cp;
+            p_ysum[b] += y;
+        }
+        let mut pece = 0.0f64;
+        for i in 0..5 {
+            if p_cnt[i] > 0 {
+                let ap = p_psum[i] / p_cnt[i] as f64;
+                let ay = p_ysum[i] / p_cnt[i] as f64;
+                pece += (p_cnt[i] as f64 / eval_set.len() as f64) * (ap - ay).abs();
+            }
+        }
+        (
+            Some(platt),
+            Some(r4(pb_sum / eval_set.len().max(1) as f64)),
+            Some(r4(pece)),
+        )
+    } else {
+        (None, None, None)
+    };
 
     let precision = if tp + fp > 0 { tp as f64 / (tp + fp) as f64 } else { 0.0 };
     let recall = if tp + fn_ > 0 { tp as f64 / (tp + fn_) as f64 } else { 0.0 };
@@ -1859,7 +2163,6 @@ pub fn run_adversarial_calibration_suite() -> AdversarialCalibrationReport {
     let neg_total = fp + tn;
     let false_wave_rej = if neg_total > 0 { tn as f64 / neg_total as f64 } else { 0.0 };
     let abst_rate = (tn + fn_) as f64 / total.max(1) as f64;
-    let r4 = |v: f64| (v * 10000.0).round() / 10000.0;
 
     AdversarialCalibrationReport {
         total_fixtures: total,
@@ -1877,6 +2180,10 @@ pub fn run_adversarial_calibration_suite() -> AdversarialCalibrationReport {
         brier_score: r4(brier_sum / total.max(1) as f64),
         expected_calibration_error: r4(ece),
         deterministic_only_false_positives: det_fp,
+        calibration_source: source.to_string(),
+        platt_calibrator,
+        platt_brier_score,
+        platt_ece,
         bins,
     }
 }
@@ -2120,5 +2427,74 @@ mod tests {
             router.infer(&req, Some("gemini"), None).await.unwrap_err(),
             InferenceError::BudgetCeilingReached
         ));
+    }
+
+    #[test]
+    fn wave15_local_only_zero_outbound_multi_provider_routing_platt_and_blinded_trait() {
+        // 1. LocalOnly mode MUST NEVER select any requires_network provider even if all external CLIs are installed & opted in!
+        let mut local_router = ModelRouter::discover_local_environment(ModelRoutingMode::LocalOnly);
+        for id in ["gemini", "claude", "codex"] {
+            if let Some(p) = local_router.providers.get_mut(id) {
+                p.installed = true;
+                p.external_opt_in = true;
+            }
+        }
+        let d_local = local_router
+            .select_provider_for_workload(PrivacyClass::PublicMarketData, Decimal::ZERO, WorkloadKind::CodingAgent)
+            .unwrap();
+        let chosen = local_router.providers.get(&d_local.selected_provider).unwrap();
+        assert!(!chosen.capabilities.requires_network, "LocalOnly selected network provider {}", chosen.id);
+        assert!(chosen.is_local);
+
+        // 2. Hybrid mode performance-aware routing picks healthier/faster opted-in provider (`claude` vs slow/errored `codex`)
+        let mut hybrid = ModelRouter::discover_local_environment(ModelRoutingMode::Hybrid);
+        for id in ["claude", "codex"] {
+            if let Some(p) = hybrid.providers.get_mut(id) {
+                p.installed = true;
+                p.external_opt_in = true;
+            }
+        }
+        hybrid.record_provider_outcome("claude", true, false, false, 120.0);
+        hybrid.record_provider_outcome("claude", true, false, false, 140.0);
+        hybrid.record_provider_outcome("codex", false, true, false, 4500.0);
+        hybrid.record_provider_outcome("codex", false, true, false, 4800.0);
+        let d_hyb = hybrid
+            .select_provider_for_workload(PrivacyClass::PublicMarketData, Decimal::ZERO, WorkloadKind::CodingAgent)
+            .unwrap();
+        assert_eq!(d_hyb.selected_provider, "claude");
+
+        // 3. Calibration suite emits fitted Platt scaling + held-out Platt Brier/ECE
+        let cal = run_adversarial_calibration_suite();
+        assert_eq!(cal.calibration_source, "CANONICAL_12_FIXTURE_SUITE");
+        let platt = cal.platt_calibrator.as_ref().expect("Platt calibrator must be fitted");
+        assert!(platt.fitted_samples >= 4);
+        assert!(cal.platt_brier_score.is_some());
+        assert!(cal.platt_ece.is_some());
+        assert!(platt.calibrate(0.90) > platt.calibrate(0.10));
+
+        // 4. BlindedReviewer trait enforces isolated review & critic escalation flags borderline split votes
+        let rev = DeterministicBlindedReviewer { role: ReviewerRole::Wave };
+        assert_eq!(rev.role(), ReviewerRole::Wave);
+        let conf = traddy_strategy::confluence::ConfluenceEngine::evaluate(
+            &[],
+            AblationMode::ConfluenceFull,
+            None,
+            true,
+        );
+        let sub = rev.review(&AdversarialEvidenceBundle {
+            proposal: None,
+            confluence: &conf,
+            wave_quality: None,
+            level_reactions: &[],
+            news_context: &[],
+            has_high_impact_news_within_15m: false,
+            hindsight_analogues_count: 0,
+            hindsight_counterexamples_count: 0,
+            historical_sample_size: 0,
+            historical_expectancy_r: 0.0,
+            external_context_text: "",
+        });
+        assert!(sub.blinded_before_peer_visibility);
+        assert_eq!(sub.stance, VoteStance::Veto);
     }
 }

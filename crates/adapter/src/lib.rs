@@ -818,6 +818,143 @@ impl ForwardPaperLedger {
             self.accepted.push(a);
         }
     }
+
+    /// Compares TradingView forward-paper alerts against Rust replay signals on matching symbol & side
+    /// within `max_timing_diff_ms`, measuring timing lag and price divergence (`TRADINGVIEW_VALIDATION.md`).
+    pub fn compare_against_rust_replay(
+        &self,
+        rust_signals: &[RustReplaySignalRef],
+        max_timing_diff_ms: i64,
+    ) -> ForwardParityReport {
+        use rust_decimal::prelude::ToPrimitive;
+
+        let mut used_rust = vec![false; rust_signals.len()];
+        let mut matches = Vec::new();
+        let mut unmatched_tv_ids = Vec::new();
+
+        for alert in &self.accepted {
+            let mut best: Option<(usize, i64)> = None;
+            for (i, rs) in rust_signals.iter().enumerate() {
+                if used_rust[i]
+                    || !rs.symbol.eq_ignore_ascii_case(&alert.symbol)
+                    || rs.side != alert.side
+                {
+                    continue;
+                }
+                let diff = (alert.bar_time_ms - rs.timestamp_ms).abs();
+                if diff <= max_timing_diff_ms && best.is_none_or(|(_, bd)| diff < bd) {
+                    best = Some((i, diff));
+                }
+            }
+            if let Some((idx, abs_diff)) = best {
+                used_rust[idx] = true;
+                let rs = &rust_signals[idx];
+                let tv_px = alert.signal_price.to_f64().unwrap_or(0.0);
+                let rs_px = rs.price.to_f64().unwrap_or(0.0);
+                let price_diff_bps = if rs_px > 0.0 {
+                    (((tv_px - rs_px).abs() / rs_px) * 10_000.0 * 100.0).round() / 100.0
+                } else {
+                    0.0
+                };
+                matches.push(ForwardParityMatch {
+                    tv_event_id: alert.event_id.clone(),
+                    rust_signal_id: rs.signal_id.clone(),
+                    symbol: alert.symbol.clone(),
+                    side: alert.side,
+                    timing_diff_ms: alert.bar_time_ms - rs.timestamp_ms,
+                    abs_timing_diff_ms: abs_diff,
+                    arrival_latency_ms: (alert.arrival_time_ms - alert.bar_time_ms).max(0),
+                    price_diff_bps,
+                });
+            } else {
+                unmatched_tv_ids.push(alert.event_id.clone());
+            }
+        }
+
+        let unmatched_rust_ids: Vec<String> = rust_signals
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !used_rust[*i])
+            .map(|(_, rs)| rs.signal_id.clone())
+            .collect();
+
+        let matched_count = matches.len();
+        let mean_abs_timing_diff_ms = if matched_count > 0 {
+            ((matches.iter().map(|m| m.abs_timing_diff_ms as f64).sum::<f64>()
+                / matched_count as f64)
+                * 100.0)
+                .round()
+                / 100.0
+        } else {
+            0.0
+        };
+        let max_observed_timing_diff_ms = matches
+            .iter()
+            .map(|m| m.abs_timing_diff_ms)
+            .max()
+            .unwrap_or(0);
+        let mean_price_diff_bps = if matched_count > 0 {
+            ((matches.iter().map(|m| m.price_diff_bps).sum::<f64>() / matched_count as f64) * 100.0)
+                .round()
+                / 100.0
+        } else {
+            0.0
+        };
+        let denom = self.accepted.len().max(rust_signals.len());
+        let parity_rate = if denom > 0 {
+            ((matched_count as f64 / denom as f64) * 1000.0).round() / 1000.0
+        } else {
+            1.0
+        };
+
+        ForwardParityReport {
+            tv_accepted_count: self.accepted.len(),
+            rust_signal_count: rust_signals.len(),
+            matched_count,
+            parity_rate,
+            mean_abs_timing_diff_ms,
+            max_observed_timing_diff_ms,
+            mean_price_diff_bps,
+            unmatched_tv_ids,
+            unmatched_rust_ids,
+            matches,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RustReplaySignalRef {
+    pub signal_id: String,
+    pub symbol: String,
+    pub side: Side,
+    pub timestamp_ms: i64,
+    pub price: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForwardParityMatch {
+    pub tv_event_id: String,
+    pub rust_signal_id: String,
+    pub symbol: String,
+    pub side: Side,
+    pub timing_diff_ms: i64,
+    pub abs_timing_diff_ms: i64,
+    pub arrival_latency_ms: i64,
+    pub price_diff_bps: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForwardParityReport {
+    pub tv_accepted_count: usize,
+    pub rust_signal_count: usize,
+    pub matched_count: usize,
+    pub parity_rate: f64,
+    pub mean_abs_timing_diff_ms: f64,
+    pub max_observed_timing_diff_ms: i64,
+    pub mean_price_diff_bps: f64,
+    pub unmatched_tv_ids: Vec<String>,
+    pub unmatched_rust_ids: Vec<String>,
+    pub matches: Vec<ForwardParityMatch>,
 }
 
 /// Strictly read-only MetaTrader 4 / MetaTrader 5 account & quote snapshot emitted by
@@ -1026,5 +1163,43 @@ mod tests {
             }),
             Err(AdapterError::PolicyDenied { .. })
         ));
+    }
+
+    #[test]
+    fn forward_paper_parity_comparison_measures_timing_and_price_diffs() {
+        let mut ledger = ForwardPaperLedger::default();
+        ledger
+            .ingest_alert(
+                TradingViewPaperAlert {
+                    event_id: "TV-PAR-1".into(),
+                    bar_time_ms: 1_793_626_200_000,
+                    arrival_time_ms: 1_793_626_201_200,
+                    strategy_hash: "hash1".into(),
+                    symbol: "XAUUSD".into(),
+                    feed: "OANDA".into(),
+                    side: Side::Buy,
+                    signal_price: dec!(2652.65),
+                    stop_loss: dec!(2648.00),
+                    take_profit: dec!(2666.00),
+                    evidence_id: "ICC-R05".into(),
+                    is_closed_bar: true,
+                },
+                10_000,
+            )
+            .unwrap();
+        let rep = ledger.compare_against_rust_replay(
+            &[RustReplaySignalRef {
+                signal_id: "RUST-1".into(),
+                symbol: "XAUUSD".into(),
+                side: Side::Buy,
+                timestamp_ms: 1_793_626_200_500,
+                price: dec!(2650.00),
+            }],
+            60_000,
+        );
+        assert_eq!(rep.matched_count, 1);
+        assert_eq!(rep.parity_rate, 1.0);
+        assert_eq!(rep.mean_abs_timing_diff_ms, 500.0);
+        assert_eq!(rep.mean_price_diff_bps, 10.0);
     }
 }

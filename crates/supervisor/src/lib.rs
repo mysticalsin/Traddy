@@ -36,7 +36,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use traddy_adapter::{
     default_adapter_registry, AdapterDescriptor, BrokerAdapter, ForwardPaperLedger,
     LocalPaperSimAdapter, MockMt5ReadOnlyAdapter, MockTopstepPolicyLockedAdapter,
-    MtReadOnlySnapshot, TradingViewPaperAlert,
+    MtReadOnlySnapshot, RustReplaySignalRef, TradingViewPaperAlert,
 };
 use traddy_audit::AuditLedger;
 use traddy_desktop::{desktop_capabilities, DesktopShellCapabilities};
@@ -51,8 +51,8 @@ use traddy_indicators::{
 };
 use traddy_inference::{
     run_adversarial_calibration_suite, run_adversarial_panel_with_evidence,
-    AdversarialEvidenceBundle, AdversarialVerdict, CliInferenceRequest, GoogleSubscriptionTier,
-    ModelRouter, PrivacyClass, WorkloadKind,
+    run_replay_derived_calibration, AdversarialEvidenceBundle, AdversarialVerdict,
+    CliInferenceRequest, GoogleSubscriptionTier, ModelRouter, PrivacyClass, WorkloadKind,
 };
 use traddy_market_data::{
     generate_synthetic_icc_dataset, parse_ohlcv_csv, validate_bar_series_with_options,
@@ -70,9 +70,10 @@ use traddy_paper_broker::{
     ManualLiveProposal, OrderType, PaperBroker, PaperExecutionEvent, PaperOrder,
 };
 use traddy_replay::{
-    run_ai_trading_coach, run_deterministic_backtest, run_nested_walk_forward_and_evolution,
-    run_research_ablation_matrix_excluding_holdout, BacktestReport, CoachFinding,
-    SimulationCostModel,
+    run_ai_trading_coach, run_comprehensive_ai_coach, run_deterministic_backtest,
+    run_nested_walk_forward_and_evolution, run_parameter_sweep,
+    run_research_ablation_matrix_excluding_holdout, BacktestReport, CoachExternalTradeRecord,
+    CoachFinding, ParameterSweepRequest, SimulationCostModel,
 };
 use traddy_risk::{
     evaluate_funded_account_health, simulate_funded_account_what_if, AccountState,
@@ -517,6 +518,8 @@ pub struct TradingPlaybook {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveBlindDrill {
     pub drill_id: String,
+    pub seed: u64,
+    pub category: String,
     pub masked_label: String,
     pub real_symbol: String,
     pub cursor_index: usize,
@@ -3397,6 +3400,118 @@ async fn get_backtest(
     .into_response()
 }
 
+async fn post_backtest_sweep(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<ParameterSweepRequest>,
+) -> impl IntoResponse {
+    let (sym, bars, wave_cfg) = {
+        let guard = lock_state(&st);
+        let sym = match resolve_canonical_twin_symbol(&guard, req.symbol.as_deref()) {
+            Ok(s) => s,
+            Err(err) => return err.into_response(),
+        };
+        let Some(twin) = guard.twins.get(&sym) else {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+            )
+                .into_response();
+        };
+        (
+            sym,
+            twin.all_m5_bars_for_sealed_audit().to_vec(),
+            guard.wave_config.clone(),
+        )
+    };
+    let report = run_parameter_sweep(&sym, &bars, dec!(100000), wave_cfg, &req);
+    Json(report).into_response()
+}
+
+async fn get_coach_report(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<SymbolQuery>,
+) -> impl IntoResponse {
+    let (sym, research_bars, wave_cfg, paper_records, actual_records, ann_count, breaches, mistake_tags) = {
+        let guard = lock_state(&st);
+        let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+            Ok(s) => s,
+            Err(err) => return err.into_response(),
+        };
+        let Some(twin) = guard.twins.get(&sym) else {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+            )
+                .into_response();
+        };
+        let paper_records: Vec<CoachExternalTradeRecord> = guard
+            .paper_broker
+            .list_closed_trades()
+            .into_iter()
+            .map(|t| CoachExternalTradeRecord {
+                symbol: t.symbol,
+                net_pnl_usd: t.net_pnl_usd.to_f64().unwrap_or(0.0),
+                timestamp_ms: t.exit_time_ms,
+                followed_plan: Some(true),
+                mistake_tag: None,
+            })
+            .collect();
+        let actual_records: Vec<CoachExternalTradeRecord> = guard
+            .imported_actual_fills
+            .iter()
+            .map(|f| {
+                let ts = chrono::DateTime::parse_from_rfc3339(&f.timestamp)
+                    .map(|dt| dt.timestamp_millis())
+                    .unwrap_or(twin.virtual_clock_ms);
+                CoachExternalTradeRecord {
+                    symbol: f.symbol.clone(),
+                    net_pnl_usd: f.net_pnl_usd.to_f64().unwrap_or(0.0),
+                    timestamp_ms: ts,
+                    followed_plan: None,
+                    mistake_tag: None,
+                }
+            })
+            .collect();
+        let mut mistake_tags = Vec::new();
+        let mut breaches = 0usize;
+        for ann in guard.journal_annotations.values() {
+            if !ann.mistake_tags.is_empty() || ann.rating <= 2 {
+                breaches += 1;
+            }
+            mistake_tags.extend(ann.mistake_tags.clone());
+        }
+        (
+            sym,
+            twin.research_bars_excluding_holdout(0.20).to_vec(),
+            guard.wave_config.clone(),
+            paper_records,
+            actual_records,
+            guard.journal_annotations.len(),
+            breaches,
+            mistake_tags,
+        )
+    };
+
+    let sim = run_deterministic_backtest(
+        &sym,
+        &research_bars,
+        dec!(100000),
+        &SimulationCostModel::default(),
+        AblationMode::ConfluenceFull,
+        wave_cfg,
+    );
+    let report = run_comprehensive_ai_coach(
+        &sim.trades,
+        &paper_records,
+        &actual_records,
+        ann_count,
+        breaches,
+        &mistake_tags,
+        sim.rejected_setup_count,
+    );
+    Json(report).into_response()
+}
+
 #[derive(Deserialize)]
 struct NewsQuery {
     symbol: Option<String>,
@@ -3857,8 +3972,117 @@ async fn post_evolution_lifecycle(
     }
 }
 
-async fn get_swarm_calibration() -> impl IntoResponse {
-    Json(run_adversarial_calibration_suite())
+async fn get_swarm_calibration(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let canonical = run_adversarial_calibration_suite();
+    let (sym, bars, wave_cfg) = {
+        let guard = lock_state(&st);
+        let s = guard.active_symbol.clone();
+        let b = guard
+            .twins
+            .get(&s)
+            .or_else(|| guard.twins.get("XAUUSD"))
+            .map(|t| t.research_bars_excluding_holdout(0.20).to_vec())
+            .unwrap_or_default();
+        (s, b, guard.wave_config.clone())
+    };
+    let replay_rep = run_deterministic_backtest(
+        &sym,
+        &bars,
+        dec!(100000),
+        &SimulationCostModel::default(),
+        AblationMode::ConfluenceFull,
+        wave_cfg,
+    );
+    let mut replay_samples: Vec<(bool, bool, AdversarialVerdict)> = Vec::new();
+    for t in replay_rep.trades.iter().take(16) {
+        let is_pos = t.r_multiple > 0.0;
+        let pol = if t.side == Side::Buy {
+            Polarity::Bullish
+        } else {
+            Polarity::Bearish
+        };
+        let prop = WaveSetupProposal {
+            id: t.trade_id.clone(),
+            symbol: t.symbol.clone(),
+            timestamp_ms: t.entry_time_ms,
+            side: t.side,
+            entry_price: t.entry_price,
+            structural_stop_loss: t.stop_loss,
+            tp1_price: t.tp1_price,
+            tp2_runner_target: t.tp2_price,
+            rr_ratio_tp2: dec!(3.0),
+            indication_bos_level: t.entry_price,
+            original_creator_level: t.stop_loss,
+            local_creator_level: t.stop_loss,
+            fvg_id: None,
+            source_rule_ids: t.source_rule_ids.clone(),
+        };
+        let sigs = vec![
+            RawSignal {
+                id: "W".into(),
+                group: EvidenceGroupKind::WaveConfirmation,
+                correlation_bucket: "wave".into(),
+                polarity: pol,
+                strength: 0.88,
+                mandatory: true,
+                source_rule_id: "ICC-R05".into(),
+                explanation: "Replay wave".into(),
+            },
+            RawSignal {
+                id: "H".into(),
+                group: EvidenceGroupKind::HigherTfStructure,
+                correlation_bucket: "htf".into(),
+                polarity: pol,
+                strength: 0.78,
+                mandatory: false,
+                source_rule_id: "ICC-R01".into(),
+                explanation: "HTF aligned".into(),
+            },
+        ];
+        let conf = ConfluenceEngine::evaluate(&sigs, AblationMode::ConfluenceFull, Some(&prop), true);
+        let verdict = run_adversarial_panel_with_evidence(&AdversarialEvidenceBundle {
+            proposal: Some(&prop),
+            confluence: &conf,
+            wave_quality: None,
+            level_reactions: &[],
+            news_context: &[],
+            has_high_impact_news_within_15m: false,
+            hindsight_analogues_count: 3,
+            hindsight_counterexamples_count: usize::from(!is_pos) * 2,
+            historical_sample_size: replay_rep.total_trades,
+            historical_expectancy_r: replay_rep.expectancy_r,
+            external_context_text: "Replay-derived trade evaluation",
+        });
+        replay_samples.push((is_pos, true, verdict));
+    }
+    // Include negative trap/abstention verdicts matching rejected setups so calibration spans both classes
+    for k in 0..replay_rep.rejected_setup_count.min(8) {
+        let conf = ConfluenceEngine::evaluate(&[], AblationMode::ConfluenceFull, None, true);
+        let verdict = run_adversarial_panel_with_evidence(&AdversarialEvidenceBundle {
+            proposal: None,
+            confluence: &conf,
+            wave_quality: None,
+            level_reactions: &[],
+            news_context: &[],
+            has_high_impact_news_within_15m: false,
+            hindsight_analogues_count: 0,
+            hindsight_counterexamples_count: 3,
+            historical_sample_size: replay_rep.total_trades,
+            historical_expectancy_r: replay_rep.expectancy_r,
+            external_context_text: &format!("Rejected replay setup #{k}"),
+        });
+        replay_samples.push((false, false, verdict));
+    }
+    let replay_derived = run_replay_derived_calibration(&replay_samples);
+
+    let mut val = serde_json::to_value(&canonical).unwrap_or_default();
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "replay_derived_calibration".into(),
+            serde_json::to_value(&replay_derived).unwrap_or_default(),
+        );
+    }
+    Json(val)
 }
 
 #[derive(Deserialize)]
@@ -4097,6 +4321,7 @@ async fn get_memory(State(st): State<SharedSupervisor>) -> impl IntoResponse {
             }
         },
         "local_fallback_active": guard.memory.local_fallback_active,
+        "telemetry": guard.memory.telemetry(),
         "bank_counts": guard.memory.bank_counts(),
         "records": guard.memory.export_all(),
         "knowledge_graph": kg,
@@ -4109,6 +4334,8 @@ struct RecallReq {
     as_of_ms: Option<i64>,
     banks: Option<Vec<MemoryBank>>,
     instrument: Option<String>,
+    timeframe: Option<String>,
+    regime: Option<String>,
     top_k: Option<usize>,
 }
 
@@ -4122,18 +4349,20 @@ async fn post_memory_recall(
         .get(&guard.active_symbol)
         .map(|t| t.virtual_clock_ms)
         .unwrap_or(i64::MAX);
-    let hits = guard.memory.recall(&RecallQuery {
+    let as_of = req.as_of_ms.unwrap_or(default_as_of);
+    let (hits, receipt) = guard.memory.recall_with_receipt(&RecallQuery {
         text: req.text,
         banks: req.banks.unwrap_or_default(),
-        instrument: req.instrument,
-        timeframe: None,
-        regime: None,
-        as_of_ms: req.as_of_ms.unwrap_or(default_as_of),
+        instrument: req.instrument.filter(|s| !s.trim().is_empty()),
+        timeframe: req.timeframe.filter(|s| !s.trim().is_empty()),
+        regime: req.regime.filter(|s| !s.trim().is_empty()),
+        as_of_ms: as_of,
         top_k: req.top_k.unwrap_or(8),
     });
     Json(serde_json::json!({
-        "as_of_ms": req.as_of_ms.unwrap_or(default_as_of),
-        "hits": hits
+        "as_of_ms": as_of,
+        "hits": hits,
+        "receipt": receipt,
     }))
 }
 
@@ -4153,12 +4382,108 @@ async fn post_memory_reflect(
         .map(|t| t.virtual_clock_ms)
         .unwrap_or(0);
     match guard.memory.reflect(&req.topic, now_ms) {
-        Ok(hyp) => (StatusCode::OK, Json(serde_json::json!(hyp))),
+        Ok(hyp) => {
+            if let Some(rec) = guard
+                .memory
+                .export_all()
+                .into_iter()
+                .find(|r| r.id == hyp.hypothesis_id)
+            {
+                guard.knowledge_graph.link_memory_record(&rec);
+            }
+            (StatusCode::OK, Json(serde_json::json!(hyp)))
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"error": e.to_string()})),
         ),
     }
+}
+
+#[derive(Deserialize)]
+struct DeleteMemoryReq {
+    id: String,
+}
+
+async fn post_memory_delete(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<DeleteMemoryReq>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    match guard.memory.delete_record(req.id.trim()) {
+        Ok(deleted) => {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let _ = guard.audit.append(
+                now_ms,
+                "hindsight-memory",
+                "MEMORY_RECORD_DELETED",
+                &format!("Deleted memory record '{}' (existed={deleted})", req.id),
+                &serde_json::json!({ "id": req.id, "deleted": deleted }),
+            );
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "id": req.id,
+                    "deleted": deleted,
+                    "telemetry": guard.memory.telemetry()
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        ),
+    }
+}
+
+async fn post_memory_rebuild(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    match guard.memory.rebuild_index() {
+        Ok(reindexed) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "reindexed_records": reindexed,
+                "telemetry": guard.memory.telemetry()
+            })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct GraphQueryParams {
+    entity_type: Option<String>,
+    namespace: Option<String>,
+    text: Option<String>,
+    node_id: Option<String>,
+    include_private: Option<bool>,
+}
+
+async fn get_memory_graph_query(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<GraphQueryParams>,
+) -> impl IntoResponse {
+    let guard = lock_state(&st);
+    let allow_private = q.include_private.unwrap_or(true);
+    let subgraph = guard.knowledge_graph.query_graph(
+        q.entity_type.as_deref(),
+        q.namespace.as_deref(),
+        q.text.as_deref(),
+        allow_private,
+    );
+    let provenance_chain = q
+        .node_id
+        .as_deref()
+        .map(|nid| guard.knowledge_graph.provenance_chain(nid, allow_private))
+        .unwrap_or_default();
+    Json(serde_json::json!({
+        "allow_private_acl": allow_private,
+        "graph": subgraph,
+        "provenance_chain": provenance_chain,
+    }))
 }
 
 async fn get_benchmarks(State(st): State<SharedSupervisor>) -> impl IntoResponse {
@@ -4688,6 +5013,42 @@ async fn get_adapter_status(State(st): State<SharedSupervisor>) -> impl IntoResp
         }),
     ];
 
+    let mut parity_symbols: Vec<String> = vec![sym.clone()];
+    for alert in &guard.forward_ledger.accepted {
+        if !parity_symbols.iter().any(|s| s.eq_ignore_ascii_case(&alert.symbol)) {
+            parity_symbols.push(alert.symbol.clone());
+        }
+    }
+    let mut rust_signals: Vec<RustReplaySignalRef> = Vec::new();
+    for psym in &parity_symbols {
+        if let Some(twin) = guard.twins.get(psym) {
+            let bars = twin.visible_bars(Timeframe::M5);
+            let m15 = traddy_market_data::resample_causal(&bars, Timeframe::M15);
+            let mut fsm = WaveStateMachine::new(psym, guard.wave_config.clone());
+            let mut m15_idx = 0usize;
+            for (idx, b5) in bars.iter().enumerate() {
+                while m15_idx < m15.len() && m15[m15_idx].close_time_ms <= b5.close_time_ms {
+                    if m15[m15_idx].is_closed {
+                        fsm.on_m15_bar(&m15[m15_idx], &guard.rules);
+                    }
+                    m15_idx += 1;
+                }
+                if let Some(prop) = fsm.on_m5_bar(b5, &guard.rules) {
+                    rust_signals.push(RustReplaySignalRef {
+                        signal_id: format!("RUST-{psym}-{idx}"),
+                        symbol: psym.clone(),
+                        side: prop.side,
+                        timestamp_ms: prop.timestamp_ms,
+                        price: prop.entry_price,
+                    });
+                }
+            }
+        }
+    }
+    let forward_parity = guard
+        .forward_ledger
+        .compare_against_rust_replay(&rust_signals, 600_000);
+
     Json(serde_json::json!({
         "execution_policy": "READ_ONLY_AND_PAPER_LEDGER_ONLY",
         "live_order_endpoints_exposed": 0,
@@ -4698,6 +5059,7 @@ async fn get_adapter_status(State(st): State<SharedSupervisor>) -> impl IntoResp
             "accepted": guard.forward_ledger.accepted,
             "rejected": guard.forward_ledger.rejected,
         },
+        "forward_parity": forward_parity,
         "mt_readonly_snapshots": {
             "count": guard.mt_snapshots.len(),
             "latest": guard.mt_snapshots.last(),
@@ -4942,44 +5304,15 @@ async fn post_journal_playbooks(
 #[derive(Deserialize)]
 struct BlindDrillQuery {
     seed: Option<u64>,
+    category: Option<String>,
 }
 
-async fn get_blind_practice(
-    State(st): State<SharedSupervisor>,
-    Query(q): Query<BlindDrillQuery>,
-) -> impl IntoResponse {
-    let mut guard = lock_state(&st);
-    let seed = q
-        .seed
-        .unwrap_or_else(|| (guard.blind_practice_history.len() as u64) + 1);
-    let symbols = ["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"];
-    let sym = symbols[(seed as usize) % symbols.len()];
-    let (research_bars, wave_cfg, rules) = {
-        let Some(twin) = guard.twins.get(sym).or_else(|| guard.twins.get("XAUUSD")) else {
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({"error": "No Market Digital Twin loaded for Blind Practice"})),
-            )
-                .into_response();
-        };
-        (
-            twin.research_bars_excluding_holdout(0.20).to_vec(),
-            guard.wave_config.clone(),
-            guard.rules.clone(),
-        )
-    };
-    if research_bars.is_empty() {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({"error": "Insufficient research bars for Blind Practice"})),
-        )
-            .into_response();
-    }
-    let max_idx = research_bars.len().saturating_sub(32).max(96);
-    let cursor = 96 + (((seed as usize) * 37) % (max_idx.saturating_sub(95).max(1)));
-    let visible = &research_bars[..=cursor.min(research_bars.len() - 1)];
-
-    // Evaluate genuine ICC WaveStateMachine with strictly causal interleaved M15 + M5 feeding (matching evaluate_current_pipeline!)
+fn evaluate_blind_wave(
+    sym: &str,
+    visible: &[traddy_domain::Candle],
+    wave_cfg: WaveConfig,
+    rules: &RuleRegistry,
+) -> (Vec<traddy_domain::Candle>, String, String, String) {
     let mut fsm = WaveStateMachine::new(sym, wave_cfg);
     let visible_m15 = traddy_market_data::resample_causal(visible, Timeframe::M15);
     let mut m15_idx = 0usize;
@@ -4987,11 +5320,11 @@ async fn get_blind_practice(
     for b5 in visible {
         while m15_idx < visible_m15.len() && visible_m15[m15_idx].close_time_ms <= b5.close_time_ms {
             if visible_m15[m15_idx].is_closed {
-                fsm.on_m15_bar(&visible_m15[m15_idx], &rules);
+                fsm.on_m15_bar(&visible_m15[m15_idx], rules);
             }
             m15_idx += 1;
         }
-        if let Some(p) = fsm.on_m5_bar(b5, &rules) {
+        if let Some(p) = fsm.on_m5_bar(b5, rules) {
             last_prop = Some(p);
         }
     }
@@ -5016,15 +5349,21 @@ async fn get_blind_practice(
             ),
         ),
     };
+    (visible_m15, expected_posture, expected_rule_id, expected_reason)
+}
 
-    // Apply deterministic blind masking (normalized price index + synchronized M5/M15 relative timeline!)
+fn build_masked_blind_bars(
+    masked_label: &str,
+    visible: &[traddy_domain::Candle],
+    visible_m15: &[traddy_domain::Candle],
+    price_scale: f64,
+    price_offset: f64,
+) -> (Vec<serde_json::Value>, Vec<serde_json::Value>, String) {
     let anchor_px = visible
         .last()
         .and_then(|b| b.close.to_f64())
         .unwrap_or(100.0)
         .max(1e-6);
-    let price_scale = 100.0 / anchor_px;
-    let price_offset = 1000.0 + ((seed % 17) as f64) * 13.0;
     let end_fake_ts = 1_700_000_000_000i64 + 48 * 900_000;
     let mask_bar = |idx_from_end: usize, b: &traddy_domain::Candle| -> serde_json::Value {
         let m = |d: Decimal| {
@@ -5035,7 +5374,7 @@ async fn get_blind_practice(
         let fake_close = end_fake_ts - (idx_from_end as i64) * dur;
         let fake_open = fake_close - dur;
         serde_json::json!({
-            "symbol": format!("BLIND-{:04}", (seed * 73 + 19) % 9999),
+            "symbol": masked_label,
             "timeframe": format!("{:?}", b.timeframe),
             "open_time_ms": fake_open,
             "close_time_ms": fake_close,
@@ -5050,9 +5389,6 @@ async fn get_blind_practice(
             "is_synthetic": true
         })
     };
-
-    let drill_id = format!("DRILL-S{seed}-C{cursor}");
-    let masked_label = format!("BLIND-{:04}", (seed * 73 + 19) % 9999);
     let m5_tail: Vec<&traddy_domain::Candle> = visible.iter().rev().take(96).rev().collect();
     let m5_len = m5_tail.len();
     let masked_m5: Vec<serde_json::Value> = m5_tail
@@ -5067,11 +5403,136 @@ async fn get_blind_practice(
         .enumerate()
         .map(|(i, b)| mask_bar(m15_len - 1 - i, b))
         .collect();
+    let masked_price = format!("{:.2}", anchor_px * price_scale + price_offset);
+    (masked_m5, masked_m15, masked_price)
+}
+
+fn select_blind_cursor_for_category(
+    research_bars: &[traddy_domain::Candle],
+    seed: u64,
+    category: &str,
+) -> usize {
+    let max_idx = research_bars.len().saturating_sub(32).max(96);
+    let default_cursor = 96 + (((seed as usize) * 37) % (max_idx.saturating_sub(95).max(1)));
+    let span = max_idx.saturating_sub(96);
+    if span == 0 {
+        return default_cursor.min(research_bars.len().saturating_sub(1));
+    }
+    match category {
+        "OFF_SESSION" => {
+            for offset in 0..span {
+                let idx = 96 + ((default_cursor - 96 + offset) % span);
+                let sess = classify_session(research_bars[idx].close_time_ms);
+                if matches!(sess, SessionKind::OffSession | SessionKind::Asia) {
+                    return idx;
+                }
+            }
+            default_cursor
+        }
+        "WICK_SWEEP" => {
+            for offset in 0..span {
+                let idx = 96 + ((default_cursor - 96 + offset) % span);
+                let b = &research_bars[idx];
+                let range = (b.high - b.low).to_f64().unwrap_or(0.0);
+                let body = (b.close - b.open).abs().to_f64().unwrap_or(0.0);
+                if range > 0.0 && body / range < 0.35 {
+                    return idx;
+                }
+            }
+            default_cursor
+        }
+        "FVG_PULLBACK" | "SL_DISCIPLINE" => {
+            for offset in 0..span {
+                let idx = 96 + ((default_cursor - 96 + offset) % span);
+                let sess = classify_session(research_bars[idx].close_time_ms);
+                if matches!(
+                    sess,
+                    SessionKind::LondonOpen
+                        | SessionKind::LondonMain
+                        | SessionKind::NewYorkOpen
+                        | SessionKind::LondonNyOverlap
+                ) {
+                    return idx;
+                }
+            }
+            default_cursor
+        }
+        _ => default_cursor,
+    }
+}
+
+async fn get_blind_practice(
+    State(st): State<SharedSupervisor>,
+    Query(q): Query<BlindDrillQuery>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    let seed = q
+        .seed
+        .unwrap_or_else(|| (guard.blind_practice_history.len() as u64) + 1);
+    let category = q
+        .category
+        .as_deref()
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| {
+            matches!(
+                s.as_str(),
+                "WICK_SWEEP" | "OFF_SESSION" | "FVG_PULLBACK" | "SL_DISCIPLINE" | "GENERAL"
+            )
+        })
+        .unwrap_or_else(|| "GENERAL".to_string());
+    let symbols = ["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"];
+    let sym = symbols[(seed as usize) % symbols.len()];
+    let (research_bars, wave_cfg, rules) = {
+        let Some(twin) = guard.twins.get(sym).or_else(|| guard.twins.get("XAUUSD")) else {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": "No Market Digital Twin loaded for Blind Practice"})),
+            )
+                .into_response();
+        };
+        (
+            twin.research_bars_excluding_holdout(0.20).to_vec(),
+            guard.wave_config.clone(),
+            guard.rules.clone(),
+        )
+    };
+    if research_bars.is_empty() {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": "Insufficient research bars for Blind Practice"})),
+        )
+            .into_response();
+    }
+    let cursor = select_blind_cursor_for_category(&research_bars, seed, &category);
+    let visible = &research_bars[..=cursor.min(research_bars.len() - 1)];
+
+    let (visible_m15, expected_posture, expected_rule_id, expected_reason) =
+        evaluate_blind_wave(sym, visible, wave_cfg, &rules);
+
+    let anchor_px = visible
+        .last()
+        .and_then(|b| b.close.to_f64())
+        .unwrap_or(100.0)
+        .max(1e-6);
+    let price_scale = 100.0 / anchor_px;
+    let price_offset = 1000.0 + ((seed % 17) as f64) * 13.0;
+    let drill_id = format!("DRILL-S{seed}-C{cursor}-{category}");
+    let masked_label = format!("BLIND-{:04}", (seed * 73 + 19) % 9999);
+    let (masked_m5, masked_m15, masked_current_price) = build_masked_blind_bars(
+        &masked_label,
+        visible,
+        &visible_m15,
+        price_scale,
+        price_offset,
+    );
+    let hidden_future_avail = research_bars.len().saturating_sub(cursor + 1).min(24);
 
     guard.active_blind_drills.insert(
         drill_id.clone(),
         ActiveBlindDrill {
             drill_id: drill_id.clone(),
+            seed,
+            category: category.clone(),
             masked_label: masked_label.clone(),
             real_symbol: sym.to_string(),
             cursor_index: cursor,
@@ -5099,11 +5560,12 @@ async fn get_blind_practice(
 
     Json(serde_json::json!({
         "drill_id": drill_id,
+        "category": category,
         "masked_label": masked_label,
-        "masked_current_price": format!("{:.2}", anchor_px * price_scale + price_offset),
+        "masked_current_price": masked_current_price,
         "bars_m5": masked_m5,
         "bars_m15": masked_m15,
-        "hidden_future_bars_available": 24,
+        "hidden_future_bars_available": hidden_future_avail,
         "history": guard.blind_practice_history,
         "learning_curve": {
             "completed_drills": guard.blind_practice_history.len(),
@@ -5111,6 +5573,78 @@ async fn get_blind_practice(
         }
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+struct StepBlindDrillReq {
+    drill_id: String,
+    steps: Option<usize>,
+}
+
+async fn post_blind_practice_step(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<StepBlindDrillReq>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    let Some(existing) = guard.active_blind_drills.get(&req.drill_id).cloned() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": format!("unknown or already graded drill_id '{}'", req.drill_id)})),
+        )
+            .into_response();
+    };
+    let steps = req.steps.unwrap_or(1).clamp(1, 3);
+    let (research_bars, wave_cfg, rules) = match guard.twins.get(&existing.real_symbol) {
+        Some(twin) => (
+            twin.research_bars_excluding_holdout(0.20).to_vec(),
+            guard.wave_config.clone(),
+            guard.rules.clone(),
+        ),
+        None => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin for {}", existing.real_symbol)})),
+            )
+                .into_response();
+        }
+    };
+    // Keep at least 12 hidden future bars reserved for grading so future leakage is impossible.
+    let max_cursor = research_bars.len().saturating_sub(13).max(existing.cursor_index);
+    let new_cursor = (existing.cursor_index + steps).min(max_cursor);
+    let visible = &research_bars[..=new_cursor.min(research_bars.len() - 1)];
+    let (visible_m15, expected_posture, expected_rule_id, expected_reason) =
+        evaluate_blind_wave(&existing.real_symbol, visible, wave_cfg, &rules);
+    let (masked_m5, masked_m15, masked_current_price) = build_masked_blind_bars(
+        &existing.masked_label,
+        visible,
+        &visible_m15,
+        existing.price_scale,
+        existing.price_offset,
+    );
+    let hidden_future_avail = research_bars.len().saturating_sub(new_cursor + 1).min(24);
+    let advanced_by = new_cursor.saturating_sub(existing.cursor_index);
+
+    if let Some(drill) = guard.active_blind_drills.get_mut(&req.drill_id) {
+        drill.cursor_index = new_cursor;
+        drill.expected_posture = expected_posture;
+        drill.expected_rule_id = expected_rule_id;
+        drill.expected_reason = expected_reason;
+    }
+
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "drill_id": existing.drill_id,
+            "category": existing.category,
+            "masked_label": existing.masked_label,
+            "masked_current_price": masked_current_price,
+            "advanced_by_bars": advanced_by,
+            "bars_m5": masked_m5,
+            "bars_m15": masked_m15,
+            "hidden_future_bars_available": hidden_future_avail,
+        })),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -5162,6 +5696,7 @@ async fn post_blind_practice_submit(
 
     let risk_real = (req.stop_offset_pts.unwrap_or(1.2).max(0.2)) / drill.price_scale;
     let reward_real = (req.target_offset_pts.unwrap_or(3.0).max(0.4)) / drill.price_scale;
+    let planned_rr = ((reward_real / risk_real) * 100.0).round() / 100.0;
     let mut outcome_r = 0.0f64;
 
     if decision == "BUY" || decision == "SELL" {
@@ -5216,34 +5751,64 @@ async fn post_blind_practice_submit(
     }
     outcome_r = (outcome_r * 100.0).round() / 100.0;
 
-    let (grade_score, rule_adherence, coaching_feedback) = if decision == drill.expected_posture {
+    let (rr_delta, sl_discipline_note): (i16, String) = if decision == "ABSTAIN" {
+        (0, "Capital preserved; no stop exposure required on abstention.".into())
+    } else if planned_rr >= 1.5 {
         (
-            95u8,
+            5,
+            format!("Healthy asymmetric R:R planned ({planned_rr:.2}R >= 1.5R minimum)."),
+        )
+    } else if planned_rr >= 1.0 {
+        (
+            -5,
+            format!("Tight R:R ({planned_rr:.2}R); ICC targets >= 1.5R to cover spreads and losses."),
+        )
+    } else {
+        (
+            -15,
+            format!("Inverted R:R ({planned_rr:.2}R < 1.0R); never risk more than target reward."),
+        )
+    };
+
+    let (base_score, rule_adherence, coaching_feedback) = if decision == drill.expected_posture {
+        (
+            95i16,
             format!("ALIGNED ({})", drill.expected_rule_id),
             format!(
-                "Disciplined match with {}: {}. Outcome over hidden +24 bars: {:+.2}R.",
-                drill.expected_rule_id, drill.expected_reason, outcome_r
+                "[{}] Disciplined match with {}: {}. {} Outcome over hidden +24 bars: {:+.2}R.",
+                drill.category,
+                drill.expected_rule_id,
+                drill.expected_reason,
+                sl_discipline_note,
+                outcome_r
             ),
         )
     } else if decision == "ABSTAIN" {
         (
-            75u8,
+            75i16,
             "CONSERVATIVE_PASS".into(),
             format!(
-                "You abstained when {} favored {}; conservative patience avoids forcing trades, though review the confirmed trigger.",
-                drill.expected_rule_id, drill.expected_posture
+                "[{}] You abstained when {} favored {}; conservative patience avoids forcing trades, though review the confirmed trigger.",
+                drill.category, drill.expected_rule_id, drill.expected_posture
             ),
         )
     } else {
         (
-            35u8,
+            35i16,
             format!("VIOLATION ({})", drill.expected_rule_id),
             format!(
-                "Forced {} against {} (expected {}). {}. Simulated hidden-future result: {:+.2}R.",
-                decision, drill.expected_rule_id, drill.expected_posture, drill.expected_reason, outcome_r
+                "[{}] Forced {} against {} (expected {}). {}. {} Simulated hidden-future result: {:+.2}R.",
+                drill.category,
+                decision,
+                drill.expected_rule_id,
+                drill.expected_posture,
+                drill.expected_reason,
+                sl_discipline_note,
+                outcome_r
             ),
         )
     };
+    let grade_score = (base_score + rr_delta).clamp(0, 100) as u8;
 
     let now_ms = chrono::Utc::now().timestamp_millis();
     let result = BlindPracticeResult {
@@ -5270,12 +5835,26 @@ async fn post_blind_practice_submit(
             "Graded blind practice {} ({}) -> score {}/100 ({})",
             result.session_id, result.revealed_symbol, result.grade_score, result.rule_adherence
         ),
-        &serde_json::json!({"decision": result.user_decision, "outcome_r": result.simulated_outcome_r}),
+        &serde_json::json!({
+            "decision": result.user_decision,
+            "outcome_r": result.simulated_outcome_r,
+            "planned_rr": planned_rr,
+            "category": drill.category,
+        }),
     );
 
+    let end_fake_ts = 1_700_000_000_000i64 + 48 * 900_000;
     let revealed_future: Vec<serde_json::Value> = future_bars
         .iter()
-        .map(|b| {
+        .enumerate()
+        .map(|(i, b)| {
+            let m = |d: Decimal| {
+                let v = d.to_f64().unwrap_or(entry_px) * drill.price_scale + drill.price_offset;
+                format!("{v:.2}")
+            };
+            let dur = b.timeframe.duration_ms();
+            let fake_close = end_fake_ts + ((i + 1) as i64) * dur;
+            let fake_open = fake_close - dur;
             serde_json::json!({
                 "open_time_ms": b.open_time_ms,
                 "close_time_ms": b.close_time_ms,
@@ -5283,6 +5862,12 @@ async fn post_blind_practice_submit(
                 "high": b.high.to_string(),
                 "low": b.low.to_string(),
                 "close": b.close.to_string(),
+                "masked_open_time_ms": fake_open,
+                "masked_close_time_ms": fake_close,
+                "masked_open": m(b.open),
+                "masked_high": m(b.high),
+                "masked_low": m(b.low),
+                "masked_close": m(b.close),
             })
         })
         .collect();
@@ -5291,6 +5876,9 @@ async fn post_blind_practice_submit(
         StatusCode::OK,
         Json(serde_json::json!({
             "result": result,
+            "category": drill.category,
+            "planned_rr": planned_rr,
+            "sl_discipline_note": sl_discipline_note,
             "revealed_future_bars": revealed_future,
             "history": guard.blind_practice_history,
         })),
@@ -5420,6 +6008,7 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/paper/position/partial-close", post(post_paper_position_partial_close))
         .route("/api/paper/position/modify", post(post_paper_position_modify))
         .route("/api/backtest", get(get_backtest))
+        .route("/api/backtest/sweep", post(post_backtest_sweep))
         .route("/api/news", get(get_news))
         .route("/api/news/import-vintages", post(post_news_import_vintages))
         .route("/api/wave/benchmark", get(get_wave_benchmark))
@@ -5445,6 +6034,9 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/memory", get(get_memory))
         .route("/api/memory/recall", post(post_memory_recall))
         .route("/api/memory/reflect", post(post_memory_reflect))
+        .route("/api/memory/delete", post(post_memory_delete))
+        .route("/api/memory/rebuild", post(post_memory_rebuild))
+        .route("/api/memory/graph/query", get(get_memory_graph_query))
         .route("/api/memory/sync-upstream", post(post_memory_sync_upstream))
         .route("/api/memory/export", get(get_memory_export))
         .route("/api/benchmarks", get(get_benchmarks))
@@ -5454,7 +6046,9 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/journal/paper-trades", get(get_journal_paper_trades))
         .route("/api/journal/annotations", get(get_journal_annotations).post(post_journal_annotations))
         .route("/api/journal/playbooks", get(get_journal_playbooks).post(post_journal_playbooks))
+        .route("/api/coach/report", get(get_coach_report))
         .route("/api/coach/blind-practice", get(get_blind_practice))
+        .route("/api/coach/blind-practice/step", post(post_blind_practice_step))
         .route("/api/coach/blind-practice/submit", post(post_blind_practice_submit))
         .route("/api/settings", get(get_settings).post(post_settings))
         .route("/api/orchestrator", get(get_orchestrator))

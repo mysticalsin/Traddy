@@ -14,7 +14,9 @@ use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 use thiserror::Error;
 use traddy_audit::redact_secrets;
 
@@ -218,11 +220,37 @@ fn lexical_overlap_precomputed(query_terms: &[String], doc_lower: &str) -> f64 {
     hits as f64 / query_terms.len() as f64
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallReceipt {
+    pub query_text: String,
+    pub as_of_ms: i64,
+    pub banks_searched: Vec<String>,
+    pub candidates_scanned: usize,
+    pub future_records_blocked: usize,
+    pub returned_count: usize,
+    pub latency_us: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryTelemetry {
+    pub schema_version: String,
+    pub total_records: usize,
+    pub recall_queries_served: u64,
+    pub avg_recall_latency_us: f64,
+    pub last_rebuild_ms: i64,
+    pub local_fallback_active: bool,
+    pub bank_counts: HashMap<String, usize>,
+}
+
 pub struct HindsightMemory {
     conn: Connection,
     pub upstream_endpoint: String,
     pub upstream_contract: HindsightUpstreamContract,
     pub local_fallback_active: bool,
+    pub schema_version: String,
+    pub last_rebuild_ms: i64,
+    recall_queries_served: AtomicU64,
+    total_recall_us: AtomicU64,
     /// EXP-002 optimization: bank-partitioned storage + pre-lowercased docs (zero query-time String allocs)
     by_bank: HashMap<MemoryBank, Vec<IndexedRecord>>,
 }
@@ -242,23 +270,59 @@ impl HindsightMemory {
 
     fn init(conn: Connection, upstream_endpoint: &str) -> Result<Self, MemoryError> {
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS hindsight_memories (
+            "CREATE TABLE IF NOT EXISTS memory_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS hindsight_memories (
                 id TEXT PRIMARY KEY,
                 bank TEXT NOT NULL,
                 event_time_ms INTEGER NOT NULL,
                 outcome_available_at_ms INTEGER NOT NULL,
                 payload_json TEXT NOT NULL
-            );",
+            );
+            CREATE INDEX IF NOT EXISTS idx_hindsight_bank_time
+                ON hindsight_memories(bank, event_time_ms);",
         )
         .map_err(|e| MemoryError::Storage(e.to_string()))?;
 
-        let mut by_bank: HashMap<MemoryBank, Vec<IndexedRecord>> = HashMap::new();
-        for &b in MemoryBank::all() {
-            by_bank.insert(b, Vec::new());
-        }
+        let schema_version = "2.0.0".to_string();
+        conn.execute(
+            "INSERT OR REPLACE INTO memory_meta (key, value) VALUES ('schema_version', ?1)",
+            params![&schema_version],
+        )
+        .map_err(|e| MemoryError::Storage(e.to_string()))?;
+        conn.execute(
+            "INSERT OR REPLACE INTO memory_meta (key, value) VALUES ('embedding_dim', '128')",
+            [],
+        )
+        .map_err(|e| MemoryError::Storage(e.to_string()))?;
 
+        let mut mem = Self {
+            conn,
+            upstream_endpoint: upstream_endpoint.into(),
+            upstream_contract: HindsightUpstreamContract::new(upstream_endpoint),
+            local_fallback_active: true,
+            schema_version,
+            last_rebuild_ms: 0,
+            recall_queries_served: AtomicU64::new(0),
+            total_recall_us: AtomicU64::new(0),
+            by_bank: HashMap::new(),
+        };
+        let _ = mem.rebuild_index()?;
+        Ok(mem)
+    }
+
+    /// Rebuilds the in-memory bank-partitioned hybrid lexical/vector index directly from SQLite WAL.
+    pub fn rebuild_index(&mut self) -> Result<usize, MemoryError> {
+        self.by_bank.clear();
+        for &b in MemoryBank::all() {
+            self.by_bank.insert(b, Vec::new());
+        }
+        let mut count = 0usize;
         {
-            let mut stmt = conn
+            let mut stmt = self
+                .conn
                 .prepare("SELECT payload_json FROM hindsight_memories ORDER BY event_time_ms ASC")
                 .map_err(|e| MemoryError::Storage(e.to_string()))?;
             let rows = stmt
@@ -269,22 +333,41 @@ impl HindsightMemory {
                 if let Ok(rec) = serde_json::from_str::<MemoryRecord>(&json) {
                     let lower = rec.content.to_lowercase();
                     let emb = local_embed_128_lower(&lower);
-                    by_bank.entry(rec.bank).or_default().push(IndexedRecord {
+                    self.by_bank.entry(rec.bank).or_default().push(IndexedRecord {
                         record: rec,
                         content_lower: lower,
                         embedding: emb,
                     });
+                    count += 1;
                 }
             }
         }
+        self.last_rebuild_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        Ok(count)
+    }
 
-        Ok(Self {
-            conn,
-            upstream_endpoint: upstream_endpoint.into(),
-            upstream_contract: HindsightUpstreamContract::new(upstream_endpoint),
-            local_fallback_active: true,
-            by_bank,
-        })
+    pub fn telemetry(&self) -> MemoryTelemetry {
+        let counts = self.bank_counts();
+        let total_records = counts.values().sum();
+        let queries = self.recall_queries_served.load(Ordering::Relaxed);
+        let total_us = self.total_recall_us.load(Ordering::Relaxed);
+        let avg_us = if queries > 0 {
+            ((total_us as f64 / queries as f64) * 100.0).round() / 100.0
+        } else {
+            0.0
+        };
+        MemoryTelemetry {
+            schema_version: self.schema_version.clone(),
+            total_records,
+            recall_queries_served: queries,
+            avg_recall_latency_us: avg_us,
+            last_rebuild_ms: self.last_rebuild_ms,
+            local_fallback_active: self.local_fallback_active,
+            bank_counts: counts,
+        }
     }
 
     /// Hindsight verb 1: `retain` — stores a redacted, provenance-tagged record in an explicit bank.
@@ -329,6 +412,13 @@ impl HindsightMemory {
 
     /// Hindsight verb 2: `recall` — bank-partitioned hybrid lexical + local vector search with STRICT `as_of_ms` cutoff.
     pub fn recall(&self, query: &RecallQuery) -> Vec<RecallHit> {
+        self.recall_with_receipt(query).0
+    }
+
+    /// Runs `recall` and returns both ranked `RecallHit`s and an auditable `RecallReceipt`
+    /// quantifying candidates scanned, future records blocked, and retrieval latency.
+    pub fn recall_with_receipt(&self, query: &RecallQuery) -> (Vec<RecallHit>, RecallReceipt) {
+        let t0 = Instant::now();
         let q_lower = query.text.to_lowercase();
         let q_emb = local_embed_128_lower(&q_lower);
         let q_terms_set: HashSet<&str> = q_lower
@@ -345,15 +435,19 @@ impl HindsightMemory {
 
         let top_k = query.top_k.max(1);
         let mut hits: Vec<RecallHit> = Vec::with_capacity(top_k * 2);
+        let mut candidates_scanned = 0usize;
+        let mut future_records_blocked = 0usize;
 
         for bank in target_banks {
             let Some(records) = self.by_bank.get(bank) else {
                 continue;
             };
             for idx_rec in records {
+                candidates_scanned += 1;
                 let rec = &idx_rec.record;
                 // NON-NEGOTIABLE ZERO FUTURE LEAKAGE FILTER
                 if rec.event_time_ms > query.as_of_ms || rec.outcome_available_at_ms > query.as_of_ms {
+                    future_records_blocked += 1;
                     continue;
                 }
                 if let Some(ref inst) = query.instrument {
@@ -399,11 +493,25 @@ impl HindsightMemory {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         hits.truncate(top_k);
-        hits
+        let latency_us = t0.elapsed().as_micros() as u64;
+        self.recall_queries_served.fetch_add(1, Ordering::Relaxed);
+        self.total_recall_us.fetch_add(latency_us, Ordering::Relaxed);
+
+        let receipt = RecallReceipt {
+            query_text: query.text.clone(),
+            as_of_ms: query.as_of_ms,
+            banks_searched: target_banks.iter().map(|b| b.as_str().to_string()).collect(),
+            candidates_scanned,
+            future_records_blocked,
+            returned_count: hits.len(),
+            latency_us,
+        };
+        (hits, receipt)
     }
 
-    /// Hindsight verb 3: `reflect` — synthesizes a versioned ResearchHypothesis strictly into
-    /// `MemoryBank::ResearchHypotheses` after outcomes are known; NEVER modifies `ApprovedRules`.
+    /// Hindsight verb 3: `reflect` — clusters recalled post-outcome memories by instrument, bank,
+    /// and recurring failure/setup patterns, synthesizing a versioned ResearchHypothesis strictly into
+    /// `MemoryBank::ResearchHypotheses`; NEVER modifies `ApprovedRules`.
     pub fn reflect(
         &mut self,
         topic: &str,
@@ -411,17 +519,63 @@ impl HindsightMemory {
     ) -> Result<ReflectionHypothesis, MemoryError> {
         let hits = self.recall(&RecallQuery {
             text: topic.into(),
-            banks: vec![MemoryBank::PaperTrades, MemoryBank::RejectedSetups, MemoryBank::Counterexamples],
+            banks: vec![
+                MemoryBank::PaperTrades,
+                MemoryBank::RejectedSetups,
+                MemoryBank::Counterexamples,
+                MemoryBank::ModelErrors,
+            ],
             instrument: None,
             timeframe: None,
             regime: None,
             as_of_ms,
-            top_k: 5,
+            top_k: 16,
         });
         let ids: Vec<String> = hits.iter().map(|h| h.record.id.clone()).collect();
+        let mut by_inst: HashMap<String, usize> = HashMap::new();
+        let mut by_bank: HashMap<&'static str, usize> = HashMap::new();
+        let mut pattern_hits: HashMap<&'static str, usize> = HashMap::new();
+        for h in &hits {
+            let inst = h
+                .record
+                .instrument
+                .clone()
+                .unwrap_or_else(|| "MULTI_INSTRUMENT".into());
+            *by_inst.entry(inst).or_insert(0) += 1;
+            *by_bank.entry(h.record.bank.as_str()).or_insert(0) += 1;
+            let low = h.record.content.to_lowercase();
+            for pat in ["wick", "session", "gap", "stop", "news", "fvg", "choch", "slippage"] {
+                if low.contains(pat) {
+                    *pattern_hits.entry(pat).or_insert(0) += 1;
+                }
+            }
+        }
+        let dominant_inst = by_inst
+            .into_iter()
+            .max_by_key(|(_, c)| *c)
+            .map(|(k, c)| format!("{k} ({c})"))
+            .unwrap_or_else(|| "NONE".into());
+        let mut top_patterns: Vec<(&'static str, usize)> = pattern_hits.into_iter().collect();
+        top_patterns.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        let pattern_summary = if top_patterns.is_empty() {
+            "insufficient post-outcome cluster evidence".to_string()
+        } else {
+            top_patterns
+                .iter()
+                .take(3)
+                .map(|(p, c)| format!("{p}={c}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let bank_summary: String = by_bank
+            .iter()
+            .map(|(b, c)| format!("{b}:{c}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+
         let hyp_id = format!("HYP-{}", uuid::Uuid::new_v4().simple());
         let proposal = format!(
-            "Hypothesis on '{topic}' synthesized from {} post-outcome memories (as_of={as_of_ms}): evaluate candidate filter via walk-forward out-of-sample backtest before human review.",
+            "Clustered reflection on '{topic}' from {} post-outcome memories (as_of={as_of_ms}; dominant_instrument={dominant_inst}; banks=[{bank_summary}]; recurring_patterns=[{pattern_summary}]): test candidate refinement via purged walk-forward OOS backtest before human review.",
             ids.len()
         );
 
@@ -431,13 +585,17 @@ impl HindsightMemory {
             instrument: None,
             timeframe: None,
             regime: None,
-            strategy_version: "reflection-v1".into(),
+            strategy_version: "reflection-v2-clustered".into(),
             source_hash: "HINDSIGHT_REFLECT".into(),
             event_time_ms: as_of_ms,
             outcome_available_at_ms: as_of_ms,
-            confidence: 0.5,
+            confidence: (0.35 + (ids.len().min(10) as f64) * 0.04).clamp(0.35, 0.75),
             content: proposal.clone(),
-            tags: vec!["REFLECTION_HYPOTHESIS".into(), "UNAPPROVED".into()],
+            tags: vec![
+                "REFLECTION_HYPOTHESIS".into(),
+                "UNAPPROVED".into(),
+                "CLUSTERED".into(),
+            ],
         })?;
 
         Ok(ReflectionHypothesis {
@@ -512,6 +670,38 @@ impl HindsightMemory {
         .to_string();
 
         self.send_upstream_http("POST", &url, Some(&payload))
+    }
+
+    /// Wire verb: upstream `POST /v1/default/banks/{bank_id}/memories/recall`.
+    pub fn try_recall_upstream(&mut self, bank: MemoryBank, query: &RecallQuery) -> HindsightSyncReport {
+        let url = self.upstream_contract.recall_url(bank);
+        let payload = serde_json::json!({
+            "query": redact_secrets(&query.text),
+            "as_of_ms": query.as_of_ms,
+            "top_k": query.top_k,
+            "instrument": query.instrument,
+            "timeframe": query.timeframe,
+            "regime": query.regime,
+        })
+        .to_string();
+        self.send_upstream_http("POST", &url, Some(&payload))
+    }
+
+    /// Wire verb: upstream `POST /v1/default/banks/{bank_id}/reflect`.
+    pub fn try_reflect_upstream(&mut self, bank: MemoryBank, topic: &str) -> HindsightSyncReport {
+        let url = self.upstream_contract.reflect_url(bank);
+        let payload = serde_json::json!({
+            "query": redact_secrets(topic),
+            "budget": "mid"
+        })
+        .to_string();
+        self.send_upstream_http("POST", &url, Some(&payload))
+    }
+
+    /// Wire verb: upstream `GET /v1/default/banks/{bank_id}/graph`.
+    pub fn try_graph_upstream(&mut self, bank: MemoryBank) -> HindsightSyncReport {
+        let url = self.upstream_contract.graph_url(bank);
+        self.send_upstream_http("GET", &url, None)
     }
 
     /// Probes upstream `hindsightai/hindsight@fc7ea87f381d` (`GET /v1/default/banks/{bank_id}/stats`).
@@ -640,7 +830,12 @@ pub struct HindsightSyncReport {
     pub error: Option<String>,
 }
 
+fn default_acl_scope() -> String {
+    "PUBLIC_RESEARCH".to_string()
+}
+
 /// Typed Knowledge Graph (`KNOWLEDGE_GRAPH.md`) backed by `petgraph::DiGraph`.
+/// Enforces all 11 canonical V8 entity types, citation locators, and ACL scoping.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KgNode {
     pub id: String,
@@ -649,6 +844,14 @@ pub struct KgNode {
     pub namespace: String,
     pub source_hash: Option<String>,
     pub verified: bool,
+    #[serde(default)]
+    pub locator: Option<String>,
+    #[serde(default = "default_acl_scope")]
+    pub acl_scope: String, // "PUBLIC_RESEARCH" | "LOCAL_PRIVATE_COURSE" | "ACCOUNT_PRIVATE"
+    #[serde(default)]
+    pub evidence_excerpt: Option<String>,
+    #[serde(default)]
+    pub event_time_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -687,7 +890,13 @@ impl KnowledgeGraph {
 
     pub fn add_edge(&mut self, from_id: &str, to_id: &str, relation: &str) {
         if let (Some(&a), Some(&b)) = (self.index.get(from_id), self.index.get(to_id)) {
-            self.graph.add_edge(a, b, relation.to_string());
+            let already = self
+                .graph
+                .edges_connecting(a, b)
+                .any(|e| e.weight() == relation);
+            if !already {
+                self.graph.add_edge(a, b, relation.to_string());
+            }
         }
     }
 
@@ -705,38 +914,250 @@ impl KnowledgeGraph {
         KnowledgeGraphSnapshot { nodes, edges }
     }
 
+    /// Dynamically links a retained `MemoryRecord` into the Knowledge Graph as a `TradeExample`,
+    /// `FailureMode`, `Experiment`, or `Lesson` node connected to matching `Instrument` and `StrategyVersion`.
+    pub fn link_memory_record(&mut self, rec: &MemoryRecord) {
+        let (node_type, acl_scope) = match rec.bank {
+            MemoryBank::CourseEvidence => ("Lesson", "LOCAL_PRIVATE_COURSE"),
+            MemoryBank::ApprovedRules => ("Rule", "PUBLIC_RESEARCH"),
+            MemoryBank::WaveExamples | MemoryBank::PaperTrades => ("TradeExample", "ACCOUNT_PRIVATE"),
+            MemoryBank::Counterexamples | MemoryBank::RejectedSetups | MemoryBank::ModelErrors => {
+                ("FailureMode", "PUBLIC_RESEARCH")
+            }
+            MemoryBank::ResearchHypotheses => ("Experiment", "PUBLIC_RESEARCH"),
+        };
+        let node_id = format!("MEM-{}", rec.id);
+        let snippet: String = rec.content.chars().take(120).collect();
+        self.add_node(KgNode {
+            id: node_id.clone(),
+            node_type: node_type.into(),
+            label: format!("{}: {}", rec.bank.as_str(), rec.id),
+            namespace: rec
+                .instrument
+                .clone()
+                .unwrap_or_else(|| rec.bank.as_str().to_string()),
+            source_hash: Some(rec.source_hash.clone()),
+            verified: matches!(
+                rec.bank,
+                MemoryBank::CourseEvidence | MemoryBank::ApprovedRules | MemoryBank::PaperTrades
+            ),
+            locator: Some(format!("hindsight://{}/{}", rec.bank.as_str(), rec.id)),
+            acl_scope: acl_scope.into(),
+            evidence_excerpt: Some(snippet),
+            event_time_ms: Some(rec.event_time_ms),
+        });
+        if let Some(ref inst) = rec.instrument {
+            let inst_id = format!("INSTR-{}", inst.to_uppercase());
+            if !self.index.contains_key(&inst_id) {
+                self.add_node(KgNode {
+                    id: inst_id.clone(),
+                    node_type: "Instrument".into(),
+                    label: inst.to_uppercase(),
+                    namespace: "MARKET".into(),
+                    source_hash: Some("canonical-registry".into()),
+                    verified: true,
+                    locator: Some(format!("crates/domain/src/lib.rs#{inst}")),
+                    acl_scope: "PUBLIC_RESEARCH".into(),
+                    evidence_excerpt: Some(format!("Canonical instrument metadata for {inst}")),
+                    event_time_ms: None,
+                });
+            }
+            self.add_edge(&node_id, &inst_id, "OBSERVED_ON");
+        }
+        self.add_edge(&node_id, "STRAT-V1", "EVIDENCE_FOR");
+    }
+
+    /// Queries the Knowledge Graph with entity type, namespace, text search, and ACL enforcement.
+    /// When `allow_private_acl` is `false`, `LOCAL_PRIVATE_COURSE` and `ACCOUNT_PRIVATE` nodes are hidden.
+    pub fn query_graph(
+        &self,
+        entity_type: Option<&str>,
+        namespace: Option<&str>,
+        text: Option<&str>,
+        allow_private_acl: bool,
+    ) -> KnowledgeGraphSnapshot {
+        let q_low = text.map(|t| t.trim().to_lowercase()).filter(|s| !s.is_empty());
+        let allowed_ids: HashSet<String> = self
+            .graph
+            .node_weights()
+            .filter(|n| {
+                if !allow_private_acl && n.acl_scope != "PUBLIC_RESEARCH" {
+                    return false;
+                }
+                if let Some(et) = entity_type.filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("ALL")) {
+                    if !n.node_type.eq_ignore_ascii_case(et) {
+                        return false;
+                    }
+                }
+                if let Some(ns) = namespace.filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("ALL")) {
+                    if !n.namespace.eq_ignore_ascii_case(ns) {
+                        return false;
+                    }
+                }
+                if let Some(ref q) = q_low {
+                    let hay = format!(
+                        "{} {} {} {} {}",
+                        n.id,
+                        n.label,
+                        n.node_type,
+                        n.locator.as_deref().unwrap_or(""),
+                        n.evidence_excerpt.as_deref().unwrap_or("")
+                    )
+                    .to_lowercase();
+                    if !hay.contains(q.as_str()) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .map(|n| n.id.clone())
+            .collect();
+
+        let nodes: Vec<KgNode> = self
+            .graph
+            .node_weights()
+            .filter(|n| allowed_ids.contains(&n.id))
+            .cloned()
+            .collect();
+        let edges: Vec<KgEdge> = self
+            .graph
+            .edge_references()
+            .filter_map(|e| {
+                let f = &self.graph[e.source()].id;
+                let t = &self.graph[e.target()].id;
+                if allowed_ids.contains(f) && allowed_ids.contains(t) {
+                    Some(KgEdge {
+                        from_id: f.clone(),
+                        to_id: t.clone(),
+                        relation: e.weight().clone(),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        KnowledgeGraphSnapshot { nodes, edges }
+    }
+
+    /// Traverses incoming provenance edges (reverse BFS) from `node_id` back to root `Instructor`/`Course`/`Lesson` sources.
+    pub fn provenance_chain(&self, node_id: &str, allow_private_acl: bool) -> Vec<KgNode> {
+        let Some(&start_idx) = self.index.get(node_id) else {
+            return Vec::new();
+        };
+        let mut visited: HashSet<NodeIndex> = HashSet::new();
+        let mut queue: VecDeque<NodeIndex> = VecDeque::new();
+        let mut chain = Vec::new();
+        queue.push_back(start_idx);
+        visited.insert(start_idx);
+
+        while let Some(cur) = queue.pop_front() {
+            let node = &self.graph[cur];
+            if !allow_private_acl && node.acl_scope != "PUBLIC_RESEARCH" {
+                continue;
+            }
+            chain.push(node.clone());
+            for edge in self.graph.edges_directed(cur, petgraph::Direction::Incoming) {
+                let src = edge.source();
+                if visited.insert(src) {
+                    queue.push_back(src);
+                }
+            }
+        }
+        chain
+    }
+
     pub fn seeded_verified() -> Self {
         let mut kg = Self::new();
+        let mk = |id: &str,
+                  nt: &str,
+                  label: &str,
+                  ns: &str,
+                  hash: Option<&str>,
+                  ver: bool,
+                  loc: &str,
+                  acl: &str,
+                  excerpt: &str| KgNode {
+            id: id.into(),
+            node_type: nt.into(),
+            label: label.into(),
+            namespace: ns.into(),
+            source_hash: hash.map(|s| s.to_string()),
+            verified: ver,
+            locator: Some(loc.into()),
+            acl_scope: acl.into(),
+            evidence_excerpt: Some(excerpt.into()),
+            event_time_ms: Some(1_793_620_800_000),
+        };
+
         let nodes = vec![
-            KgNode { id: "INST-ICC".into(), node_type: "Instructor".into(), label: "ICC Intraday Manual (FR)".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "INST-SAMI".into(), node_type: "Instructor".into(), label: "Sami / Sam9y (Sheets Only)".into(), namespace: "SAMI".into(), source_hash: Some("92f33230337781eb".into()), verified: false },
-            KgNode { id: "INST-CUE".into(), node_type: "Instructor".into(), label: "Cue Banks (WSA Unrecovered)".into(), namespace: "CUEBANKS".into(), source_hash: Some("5a58502555db4393".into()), verified: false },
-            KgNode { id: "INST-SCI".into(), node_type: "Instructor".into(), label: "SCI (Missing — 0 Rules)".into(), namespace: "SCI".into(), source_hash: None, verified: false },
-            KgNode { id: "LES-ICC-S1".into(), node_type: "Lesson".into(), label: "Sec 1.2 & 2.1: Original Creator".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "LES-ICC-S3".into(), node_type: "Lesson".into(), label: "Sec 3.1-3.3: BOS/FVG/CHoCH".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "RULE-BOS-15M".into(), node_type: "Rule".into(), label: "ICC-R03: 15M Body BOS".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "RULE-FVG".into(), node_type: "Rule".into(), label: "ICC-R04: 3-Candle FVG".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "RULE-CHOCH-5M".into(), node_type: "Rule".into(), label: "ICC-R05: 5M CHoCH Window".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "EXC-WICK".into(), node_type: "Exception".into(), label: "Wick Sweep -> WAIT".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "NEWS-TEMPETE".into(), node_type: "NewsEvent".into(), label: "Sami Tempête vs Calme".into(), namespace: "SAMI".into(), source_hash: Some("92f33230337781eb".into()), verified: false },
-            KgNode { id: "STRAT-V1".into(), node_type: "StrategyVersion".into(), label: "ICC Wave v1.0 (Pine+Rust)".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "EXP-WF-01".into(), node_type: "Experiment".into(), label: "Multi-Regime Ablations".into(), namespace: "RESEARCH".into(), source_hash: None, verified: true },
+            // 1. Instructor
+            mk("INST-ICC", "Instructor", "ICC Intraday Manual (FR)", "ICC", Some("a8d40400dc901bfc"), true, "local://course_archive/icc_manual_fr.pdf", "PUBLIC_RESEARCH", "Primary recovered ICC methodology: 15m Body BOS, FVG correction, 5m CHoCH in London/NY window."),
+            mk("INST-SAMI", "Instructor", "Sami / Sam9y (Sheets Only)", "SAMI", Some("92f33230337781eb"), false, "local://course_archive/sami_calendar.xlsx", "PUBLIC_RESEARCH", "Macro calendar sheets recovered; directional rules remain HYPOTHESIS_USER_SUPPLIED until course videos recovered."),
+            mk("INST-CUE", "Instructor", "Cue Banks (WSA Unrecovered)", "CUEBANKS", Some("5a58502555db4393"), false, "local://course_archive/wsa_stub.pdf", "PUBLIC_RESEARCH", "Zero executable rules fabricated; original WSA course content pending user recovery."),
+            mk("INST-SCI", "Instructor", "SCI (Missing — 0 Rules)", "SCI", None, false, "unrecovered://sci", "PUBLIC_RESEARCH", "Explicitly missing source archive; zero fabricated rules."),
+            // 2. Course
+            mk("COURSE-ICC-MANUAL", "Course", "ICC Operational Manual (Recovered)", "ICC", Some("a8d40400dc901bfc"), true, "local://course_archive/icc_manual_fr.pdf#toc", "LOCAL_PRIVATE_COURSE", "Private licensed operator course text; never exfiltrated to external APIs."),
+            mk("COURSE-SAMI-SHEETS", "Course", "Sami Macro Calendar Workbooks", "SAMI", Some("92f33230337781eb"), false, "local://course_archive/sami_calendar.xlsx#sheet1", "LOCAL_PRIVATE_COURSE", "Recovered macro calendar spreadsheets tracking La Tempête (A-C) vs Le Calme (A-P)."),
+            // 3. Lesson
+            mk("LES-ICC-S1", "Lesson", "Sec 1.2 & 2.1: Original Creator & No-Trade Zone", "ICC", Some("a8d40400dc901bfc"), true, "icc_manual_fr.pdf#sec-1.2-2.1", "PUBLIC_RESEARCH", "Abstain inside active swing bounds; Original Creator defines structural invalidation."),
+            mk("LES-ICC-S3", "Lesson", "Sec 3.1-3.3: BOS / FVG / 5m CHoCH", "ICC", Some("a8d40400dc901bfc"), true, "icc_manual_fr.pdf#sec-3.1-3.3", "PUBLIC_RESEARCH", "Require 15m candle body close BOS, correction into FVG/discount, then 5m CHoCH inside London/NY window."),
+            mk("LES-ICC-S4", "Lesson", "Sec 4.2-4.3: Partial TP1, BE Shift & Stop Discipline", "ICC", Some("a8d40400dc901bfc"), true, "icc_manual_fr.pdf#sec-4.2-4.3", "PUBLIC_RESEARCH", "Take 60% partial at TP1 (1.5R), move stop to break-even, run 40% to TP2 (3.0R); never widen stops."),
+            // 4. Rule
+            mk("RULE-BOS-15M", "Rule", "ICC-R03: 15M Body Close BOS", "ICC", Some("a8d40400dc901bfc"), true, "crates/strategy/src/wave.rs#ICC-R03", "PUBLIC_RESEARCH", "15m candle body must close beyond confirmed structural swing; wick-only breaks rejected."),
+            mk("RULE-FVG", "Rule", "ICC-R04: 3-Candle FVG Correction", "ICC", Some("a8d40400dc901bfc"), true, "crates/indicators/src/lib.rs#FvgDetector", "PUBLIC_RESEARCH", "Wait for pullback into discount/premium or 3-candle Fair Value Gap before seeking entry."),
+            mk("RULE-CHOCH-5M", "Rule", "ICC-R05: 5M CHoCH Liquidity Window", "ICC", Some("a8d40400dc901bfc"), true, "crates/strategy/src/wave.rs#ICC-R05", "PUBLIC_RESEARCH", "Confirm 5m counter-swing body break strictly inside London (~08:00 ET) or NY (~09:30 ET) windows."),
+            mk("RULE-RISK-1PCT", "Rule", "ICC-R06: Structural Stop & Risk Cap", "ICC", Some("a8d40400dc901bfc"), true, "crates/risk/src/lib.rs#RiskGate", "PUBLIC_RESEARCH", "Anchor stop behind Local Creator; deterministic RiskGate caps max loss, drawdown, and exposure."),
+            // 5. Exception
+            mk("EXC-WICK", "Exception", "Wick-Only Sweep -> WAIT", "ICC", Some("a8d40400dc901bfc"), true, "crates/strategy/src/wave.rs#WICK_ONLY_BREAK", "PUBLIC_RESEARCH", "Liquidity sweeps closing back inside swing range invalidate breakout and force NoTradeZone."),
+            mk("EXC-OFF-SESSION", "Exception", "Off-Session Asia Chop -> WAIT", "ICC", Some("a8d40400dc901bfc"), true, "crates/strategy/src/wave.rs#OUTSIDE_SESSION_WINDOW", "PUBLIC_RESEARCH", "Signals outside London/NY open volume windows are rejected automatically."),
+            // 6. Instrument
+            mk("INSTR-XAUUSD", "Instrument", "XAUUSD (Spot Gold)", "MARKET", Some("canonical-registry"), true, "crates/domain/src/lib.rs#XAUUSD", "PUBLIC_RESEARCH", "Tick 0.01, multiplier 100 oz/lot; primary ICC gold benchmark instrument."),
+            mk("INSTR-USDJPY", "Instrument", "USDJPY (FX Major)", "MARKET", Some("canonical-registry"), true, "crates/domain/src/lib.rs#USDJPY", "PUBLIC_RESEARCH", "Tick 0.001, USD base notional; sensitive to US CPI & yield differentials."),
+            mk("INSTR-US30", "Instrument", "US30 (Dow Index)", "MARKET", Some("canonical-registry"), true, "crates/domain/src/lib.rs#US30", "PUBLIC_RESEARCH", "Tick 1.0; tracks Sami rate-expectation hypotheses."),
+            mk("INSTR-MNQ", "Instrument", "MNQ (Micro E-mini Nasdaq)", "MARKET", Some("canonical-registry"), true, "crates/domain/src/lib.rs#MNQ", "PUBLIC_RESEARCH", "Tick 0.25, $2/pt; Topstep futures evaluation benchmark."),
+            // 7. NewsEvent
+            mk("NEWS-TEMPETE", "NewsEvent", "Sami La Tempête (A-C) vs Le Calme (A-P)", "SAMI", Some("92f33230337781eb"), false, "crates/strategy/src/news.rs#SamiPhase", "PUBLIC_RESEARCH", "Distinguishes immediate surprise shock (Actual - Consensus) from regime drift (Actual - Prior)."),
+            mk("NEWS-US-CPI", "NewsEvent", "US CPI m/m & Core CPI ***", "SAMI", Some("92f33230337781eb"), false, "crates/strategy/src/news.rs#SAMI-IND-01", "PUBLIC_RESEARCH", "High-impact US inflation print; context-only, requires post-release wave confirmation."),
+            // 8. StrategyVersion
+            mk("STRAT-V1", "StrategyVersion", "ICC Wave v1.0 (Pine v6 + Rust Parity)", "ICC", Some("a8d40400dc901bfc"), true, "strategies/pine/icc_canonical_wave_v6.pine", "PUBLIC_RESEARCH", "Typed Strategy IR compiling symmetrically to TradingView Pine v6 Strategy/Indicator and Rust parity engine."),
+            // 9. Experiment
+            mk("EXP-WF-01", "Experiment", "Purged Nested Walk-Forward & 4-Way Ablations", "RESEARCH", Some("a8d40400dc901bfc"), true, "crates/replay/src/lib.rs#run_nested_walk_forward_and_evolution", "PUBLIC_RESEARCH", "Evaluates ConfluenceFull vs WaveOnly vs LevelsOnly vs NewsOnly strictly on holdout-excluded bars."),
+            // 10. TradeExample
+            mk("TRD-EX-XAU-01", "TradeExample", "XAUUSD Bullish 15m BOS + FVG + 5m CHoCH (Paper)", "ICC", Some("a8d40400dc901bfc"), true, "crates/strategy/src/wave.rs#BENCH-01-BULL-ICC-WAVE", "ACCOUNT_PRIVATE", "Canonical bullish ICC 3-phase wave example reaching TP1 1.5R + BE shift inside NY open."),
+            // 11. FailureMode
+            mk("FAIL-WICK-TRAP", "FailureMode", "Liquidity Wick-Sweep False Breakout Trap", "RESEARCH", Some("a8d40400dc901bfc"), true, "crates/strategy/src/wave.rs#BENCH-03-WICK-SWEEP-HIGH", "PUBLIC_RESEARCH", "Chasing an unclosed or wick-only break above swing high causes immediate mean-reversion stop-out."),
+            mk("FAIL-NEWS-WHIPSAW", "FailureMode", "Macro Release Two-Way Spread Whipsaw", "RESEARCH", Some("92f33230337781eb"), true, "crates/inference/src/lib.rs#TRAP-CPI", "PUBLIC_RESEARCH", "Entering inside +/-15m of CPI/FOMC/Powell risks 3x spread expansion and gap-through stop fills."),
         ];
         for n in nodes {
             kg.add_node(n);
         }
-        kg.add_edge("INST-ICC", "LES-ICC-S1", "AUTHORED");
-        kg.add_edge("INST-ICC", "LES-ICC-S3", "AUTHORED");
+        kg.add_edge("INST-ICC", "COURSE-ICC-MANUAL", "AUTHORED");
+        kg.add_edge("INST-SAMI", "COURSE-SAMI-SHEETS", "AUTHORED");
+        kg.add_edge("COURSE-ICC-MANUAL", "LES-ICC-S1", "CONTAINS");
+        kg.add_edge("COURSE-ICC-MANUAL", "LES-ICC-S3", "CONTAINS");
+        kg.add_edge("COURSE-ICC-MANUAL", "LES-ICC-S4", "CONTAINS");
         kg.add_edge("LES-ICC-S3", "RULE-BOS-15M", "DEFINES");
         kg.add_edge("LES-ICC-S3", "RULE-FVG", "DEFINES");
         kg.add_edge("LES-ICC-S3", "RULE-CHOCH-5M", "DEFINES");
+        kg.add_edge("LES-ICC-S4", "RULE-RISK-1PCT", "DEFINES");
         kg.add_edge("RULE-BOS-15M", "EXC-WICK", "INVALIDATED_BY");
+        kg.add_edge("RULE-CHOCH-5M", "EXC-OFF-SESSION", "INVALIDATED_BY");
         kg.add_edge("RULE-BOS-15M", "STRAT-V1", "COMPILED_INTO");
         kg.add_edge("RULE-FVG", "STRAT-V1", "COMPILED_INTO");
         kg.add_edge("RULE-CHOCH-5M", "STRAT-V1", "COMPILED_INTO");
-        kg.add_edge("INST-SAMI", "NEWS-TEMPETE", "HYPOTHESIS");
-        kg.add_edge("NEWS-TEMPETE", "EXP-WF-01", "CONTEXT");
+        kg.add_edge("RULE-RISK-1PCT", "STRAT-V1", "COMPILED_INTO");
+        kg.add_edge("COURSE-SAMI-SHEETS", "NEWS-TEMPETE", "HYPOTHESIS");
+        kg.add_edge("NEWS-TEMPETE", "NEWS-US-CPI", "CONTAINS");
+        kg.add_edge("NEWS-US-CPI", "EXP-WF-01", "CONTEXT");
+        kg.add_edge("NEWS-US-CPI", "FAIL-NEWS-WHIPSAW", "RISK_OF");
+        kg.add_edge("EXC-WICK", "FAIL-WICK-TRAP", "PREVENTS");
         kg.add_edge("STRAT-V1", "EXP-WF-01", "EVALUATED_BY");
+        kg.add_edge("STRAT-V1", "TRD-EX-XAU-01", "PRODUCED");
+        kg.add_edge("TRD-EX-XAU-01", "INSTR-XAUUSD", "OBSERVED_ON");
+        kg.add_edge("EXP-WF-01", "INSTR-XAUUSD", "TESTED_ON");
+        kg.add_edge("EXP-WF-01", "INSTR-USDJPY", "TESTED_ON");
+        kg.add_edge("EXP-WF-01", "INSTR-US30", "TESTED_ON");
+        kg.add_edge("EXP-WF-01", "INSTR-MNQ", "TESTED_ON");
         kg
     }
 }
@@ -922,6 +1343,104 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("SSRF_GUARD_BLOCKED"));
+    }
+
+    #[test]
+    fn wave15_hindsight_rebuild_receipt_clustering_and_11_entity_kg_acl_provenance() {
+        // 1. Hindsight schema v2, RecallReceipt, Precision@2, rebuild_index, and clustered reflect
+        let mut mem = HindsightMemory::open_in_memory("http://127.0.0.1:8888").unwrap();
+        assert_eq!(mem.schema_version, "2.0.0");
+        let records = [
+            ("R1", MemoryBank::RejectedSetups, "XAUUSD", 1000, 1000, "XAUUSD 15m wick sweep rejected inside no-trade zone"),
+            ("R2", MemoryBank::Counterexamples, "XAUUSD", 2000, 2000, "XAUUSD wick trap fake breakout during off-session asia"),
+            ("R3", MemoryBank::PaperTrades, "USDJPY", 3000, 3000, "USDJPY clean 15m body BOS FVG continuation hit TP2"),
+            ("R4", MemoryBank::PaperTrades, "XAUUSD", 9000, 9500, "XAUUSD future outcome must stay hidden before 9500"),
+        ];
+        for (id, bank, inst, et, ot, txt) in records {
+            mem.retain(MemoryRecord {
+                id: id.into(),
+                bank,
+                instrument: Some(inst.into()),
+                timeframe: Some("15m".into()),
+                regime: Some("RANGE".into()),
+                strategy_version: "1.0.0".into(),
+                source_hash: "sha256-test".into(),
+                event_time_ms: et,
+                outcome_available_at_ms: ot,
+                confidence: 0.9,
+                content: txt.into(),
+                tags: vec!["TEST".into()],
+            })
+            .unwrap();
+        }
+        assert_eq!(mem.rebuild_index().unwrap(), 4);
+
+        let (hits, receipt) = mem.recall_with_receipt(&RecallQuery {
+            text: "XAUUSD wick sweep rejected".into(),
+            banks: vec![],
+            instrument: Some("XAUUSD".into()),
+            timeframe: None,
+            regime: None,
+            as_of_ms: 5000,
+            top_k: 2,
+        });
+        assert_eq!(hits.len(), 2);
+        // Precision@2 == 1.0 (both top hits are XAUUSD wick/trap records R1 & R2)
+        assert!(hits.iter().all(|h| h.record.id == "R1" || h.record.id == "R2"));
+        assert_eq!(receipt.future_records_blocked, 1);
+        assert_eq!(receipt.returned_count, 2);
+
+        let hyp = mem.reflect("wick", 5000).unwrap();
+        assert!(hyp.proposal.contains("dominant_instrument=XAUUSD"));
+        assert!(hyp.proposal.contains("wick="));
+        let tel = mem.telemetry();
+        assert_eq!(tel.schema_version, "2.0.0");
+        assert!(tel.recall_queries_served >= 2);
+        assert_eq!(tel.total_records, 5);
+
+        // 2. Knowledge Graph contains ALL 11 canonical entity types, 100% verified citations, ACL isolation & provenance chain
+        let mut kg = KnowledgeGraph::seeded_verified();
+        let full = kg.snapshot();
+        let types: HashSet<String> = full.nodes.iter().map(|n| n.node_type.clone()).collect();
+        for required in [
+            "Instructor",
+            "Course",
+            "Lesson",
+            "Rule",
+            "Exception",
+            "Instrument",
+            "NewsEvent",
+            "StrategyVersion",
+            "Experiment",
+            "TradeExample",
+            "FailureMode",
+        ] {
+            assert!(types.contains(required), "missing KG entity type {required}");
+        }
+        // 100% of verified nodes carry BOTH source_hash AND locator!
+        for n in full.nodes.iter().filter(|n| n.verified) {
+            assert!(n.source_hash.is_some(), "verified node {} missing source_hash", n.id);
+            assert!(n.locator.is_some(), "verified node {} missing locator", n.id);
+        }
+
+        // ACL enforcement: allow_private_acl=false hides LOCAL_PRIVATE_COURSE & ACCOUNT_PRIVATE nodes!
+        let public_only = kg.query_graph(None, None, None, false);
+        assert!(public_only.nodes.iter().all(|n| n.acl_scope == "PUBLIC_RESEARCH"));
+        assert!(!public_only.nodes.iter().any(|n| n.id == "COURSE-ICC-MANUAL"));
+        let with_private = kg.query_graph(None, None, None, true);
+        assert!(with_private.nodes.iter().any(|n| n.id == "COURSE-ICC-MANUAL"));
+
+        // Provenance chain from STRAT-V1 reaches back to RULE-BOS-15M -> LES-ICC-S3 -> COURSE-ICC-MANUAL -> INST-ICC
+        let chain = kg.provenance_chain("STRAT-V1", true);
+        let chain_ids: HashSet<String> = chain.iter().map(|n| n.id.clone()).collect();
+        assert!(chain_ids.contains("RULE-BOS-15M"));
+        assert!(chain_ids.contains("LES-ICC-S3"));
+        assert!(chain_ids.contains("INST-ICC"));
+
+        // Dynamic memory record linking creates node + OBSERVED_ON + EVIDENCE_FOR edges
+        kg.link_memory_record(&hits[0].record);
+        let dyn_q = kg.query_graph(Some("FailureMode"), None, Some(&hits[0].record.id), true);
+        assert_eq!(dyn_q.nodes.len(), 1);
     }
 }
 

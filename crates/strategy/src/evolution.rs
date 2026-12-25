@@ -321,11 +321,29 @@ pub struct WalkForwardFoldOutcome {
     pub val_max_dd_pct: f64,
 }
 
+fn default_tp1_rr() -> f64 {
+    1.5
+}
+fn default_tp2_rr() -> f64 {
+    3.0
+}
+fn default_sampler() -> String {
+    "TPE_ADAPTIVE".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvolutionCandidateResult {
     pub candidate_id: String,
     pub generation: usize,
     pub partial_tp1_fraction: f64,
+    #[serde(default = "default_tp1_rr")]
+    pub tp1_rr: f64,
+    #[serde(default = "default_tp2_rr")]
+    pub tp2_rr: f64,
+    #[serde(default)]
+    pub limit_entry_offset_ticks: i64,
+    #[serde(default = "default_sampler")]
+    pub sampler_mode: String,
     pub enforce_session_windows: bool,
     pub slippage_ticks_tested: i64,
     pub oos_mean_expectancy_r: f64,
@@ -333,6 +351,29 @@ pub struct EvolutionCandidateResult {
     pub oos_worst_dd_pct: f64,
     pub fitness_score: f64,
     pub raw_p_value: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BaselineComparisonRow {
+    pub baseline_id: String, // "BUY_AND_HOLD" | "EMA_8_18_CROSSOVER" | "NO_TRADE" | "ICC_CONFLUENCE_FULL"
+    pub description: String,
+    pub total_trades: usize,
+    pub net_pnl_usd: f64,
+    pub return_pct: f64,
+    pub expectancy_r: f64,
+    pub max_drawdown_pct: f64,
+    pub exposure_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutionStressRow {
+    pub scenario_id: String, // "DELAY_1_BAR" | "DELAY_2_BAR" | "MISSING_BARS_10PCT" | "VOLATILE_NEWS_3X" | "OPTIMISTIC_TIEBREAK" | "CONSERVATIVE_TIEBREAK"
+    pub description: String,
+    pub total_trades: usize,
+    pub expectancy_r: f64,
+    pub net_pnl_usd: f64,
+    pub max_drawdown_pct: f64,
+    pub delta_vs_baseline_r: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -372,6 +413,10 @@ pub struct NestedEvolutionReport {
     pub leaderboard: Vec<EvolutionCandidateResult>,
     pub cost_sensitivity: Vec<CostSensitivityCell>,
     pub regime_breakdown: Vec<RegimeStratificationRow>,
+    #[serde(default)]
+    pub baselines: Vec<BaselineComparisonRow>,
+    #[serde(default)]
+    pub execution_stress: Vec<ExecutionStressRow>,
 }
 
 /// Deterministic complementary error function approximation (Abramowitz & Stegun 7.1.26, max err < 1.5e-7).

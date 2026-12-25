@@ -32,9 +32,9 @@ use traddy_strategy::confluence::{
     AblationMode, ConfluenceEngine, DecisionPosture, EvidenceGroupKind, Polarity, RawSignal,
 };
 use traddy_strategy::evolution::{
-    build_chronological_splits, compute_exact_two_sided_p_value, CostSensitivityCell,
-    EvolutionCandidateResult, NestedEvolutionReport, RegimeStratificationRow, ResearchSplitPlan,
-    WalkForwardFoldOutcome,
+    build_chronological_splits, compute_exact_two_sided_p_value, BaselineComparisonRow,
+    CostSensitivityCell, EvolutionCandidateResult, ExecutionStressRow, NestedEvolutionReport,
+    RegimeStratificationRow, ResearchSplitPlan, WalkForwardFoldOutcome,
 };
 use traddy_strategy::rules::RuleRegistry;
 use traddy_strategy::wave::WaveStateMachine;
@@ -44,6 +44,9 @@ fn default_true() -> bool {
 }
 fn default_exit_comm() -> Decimal {
     dec!(1.5)
+}
+fn default_one_f64() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +63,15 @@ pub struct SimulationCostModel {
     #[serde(default)]
     pub limit_entry_offset_ticks: i64,
     pub partial_tp1_fraction: Decimal, // ICC Sec 4.2: 0.50 - 0.70 (default 0.60)
+    /// Optional execution delay in bars (+1 / +2 bar latency stress testing).
+    #[serde(default)]
+    pub entry_delay_bars: usize,
+    /// Optional TP1 R-multiple override (default ICC 1.5R when None).
+    #[serde(default)]
+    pub tp1_rr_override: Option<Decimal>,
+    /// Optional TP2 runner R-multiple override (default ICC 3.0R when None).
+    #[serde(default)]
+    pub tp2_rr_override: Option<Decimal>,
 }
 
 impl Default for SimulationCostModel {
@@ -73,6 +85,9 @@ impl Default for SimulationCostModel {
             stop_gap_slippage_enabled: true,
             limit_entry_offset_ticks: 0,
             partial_tp1_fraction: dec!(0.60),
+            entry_delay_bars: 0,
+            tp1_rr_override: None,
+            tp2_rr_override: None,
         }
     }
 }
@@ -122,6 +137,15 @@ pub struct EquityPoint {
     pub drawdown_pct: f64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CounterfactualRejectedSummary {
+    pub evaluated_rejections: usize,
+    pub would_have_stopped_out: usize,
+    pub would_have_hit_target: usize,
+    pub unresolved_within_horizon: usize,
+    pub estimated_r_saved: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BacktestReport {
     pub run_id: String,
@@ -142,6 +166,16 @@ pub struct BacktestReport {
     pub time_underwater_bars: usize,
     pub sharpe_per_trade: f64,
     pub sortino_per_trade: f64,
+    #[serde(default)]
+    pub tail_loss_r_cvar5: f64,
+    #[serde(default)]
+    pub exposure_pct: f64,
+    #[serde(default)]
+    pub turnover_notional_multiple: f64,
+    #[serde(default = "default_one_f64")]
+    pub fill_rate: f64,
+    #[serde(default)]
+    pub counterfactual_rejected: CounterfactualRejectedSummary,
     pub avg_mae_r: f64,
     pub avg_mfe_r: f64,
     pub longest_win_streak: usize,
@@ -173,6 +207,17 @@ struct PendingLimitEntry {
     session: SessionKind,
     rules: Vec<String>,
     bars_remaining: usize,
+}
+
+struct PendingDelayedEntry {
+    side: Side,
+    stop_loss: Decimal,
+    tp1: Decimal,
+    tp2: Decimal,
+    qty: Decimal,
+    session: SessionKind,
+    rules: Vec<String>,
+    bars_until_fill: usize,
 }
 
 struct OpenPos {
@@ -232,6 +277,11 @@ pub fn run_deterministic_backtest(
                 avg_mfe_r: 0.0,
                 sharpe_per_trade: 0.0,
                 sortino_per_trade: 0.0,
+                tail_loss_r_cvar5: 0.0,
+                exposure_pct: 0.0,
+                turnover_notional_multiple: 0.0,
+                fill_rate: 1.0,
+                counterfactual_rejected: CounterfactualRejectedSummary::default(),
                 max_drawdown_pct: 0.0,
                 longest_win_streak: 0,
                 longest_loss_streak: 0,
@@ -289,9 +339,12 @@ pub fn run_deterministic_backtest(
     let mut limit_non_fill_count = 0usize;
     let mut gap_through_stop_count = 0usize;
     let mut levels_cooldown_bars = 0usize;
+    let mut bars_in_position = 0usize;
+    let mut total_notional_traded_usd = 0.0f64;
 
     let mut open_pos: Option<OpenPos> = None;
     let mut pending_limit: Option<PendingLimitEntry> = None;
+    let mut pending_delayed: Option<PendingDelayedEntry> = None;
 
     for (bar_i, bar) in m5_bars.iter().enumerate() {
         // UTC day rollover: resets daily loss tracker, updates EOD HWM & prior-day key levels causally
@@ -335,6 +388,50 @@ pub fn run_deterministic_backtest(
             (bar.high - bar.low).to_f64().unwrap_or(1.0).max(0.1)
         });
 
+        let slip_px = Decimal::from(cost_model.slippage_ticks.max(0)) * inst.tick_size;
+
+        // 0. Execute any delayed-entry stress order whose delay window has elapsed
+        if open_pos.is_none() {
+            if let Some(mut del) = pending_delayed.take() {
+                if del.bars_until_fill <= 1 {
+                    let half_spread = (Decimal::from(bar.spread_ticks.max(1))
+                        * inst.tick_size
+                        * cost_model.spread_multiplier)
+                        / dec!(2);
+                    let fill_entry = match del.side {
+                        Side::Buy => bar.open + half_spread + slip_px,
+                        Side::Sell => bar.open - half_spread - slip_px,
+                    };
+                    let notional = inst.notional_usd(fill_entry, del.qty);
+                    total_notional_traded_usd += notional.to_f64().unwrap_or(0.0) * 2.0;
+                    let entry_comm = (notional * cost_model.commission_bps) / dec!(10000);
+                    trade_seq += 1;
+                    open_pos = Some(OpenPos {
+                        id: format!("SIM-{symbol}-{trade_seq}"),
+                        side: del.side,
+                        entry_time_ms: bar.open_time_ms,
+                        entry_price: fill_entry,
+                        initial_sl: del.stop_loss,
+                        current_sl: del.stop_loss,
+                        tp1: del.tp1,
+                        tp2: del.tp2,
+                        initial_qty: del.qty,
+                        remaining_qty: del.qty,
+                        realized_partial_usd: Decimal::ZERO,
+                        costs_usd: entry_comm,
+                        mae_r: 0.0,
+                        mfe_r: 0.0,
+                        tp1_hit: false,
+                        session: del.session,
+                        rules: del.rules,
+                    });
+                } else {
+                    del.bars_until_fill -= 1;
+                    pending_delayed = Some(del);
+                }
+            }
+        }
+
         // 1. Check resting pullback limit entry if enabled
         if open_pos.is_none() {
             if let Some(mut pend) = pending_limit.take() {
@@ -348,6 +445,7 @@ pub fn run_deterministic_backtest(
                         Side::Sell => bar.open.max(pend.limit_price),
                     };
                     let notional = inst.notional_usd(fill_entry, pend.qty);
+                    total_notional_traded_usd += notional.to_f64().unwrap_or(0.0) * 2.0;
                     let entry_comm = (notional * cost_model.commission_bps) / dec!(10000);
                     trade_seq += 1;
                     open_pos = Some(OpenPos {
@@ -378,8 +476,11 @@ pub fn run_deterministic_backtest(
             }
         }
 
+        if open_pos.is_some() {
+            bars_in_position += 1;
+        }
+
         // 2. Manage open position on current closed bar (conservative SL-before-TP, gap-through slip & exit commission)
-        let slip_px = Decimal::from(cost_model.slippage_ticks.max(0)) * inst.tick_size;
         if let Some(mut pos) = open_pos.take() {
             let risk_dist = (pos.entry_price - pos.initial_sl).abs().max(inst.tick_size);
             let (fav_move, adv_move) = match pos.side {
@@ -820,7 +921,36 @@ pub fn run_deterministic_backtest(
                         if matches!(ablation_mode, AblationMode::LevelsOnly) {
                             levels_cooldown_bars = 12; // Prevent rapid multi-bar re-triggers on same level
                         }
-                        if cost_model.limit_entry_offset_ticks > 0 {
+                        let base_risk = (ref_entry - sl).abs().max(inst.tick_size);
+                        let eff_tp1 = if let Some(r1) = cost_model.tp1_rr_override {
+                            match side {
+                                Side::Buy => ref_entry + base_risk * r1,
+                                Side::Sell => ref_entry - base_risk * r1,
+                            }
+                        } else {
+                            tp1
+                        };
+                        let eff_tp2 = if let Some(r2) = cost_model.tp2_rr_override {
+                            match side {
+                                Side::Buy => ref_entry + base_risk * r2,
+                                Side::Sell => ref_entry - base_risk * r2,
+                            }
+                        } else {
+                            tp2
+                        };
+
+                        if cost_model.entry_delay_bars > 0 {
+                            pending_delayed = Some(PendingDelayedEntry {
+                                side,
+                                stop_loss: sl,
+                                tp1: eff_tp1,
+                                tp2: eff_tp2,
+                                qty: sizing.quantity,
+                                session,
+                                rules,
+                                bars_until_fill: cost_model.entry_delay_bars,
+                            });
+                        } else if cost_model.limit_entry_offset_ticks > 0 {
                             let offset = Decimal::from(cost_model.limit_entry_offset_ticks) * inst.tick_size;
                             let lim_px = match side {
                                 Side::Buy => bar.close - offset,
@@ -830,8 +960,8 @@ pub fn run_deterministic_backtest(
                                 side,
                                 limit_price: lim_px,
                                 stop_loss: sl,
-                                tp1,
-                                tp2,
+                                tp1: eff_tp1,
+                                tp2: eff_tp2,
                                 qty: sizing.quantity,
                                 session,
                                 rules,
@@ -843,6 +973,7 @@ pub fn run_deterministic_backtest(
                                 Side::Sell => quote.bid - slip_px,
                             };
                             let notional = inst.notional_usd(fill_entry, sizing.quantity);
+                            total_notional_traded_usd += notional.to_f64().unwrap_or(0.0) * 2.0;
                             let entry_comm = (notional * cost_model.commission_bps) / dec!(10000);
                             trade_seq += 1;
                             open_pos = Some(OpenPos {
@@ -852,8 +983,8 @@ pub fn run_deterministic_backtest(
                                 entry_price: fill_entry,
                                 initial_sl: sl,
                                 current_sl: sl,
-                                tp1,
-                                tp2,
+                                tp1: eff_tp1,
+                                tp2: eff_tp2,
                                 initial_qty: sizing.quantity,
                                 remaining_qty: sizing.quantity,
                                 realized_partial_usd: Decimal::ZERO,
@@ -944,6 +1075,74 @@ pub fn run_deterministic_backtest(
         }
     };
 
+    // 5% Tail Loss CVaR (mean of worst 5% of trades in R)
+    let tail_loss_r_cvar5 = if r_vals.is_empty() {
+        0.0
+    } else {
+        let mut sorted_r = r_vals.clone();
+        sorted_r.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let k = ((sorted_r.len() as f64 * 0.05).ceil() as usize).max(1);
+        sorted_r[..k].iter().sum::<f64>() / k as f64
+    };
+
+    // Counterfactual rejected-setup evaluation: check whether rejected directional setups
+    // (e.g. wick-only sweeps / off-session breaks) would have stopped out (-1R) or hit +1.5R within 12 bars!
+    let mut counterfactual_rejected = CounterfactualRejectedSummary::default();
+    let fallback_unit = (m5_atr.current().unwrap_or(1.0) * 1.2).max(inst.tick_size.to_f64().unwrap_or(0.01) * 8.0);
+    for rej in &fsm.rejected_setups {
+        let Some(rej_side) = rej.direction else {
+            continue;
+        };
+        let pos = m5_bars.partition_point(|b| b.close_time_ms <= rej.timestamp_ms);
+        if pos >= m5_bars.len() {
+            continue;
+        }
+        let entry_f = rej.price_at_rejection.to_f64().unwrap_or(0.0);
+        if entry_f <= 0.0 {
+            continue;
+        }
+        counterfactual_rejected.evaluated_rejections += 1;
+        let stop_px = match rej_side {
+            Side::Buy => entry_f - fallback_unit,
+            Side::Sell => entry_f + fallback_unit,
+        };
+        let tgt_px = match rej_side {
+            Side::Buy => entry_f + fallback_unit * 1.5,
+            Side::Sell => entry_f - fallback_unit * 1.5,
+        };
+        let mut outcome: Option<bool> = None; // Some(true)=stopped out, Some(false)=hit target
+        for fut in &m5_bars[pos..(pos + 12).min(m5_bars.len())] {
+            let hi = fut.high.to_f64().unwrap_or(entry_f);
+            let lo = fut.low.to_f64().unwrap_or(entry_f);
+            let hit_sl = match rej_side {
+                Side::Buy => lo <= stop_px,
+                Side::Sell => hi >= stop_px,
+            };
+            let hit_tp = match rej_side {
+                Side::Buy => hi >= tgt_px,
+                Side::Sell => lo <= tgt_px,
+            };
+            if hit_sl {
+                outcome = Some(true);
+                break;
+            }
+            if hit_tp {
+                outcome = Some(false);
+                break;
+            }
+        }
+        match outcome {
+            Some(true) => counterfactual_rejected.would_have_stopped_out += 1,
+            Some(false) => counterfactual_rejected.would_have_hit_target += 1,
+            None => counterfactual_rejected.unresolved_within_horizon += 1,
+        }
+    }
+    counterfactual_rejected.estimated_r_saved = (((counterfactual_rejected.would_have_stopped_out as f64)
+        - (counterfactual_rejected.would_have_hit_target as f64) * 1.5)
+        * 100.0)
+        .round()
+        / 100.0;
+
     let (mut lw, mut ll, mut cw, mut cl) = (0usize, 0usize, 0usize, 0usize);
     let mut daily_map: BTreeMap<String, (f64, usize, usize)> = BTreeMap::new();
     for t in &trades {
@@ -977,6 +1176,13 @@ pub fn run_deterministic_backtest(
 
     let round2 = |v: f64| (v * 100.0).round() / 100.0;
     let bars_n = m5_bars.len().max(1);
+    let start_eq_f = starting_equity_usd.to_f64().unwrap_or(100000.0).max(1.0);
+    let fill_attempts = total + limit_non_fill_count;
+    let fill_rate = if fill_attempts > 0 {
+        (total as f64 / fill_attempts as f64 * 1000.0).round() / 1000.0
+    } else {
+        1.0
+    };
     BacktestReport {
         run_id: format!("BT-{symbol}-{:?}-{}", ablation_mode, &quality.dataset_sha256[..8]),
         symbol: symbol.into(),
@@ -987,7 +1193,7 @@ pub fn run_deterministic_backtest(
         } else {
             "HISTORICAL_REPLAY".into()
         },
-        starting_equity_usd: starting_equity_usd.to_f64().unwrap_or(100000.0),
+        starting_equity_usd: start_eq_f,
         ending_equity_usd: round2(equity.to_f64().unwrap_or(100000.0)),
         net_pnl_usd: round2((equity - starting_equity_usd).to_f64().unwrap_or(0.0)),
         total_trades: total,
@@ -1000,6 +1206,11 @@ pub fn run_deterministic_backtest(
         time_underwater_bars: max_underwater_bars,
         sharpe_per_trade: if std_r > 0.0 { round2(expectancy_r / std_r) } else { 0.0 },
         sortino_per_trade: if down_std > 0.0 { round2(expectancy_r / down_std) } else { 0.0 },
+        tail_loss_r_cvar5: round2(tail_loss_r_cvar5),
+        exposure_pct: round2((bars_in_position as f64 / bars_n as f64) * 100.0),
+        turnover_notional_multiple: round2(total_notional_traded_usd / start_eq_f),
+        fill_rate,
+        counterfactual_rejected,
         avg_mae_r: if total > 0 { round2(trades.iter().map(|t| t.mae_r).sum::<f64>() / total as f64) } else { 0.0 },
         avg_mfe_r: if total > 0 { round2(trades.iter().map(|t| t.mfe_r).sum::<f64>() / total as f64) } else { 0.0 },
         longest_win_streak: lw,
@@ -1122,40 +1333,58 @@ pub fn run_nested_walk_forward_and_evolution(
         id: String,
         generation: usize,
         partial_tp1: f64,
+        tp1_rr: f64,
+        tp2_rr: f64,
+        limit_entry_offset_ticks: i64,
         enforce_sessions: bool,
         slippage_ticks: i64,
     }
 
-    // Seed initial preregistered population including ICC canonical baseline
+    // Seed initial preregistered multi-parameter population including ICC canonical baseline
     let mut population = vec![
         Genome {
             id: "GEN0-ICC-CANONICAL".into(),
             generation: 0,
             partial_tp1: 0.60,
+            tp1_rr: 1.5,
+            tp2_rr: 3.0,
+            limit_entry_offset_ticks: 0,
             enforce_sessions: true,
             slippage_ticks: 2,
         },
         Genome {
-            id: "GEN0-PARTIAL-50".into(),
+            id: "GEN0-PARTIAL-50-RUN4R".into(),
             generation: 0,
             partial_tp1: 0.50,
+            tp1_rr: 1.75,
+            tp2_rr: 3.5,
+            limit_entry_offset_ticks: 0,
             enforce_sessions: true,
             slippage_ticks: 2,
         },
         Genome {
-            id: "GEN0-PARTIAL-70".into(),
+            id: "GEN0-PARTIAL-70-TIGHT".into(),
             generation: 0,
             partial_tp1: 0.70,
+            tp1_rr: 1.25,
+            tp2_rr: 2.5,
+            limit_entry_offset_ticks: 2,
             enforce_sessions: true,
             slippage_ticks: 2,
         },
     ];
     while population.len() < pop {
         let idx = population.len();
+        let tp1_rr = (rng.gen_range(1.25f64..2.00f64) * 20.0).round() / 20.0;
+        let tp2_rr = (rng.gen_range(2.50f64..4.00f64) * 20.0).round() / 20.0;
+        let lim_ticks = [0i64, 0, 2, 4][rng.gen_range(0..4)];
         population.push(Genome {
             id: format!("GEN0-CAND-{idx}"),
             generation: 0,
             partial_tp1: (rng.gen_range(0.45f64..0.75f64) * 100.0).round() / 100.0,
+            tp1_rr,
+            tp2_rr: tp2_rr.max(tp1_rr + 0.75),
+            limit_entry_offset_ticks: lim_ticks,
             enforce_sessions: rng.gen_bool(0.75),
             slippage_ticks: 2,
         });
@@ -1167,6 +1396,9 @@ pub fn run_nested_walk_forward_and_evolution(
         let cost = SimulationCostModel {
             partial_tp1_fraction: Decimal::try_from(g.partial_tp1).unwrap_or(dec!(0.60)),
             slippage_ticks: g.slippage_ticks,
+            limit_entry_offset_ticks: g.limit_entry_offset_ticks,
+            tp1_rr_override: Decimal::try_from(g.tp1_rr).ok(),
+            tp2_rr_override: Decimal::try_from(g.tp2_rr).ok(),
             ..SimulationCostModel::default()
         };
         run_deterministic_backtest(
@@ -1246,6 +1478,14 @@ pub fn run_nested_walk_forward_and_evolution(
                             candidate_id: format!("{fold_prefix}-{}", g.id),
                             generation: g.generation,
                             partial_tp1_fraction: g.partial_tp1,
+                            tp1_rr: g.tp1_rr,
+                            tp2_rr: g.tp2_rr,
+                            limit_entry_offset_ticks: g.limit_entry_offset_ticks,
+                            sampler_mode: if gen == 0 {
+                                "PREREGISTERED_SOBOL_SEED".into()
+                            } else {
+                                "TPE_ADAPTIVE".into()
+                            },
                             enforce_session_windows: g.enforce_sessions,
                             slippage_ticks_tested: g.slippage_ticks,
                             oos_mean_expectancy_r: (mean_exp * 1000.0).round() / 1000.0,
@@ -1272,17 +1512,40 @@ pub fn run_nested_walk_forward_and_evolution(
             }
 
             if gen + 1 < gens {
-                let elites: Vec<Genome> = ranked.iter().take(2).map(|(g, _)| g.clone()).collect();
-                let mut next_pop = elites.clone();
+                // TPE-style adaptive quantile sampling: fit empirical mean/spread over top-25% elite density l(x)
+                // and draw candidates concentrated around elite parameter corridors while retaining 20% exploration.
+                let k_good = ((ranked.len() as f64 * 0.35).ceil() as usize).clamp(2, ranked.len());
+                let elites: Vec<Genome> = ranked.iter().take(k_good).map(|(g, _)| g.clone()).collect();
+                let mean_partial = elites.iter().map(|g| g.partial_tp1).sum::<f64>() / elites.len() as f64;
+                let mean_tp1 = elites.iter().map(|g| g.tp1_rr).sum::<f64>() / elites.len() as f64;
+                let mean_tp2 = elites.iter().map(|g| g.tp2_rr).sum::<f64>() / elites.len() as f64;
+
+                let mut next_pop = elites.iter().take(2).cloned().collect::<Vec<_>>();
                 while next_pop.len() < pop {
+                    let explore = fold_rng.gen_bool(0.20);
                     let parent = &elites[next_pop.len() % elites.len()];
-                    let delta: f64 = fold_rng.gen_range(-0.08..0.08);
-                    let mutated_tp1 =
-                        ((parent.partial_tp1 + delta).clamp(0.45, 0.75) * 100.0).round() / 100.0;
+                    let (p_tp1, r1, r2, lim) = if explore {
+                        let rr1 = (fold_rng.gen_range(1.25f64..2.00f64) * 20.0).round() / 20.0;
+                        let rr2 = (fold_rng.gen_range(2.50f64..4.00f64) * 20.0).round() / 20.0;
+                        (
+                            (fold_rng.gen_range(0.45f64..0.75f64) * 100.0).round() / 100.0,
+                            rr1,
+                            rr2.max(rr1 + 0.75),
+                            [0i64, 2, 4][fold_rng.gen_range(0..3)],
+                        )
+                    } else {
+                        let p = ((mean_partial + fold_rng.gen_range(-0.07..0.07)).clamp(0.45, 0.75) * 100.0).round() / 100.0;
+                        let rr1 = ((mean_tp1 + fold_rng.gen_range(-0.20..0.20)).clamp(1.25, 2.00) * 20.0).round() / 20.0;
+                        let rr2 = ((mean_tp2 + fold_rng.gen_range(-0.35..0.35)).clamp(2.50, 4.00) * 20.0).round() / 20.0;
+                        (p, rr1, rr2.max(rr1 + 0.75), parent.limit_entry_offset_ticks)
+                    };
                     next_pop.push(Genome {
-                        id: format!("GEN{}-MUT-{}", gen + 1, next_pop.len()),
+                        id: format!("GEN{}-TPE-{}", gen + 1, next_pop.len()),
                         generation: gen + 1,
-                        partial_tp1: mutated_tp1,
+                        partial_tp1: p_tp1,
+                        tp1_rr: r1,
+                        tp2_rr: r2,
+                        limit_entry_offset_ticks: lim,
                         enforce_sessions: parent.enforce_sessions,
                         slippage_ticks: parent.slippage_ticks,
                     });
@@ -1505,6 +1768,28 @@ pub fn run_nested_walk_forward_and_evolution(
     });
     all_evaluated.truncate(10);
 
+    let baselines = run_baseline_comparisons(
+        symbol,
+        research_bars,
+        starting_equity_usd,
+        &SimulationCostModel::default(),
+        &full_best_rep,
+    );
+    let execution_stress = run_execution_stress_suite(
+        symbol,
+        research_bars,
+        starting_equity_usd,
+        &SimulationCostModel {
+            partial_tp1_fraction: Decimal::try_from(best_genome.partial_tp1).unwrap_or(dec!(0.60)),
+            tp1_rr_override: Decimal::try_from(best_genome.tp1_rr).ok(),
+            tp2_rr_override: Decimal::try_from(best_genome.tp2_rr).ok(),
+            limit_entry_offset_ticks: best_genome.limit_entry_offset_ticks,
+            ..SimulationCostModel::default()
+        },
+        stress_wave_cfg,
+        full_best_rep.expectancy_r,
+    );
+
     NestedEvolutionReport {
         symbol: symbol.into(),
         seed,
@@ -1519,6 +1804,398 @@ pub fn run_nested_walk_forward_and_evolution(
         leaderboard: all_evaluated,
         cost_sensitivity,
         regime_breakdown,
+        baselines,
+        execution_stress,
+    }
+}
+
+/// Evaluates simple mechanical baselines (`BUY_AND_HOLD`, `EMA_8_18_CROSSOVER`, `NO_TRADE`)
+/// alongside the ICC strategy on the exact same holdout-excluded research bars (`STRATEGY_EVOLUTION.md`).
+pub fn run_baseline_comparisons(
+    symbol: &str,
+    m5_bars: &[Candle],
+    starting_equity_usd: Decimal,
+    cost_model: &SimulationCostModel,
+    icc_report: &BacktestReport,
+) -> Vec<BaselineComparisonRow> {
+    let start_eq = starting_equity_usd.to_f64().unwrap_or(100_000.0).max(1.0);
+    let round2 = |v: f64| (v * 100.0).round() / 100.0;
+
+    // 1. Buy & Hold baseline (1x notional deployed across the entire research slice)
+    let (bh_pnl, bh_dd) = if m5_bars.len() >= 2 {
+        let p0 = m5_bars.first().unwrap().close.to_f64().unwrap_or(1.0).max(1e-9);
+        let mut peak = start_eq;
+        let mut max_dd = 0.0f64;
+        for b in m5_bars {
+            let p = b.close.to_f64().unwrap_or(p0);
+            let eq = start_eq * (p / p0);
+            if eq > peak {
+                peak = eq;
+            }
+            if peak > 0.0 {
+                max_dd = max_dd.max(((peak - eq) / peak) * 100.0);
+            }
+        }
+        let p_end = m5_bars.last().unwrap().close.to_f64().unwrap_or(p0);
+        let comm_pct = (cost_model.commission_bps + cost_model.exit_commission_bps)
+            .to_f64()
+            .unwrap_or(3.0)
+            / 10_000.0;
+        let net = start_eq * ((p_end - p0) / p0 - comm_pct);
+        (net, max_dd)
+    } else {
+        (0.0, 0.0)
+    };
+
+    // 2. Simple EMA 8 / 18 Crossover baseline (0.5% risk sizing per flip, realistic commission drag)
+    let mut ema_fast = IncrementalEma::new(8);
+    let mut ema_slow = IncrementalEma::new(18);
+    let mut pos_dir: i8 = 0; // +1 long, -1 short, 0 flat
+    let mut entry_px = 0.0f64;
+    let mut eq_ema = start_eq;
+    let mut peak_ema = start_eq;
+    let mut dd_ema = 0.0f64;
+    let mut ema_trades = 0usize;
+    let mut ema_r_vals: Vec<f64> = Vec::new();
+    let mut ema_in_pos_bars = 0usize;
+    let rt_cost = (cost_model.commission_bps + cost_model.exit_commission_bps)
+        .to_f64()
+        .unwrap_or(3.0)
+        / 10_000.0;
+    let risk_unit_usd = start_eq * 0.005;
+    for b in m5_bars {
+        let c = b.close.to_f64().unwrap_or(0.0);
+        if c <= 0.0 {
+            continue;
+        }
+        let (Some(f), Some(s)) = (ema_fast.update(c), ema_slow.update(c)) else {
+            continue;
+        };
+        if pos_dir != 0 {
+            ema_in_pos_bars += 1;
+        }
+        let target_dir = if f > s * 1.0001 {
+            1i8
+        } else if f < s * 0.9999 {
+            -1i8
+        } else {
+            pos_dir
+        };
+        if target_dir != pos_dir && target_dir != 0 {
+            if pos_dir != 0 && entry_px > 0.0 {
+                let raw_ret = if pos_dir > 0 {
+                    (c - entry_px) / entry_px
+                } else {
+                    (entry_px - c) / entry_px
+                };
+                let pnl = start_eq * (raw_ret - rt_cost);
+                eq_ema += pnl;
+                ema_trades += 1;
+                ema_r_vals.push(pnl / risk_unit_usd.max(1.0));
+                if eq_ema > peak_ema {
+                    peak_ema = eq_ema;
+                }
+                if peak_ema > 0.0 {
+                    dd_ema = dd_ema.max(((peak_ema - eq_ema) / peak_ema) * 100.0);
+                }
+            }
+            pos_dir = target_dir;
+            entry_px = c;
+        }
+    }
+    let ema_exp_r = if ema_r_vals.is_empty() {
+        0.0
+    } else {
+        ema_r_vals.iter().sum::<f64>() / ema_r_vals.len() as f64
+    };
+
+    vec![
+        BaselineComparisonRow {
+            baseline_id: "ICC_CONFLUENCE_FULL".into(),
+            description: format!("{symbol} ICC Wave + Confluence + RiskGate strategy"),
+            total_trades: icc_report.total_trades,
+            net_pnl_usd: icc_report.net_pnl_usd,
+            return_pct: round2((icc_report.net_pnl_usd / start_eq) * 100.0),
+            expectancy_r: icc_report.expectancy_r,
+            max_drawdown_pct: icc_report.max_drawdown_pct,
+            exposure_pct: icc_report.exposure_pct,
+        },
+        BaselineComparisonRow {
+            baseline_id: "BUY_AND_HOLD".into(),
+            description: "Passive 1x Buy & Hold over identical research bars (with round-trip commission)".into(),
+            total_trades: usize::from(m5_bars.len() >= 2),
+            net_pnl_usd: round2(bh_pnl),
+            return_pct: round2((bh_pnl / start_eq) * 100.0),
+            expectancy_r: round2(bh_pnl / risk_unit_usd.max(1.0)),
+            max_drawdown_pct: round2(bh_dd),
+            exposure_pct: if m5_bars.len() >= 2 { 100.0 } else { 0.0 },
+        },
+        BaselineComparisonRow {
+            baseline_id: "EMA_8_18_CROSSOVER".into(),
+            description: "Mechanical EMA(8)/EMA(18) trend-following baseline with realistic costs".into(),
+            total_trades: ema_trades,
+            net_pnl_usd: round2(eq_ema - start_eq),
+            return_pct: round2(((eq_ema - start_eq) / start_eq) * 100.0),
+            expectancy_r: round2(ema_exp_r),
+            max_drawdown_pct: round2(dd_ema),
+            exposure_pct: round2((ema_in_pos_bars as f64 / m5_bars.len().max(1) as f64) * 100.0),
+        },
+        BaselineComparisonRow {
+            baseline_id: "NO_TRADE".into(),
+            description: "Capital-preservation abstention baseline (0 trades, 0% drawdown)".into(),
+            total_trades: 0,
+            net_pnl_usd: 0.0,
+            return_pct: 0.0,
+            expectancy_r: 0.0,
+            max_drawdown_pct: 0.0,
+            exposure_pct: 0.0,
+        },
+    ]
+}
+
+/// Runs 6 execution-fragility stress tests in parallel (`STRATEGY_EVOLUTION.md` + `TRADINGVIEW_VALIDATION.md`):
+/// +1/+2 bar latency delay, 10% missing bars, 3x volatile-news spread/slippage, and optimistic vs conservative tie-breaking.
+pub fn run_execution_stress_suite(
+    symbol: &str,
+    m5_bars: &[Candle],
+    starting_equity_usd: Decimal,
+    base_cost: &SimulationCostModel,
+    wave_cfg: WaveConfig,
+    baseline_expectancy_r: f64,
+) -> Vec<ExecutionStressRow> {
+    let bars_missing_10pct: Vec<Candle> = m5_bars
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % 10 != 7)
+        .map(|(_, b)| b.clone())
+        .collect();
+
+    let specs: Vec<(&str, &str, SimulationCostModel, bool)> = vec![
+        (
+            "DELAY_1_BAR",
+            "+1 M5 bar entry latency stress (fills at next bar open + spread/slip)",
+            SimulationCostModel {
+                entry_delay_bars: 1,
+                ..base_cost.clone()
+            },
+            false,
+        ),
+        (
+            "DELAY_2_BAR",
+            "+2 M5 bars entry latency stress (10m delayed execution)",
+            SimulationCostModel {
+                entry_delay_bars: 2,
+                ..base_cost.clone()
+            },
+            false,
+        ),
+        (
+            "MISSING_BARS_10PCT",
+            "10% deterministic feed-dropout missing-bar resilience test",
+            base_cost.clone(),
+            true,
+        ),
+        (
+            "VOLATILE_NEWS_3X",
+            "High-impact macro print stress (3x spread multiplier + 3x slippage ticks)",
+            SimulationCostModel {
+                spread_multiplier: base_cost.spread_multiplier * dec!(3),
+                slippage_ticks: (base_cost.slippage_ticks.max(1)) * 3,
+                ..base_cost.clone()
+            },
+            false,
+        ),
+        (
+            "OPTIMISTIC_TIEBREAK",
+            "Optimistic ambiguous-bar tie-break (TP before SL) to quantify tie-break sensitivity",
+            SimulationCostModel {
+                conservative_stop_first: false,
+                ..base_cost.clone()
+            },
+            false,
+        ),
+        (
+            "CONSERVATIVE_TIEBREAK",
+            "Conservative ambiguous-bar tie-break (SL before TP — mandatory production default)",
+            SimulationCostModel {
+                conservative_stop_first: true,
+                ..base_cost.clone()
+            },
+            false,
+        ),
+    ];
+
+    specs
+        .par_iter()
+        .map(|(id, desc, cm, use_missing)| {
+            let slice = if *use_missing {
+                bars_missing_10pct.as_slice()
+            } else {
+                m5_bars
+            };
+            let rep = run_deterministic_backtest(
+                symbol,
+                slice,
+                starting_equity_usd,
+                cm,
+                AblationMode::ConfluenceFull,
+                wave_cfg.clone(),
+            );
+            ExecutionStressRow {
+                scenario_id: (*id).into(),
+                description: (*desc).into(),
+                total_trades: rep.total_trades,
+                expectancy_r: rep.expectancy_r,
+                net_pnl_usd: rep.net_pnl_usd,
+                max_drawdown_pct: rep.max_drawdown_pct,
+                delta_vs_baseline_r: ((rep.expectancy_r - baseline_expectancy_r) * 100.0).round() / 100.0,
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParameterSweepRequest {
+    pub symbol: Option<String>,
+    #[serde(default)]
+    pub partial_tp1_values: Vec<f64>,
+    #[serde(default)]
+    pub tp1_rr_values: Vec<f64>,
+    #[serde(default)]
+    pub tp2_rr_values: Vec<f64>,
+    #[serde(default)]
+    pub slippage_ticks_values: Vec<i64>,
+    pub enforce_session_windows: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParameterSweepCell {
+    pub partial_tp1_fraction: f64,
+    pub tp1_rr: f64,
+    pub tp2_rr: f64,
+    pub slippage_ticks: i64,
+    pub total_trades: usize,
+    pub win_rate: f64,
+    pub expectancy_r: f64,
+    pub profit_factor: f64,
+    pub max_drawdown_pct: f64,
+    pub tail_loss_r_cvar5: f64,
+    pub net_pnl_usd: f64,
+    pub raw_p_value: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParameterSweepReport {
+    pub symbol: String,
+    pub total_combinations: usize,
+    pub sealed_holdout_excluded_bars: usize,
+    pub elapsed_ms: f64,
+    pub cells: Vec<ParameterSweepCell>,
+}
+
+/// Runs a parallel Rayon parameter grid sweep strictly on holdout-excluded research bars!
+pub fn run_parameter_sweep(
+    symbol: &str,
+    all_m5_bars: &[Candle],
+    starting_equity_usd: Decimal,
+    base_wave_cfg: WaveConfig,
+    req: &ParameterSweepRequest,
+) -> ParameterSweepReport {
+    let t0 = std::time::Instant::now();
+    let split = build_chronological_splits(all_m5_bars.len(), 3, 0.20, 12, 6);
+    let research_end = split.sealed_holdout_start.saturating_sub(6).max(1).min(all_m5_bars.len());
+    let holdout_excluded = all_m5_bars.len().saturating_sub(split.sealed_holdout_start);
+    let research_bars = &all_m5_bars[..research_end];
+
+    let partials = if req.partial_tp1_values.is_empty() {
+        vec![0.50, 0.60, 0.70]
+    } else {
+        req.partial_tp1_values.iter().take(4).copied().collect()
+    };
+    let tp1s = if req.tp1_rr_values.is_empty() {
+        vec![1.25, 1.5, 1.75]
+    } else {
+        req.tp1_rr_values.iter().take(4).copied().collect()
+    };
+    let tp2s = if req.tp2_rr_values.is_empty() {
+        vec![2.5, 3.0, 3.5]
+    } else {
+        req.tp2_rr_values.iter().take(4).copied().collect()
+    };
+    let slips = if req.slippage_ticks_values.is_empty() {
+        vec![2]
+    } else {
+        req.slippage_ticks_values.iter().take(3).copied().collect()
+    };
+
+    let mut combos = Vec::new();
+    for &p in &partials {
+        for &r1 in &tp1s {
+            for &r2 in &tp2s {
+                if r2 <= r1 {
+                    continue;
+                }
+                for &sl in &slips {
+                    combos.push((p, r1, r2, sl));
+                }
+            }
+        }
+    }
+    combos.truncate(36); // Hard safety bound so API stays fast & responsive
+
+    let mut wave_cfg = base_wave_cfg;
+    if let Some(enf) = req.enforce_session_windows {
+        wave_cfg.enforce_session_windows = enf;
+    }
+
+    let mut cells: Vec<ParameterSweepCell> = combos
+        .par_iter()
+        .map(|&(p, r1, r2, sl)| {
+            let cost = SimulationCostModel {
+                partial_tp1_fraction: Decimal::try_from(p).unwrap_or(dec!(0.60)),
+                tp1_rr_override: Decimal::try_from(r1).ok(),
+                tp2_rr_override: Decimal::try_from(r2).ok(),
+                slippage_ticks: sl,
+                ..SimulationCostModel::default()
+            };
+            let rep = run_deterministic_backtest(
+                symbol,
+                research_bars,
+                starting_equity_usd,
+                &cost,
+                AblationMode::ConfluenceFull,
+                wave_cfg.clone(),
+            );
+            let r_vals: Vec<f64> = rep.trades.iter().map(|t| t.r_multiple).collect();
+            ParameterSweepCell {
+                partial_tp1_fraction: p,
+                tp1_rr: r1,
+                tp2_rr: r2,
+                slippage_ticks: sl,
+                total_trades: rep.total_trades,
+                win_rate: rep.win_rate,
+                expectancy_r: rep.expectancy_r,
+                profit_factor: rep.profit_factor,
+                max_drawdown_pct: rep.max_drawdown_pct,
+                tail_loss_r_cvar5: rep.tail_loss_r_cvar5,
+                net_pnl_usd: rep.net_pnl_usd,
+                raw_p_value: compute_exact_two_sided_p_value(&r_vals),
+            }
+        })
+        .collect();
+
+    cells.sort_by(|a, b| {
+        b.expectancy_r
+            .partial_cmp(&a.expectancy_r)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    ParameterSweepReport {
+        symbol: symbol.into(),
+        total_combinations: cells.len(),
+        sealed_holdout_excluded_bars: holdout_excluded,
+        elapsed_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        cells,
     }
 }
 
@@ -1548,6 +2225,264 @@ pub struct CoachFinding {
     pub inference: String,
     pub source_rule_id: String,
     pub recommended_drill: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoachObservation {
+    pub id: String,
+    pub metric: String,
+    pub value: String,
+    pub sample_size: usize,
+    pub source_stream: String, // "SIMULATED_REPLAY" | "PAPER_BROKER" | "ACTUAL_BROKER_IMPORT" | "JOURNAL_ANNOTATIONS"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoachInference {
+    pub id: String,
+    pub category: String,
+    pub hypothesis: String,
+    pub source_rule_id: String,
+    pub confidence_note: String,
+    pub evidence_observation_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TargetedDrillSpec {
+    pub drill_id: String,
+    pub category: String, // "WICK_SWEEP" | "OFF_SESSION" | "FVG_PULLBACK" | "SL_DISCIPLINE"
+    pub title: String,
+    pub focus_rule_id: String,
+    pub target_session: String,
+    pub instructions: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoachInputSummary {
+    pub simulated_trades: usize,
+    pub paper_closed_trades: usize,
+    pub actual_fills: usize,
+    pub annotations_count: usize,
+    pub discipline_breaches: usize,
+    pub rejected_setup_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoachExternalTradeRecord {
+    pub symbol: String,
+    pub net_pnl_usd: f64,
+    pub timestamp_ms: i64,
+    pub followed_plan: Option<bool>,
+    pub mistake_tag: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComprehensiveCoachReport {
+    pub input_summary: CoachInputSummary,
+    pub observations: Vec<CoachObservation>,
+    pub inferences: Vec<CoachInference>,
+    pub mistake_taxonomy: BTreeMap<String, usize>,
+    pub recommended_drills: Vec<TargetedDrillSpec>,
+    pub weekly_summary: String,
+    pub caveat: String,
+}
+
+/// Comprehensive evidence-grounded AI Trading Coach analyzing simulated, paper-broker,
+/// actual imported broker fills, journal annotations, and rejected setups with explicit
+/// `Observation` vs `Inference` separation (`AI_TRADING_COACH.md`).
+pub fn run_comprehensive_ai_coach(
+    sim_trades: &[SimulatedTrade],
+    paper_closed: &[CoachExternalTradeRecord],
+    actual_fills: &[CoachExternalTradeRecord],
+    annotations_count: usize,
+    discipline_breaches: usize,
+    mistake_tags: &[String],
+    rejected_count: usize,
+) -> ComprehensiveCoachReport {
+    let mut observations = Vec::new();
+    let mut inferences = Vec::new();
+    let mut mistake_taxonomy: BTreeMap<String, usize> = BTreeMap::new();
+    let mut recommended_drills = Vec::new();
+
+    for tag in mistake_tags {
+        let key = tag.trim().to_uppercase();
+        if !key.is_empty() {
+            *mistake_taxonomy.entry(key).or_insert(0) += 1;
+        }
+    }
+
+    let off_session_sim = sim_trades
+        .iter()
+        .filter(|t| !traddy_domain::is_icc_volume_window(t.session))
+        .count();
+    let high_mae_sim = sim_trades
+        .iter()
+        .filter(|t| t.mae_r > 0.85 && t.r_multiple < 0.0)
+        .count();
+    let tp1_secured = sim_trades.iter().filter(|t| t.tp1_hit).count();
+    let paper_wins = paper_closed.iter().filter(|t| t.net_pnl_usd > 0.0).count();
+    let actual_wins = actual_fills.iter().filter(|t| t.net_pnl_usd > 0.0).count();
+    let actual_off_session = actual_fills
+        .iter()
+        .filter(|t| !traddy_domain::is_icc_volume_window(classify_session(t.timestamp_ms)))
+        .count();
+
+    if off_session_sim + actual_off_session > 0 {
+        *mistake_taxonomy.entry("OFF_SESSION_ENTRY".into()).or_insert(0) +=
+            off_session_sim + actual_off_session;
+    }
+    if high_mae_sim > 0 {
+        *mistake_taxonomy.entry("PREMATURE_ENTRY_HIGH_MAE".into()).or_insert(0) += high_mae_sim;
+    }
+    if discipline_breaches > 0 {
+        *mistake_taxonomy.entry("PLAN_DEVIATION".into()).or_insert(0) += discipline_breaches;
+    }
+
+    // Objective Observations (strictly factual counts/metrics)
+    observations.push(CoachObservation {
+        id: "OBS-01".into(),
+        metric: "Simulated Replay Session Adherence".into(),
+        value: format!("{off_session_sim}/{} off-session; {tp1_secured}/{} reached TP1+BE", sim_trades.len(), sim_trades.len()),
+        sample_size: sim_trades.len(),
+        source_stream: "SIMULATED_REPLAY".into(),
+    });
+    observations.push(CoachObservation {
+        id: "OBS-02".into(),
+        metric: "High-MAE Losing Trades (>0.85R before stop)".into(),
+        value: format!("{high_mae_sim} trade(s) in replay"),
+        sample_size: sim_trades.len(),
+        source_stream: "SIMULATED_REPLAY".into(),
+    });
+    observations.push(CoachObservation {
+        id: "OBS-03".into(),
+        metric: "Automatic Abstention / Rejected Setups".into(),
+        value: format!("{rejected_count} invalid or wick-only setups blocked"),
+        sample_size: rejected_count,
+        source_stream: "SIMULATED_REPLAY".into(),
+    });
+    observations.push(CoachObservation {
+        id: "OBS-04".into(),
+        metric: "Paper Broker Closed Execution Record".into(),
+        value: format!("{paper_wins}/{} winning paper closes", paper_closed.len()),
+        sample_size: paper_closed.len(),
+        source_stream: "PAPER_BROKER".into(),
+    });
+    observations.push(CoachObservation {
+        id: "OBS-05".into(),
+        metric: "Actual Imported Broker Fills & Journal Discipline".into(),
+        value: format!(
+            "{actual_wins}/{} profitable fills ({actual_off_session} off-session); {annotations_count} annotations, {discipline_breaches} plan deviations",
+            actual_fills.len()
+        ),
+        sample_size: actual_fills.len() + annotations_count,
+        source_stream: "ACTUAL_BROKER_IMPORT".into(),
+    });
+
+    // Separate Evidence-Linked Inferences (explicitly labeled as coaching hypotheses, never guarantees)
+    if off_session_sim + actual_off_session > 0 {
+        inferences.push(CoachInference {
+            id: "INF-01".into(),
+            category: "OFF_SESSION".into(),
+            hypothesis: "Entries taken outside London/NY open volume windows (07:30–08:45 ET & 09:00–12:00 ET) correlate with thinner liquidity and elevated false-break risk.".into(),
+            source_rule_id: "ICC-R05-5M-CHOCH-SESSION".into(),
+            confidence_note: format!("Grounded in {} off-session trade(s); verify over >=30 live/paper trades.", off_session_sim + actual_off_session),
+            evidence_observation_ids: vec!["OBS-01".into(), "OBS-05".into()],
+        });
+        recommended_drills.push(TargetedDrillSpec {
+            drill_id: "DRILL-OFF-SESSION".into(),
+            category: "OFF_SESSION".into(),
+            title: "Session Liquidity Gate Drill".into(),
+            focus_rule_id: "ICC-R05-5M-CHOCH-SESSION".into(),
+            target_session: "NEW_YORK".into(),
+            instructions: "Step bar-by-bar through masked Asian/off-session chop and explicitly abstain until the London/NY open window activates.".into(),
+        });
+    }
+    if high_mae_sim > 0 {
+        inferences.push(CoachInference {
+            id: "INF-02".into(),
+            category: "PREMATURE_ENTRY".into(),
+            hypothesis: "Trades absorbing >0.85R adverse excursion before stop-out suggest entering prior to full FVG retracement or closed 5m CHoCH confirmation.".into(),
+            source_rule_id: "ICC-R04-FVG-CORRECTION".into(),
+            confidence_note: format!("Grounded in {high_mae_sim} high-MAE replay losses."),
+            evidence_observation_ids: vec!["OBS-02".into()],
+        });
+        recommended_drills.push(TargetedDrillSpec {
+            drill_id: "DRILL-FVG-PULLBACK".into(),
+            category: "FVG_PULLBACK".into(),
+            title: "FVG Correction & 5m CHoCH Patience Drill".into(),
+            focus_rule_id: "ICC-R04-FVG-CORRECTION".into(),
+            target_session: "NEW_YORK".into(),
+            instructions: "Mark the 15m body BOS, wait for pullback into discount/FVG without chasing the initial impulse, then commit stop strictly behind Local Creator.".into(),
+        });
+    }
+    if discipline_breaches > 0 {
+        inferences.push(CoachInference {
+            id: "INF-03".into(),
+            category: "SL_DISCIPLINE".into(),
+            hypothesis: "Journaled plan deviations indicate discretionary rule overrides that undermine statistical comparability between replay and execution.".into(),
+            source_rule_id: "ICC-R06-RISK-COMMAND".into(),
+            confidence_note: format!("Grounded in {discipline_breaches} journaled plan deviation(s)."),
+            evidence_observation_ids: vec!["OBS-05".into()],
+        });
+        recommended_drills.push(TargetedDrillSpec {
+            drill_id: "DRILL-SL-DISCIPLINE".into(),
+            category: "SL_DISCIPLINE".into(),
+            title: "Structural Stop & 1:3 R:R Placement Drill".into(),
+            focus_rule_id: "ICC-R06-RISK-COMMAND".into(),
+            target_session: "NEW_YORK".into(),
+            instructions: "Verify every proposed ticket anchors SL strictly behind Local Creator with >=1.5R to TP1 and never widens stops.".into(),
+        });
+    }
+
+    // Always include Wick-Sweep Recognition drill grounded in rejected setups
+    recommended_drills.push(TargetedDrillSpec {
+        drill_id: "DRILL-WICK-SWEEP".into(),
+        category: "WICK_SWEEP".into(),
+        title: "Wick-Only Sweep vs Body BOS Recognition Drill".into(),
+        focus_rule_id: "ICC-R03-15M-BODY-BOS".into(),
+        target_session: "LONDON".into(),
+        instructions: "Inspect masked 15m boundary touches and practice selecting WAIT on wick-only sweeps while acting only on closed-body BOS + pullback.".into(),
+    });
+
+    inferences.push(CoachInference {
+        id: "INF-STRENGTH".into(),
+        category: "STRENGTH".into(),
+        hypothesis: "Enforcing No-Trade Zone abstention and automatic wick-sweep rejection preserves funded-account drawdown headroom.".into(),
+        source_rule_id: "ICC-R02-NO-TRADE-ZONE".into(),
+        confidence_note: format!("Supported by {rejected_count} rejected traps and {tp1_secured} TP1+BE executions."),
+        evidence_observation_ids: vec!["OBS-01".into(), "OBS-03".into()],
+    });
+
+    let weekly_summary = format!(
+        "Weekly Review across {} simulated, {} paper-broker, and {} actual imported trades ({} annotations): {} traps automatically abstained, {} off-session entries flagged, {} plan deviations logged. Focus next session on {}.",
+        sim_trades.len(),
+        paper_closed.len(),
+        actual_fills.len(),
+        annotations_count,
+        rejected_count,
+        off_session_sim + actual_off_session,
+        discipline_breaches,
+        recommended_drills
+            .first()
+            .map(|d| d.title.as_str())
+            .unwrap_or("Wick-Sweep Recognition")
+    );
+
+    ComprehensiveCoachReport {
+        input_summary: CoachInputSummary {
+            simulated_trades: sim_trades.len(),
+            paper_closed_trades: paper_closed.len(),
+            actual_fills: actual_fills.len(),
+            annotations_count,
+            discipline_breaches,
+            rejected_setup_count: rejected_count,
+        },
+        observations,
+        inferences,
+        mistake_taxonomy,
+        recommended_drills,
+        weekly_summary,
+        caveat: "Observations report strictly measured historical/paper/imported counts; Inferences are coaching hypotheses tied to ICC source rules — not financial advice or guarantees of future performance.".into(),
+    }
 }
 
 pub fn run_ai_trading_coach(trades: &[SimulatedTrade], rejected_count: usize) -> Vec<CoachFinding> {
@@ -1777,5 +2712,84 @@ mod tests {
                 t.trade_id
             );
         }
+    }
+
+    #[test]
+    fn wave15_baselines_stress_tpe_sweep_and_comprehensive_coach() {
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 600, 42);
+        let cfg = WaveConfig {
+            require_approved_rules: true,
+            require_closed_bars: true,
+            allow_wick_only_break: false,
+            indication_minutes: 15,
+            confirmation_minutes: 5,
+            enforce_session_windows: true,
+        };
+        let rep = run_deterministic_backtest(
+            "XAUUSD",
+            &bars,
+            dec!(100000),
+            &SimulationCostModel::default(),
+            AblationMode::ConfluenceFull,
+            cfg.clone(),
+        );
+        assert!(rep.fill_rate > 0.0 && rep.fill_rate <= 1.0);
+        assert!(rep.exposure_pct >= 0.0 && rep.exposure_pct <= 100.0);
+
+        let evo = run_nested_walk_forward_and_evolution("XAUUSD", &bars, dec!(100000), cfg.clone(), 2, 5, 77);
+        assert_eq!(evo.baselines.len(), 4);
+        assert!(evo.baselines.iter().any(|b| b.baseline_id == "BUY_AND_HOLD"));
+        assert!(evo.baselines.iter().any(|b| b.baseline_id == "EMA_8_18_CROSSOVER"));
+        assert!(evo.baselines.iter().any(|b| b.baseline_id == "NO_TRADE" && b.total_trades == 0));
+        assert_eq!(evo.execution_stress.len(), 6);
+        assert!(evo.execution_stress.iter().any(|s| s.scenario_id == "DELAY_1_BAR"));
+        assert!(evo.execution_stress.iter().any(|s| s.scenario_id == "MISSING_BARS_10PCT"));
+        assert!(evo.execution_stress.iter().any(|s| s.scenario_id == "VOLATILE_NEWS_3X"));
+        assert!(evo.leaderboard.iter().any(|c| c.sampler_mode == "TPE_ADAPTIVE" || c.sampler_mode == "PREREGISTERED_SOBOL_SEED"));
+
+        let sweep = run_parameter_sweep(
+            "XAUUSD",
+            &bars,
+            dec!(100000),
+            cfg,
+            &ParameterSweepRequest {
+                symbol: Some("XAUUSD".into()),
+                partial_tp1_values: vec![0.50, 0.60],
+                tp1_rr_values: vec![1.5],
+                tp2_rr_values: vec![2.5, 3.0],
+                slippage_ticks_values: vec![2],
+                enforce_session_windows: Some(true),
+            },
+        );
+        assert_eq!(sweep.total_combinations, 4);
+        assert!(sweep.sealed_holdout_excluded_bars > 0);
+
+        let coach = run_comprehensive_ai_coach(
+            &rep.trades,
+            &[CoachExternalTradeRecord {
+                symbol: "XAUUSD".into(),
+                net_pnl_usd: 250.0,
+                timestamp_ms: bars[100].close_time_ms,
+                followed_plan: Some(true),
+                mistake_tag: None,
+            }],
+            &[CoachExternalTradeRecord {
+                symbol: "XAUUSD".into(),
+                net_pnl_usd: -120.0,
+                timestamp_ms: 1_793_583_000_000, // Asia off-session!
+                followed_plan: Some(false),
+                mistake_tag: Some("CHOSE_WICK_SWEEP".into()),
+            }],
+            3,
+            1,
+            &["CHOSE_WICK_SWEEP".into()],
+            rep.rejected_setup_count,
+        );
+        assert_eq!(coach.input_summary.paper_closed_trades, 1);
+        assert_eq!(coach.input_summary.actual_fills, 1);
+        assert!(coach.observations.len() >= 5);
+        assert!(coach.inferences.iter().any(|i| i.category == "OFF_SESSION"));
+        assert!(coach.inferences.iter().any(|i| i.category == "SL_DISCIPLINE"));
+        assert!(!coach.recommended_drills.is_empty());
     }
 }

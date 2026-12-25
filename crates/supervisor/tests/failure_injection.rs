@@ -1805,6 +1805,140 @@ async fn wave14_market_state_wave_benchmark_news_catalog_and_twin_seek_e2e() {
     server.abort();
 }
 
+#[tokio::test]
+async fn wave15_quant_lab_coach_blind_step_calibration_kg_and_forward_parity_e2e() {
+    let tmp = unique_temp_dir("wave15-e2e");
+    let data_dir = tmp.to_string_lossy().to_string();
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // 1. Evolution returns baselines & execution stress suites + multi-param TPE genomes
+    let evo_req = serde_json::json!({"symbol": "XAUUSD", "generations": 2, "population_size": 4, "seed": 42}).to_string();
+    let (code, evo_body) = send_http_request(addr, "POST", "/api/evolution/run", Some(&evo_req)).await;
+    assert_eq!(code, 200, "evolution failed: {evo_body}");
+    let evo: serde_json::Value = serde_json::from_str(&evo_body).unwrap();
+    assert!(evo["evolution"]["baselines"].as_array().unwrap().len() >= 4);
+    assert!(evo["evolution"]["execution_stress"].as_array().unwrap().len() >= 6);
+
+    // 2. Parameter Sweep Grid endpoint (holdout sealed)
+    let sweep_req = serde_json::json!({
+        "symbol": "XAUUSD",
+        "partial_tp1_values": [0.5, 0.7],
+        "tp1_rr_values": [1.5, 2.0],
+        "tp2_rr_values": [3.0],
+        "slippage_ticks_values": [1]
+    })
+    .to_string();
+    let (code, sw_body) = send_http_request(addr, "POST", "/api/backtest/sweep", Some(&sweep_req)).await;
+    assert_eq!(code, 200, "sweep failed: {sw_body}");
+    let sw: serde_json::Value = serde_json::from_str(&sw_body).unwrap();
+    assert!(sw["sealed_holdout_excluded_bars"].as_u64().unwrap() > 0);
+    assert_eq!(sw["cells"].as_array().unwrap().len(), 4);
+
+    // 3. Comprehensive AI Coach Report (observations vs inferences + targeted drills)
+    let (code, coach_body) = send_http_request(addr, "GET", "/api/coach/report?symbol=XAUUSD", None).await;
+    assert_eq!(code, 200, "coach report failed: {coach_body}");
+    let coach: serde_json::Value = serde_json::from_str(&coach_body).unwrap();
+    assert!(!coach["observations"].as_array().unwrap().is_empty());
+    assert!(!coach["inferences"].as_array().unwrap().is_empty());
+    assert!(!coach["recommended_drills"].as_array().unwrap().is_empty());
+
+    // 4. Targeted Blind Practice + Masked Step Playback + R:R grading
+    let (code, bp_body) = send_http_request(
+        addr,
+        "GET",
+        "/api/coach/blind-practice?seed=11&category=WICK_SWEEP",
+        None,
+    )
+    .await;
+    assert_eq!(code, 200, "blind practice start failed: {bp_body}");
+    let bp: serde_json::Value = serde_json::from_str(&bp_body).unwrap();
+    assert_eq!(bp["category"], "WICK_SWEEP");
+    let drill_id = bp["drill_id"].as_str().unwrap().to_string();
+
+    let step_req = serde_json::json!({"drill_id": drill_id, "steps": 2}).to_string();
+    let (code, step_body) = send_http_request(addr, "POST", "/api/coach/blind-practice/step", Some(&step_req)).await;
+    assert_eq!(code, 200, "blind step failed: {step_body}");
+    let stp: serde_json::Value = serde_json::from_str(&step_body).unwrap();
+    assert_eq!(stp["advanced_by_bars"], 2);
+    assert!(stp["hidden_future_bars_available"].as_u64().unwrap() >= 12);
+
+    let sub_req = serde_json::json!({
+        "drill_id": bp["drill_id"],
+        "decision": "BUY",
+        "stop_offset_pts": 1.0,
+        "target_offset_pts": 2.5
+    })
+    .to_string();
+    let (code, sub_body) = send_http_request(addr, "POST", "/api/coach/blind-practice/submit", Some(&sub_req)).await;
+    assert_eq!(code, 200, "blind submit failed: {sub_body}");
+    let sub: serde_json::Value = serde_json::from_str(&sub_body).unwrap();
+    assert_eq!(sub["planned_rr"], 2.5);
+    assert!(sub["sl_discipline_note"].as_str().unwrap().contains("2.50R"));
+    assert!(sub["revealed_future_bars"][0]["masked_close"].as_str().is_some());
+
+    // 5. Swarm Calibration returns Platt calibrator + replay-derived calibration
+    let (code, cal_body) = send_http_request(addr, "GET", "/api/swarm/calibration", None).await;
+    assert_eq!(code, 200, "calibration failed: {cal_body}");
+    let cal: serde_json::Value = serde_json::from_str(&cal_body).unwrap();
+    assert!(cal["platt_calibrator"]["slope_a"].as_f64().is_some());
+    assert!(cal["replay_derived_calibration"]["total_fixtures"].as_u64().unwrap() >= 1);
+
+    // 6. Hindsight Memory telemetry, recall receipt, delete, rebuild, and 11-entity ACL KG query
+    let (code, mem_body) = send_http_request(addr, "GET", "/api/memory", None).await;
+    assert_eq!(code, 200);
+    let mem: serde_json::Value = serde_json::from_str(&mem_body).unwrap();
+    assert_eq!(mem["telemetry"]["schema_version"], "2.0.0");
+
+    let rec_req = serde_json::json!({"text": "wick sweep", "top_k": 5}).to_string();
+    let (code, rec_body) = send_http_request(addr, "POST", "/api/memory/recall", Some(&rec_req)).await;
+    assert_eq!(code, 200, "recall failed: {rec_body}");
+    let rec: serde_json::Value = serde_json::from_str(&rec_body).unwrap();
+    assert_eq!(rec["receipt"]["query_text"], "wick sweep");
+    assert!(rec["receipt"]["candidates_scanned"].as_u64().is_some());
+
+    let (code, reb_body) = send_http_request(addr, "POST", "/api/memory/rebuild", Some("{}")).await;
+    assert_eq!(code, 200, "rebuild failed: {reb_body}");
+    let reb: serde_json::Value = serde_json::from_str(&reb_body).unwrap();
+    assert!(reb["reindexed_records"].as_u64().unwrap() >= 1);
+
+    let (code, kg_body) = send_http_request(
+        addr,
+        "GET",
+        "/api/memory/graph/query?include_private=false&node_id=ICC-R03-15M-BODY-BOS",
+        None,
+    )
+    .await;
+    assert_eq!(code, 200, "kg query failed: {kg_body}");
+    let kg: serde_json::Value = serde_json::from_str(&kg_body).unwrap();
+    assert_eq!(kg["allow_private_acl"], false);
+    assert!(!kg["graph"]["nodes"].as_array().unwrap().is_empty());
+    // Ensure PRIVATE_COURSE nodes are strictly excluded when include_private=false
+    for n in kg["graph"]["nodes"].as_array().unwrap() {
+        assert_ne!(n["acl_scope"], "PRIVATE_COURSE");
+    }
+
+    // 7. Adapter status includes live forward_parity report
+    let (code, ad_body) = send_http_request(addr, "GET", "/api/adapter/status", None).await;
+    assert_eq!(code, 200);
+    let ad: serde_json::Value = serde_json::from_str(&ad_body).unwrap();
+    assert!(ad["forward_parity"]["parity_rate"].as_f64().is_some());
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+
 
 
 
