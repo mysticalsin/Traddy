@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at_utc": "2026-12-25T11:12:00Z",
+  "backlog": [
+    {
+      "id": "B-01",
+      "priority": "P0",
+      "title": "Clone & inspect exact upstream APIs of promptadvisers/hover, hindsightai/hindsight, and NVIDIA/NOCA",
+      "status": "DONE"
+    },
+    {
+      "id": "B-02",
+      "priority": "P0",
+      "title": "Align Hindsight Rust adapter to verified upstream HTTP endpoints + add SQLite WAL disk crash-recovery mode to supervisor",
+      "status": "DONE"
+    },
+    {
+      "id": "B-03",
+      "priority": "P0",
+      "title": "Karpathy Perf Loop: baseline RSS/startup/Hindsight-2k/LOD benchmarks -> implement real algorithmic speedups -> verify before/after",
+      "status": "DONE"
+    },
+    {
+      "id": "B-04",
+      "priority": "P0",
+      "title": "Karpathy Quant Loop: run 6 controlled multi-regime trading experiments with sealed holdout, exact randomization p-values & BH-FDR; record kept & rejected hypotheses",
+      "status": "DONE"
+    },
+    {
+      "id": "B-05",
+      "priority": "P0",
+      "title": "Build comprehensive failure-injection & HTTP/WS integration test suite + eliminate all Cargo/Clippy warnings",
+      "status": "DONE"
+    },
+    {
+      "id": "B-06",
+      "priority": "P1",
+      "title": "Add WebSocket live stream (/ws/stream), Actual Broker Fill CSV importer, Live Experiments panel, and responsive 5-col SVG Knowledge Graph",
+      "status": "DONE"
+    },
+    {
+      "id": "B-07",
+      "priority": "P0",
+      "title": "Launch fresh independent final audit subagents (code/security + dark/light visual QA), remediate all High/Medium findings, and obtain independent PASS sign-off",
+      "status": "DONE"
+    },
+    {
+      "id": "B-08",
+      "priority": "EXTERNAL_BLOCKED",
+      "title": "Human inputs required for next phase: Sami/SCI/CueBanks missing course originals, 2026 TV confirmation, Apple Silicon 240Hz Metal capture, licensed market data credentials",
+      "status": "BLOCKED_EXTERNAL_HUMAN"
+    }
+  ]
+}

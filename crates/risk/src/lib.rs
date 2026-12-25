@@ -372,6 +372,46 @@ impl RiskGate {
                         reason: format!("Account {} policy status {:?} allows read-only observation only", p.account_id, p.review_status),
                     });
                 }
+                // Fail closed if account-tier provider limits are unset (MED-1)
+                if p.daily_loss_limit_usd.is_none()
+                    || p.trailing_drawdown_limit_usd.is_none()
+                    || p.max_contracts.is_none()
+                {
+                    vetoes.push(RiskVeto {
+                        code: "PROVIDER_POLICY_LIMITS_UNSET".into(),
+                        reason: format!(
+                            "Account {} provider policy has unset daily loss, trailing drawdown, or max_contracts limit; fail-closed",
+                            p.account_id
+                        ),
+                    });
+                } else {
+                    if let Some(max_daily_usd) = p.daily_loss_limit_usd {
+                        if account.daily_realized_pnl_usd < Decimal::ZERO
+                            && account.daily_realized_pnl_usd.abs() >= max_daily_usd
+                        {
+                            vetoes.push(RiskVeto {
+                                code: "PROVIDER_DAILY_LOSS_BREACHED".into(),
+                                reason: format!(
+                                    "Daily loss ${:.2} >= provider limit ${:.2}",
+                                    account.daily_realized_pnl_usd.abs(),
+                                    max_daily_usd
+                                ),
+                            });
+                        }
+                    }
+                    if let Some(max_dd_usd) = p.trailing_drawdown_limit_usd {
+                        let dd_usd = (account.peak_equity_usd - account.equity_usd).max(Decimal::ZERO);
+                        if dd_usd >= max_dd_usd {
+                            vetoes.push(RiskVeto {
+                                code: "PROVIDER_TRAILING_DD_BREACHED".into(),
+                                reason: format!(
+                                    "Drawdown ${:.2} >= provider trailing limit ${:.2}",
+                                    dd_usd, max_dd_usd
+                                ),
+                            });
+                        }
+                    }
+                }
                 eff
             }
         };
@@ -451,6 +491,15 @@ impl RiskGate {
             }
         }
 
+        if let Some(raw_slip) = limits.max_slippage_ticks {
+            if raw_slip < 0 {
+                vetoes.push(RiskVeto {
+                    code: "INVALID_SLIPPAGE_LIMIT".into(),
+                    reason: format!("max_slippage_ticks ({raw_slip}) cannot be negative"),
+                });
+            }
+        }
+
         if !vetoes.is_empty() {
             return RiskDecision::Vetoed(vetoes);
         }
@@ -461,7 +510,7 @@ impl RiskGate {
         let max_trade_loss_usd = limits.max_trade_loss_usd.unwrap();
         let budget_usd = ((account.equity_usd * eff_risk_pct) / dec!(100)).min(max_trade_loss_usd);
 
-        let slippage_ticks = limits.max_slippage_ticks.unwrap().min(3);
+        let slippage_ticks = limits.max_slippage_ticks.unwrap().max(0);
         let slippage_price = Decimal::from(slippage_ticks) * instrument.tick_size;
         let effective_stop_dist = (intent.entry_price - intent.stop_loss).abs() + quote.spread() + slippage_price;
         let risk_per_unit = (effective_stop_dist / instrument.tick_size) * instrument.tick_value_usd;
@@ -473,7 +522,10 @@ impl RiskGate {
             }]);
         }
 
-        let max_qty = limits.max_position_quantity.unwrap();
+        let mut max_qty = limits.max_position_quantity.unwrap();
+        if let Some(policy_cap) = policy.and_then(|p| p.max_contracts) {
+            max_qty = max_qty.min(policy_cap);
+        }
         let raw_qty = (budget_usd / risk_per_unit).min(max_qty);
         let qty = instrument.round_quantity_down(raw_qty);
 
@@ -576,6 +628,16 @@ mod tests {
         let reg = InstrumentRegistry::canonical();
         let mnq = reg.resolve("MNQ").unwrap();
         let policies = FundedAccountRegistry::default_verified_templates();
+        let mnq_quote = Quote {
+            symbol: "MNQ".into(),
+            bid: dec!(20999.75),
+            ask: dec!(21000.00),
+            event_time_ms: 9_900,
+            ingestion_time_ms: 10_000,
+            source: "SYNTHETIC".into(),
+            is_synthetic: true,
+        };
+
         let mut intent = sample_intent();
         intent.account_id = "TOPSTEPX-COMBINE-RO".into();
         intent.symbol = "MNQ".into();
@@ -587,15 +649,7 @@ mod tests {
         let res = RiskGate::evaluate(
             &intent,
             mnq,
-            &Quote {
-                symbol: "MNQ".into(),
-                bid: dec!(20999.75),
-                ask: dec!(21000.00),
-                event_time_ms: 9_900,
-                ingestion_time_ms: 10_000,
-                source: "SYNTHETIC".into(),
-                is_synthetic: true,
-            },
+            &mnq_quote,
             10_000,
             &sample_account(),
             &RiskLimitsConfig::icc_paper_sandbox(),
@@ -603,8 +657,32 @@ mod tests {
             false,
         );
         match res {
-            RiskDecision::Vetoed(v) => assert!(v.iter().any(|x| x.code == "TOPSTEP_REMOTE_TRIGGER_DENIED")),
-            _ => panic!("Topstep remote trigger MUST be denied"),
+            RiskDecision::Vetoed(v) => {
+                assert!(v.iter().any(|x| x.code == "TOPSTEP_REMOTE_TRIGGER_DENIED"));
+                assert!(v.iter().any(|x| x.code == "PROVIDER_POLICY_LIMITS_UNSET"));
+            }
+            _ => panic!("Topstep remote trigger & unset limits MUST be denied"),
+        }
+
+        // Also explicitly verify TOPSTEPX-LIVE-FUNDED denies API order routing (LOW-2)
+        let mut live_funded_intent = intent.clone();
+        live_funded_intent.account_id = "TOPSTEPX-LIVE-FUNDED".into();
+        live_funded_intent.is_remote_trigger = false;
+        let res_live = RiskGate::evaluate(
+            &live_funded_intent,
+            mnq,
+            &mnq_quote,
+            10_000,
+            &sample_account(),
+            &RiskLimitsConfig::icc_paper_sandbox(),
+            policies.get("TOPSTEPX-LIVE-FUNDED"),
+            false,
+        );
+        match res_live {
+            RiskDecision::Vetoed(v) => {
+                assert!(v.iter().any(|x| x.code == "TOPSTEP_LIVE_FUNDED_API_DENIED"));
+            }
+            _ => panic!("Topstep Live Funded API MUST be denied"),
         }
     }
 

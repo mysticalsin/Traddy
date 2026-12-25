@@ -1,0 +1,150 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at_utc": "2026-12-25T11:12:00Z",
+  "requirements": [
+    {
+      "id": "V8-R01",
+      "spec": "MASTER_PROMPT.md §1",
+      "area": "Upstreams & SBOM",
+      "requirement": "Verify & clone Hover, Hindsight, NVIDIA NOCA upstreams; pin commits & SPDX licenses; produce compiled CycloneDX SBOM",
+      "status": "VERIFIED",
+      "evidence": ["evidence/discovery.json", "evidence/UPSTREAM_INSPECTION.md", "evidence/SBOM.cdx.json"]
+    },
+    {
+      "id": "V8-R02",
+      "spec": "MASTER_PROMPT.md §2",
+      "area": "Rust Core & Crash Recovery",
+      "requirement": "15-crate Cargo workspace, Decimal/ticks money, SQLite WAL crash-recoverable persistence (orders, audit, memory, kill switch, actual fills), zero Clippy warnings",
+      "status": "VERIFIED",
+      "evidence": ["Cargo.toml", "crates/supervisor/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
+    },
+    {
+      "id": "V8-R03",
+      "spec": "MASTER_PROMPT.md §3 & GOOGLE_MODEL_ACCESS.md",
+      "area": "AI Infrastructure",
+      "requirement": "CLI discovery (claude/codex/gemini/ollama), Google Pro/Ultra quota-aware router, $0 default spend, local fallback, no OAuth proxy",
+      "status": "VERIFIED_LOCAL_AND_ROUTER",
+      "evidence": ["crates/inference/src/lib.rs"]
+    },
+    {
+      "id": "V8-R04",
+      "spec": "MASTER_PROMPT.md §4",
+      "area": "Observation",
+      "requirement": "Read-only observation adapters (Hover reflexdesk, NVIDIA/NOCA, AXUI, Browser), synthetic broker UI fixtures, stale/wrong-account/modal rejection",
+      "status": "VERIFIED_CONTRACT_AND_TESTS",
+      "evidence": ["crates/observation/src/lib.rs", "evidence/UPSTREAM_INSPECTION.md"]
+    },
+    {
+      "id": "V8-R05",
+      "spec": "COURSE_MANIFEST.md & SOURCE_RECOVERY.md",
+      "area": "Course Recovery",
+      "requirement": "SHA-256 inventory of Drive corpus; separate Sami/SCI/ICC/CueBanks; zero fabricated rules for missing originals",
+      "status": "VERIFIED_PARTIAL_SOURCES_DISCLOSED",
+      "evidence": ["evidence/SOURCE_MANIFEST.json", "evidence/COURSE_COVERAGE_REPORT.md", "BLOCKERS.md"]
+    },
+    {
+      "id": "V8-R06",
+      "spec": "CLI_AND_WAVE_SPEC.md & MARKET_STATE_ENGINE.md",
+      "area": "Wave & State Engine",
+      "requirement": "15m body close BOS -> FVG correction -> 5m pullback CHoCH; exact US DST session windows; wick-only rejected; no wave = WAIT; versioned MarketStateSnapshot",
+      "status": "VERIFIED",
+      "evidence": ["crates/indicators/src/lib.rs", "crates/strategy/src/wave.rs", "crates/domain/src/lib.rs"]
+    },
+    {
+      "id": "V8-R07",
+      "spec": "CONFLUENCE_ENGINE.md",
+      "area": "Confluence",
+      "requirement": "6 independent evidence groups; correlated signals counted once; WaveOnly/LevelsOnly/NewsOnly/ConfluenceFull ablations",
+      "status": "VERIFIED",
+      "evidence": ["crates/strategy/src/confluence.rs", "crates/replay/src/lib.rs"]
+    },
+    {
+      "id": "V8-R08",
+      "spec": "NEWS_INTELLIGENCE.md",
+      "area": "Fundamental News",
+      "requirement": "Point-in-time vintages, Sami La Tempête/Le Calme hypotheses vs observed 1/5/15/30/60m event studies, regime splits, 95% CI, NewsOnly 0-trade abstention",
+      "status": "VERIFIED",
+      "evidence": ["crates/strategy/src/news.rs", "EXPERIMENTS.jsonl"]
+    },
+    {
+      "id": "V8-R09",
+      "spec": "MASTER_PROMPT.md §6 & KNOWLEDGE_GRAPH.md",
+      "area": "Hindsight & KG",
+      "requirement": "Upstream-verified /v1/default/banks/{bank_id} contract (fc7ea87f381d), 8 isolated banks, 2.35x faster 2k recall, strict as-of zero-leakage, SQLite WAL, petgraph Knowledge Graph",
+      "status": "VERIFIED",
+      "evidence": ["crates/memory/src/lib.rs", "BENCHMARKS.json", "evidence/UPSTREAM_INSPECTION.md"]
+    },
+    {
+      "id": "V8-R10",
+      "spec": "ADVERSARIAL_AGENTS.md",
+      "area": "Adversarial Research",
+      "requirement": "8 blinded independent reviewers + Judge; consensus never overrides missing wave or RiskGate",
+      "status": "VERIFIED",
+      "evidence": ["crates/inference/src/lib.rs"]
+    },
+    {
+      "id": "V8-R11",
+      "spec": "STRATEGY_IDE.md, STRATEGY_EVOLUTION.md & TRADINGVIEW_VALIDATION.md",
+      "area": "IDE, Pine v6 & Evolution",
+      "requirement": "Typed IR -> Pine v6 & Rust parity; multi-regime Karpathy experiments; exact randomization/t-test p-values; purged walk-forward, sealed holdout, BH-FDR, block MC",
+      "status": "VERIFIED",
+      "evidence": ["crates/strategy/src/ide.rs", "crates/strategy/src/evolution.rs", "crates/replay/src/bin/karpathy_lab.rs", "EXPERIMENTS.jsonl", "strategies/pine/icc_canonical_wave_v6.pine"]
+    },
+    {
+      "id": "V8-R12",
+      "spec": "MARKET_DIGITAL_TWIN.md & DATA_INFRASTRUCTURE.md",
+      "area": "Digital Twin & Data",
+      "requirement": "Virtual clock pause/seek/step/checkpoint/hidden future; canonical symbols (NASDAQ_UNRESOLVED fails closed); data-quality checks; segregated Actual Broker Fill CSV importer",
+      "status": "VERIFIED",
+      "evidence": ["crates/domain/src/lib.rs", "crates/market-data/src/lib.rs", "crates/supervisor/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
+    },
+    {
+      "id": "V8-R13",
+      "spec": "BROKER_AND_FUNDED_ACCOUNTS.md & FUNDED_ACCOUNT_CENTER.md",
+      "area": "Risk & Funded Accounts",
+      "requirement": "Fail-closed global & ProviderPolicy limits, ICC lot sizing, Topstep V4 override (remote & live funded denied), unknown policy -> observation only, idempotent PaperBroker, manual-only live proposals",
+      "status": "VERIFIED",
+      "evidence": ["crates/risk/src/lib.rs", "crates/paper-broker/src/lib.rs", "crates/adapter/src/lib.rs"]
+    },
+    {
+      "id": "V8-R14",
+      "spec": "CLOUD_MCP.md & RESILIENCE_AND_SECURITY.md",
+      "area": "Cloudflare MCP & Resilience",
+      "requirement": "6 read / 4 write MCP tools, Durable Object SESSION_COORDINATOR persistence + prod 503 fail-closed, Topstep hard denial, restricted CORS, hash-chained audit, secret redaction, crash recovery & failure injection",
+      "status": "VERIFIED",
+      "evidence": ["services/cloudflare-mcp/src/index.ts", "services/cloudflare-mcp/test/mcp.test.ts", "crates/audit/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
+    },
+    {
+      "id": "V8-R15",
+      "spec": "EXPANDED_REUSE_RESEARCH.md",
+      "area": "60+ OSS Reuse",
+      "requirement": "65 repos audited + isolated clones & comparative benchmarks of top candidates",
+      "status": "VERIFIED",
+      "evidence": ["research/REPO_SCORECARD.csv", "research/REUSE_DECISION_MATRIX.md", "evidence/UPSTREAM_INSPECTION.md"]
+    },
+    {
+      "id": "V8-R16",
+      "spec": "PERFORMANCE_240FPS.md",
+      "area": "240 FPS & Profiling",
+      "requirement": "Measured 1/4/8x100k bars LOD prep, 94.6x indicator optimization, RSS memory, Hindsight retrieval latency, honest Mac Metal hardware caveat",
+      "status": "VERIFIED_CPU_AND_LOD_MAC_METAL_GATED",
+      "evidence": ["crates/render-bench/src/lib.rs", "BENCHMARKS.json", "EXPERIMENTS.jsonl"]
+    },
+    {
+      "id": "V8-R17",
+      "spec": "DESIGN_AND_REPLAY.md, PRODUCT_DESIGN_SYSTEM.md & AI_TRADING_COACH.md",
+      "area": "Workstation UI & Coach",
+      "requirement": "12 luxury monochrome workspaces (Dark 1440x900 & Light 1024x768), independent recovered chart colors, live WebSocket stream, actual fill CSV import, live Experiments ledger, 5-column responsive SVG KG",
+      "status": "VERIFIED",
+      "evidence": ["apps/workstation/src/App.tsx", "apps/workstation/src/components/KnowledgeGraphSvg.tsx", "evidence/QA_AUDIT_REPORT.md"]
+    },
+    {
+      "id": "V8-R18",
+      "spec": "QUALITY_SCORECARD.md & PROTOCOL §14",
+      "area": "Independent Final Audit",
+      "requirement": "Fresh independent code/security auditor + visual browser QA auditor inspect actual code, reproduce tests/benchmarks/UI, remediate all findings, and issue PASS sign-off",
+      "status": "VERIFIED_PASS",
+      "evidence": ["evidence/QA_AUDIT_REPORT.md", "QUALITY_SCORECARD.json", "EVIDENCE_MANIFEST.json"]
+    }
+  ]
+}

@@ -11,12 +11,41 @@
  * - No automatic rule mutation from reflections or MCP writes.
  */
 
+export interface DurableObjectStubLike {
+  fetch(request: Request): Promise<Response>;
+}
+
+export interface DurableObjectNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): DurableObjectStubLike;
+}
+
+export interface DurableObjectStorageLike {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  put<T = unknown>(key: string, value: T): Promise<void>;
+}
+
+export interface DurableObjectContextLike {
+  storage?: DurableObjectStorageLike;
+}
+
+export interface D1StatementLike {
+  bind(...values: unknown[]): D1StatementLike;
+  run(): Promise<unknown>;
+}
+
+export interface D1DatabaseLike {
+  prepare(sql: string): D1StatementLike;
+}
+
 export interface McpEnv {
   MCP_SCOPED_TOKEN: string;
   ALLOWED_TENANTS: string; // comma-separated tenant allowlist
   ENVIRONMENT?: string;
   TOPSTEP_REMOTE_ORDER_TRIGGER_DENIED?: string;
   ALLOW_LIVE_ORDER_TOOLS?: string;
+  SESSION_COORDINATOR?: DurableObjectNamespaceLike;
+  TRADDY_META_DB?: D1DatabaseLike;
 }
 
 export const ALLOWED_READ_TOOLS = [
@@ -381,27 +410,105 @@ export async function handleMcpRequest(
 }
 
 /**
- * Durable Object coordinator (per-tenant state, idempotency, rate limits).
- * NOTE: In Cloudflare Workers runtime, extend `DurableObject` from `cloudflare:workers`.
+ * Durable Object coordinator (per-tenant state, idempotency, rate limits, audit persistence).
+ * Hydrates/persists state via `ctx.storage` across hibernation/eviction and mirrors audit entries to `env.AUDIT_DB` (D1) when bound.
  */
 export class SessionCoordinator {
   private readonly store = createInMemoryStore();
+  private readonly ctx: DurableObjectContextLike | undefined;
   private readonly env: McpEnv;
+  private hydrated = false;
 
-  constructor(_ctx: unknown, env: McpEnv) {
+  constructor(ctx: DurableObjectContextLike | undefined, env: McpEnv) {
+    this.ctx = ctx;
     this.env = env;
   }
 
-  async fetch(request: Request): Promise<Response> {
-    return handleMcpRequest(request, this.env, this.store);
+  private async hydrate(): Promise<void> {
+    if (this.hydrated || !this.ctx?.storage) return;
+    this.hydrated = true;
+    const savedIdem = await this.ctx.storage.get<Array<[string, McpResponsePayload]>>("idempotency_cache");
+    if (Array.isArray(savedIdem)) {
+      for (const [k, v] of savedIdem) {
+        this.store.idempotencyCache.set(k, v);
+      }
+    }
+    const savedRate = await this.ctx.storage.get<Array<[string, number]>>("rate_counts");
+    if (Array.isArray(savedRate)) {
+      for (const [k, v] of savedRate) {
+        this.store.rateCounts.set(k, v);
+      }
+    }
+    const savedAudit = await this.ctx.storage.get<GatewayStateStore["auditLog"]>("audit_log");
+    if (Array.isArray(savedAudit)) {
+      this.store.auditLog.push(...savedAudit);
+    }
+    const savedRecs = await this.ctx.storage.get<GatewayStateStore["storedRecords"]>("stored_records");
+    if (savedRecs) {
+      this.store.storedRecords.observations.push(...(savedRecs.observations || []));
+      this.store.storedRecords.paperResults.push(...(savedRecs.paperResults || []));
+      this.store.storedRecords.hypotheses.push(...(savedRecs.hypotheses || []));
+      this.store.storedRecords.reviews.push(...(savedRecs.reviews || []));
+    }
+  }
+
+  private async persist(): Promise<void> {
+    if (!this.ctx?.storage) return;
+    await this.ctx.storage.put("idempotency_cache", Array.from(this.store.idempotencyCache.entries()));
+    await this.ctx.storage.put("rate_counts", Array.from(this.store.rateCounts.entries()));
+    await this.ctx.storage.put("audit_log", this.store.auditLog.slice(-500));
+    await this.ctx.storage.put("stored_records", this.store.storedRecords);
+  }
+
+  async fetch(request: Request, nowMs = Date.now()): Promise<Response> {
+    await this.hydrate();
+    const prevAuditLen = this.store.auditLog.length;
+    const res = await handleMcpRequest(request, this.env, this.store, nowMs);
+    await this.persist();
+
+    // Mirror new audit events into D1 when TRADDY_META_DB binding is configured
+    if (this.env.TRADDY_META_DB && this.store.auditLog.length > prevAuditLen) {
+      const latest = this.store.auditLog[this.store.auditLog.length - 1];
+      if (latest) {
+        try {
+          await this.env.TRADDY_META_DB
+            .prepare(
+              "INSERT OR IGNORE INTO mcp_audit_log (id, tenant_id, tool_name, status, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .bind(latest.audit_id, latest.tenant_id, latest.tool, latest.status, latest.ts)
+            .run();
+        } catch {
+          // Non-fatal in local/test without migrated D1 schema; DO storage remains authoritative
+        }
+      }
+    }
+    return res;
   }
 }
 
 export default {
   async fetch(request: Request, env: McpEnv): Promise<Response> {
-    // Stateless per-request fallback store when invoked outside DO in local dev;
-    // production routes stateful writes through `env.SESSION_COORDINATOR`.
-    const ephemeralStore = createInMemoryStore();
-    return handleMcpRequest(request, env, ephemeralStore);
+    const tenantHeader = (request.headers.get("x-tenant-id") || "").trim();
+    if (env.SESSION_COORDINATOR) {
+      const routingKey = tenantHeader || "anonymous";
+      const id = env.SESSION_COORDINATOR.idFromName(`mcp-tenant:${routingKey}`);
+      const stub = env.SESSION_COORDINATOR.get(id);
+      return stub.fetch(request);
+    }
+    // Fail closed if deployed to production without SESSION_COORDINATOR Durable Object binding
+    if ((env.ENVIRONMENT || "").toLowerCase() === "production") {
+      return Response.json(
+        {
+          ok: false,
+          error_code: "COORDINATOR_BINDING_MISSING",
+          error_message: "Production MCP gateway requires SESSION_COORDINATOR Durable Object binding (fail-closed)",
+          audit_id: crypto.randomUUID(),
+        },
+        { status: 503 },
+      );
+    }
+    // Non-production local fallback only
+    const localStore = createInMemoryStore();
+    return handleMcpRequest(request, env, localStore);
   },
 };

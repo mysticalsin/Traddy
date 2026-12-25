@@ -124,3 +124,67 @@ test("blocks prompt injection, stale timestamps, and enforces write idempotency"
   assert.equal(secondJson.idempotency_replay, true);
   assert.equal(store.storedRecords.paperResults.length, 1);
 });
+
+test("default.fetch routes via SESSION_COORDINATOR DO persisting idempotency across DO restarts and fails closed in production", async () => {
+  const { default: worker, SessionCoordinator } = await import("../src/index.ts");
+
+  // Fail-closed 503 in production if SESSION_COORDINATOR binding is missing
+  const prodMissing = await worker.fetch(
+    makeReq({ tool: "get_strategy_version", tenant_id: "tony-local", timestamp_ms: Date.now(), arguments: {} }),
+    { ...TEST_ENV, ENVIRONMENT: "production" },
+  );
+  assert.equal(prodMissing.status, 503);
+  const prodBody = (await prodMissing.json()) as { error_code: string };
+  assert.equal(prodBody.error_code, "COORDINATOR_BINDING_MISSING");
+
+  // Mock persistent Durable Object storage backed by a Map surviving coordinator re-instantiation
+  const backingStorage = new Map<string, unknown>();
+  const storage = {
+    async get<T>(key: string): Promise<T | undefined> {
+      return backingStorage.get(key) as T | undefined;
+    },
+    async put<T>(key: string, value: T): Promise<void> {
+      backingStorage.set(key, value);
+    },
+  };
+
+  let routedTenantKey = "";
+  const doEnv: McpEnv = {
+    ...TEST_ENV,
+    ENVIRONMENT: "production",
+    SESSION_COORDINATOR: {
+      idFromName(name: string) {
+        routedTenantKey = name;
+        return name;
+      },
+      get() {
+        // Instantiate a fresh SessionCoordinator on every call to prove ctx.storage hydration works across eviction!
+        return new SessionCoordinator({ storage }, doEnv);
+      },
+    },
+  };
+
+  const now = Date.now();
+  const payload = {
+    tool: "submit_paper_result",
+    tenant_id: "tony-local",
+    timestamp_ms: now,
+    idempotency_key: "do-persist-001",
+    arguments: { symbol: "XAUUSD", net_pnl_usd: 155.25 },
+  };
+
+  const r1 = await worker.fetch(makeReq(payload), doEnv);
+  assert.equal(r1.status, 200);
+  assert.equal(routedTenantKey, "mcp-tenant:tony-local");
+  const b1 = (await r1.json()) as { ok: boolean; idempotency_replay?: boolean };
+  assert.equal(b1.ok, true);
+  assert.equal(b1.idempotency_replay, undefined);
+
+  // Second request hits a freshly constructed SessionCoordinator hydrating from ctx.storage -> MUST replay idempotency!
+  const r2 = await worker.fetch(makeReq({ ...payload, timestamp_ms: Date.now() }), doEnv);
+  assert.equal(r2.status, 200);
+  const b2 = (await r2.json()) as { ok: boolean; idempotency_replay?: boolean };
+  assert.equal(b2.idempotency_replay, true);
+  assert.ok(backingStorage.has("audit_log"));
+  assert.ok(backingStorage.has("idempotency_cache"));
+});

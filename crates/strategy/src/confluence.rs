@@ -179,7 +179,7 @@ impl ConfluenceEngine {
         }
 
         // Determine directional side & contrary evidence
-        let target_side = wave_proposal.map(|p| p.side).or_else(|| {
+        let target_side = wave_proposal.map(|p| p.side).or({
             if bull_groups > bear_groups {
                 Some(Side::Buy)
             } else if bear_groups > bull_groups {

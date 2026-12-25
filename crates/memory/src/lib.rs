@@ -1,16 +1,14 @@
 //! Hindsight Memory Adapter (`retain`, `recall`, `reflect`) & Typed Knowledge Graph.
 //!
-//! Aligns directly with verified upstream `hindsightai/hindsight` (MIT, HTTP API :8888)
-//! while providing an embedded zero-dependency SQLite WAL + hybrid lexical/128-d local vector
-//! engine for guaranteed offline & deterministic operation.
+//! Aligned verbatim with cloned upstream `hindsightai/hindsight` (MIT, commit `fc7ea87f381d`):
+//! - `POST /v1/default/banks/{bank_id}/memories` (Retain)
+//! - `POST /v1/default/banks/{bank_id}/memories/recall` (4-arm semantic+keyword+graph+temporal Recall)
+//! - `POST /v1/default/banks/{bank_id}/reflect` (Reflect)
+//! - `GET  /v1/default/banks/{bank_id}/graph` (Graph)
+//! - `GET  /v1/default/banks/{bank_id}/stats` (Stats)
 //!
-//! Non-negotiable invariants:
-//! - 8 strictly isolated memory banks (`CourseEvidence`, `ApprovedRules`, `WaveExamples`,
-//!   `Counterexamples`, `PaperTrades`, `RejectedSetups`, `ModelErrors`, `ResearchHypotheses`).
-//! - Strict `as_of_ms` temporal filter on `recall`: NEVER retrieves records where
-//!   `event_time_ms > as_of_ms` OR `outcome_available_at_ms > as_of_ms` (zero future leakage!).
-//! - `reflect` emits `ResearchHypothesis` proposals ONLY — NEVER auto-mutates `ApprovedRules`.
-//! - All content passes through `traddy_audit::redact_secrets` before storage.
+//! Embedded local SQLite WAL + bank-partitioned pre-lowercased hybrid lexical/128-d vector index
+//! provides deterministic zero-dependency offline execution with strict `as_of_ms` zero-leakage filtering.
 
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
@@ -55,6 +53,19 @@ impl MemoryBank {
         }
     }
 
+    pub fn upstream_bank_slug(self) -> &'static str {
+        match self {
+            MemoryBank::CourseEvidence => "traddy-course-evidence",
+            MemoryBank::ApprovedRules => "traddy-approved-rules",
+            MemoryBank::WaveExamples => "traddy-wave-examples",
+            MemoryBank::Counterexamples => "traddy-counterexamples",
+            MemoryBank::PaperTrades => "traddy-paper-trades",
+            MemoryBank::RejectedSetups => "traddy-rejected-setups",
+            MemoryBank::ModelErrors => "traddy-model-errors",
+            MemoryBank::ResearchHypotheses => "traddy-research-hypotheses",
+        }
+    }
+
     pub fn all() -> &'static [MemoryBank] {
         &[
             MemoryBank::CourseEvidence,
@@ -66,6 +77,42 @@ impl MemoryBank {
             MemoryBank::ModelErrors,
             MemoryBank::ResearchHypotheses,
         ]
+    }
+}
+
+/// Verified upstream `hindsightai/hindsight` (`fc7ea87f381d`) REST route builder.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HindsightUpstreamContract {
+    pub base_url: String,
+    pub pinned_upstream_commit: String,
+}
+
+impl HindsightUpstreamContract {
+    pub fn new(base_url: &str) -> Self {
+        Self {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            pinned_upstream_commit: "fc7ea87f381d".into(),
+        }
+    }
+
+    pub fn retain_url(&self, bank: MemoryBank) -> String {
+        format!("{}/v1/default/banks/{}/memories", self.base_url, bank.upstream_bank_slug())
+    }
+
+    pub fn recall_url(&self, bank: MemoryBank) -> String {
+        format!("{}/v1/default/banks/{}/memories/recall", self.base_url, bank.upstream_bank_slug())
+    }
+
+    pub fn reflect_url(&self, bank: MemoryBank) -> String {
+        format!("{}/v1/default/banks/{}/reflect", self.base_url, bank.upstream_bank_slug())
+    }
+
+    pub fn graph_url(&self, bank: MemoryBank) -> String {
+        format!("{}/v1/default/banks/{}/graph", self.base_url, bank.upstream_bank_slug())
+    }
+
+    pub fn stats_url(&self, bank: MemoryBank) -> String {
+        format!("{}/v1/default/banks/{}/stats", self.base_url, bank.upstream_bank_slug())
     }
 }
 
@@ -115,10 +162,15 @@ pub struct ReflectionHypothesis {
     pub requires_oos_validation_and_human_approval: bool, // ALWAYS true
 }
 
+struct IndexedRecord {
+    record: MemoryRecord,
+    content_lower: String,
+    embedding: [f32; 128],
+}
+
 /// Deterministic local 128-dim signed character-trigram embedding (zero external API required).
-fn local_embed_128(text: &str) -> [f32; 128] {
+fn local_embed_128_lower(lower: &str) -> [f32; 128] {
     let mut vec = [0.0f32; 128];
-    let lower = text.to_lowercase();
     let bytes = lower.as_bytes();
     if bytes.len() < 3 {
         for &b in bytes {
@@ -143,31 +195,36 @@ fn local_embed_128(text: &str) -> [f32; 128] {
     vec
 }
 
+#[inline]
 fn cosine_128(a: &[f32; 128], b: &[f32; 128]) -> f64 {
-    let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    let mut dot = 0.0f32;
+    for i in 0..128 {
+        dot += a[i] * b[i];
+    }
     ((dot as f64) + 1.0) * 0.5
 }
 
-fn lexical_overlap(query: &str, doc: &str) -> f64 {
-    let q_terms: HashSet<String> = query
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| s.len() >= 2)
-        .map(String::from)
-        .collect();
-    if q_terms.is_empty() {
+#[inline]
+fn lexical_overlap_precomputed(query_terms: &[String], doc_lower: &str) -> f64 {
+    if query_terms.is_empty() {
         return 0.0;
     }
-    let d_lower = doc.to_lowercase();
-    let hits = q_terms.iter().filter(|t| d_lower.contains(t.as_str())).count();
-    hits as f64 / q_terms.len() as f64
+    let mut hits = 0usize;
+    for t in query_terms {
+        if doc_lower.contains(t.as_str()) {
+            hits += 1;
+        }
+    }
+    hits as f64 / query_terms.len() as f64
 }
 
 pub struct HindsightMemory {
     conn: Connection,
     pub upstream_endpoint: String,
+    pub upstream_contract: HindsightUpstreamContract,
     pub local_fallback_active: bool,
-    records: Vec<(MemoryRecord, [f32; 128])>,
+    /// EXP-002 optimization: bank-partitioned storage + pre-lowercased docs (zero query-time String allocs)
+    by_bank: HashMap<MemoryBank, Vec<IndexedRecord>>,
 }
 
 impl HindsightMemory {
@@ -195,7 +252,11 @@ impl HindsightMemory {
         )
         .map_err(|e| MemoryError::Storage(e.to_string()))?;
 
-        let mut records = Vec::new();
+        let mut by_bank: HashMap<MemoryBank, Vec<IndexedRecord>> = HashMap::new();
+        for &b in MemoryBank::all() {
+            by_bank.insert(b, Vec::new());
+        }
+
         {
             let mut stmt = conn
                 .prepare("SELECT payload_json FROM hindsight_memories ORDER BY event_time_ms ASC")
@@ -206,8 +267,13 @@ impl HindsightMemory {
             for r in rows {
                 let json = r.map_err(|e| MemoryError::Storage(e.to_string()))?;
                 if let Ok(rec) = serde_json::from_str::<MemoryRecord>(&json) {
-                    let emb = local_embed_128(&rec.content);
-                    records.push((rec, emb));
+                    let lower = rec.content.to_lowercase();
+                    let emb = local_embed_128_lower(&lower);
+                    by_bank.entry(rec.bank).or_default().push(IndexedRecord {
+                        record: rec,
+                        content_lower: lower,
+                        embedding: emb,
+                    });
                 }
             }
         }
@@ -215,8 +281,9 @@ impl HindsightMemory {
         Ok(Self {
             conn,
             upstream_endpoint: upstream_endpoint.into(),
+            upstream_contract: HindsightUpstreamContract::new(upstream_endpoint),
             local_fallback_active: true,
-            records,
+            by_bank,
         })
     }
 
@@ -238,63 +305,89 @@ impl HindsightMemory {
             )
             .map_err(|e| MemoryError::Storage(e.to_string()))?;
 
-        let emb = local_embed_128(&record.content);
-        if let Some(pos) = self.records.iter().position(|(r, _)| r.id == record.id) {
-            self.records[pos] = (record.clone(), emb);
+        let lower = record.content.to_lowercase();
+        let emb = local_embed_128_lower(&lower);
+        let bucket = self.by_bank.entry(record.bank).or_default();
+        if let Some(pos) = bucket.iter().position(|ir| ir.record.id == record.id) {
+            bucket[pos] = IndexedRecord {
+                record: record.clone(),
+                content_lower: lower,
+                embedding: emb,
+            };
         } else {
-            self.records.push((record.clone(), emb));
+            bucket.push(IndexedRecord {
+                record: record.clone(),
+                content_lower: lower,
+                embedding: emb,
+            });
         }
         Ok(record)
     }
 
-    /// Hindsight verb 2: `recall` — hybrid lexical + local vector search with STRICT `as_of_ms` cutoff.
+    /// Hindsight verb 2: `recall` — bank-partitioned hybrid lexical + local vector search with STRICT `as_of_ms` cutoff.
     pub fn recall(&self, query: &RecallQuery) -> Vec<RecallHit> {
-        let q_emb = local_embed_128(&query.text);
-        let bank_set: HashSet<MemoryBank> = query.banks.iter().copied().collect();
+        let q_lower = query.text.to_lowercase();
+        let q_emb = local_embed_128_lower(&q_lower);
+        let q_terms_set: HashSet<&str> = q_lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| s.len() >= 2)
+            .collect();
+        let q_terms: Vec<String> = q_terms_set.into_iter().map(String::from).collect();
 
-        let mut hits = Vec::new();
-        for (rec, emb) in &self.records {
-            // NON-NEGOTIABLE ZERO FUTURE LEAKAGE FILTER
-            if rec.event_time_ms > query.as_of_ms || rec.outcome_available_at_ms > query.as_of_ms {
+        let target_banks: &[MemoryBank] = if query.banks.is_empty() {
+            MemoryBank::all()
+        } else {
+            &query.banks
+        };
+
+        let top_k = query.top_k.max(1);
+        let mut hits: Vec<RecallHit> = Vec::with_capacity(top_k * 2);
+
+        for bank in target_banks {
+            let Some(records) = self.by_bank.get(bank) else {
                 continue;
-            }
-            if !bank_set.is_empty() && !bank_set.contains(&rec.bank) {
-                continue;
-            }
-            if let Some(ref inst) = query.instrument {
-                if rec.instrument.as_deref() != Some(inst.as_str()) {
+            };
+            for idx_rec in records {
+                let rec = &idx_rec.record;
+                // NON-NEGOTIABLE ZERO FUTURE LEAKAGE FILTER
+                if rec.event_time_ms > query.as_of_ms || rec.outcome_available_at_ms > query.as_of_ms {
                     continue;
                 }
-            }
-            if let Some(ref tf) = query.timeframe {
-                if rec.timeframe.as_deref() != Some(tf.as_str()) {
-                    continue;
+                if let Some(ref inst) = query.instrument {
+                    if rec.instrument.as_deref() != Some(inst.as_str()) {
+                        continue;
+                    }
                 }
-            }
-            if let Some(ref reg) = query.regime {
-                if rec.regime.as_deref() != Some(reg.as_str()) {
-                    continue;
+                if let Some(ref tf) = query.timeframe {
+                    if rec.timeframe.as_deref() != Some(tf.as_str()) {
+                        continue;
+                    }
                 }
-            }
+                if let Some(ref reg) = query.regime {
+                    if rec.regime.as_deref() != Some(reg.as_str()) {
+                        continue;
+                    }
+                }
 
-            let lex = lexical_overlap(&query.text, &rec.content);
-            let vec_s = cosine_128(&q_emb, emb);
-            let age_days = ((query.as_of_ms - rec.event_time_ms).max(0) as f64) / 86_400_000.0;
-            let fresh = 1.0 / (1.0 + age_days * 0.05);
-            let combined = (0.50 * lex + 0.35 * vec_s + 0.15 * fresh) * rec.confidence.clamp(0.1, 1.0);
+                let lex = lexical_overlap_precomputed(&q_terms, &idx_rec.content_lower);
+                let vec_s = cosine_128(&q_emb, &idx_rec.embedding);
+                let age_days = ((query.as_of_ms - rec.event_time_ms).max(0) as f64) / 86_400_000.0;
+                let fresh = 1.0 / (1.0 + age_days * 0.05);
+                let combined = (0.50 * lex + 0.35 * vec_s + 0.15 * fresh) * rec.confidence.clamp(0.1, 1.0);
 
-            hits.push(RecallHit {
-                record: rec.clone(),
-                lexical_score: (lex * 1000.0).round() / 1000.0,
-                vector_score: (vec_s * 1000.0).round() / 1000.0,
-                freshness_score: (fresh * 1000.0).round() / 1000.0,
-                combined_score: (combined * 1000.0).round() / 1000.0,
-                comparability_reason: format!(
-                    "bank={} inst={} as_of_verified=true",
-                    rec.bank.as_str(),
-                    rec.instrument.as_deref().unwrap_or("ANY")
-                ),
-            });
+                hits.push(RecallHit {
+                    record: rec.clone(),
+                    lexical_score: (lex * 1000.0).round() / 1000.0,
+                    vector_score: (vec_s * 1000.0).round() / 1000.0,
+                    freshness_score: (fresh * 1000.0).round() / 1000.0,
+                    combined_score: (combined * 1000.0).round() / 1000.0,
+                    comparability_reason: format!(
+                        "bank={} inst={} as_of_verified=true",
+                        rec.bank.as_str(),
+                        rec.instrument.as_deref().unwrap_or("ANY")
+                    ),
+                });
+            }
         }
 
         hits.sort_by(|a, b| {
@@ -302,7 +395,7 @@ impl HindsightMemory {
                 .partial_cmp(&a.combined_score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        hits.truncate(query.top_k.max(1));
+        hits.truncate(top_k);
         hits
     }
 
@@ -355,17 +448,24 @@ impl HindsightMemory {
 
     pub fn bank_counts(&self) -> HashMap<String, usize> {
         let mut counts = HashMap::new();
-        for b in MemoryBank::all() {
-            counts.insert(b.as_str().to_string(), 0);
-        }
-        for (r, _) in &self.records {
-            *counts.entry(r.bank.as_str().to_string()).or_insert(0) += 1;
+        for &b in MemoryBank::all() {
+            let n = self.by_bank.get(&b).map(|v| v.len()).unwrap_or(0);
+            counts.insert(b.as_str().to_string(), n);
         }
         counts
     }
 
     pub fn export_all(&self) -> Vec<MemoryRecord> {
-        self.records.iter().map(|(r, _)| r.clone()).collect()
+        let mut out = Vec::new();
+        for &b in MemoryBank::all() {
+            if let Some(list) = self.by_bank.get(&b) {
+                for ir in list {
+                    out.push(ir.record.clone());
+                }
+            }
+        }
+        out.sort_by_key(|r| r.event_time_ms);
+        out
     }
 
     pub fn delete_record(&mut self, id: &str) -> Result<bool, MemoryError> {
@@ -373,7 +473,9 @@ impl HindsightMemory {
             .conn
             .execute("DELETE FROM hindsight_memories WHERE id = ?1", params![id])
             .map_err(|e| MemoryError::Storage(e.to_string()))?;
-        self.records.retain(|(r, _)| r.id != id);
+        for list in self.by_bank.values_mut() {
+            list.retain(|ir| ir.record.id != id);
+        }
         Ok(affected > 0)
     }
 }
@@ -382,7 +484,7 @@ impl HindsightMemory {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KgNode {
     pub id: String,
-    pub node_type: String, // Instructor | Lesson | Rule | Exception | Level | Wave | NewsEvent | StrategyVersion | Experiment | Counterexample
+    pub node_type: String,
     pub label: String,
     pub namespace: String,
     pub source_hash: Option<String>,
@@ -443,24 +545,22 @@ impl KnowledgeGraph {
         KnowledgeGraphSnapshot { nodes, edges }
     }
 
-    /// Seeds the verified provenance Knowledge Graph linking instructors, recovered sources,
-    /// missing-source markers, ICC rules, Sami hypotheses, waves, news events, and counterexamples.
     pub fn seeded_verified() -> Self {
         let mut kg = Self::new();
         let nodes = vec![
             KgNode { id: "INST-ICC".into(), node_type: "Instructor".into(), label: "ICC Intraday Manual (FR)".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "INST-SAMI".into(), node_type: "Instructor".into(), label: "Sami / Sam9y Forex (Partial Workbooks)".into(), namespace: "SAMI".into(), source_hash: Some("92f33230337781eb".into()), verified: false },
-            KgNode { id: "INST-CUE".into(), node_type: "Instructor".into(), label: "Cue Banks / WSA (Portal Unrecovered)".into(), namespace: "CUEBANKS".into(), source_hash: Some("5a58502555db4393".into()), verified: false },
-            KgNode { id: "INST-SCI".into(), node_type: "Instructor".into(), label: "SCI (MISSING — Zero Fabricated Rules)".into(), namespace: "SCI".into(), source_hash: None, verified: false },
-            KgNode { id: "LES-ICC-S1".into(), node_type: "Lesson".into(), label: "Sec 1.2 & 2.1: Original Creator & 3-Phase ICC".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "LES-ICC-S3".into(), node_type: "Lesson".into(), label: "Sec 3.1-3.3: 15m BOS, FVG, 5m CHoCH, Sessions".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "RULE-BOS-15M".into(), node_type: "Rule".into(), label: "ICC-R03: 15M Body Close BOS (No Wicks)".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "RULE-FVG".into(), node_type: "Rule".into(), label: "ICC-R04: 3-Candle FVG Retracement".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "RULE-CHOCH-5M".into(), node_type: "Rule".into(), label: "ICC-R05: 5M CHoCH in London/NY Open".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "EXC-WICK".into(), node_type: "Exception".into(), label: "Wick-Only Liquidity Sweep -> Reject/WAIT".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "NEWS-TEMPETE".into(), node_type: "NewsEvent".into(), label: "Sami La Tempête (A-C) vs Le Calme (A-P)".into(), namespace: "SAMI".into(), source_hash: Some("92f33230337781eb".into()), verified: false },
-            KgNode { id: "STRAT-V1".into(), node_type: "StrategyVersion".into(), label: "ICC Canonical Wave v1.0.0 (Pine v6 + Rust)".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
-            KgNode { id: "EXP-WF-01".into(), node_type: "Experiment".into(), label: "Walk-Forward Ablation (Confluence vs Wave/Levels/News)".into(), namespace: "RESEARCH".into(), source_hash: None, verified: true },
+            KgNode { id: "INST-SAMI".into(), node_type: "Instructor".into(), label: "Sami / Sam9y (Sheets Only)".into(), namespace: "SAMI".into(), source_hash: Some("92f33230337781eb".into()), verified: false },
+            KgNode { id: "INST-CUE".into(), node_type: "Instructor".into(), label: "Cue Banks (WSA Unrecovered)".into(), namespace: "CUEBANKS".into(), source_hash: Some("5a58502555db4393".into()), verified: false },
+            KgNode { id: "INST-SCI".into(), node_type: "Instructor".into(), label: "SCI (Missing — 0 Rules)".into(), namespace: "SCI".into(), source_hash: None, verified: false },
+            KgNode { id: "LES-ICC-S1".into(), node_type: "Lesson".into(), label: "Sec 1.2 & 2.1: Original Creator".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
+            KgNode { id: "LES-ICC-S3".into(), node_type: "Lesson".into(), label: "Sec 3.1-3.3: BOS/FVG/CHoCH".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
+            KgNode { id: "RULE-BOS-15M".into(), node_type: "Rule".into(), label: "ICC-R03: 15M Body BOS".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
+            KgNode { id: "RULE-FVG".into(), node_type: "Rule".into(), label: "ICC-R04: 3-Candle FVG".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
+            KgNode { id: "RULE-CHOCH-5M".into(), node_type: "Rule".into(), label: "ICC-R05: 5M CHoCH Window".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
+            KgNode { id: "EXC-WICK".into(), node_type: "Exception".into(), label: "Wick Sweep -> WAIT".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
+            KgNode { id: "NEWS-TEMPETE".into(), node_type: "NewsEvent".into(), label: "Sami Tempête vs Calme".into(), namespace: "SAMI".into(), source_hash: Some("92f33230337781eb".into()), verified: false },
+            KgNode { id: "STRAT-V1".into(), node_type: "StrategyVersion".into(), label: "ICC Wave v1.0 (Pine+Rust)".into(), namespace: "ICC".into(), source_hash: Some("a8d40400dc901bfc".into()), verified: true },
+            KgNode { id: "EXP-WF-01".into(), node_type: "Experiment".into(), label: "Multi-Regime Ablations".into(), namespace: "RESEARCH".into(), source_hash: None, verified: true },
         ];
         for n in nodes {
             kg.add_node(n);
@@ -474,8 +574,8 @@ impl KnowledgeGraph {
         kg.add_edge("RULE-BOS-15M", "STRAT-V1", "COMPILED_INTO");
         kg.add_edge("RULE-FVG", "STRAT-V1", "COMPILED_INTO");
         kg.add_edge("RULE-CHOCH-5M", "STRAT-V1", "COMPILED_INTO");
-        kg.add_edge("INST-SAMI", "NEWS-TEMPETE", "HYPOTHESIS_SOURCE");
-        kg.add_edge("NEWS-TEMPETE", "EXP-WF-01", "CONTEXT_TESTED_IN");
+        kg.add_edge("INST-SAMI", "NEWS-TEMPETE", "HYPOTHESIS");
+        kg.add_edge("NEWS-TEMPETE", "EXP-WF-01", "CONTEXT");
         kg.add_edge("STRAT-V1", "EXP-WF-01", "EVALUATED_BY");
         kg
     }
@@ -492,9 +592,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upstream_hindsight_routes_match_verified_v1_contract() {
+        let c = HindsightUpstreamContract::new("http://127.0.0.1:8888/");
+        assert_eq!(
+            c.recall_url(MemoryBank::WaveExamples),
+            "http://127.0.0.1:8888/v1/default/banks/traddy-wave-examples/memories/recall"
+        );
+        assert_eq!(
+            c.reflect_url(MemoryBank::ResearchHypotheses),
+            "http://127.0.0.1:8888/v1/default/banks/traddy-research-hypotheses/reflect"
+        );
+    }
+
+    #[test]
     fn recall_strictly_blocks_future_outcomes_zero_leakage() {
         let mut mem = HindsightMemory::open_in_memory("http://127.0.0.1:8888").unwrap();
-        // Past event whose outcome wasn't known until t = 5000!
         mem.retain(MemoryRecord {
             id: "M-FUTURE-OUTCOME".into(),
             bank: MemoryBank::PaperTrades,
@@ -504,14 +616,13 @@ mod tests {
             strategy_version: "1.0.0".into(),
             source_hash: "sha".into(),
             event_time_ms: 1000,
-            outcome_available_at_ms: 5000, // FUTURE relative to t=3000!
+            outcome_available_at_ms: 5000,
             confidence: 0.9,
             content: "XAUUSD bullish wave hit TP2 +3R".into(),
             tags: vec![],
         })
         .unwrap();
 
-        // Past event whose outcome was already known at t = 2000
         mem.retain(MemoryRecord {
             id: "M-PAST-SAFE".into(),
             bank: MemoryBank::WaveExamples,
@@ -540,7 +651,6 @@ mod tests {
         assert_eq!(hits_at_3000.len(), 1);
         assert_eq!(hits_at_3000[0].record.id, "M-PAST-SAFE");
 
-        // At t=5000, outcome is legitimately known
         let hits_at_5000 = mem.recall(&RecallQuery {
             text: "XAUUSD bullish".into(),
             banks: vec![MemoryBank::PaperTrades, MemoryBank::WaveExamples],

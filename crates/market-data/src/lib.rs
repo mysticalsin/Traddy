@@ -385,6 +385,7 @@ impl MarketDigitalTwin {
 /// 1. Range / No-Trade Zone chop
 /// 2. Wick-only liquidity sweeps (must be REJECTED by wave engine)
 /// 3. Genuine ICC cycles: 15m body-close BOS Indication -> pullback to FVG -> 5m CHoCH Continuation during NY Open
+///
 /// Every bar is explicitly stamped `is_synthetic: true` and `source: "SYNTHETIC_TWIN_SEED_<seed>"`.
 pub fn generate_synthetic_icc_dataset(
     symbol: &str,

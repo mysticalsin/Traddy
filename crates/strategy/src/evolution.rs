@@ -89,6 +89,67 @@ pub struct TrialRecord {
     pub status: String, // "PREREGISTERED" | "CHALLENGER" | "CHAMPION" | "RETIRED" | "REJECTED"
 }
 
+/// Deterministic complementary error function approximation (Abramowitz & Stegun 7.1.26, max err < 1.5e-7).
+fn approx_erfc(x: f64) -> f64 {
+    let z = x.abs();
+    let t = 1.0 / (1.0 + 0.3275911 * z);
+    let poly = t
+        * (0.254829592
+            + t * (-0.284496736
+                + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    let erfc_pos = poly * (-z * z).exp();
+    if x >= 0.0 {
+        erfc_pos
+    } else {
+        2.0 - erfc_pos
+    }
+}
+
+/// Computes a deterministic two-sided p-value for H0: mean(R) == 0 directly from trade R-multiples.
+/// - For `n == 0`: returns `1.0`.
+/// - For `1 <= n <= 16`: exact two-sided sign-flip randomization test enumerating all `2^n` sign flips
+///   (guaranteed lower bound `2 / 2^n`, e.g., `0.125` for `n = 4`).
+/// - For `n > 16`: two-sided one-sample t-statistic normal-tail approximation.
+pub fn compute_exact_two_sided_p_value(r_multiples: &[f64]) -> f64 {
+    let n = r_multiples.len();
+    if n == 0 {
+        return 1.0;
+    }
+    if n <= 16 {
+        let obs_abs_sum: f64 = r_multiples.iter().sum::<f64>().abs();
+        let total = 1usize << n;
+        let mut extreme = 0usize;
+        for mask in 0..total {
+            let mut s = 0.0f64;
+            for (i, &r) in r_multiples.iter().enumerate() {
+                if (mask >> i) & 1 == 0 {
+                    s += r;
+                } else {
+                    s -= r;
+                }
+            }
+            if s.abs() + 1e-12 >= obs_abs_sum {
+                extreme += 1;
+            }
+        }
+        return ((extreme as f64 / total as f64) * 10000.0).round() / 10000.0;
+    }
+    let nf = n as f64;
+    let mean = r_multiples.iter().sum::<f64>() / nf;
+    let var = r_multiples.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / (nf - 1.0);
+    let sd = var.sqrt();
+    if sd <= 1e-12 {
+        return if mean.abs() <= 1e-12 {
+            1.0
+        } else {
+            ((2.0 * 0.5f64.powi(n.min(60) as i32)) * 10000.0).round() / 10000.0
+        };
+    }
+    let z = (mean.abs() / (sd / nf.sqrt())) / std::f64::consts::SQRT_2;
+    let p = approx_erfc(z).clamp(0.0, 1.0);
+    (p * 10000.0).round() / 10000.0
+}
+
 /// Applies Bonferroni and Benjamini-Hochberg FDR multiple-testing correction across ALL logged trials.
 pub fn apply_multiple_testing_correction(trials: &mut [TrialRecord]) {
     let m = trials.len();

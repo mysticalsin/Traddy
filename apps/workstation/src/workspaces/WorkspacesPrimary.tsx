@@ -763,13 +763,46 @@ export const StrategyIdeWorkspace: React.FC<{
 };
 
 /* ==================== 6. BACKTEST & STRATEGY EVOLUTION LAB ==================== */
-export const BacktestWorkspace: React.FC<{ backtest: any; theme: "dark" | "light" }> = ({
-  backtest,
-  theme,
-}) => {
+export const BacktestWorkspace: React.FC<{
+  backtest: any;
+  experiments?: any;
+  benchmarks?: any;
+  theme: "dark" | "light";
+}> = ({ backtest, experiments, benchmarks, theme }) => {
   if (!backtest) return <div className="panel">Running parallel Rust ablation matrix...</div>;
   const p = backtest.primary;
   const mc = backtest.monte_carlo;
+  const expRows = experiments?.experiments || [];
+  const rust100k = benchmarks?.rust_100k_indicators_total_ms;
+  const peakRssMb = benchmarks?.process_memory?.peak_rss_mb;
+  const recallP95 = benchmarks?.hindsight_2k_recall_latency?.p95_ms;
+
+  const formatExpMetrics = (m: any): string => {
+    if (!m || typeof m !== "object") return "";
+    if (m.speedup_x !== undefined) {
+      return `${m.before_100k_indicators_ms}ms → ${m.after_100k_indicators_ms}ms (${m.speedup_x}× speedup · ${m.faster_than_python_x}× vs Python · RSS ${m.after_peak_rss_mb} MB)`;
+    }
+    if (m.speedup_p95_x !== undefined) {
+      return `Recall p95 ${m.before_recall_p95_ms}ms → ${m.after_recall_p95_ms}ms (${m.speedup_p95_x}× speedup)`;
+    }
+    if (m.trend_expectancy_r !== undefined) {
+      return `Trend ${m.trend_expectancy_r}R (n=${m.trend_trades}, ${m.trend_rejected_setups} rejected) · Wick-Trap ${m.wick_trap_expectancy_r}R (${m.wick_trap_abstention_rate_pct}% abstained)`;
+    }
+    if (m.stressed_expectancy_r !== undefined) {
+      return `Baseline ${m.baseline_expectancy_r}R ($${m.baseline_net_pnl_usd}) → 2× Cost ${m.stressed_expectancy_r}R ($${m.stressed_net_pnl_usd})`;
+    }
+    if (m.delta_expectancy_r !== undefined) {
+      return `Exp ${m.expectancy_r}R (Δ ${m.delta_expectancy_r}R · n=${m.trades} · BH-FDR p=${m.bh_fdr_p})`;
+    }
+    if (m.abstention_rate_pct !== undefined) {
+      return `Abstention ${m.abstention_rate_pct}% · Standalone trades: ${m.trades}`;
+    }
+    if (m.lod_4chart_concurrent_p95_ms !== undefined) {
+      return `4×100k+BT p95 ${m.lod_4chart_concurrent_p95_ms}ms · Replay ${m.replay_bars_per_sec} bars/s`;
+    }
+    return "";
+  };
+
   return (
     <div className="stack">
       <div className="page-header">
@@ -887,6 +920,66 @@ export const BacktestWorkspace: React.FC<{ backtest: any; theme: "dark" | "light
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">Karpathy Empirical Experiment Ledger (EXPERIMENTS.jsonl)</h2>
+          <div className="row">
+            {rust100k !== undefined && (
+              <span className="tag ok mono">100k Rust: {rust100k}ms</span>
+            )}
+            {recallP95 !== undefined && (
+              <span className="tag ok mono">Hindsight 2k p95: {recallP95}ms</span>
+            )}
+            {peakRssMb !== undefined && (
+              <span className="tag mono">Peak RSS: {peakRssMb} MB</span>
+            )}
+            <span className="tag mono">
+              {experiments?.total_experiments ?? expRows.length} Logged · {experiments?.kept_or_verified ?? 0} Kept · {experiments?.rejected_or_superseded ?? 0} Rejected
+            </span>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Exp ID</th>
+                <th>Category</th>
+                <th>Decision</th>
+                <th>Hypothesis & Measured Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {expRows.map((exp: any, i: number) => {
+                const dec = String(exp.decision || "LOGGED");
+                const tagCls =
+                  dec.startsWith("KEEP") || dec.includes("VERIFIED")
+                    ? "tag ok"
+                    : dec.startsWith("REJECT")
+                      ? "tag err"
+                      : "tag warn";
+                const metricStr = formatExpMetrics(exp.metrics) || exp.notes || "";
+                return (
+                  <tr key={exp.experiment_id || i}>
+                    <td className="mono"><strong>{exp.experiment_id}</strong></td>
+                    <td className="mono">{exp.category || "RESEARCH"}</td>
+                    <td><span className={`${tagCls} mono`}>{dec}</span></td>
+                    <td>
+                      <div>{exp.hypothesis || exp.title}</div>
+                      {metricStr && <div className="mono text-muted" style={{ fontSize: 11 }}>{metricStr}</div>}
+                    </td>
+                  </tr>
+                );
+              })}
+              {expRows.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="text-muted">No empirical experiments loaded yet.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

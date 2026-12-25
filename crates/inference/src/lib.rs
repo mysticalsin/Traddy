@@ -111,7 +111,7 @@ impl ModelRouter {
         let mut providers = HashMap::new();
         for (id, bin, is_local, quota, note) in candidates {
             let found = find_in_path(bin);
-            let version = found.as_ref().and_then(|p| probe_version(p));
+            let version = found.as_ref().and_then(probe_version);
             providers.insert(
                 id.to_string(),
                 CliProviderInfo {
@@ -189,10 +189,11 @@ impl ModelRouter {
             }
 
             // Explicit paid API ONLY if explicitly authorized AND within budget ceiling
-            if matches!(self.mode, ModelRoutingMode::PaidApiExplicit) {
-                if !self.allow_paid_api || (self.spent_today_usd + estimated_paid_cost_usd) > self.incremental_api_budget_usd {
-                    return Err(InferenceError::BudgetCeilingReached);
-                }
+            if matches!(self.mode, ModelRoutingMode::PaidApiExplicit)
+                && (!self.allow_paid_api
+                    || (self.spent_today_usd + estimated_paid_cost_usd) > self.incremental_api_budget_usd)
+            {
+                return Err(InferenceError::BudgetCeilingReached);
             }
         }
 

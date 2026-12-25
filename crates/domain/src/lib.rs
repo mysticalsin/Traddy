@@ -101,25 +101,55 @@ pub enum SessionKind {
     OffSession,
 }
 
-/// Evaluates session windows using UTC timestamp with simplified US EST/EDT offset awareness.
+/// Returns true if the given UTC DateTime falls within US Daylight Saving Time (EDT, UTC-4).
+/// US rule (Energy Policy Act of 2005): starts 2nd Sunday of March at 02:00 EST (07:00 UTC),
+/// ends 1st Sunday of November at 02:00 EDT (06:00 UTC).
+pub fn is_us_dst_utc(dt: chrono::DateTime<chrono::Utc>) -> bool {
+    use chrono::{Datelike, NaiveDate, Timelike, Weekday};
+    let year = dt.year();
+    let month = dt.month();
+    if !(3..=11).contains(&month) {
+        return false;
+    }
+    if (4..=10).contains(&month) {
+        return true;
+    }
+    let nth_sunday = |m: u32, n: u32| -> u32 {
+        let first = NaiveDate::from_ymd_opt(year, m, 1).unwrap();
+        let days_to_sun = (Weekday::Sun.num_days_from_monday() + 7
+            - first.weekday().num_days_from_monday())
+            % 7;
+        1 + days_to_sun + (n - 1) * 7
+    };
+    let day = dt.day();
+    let hour = dt.hour();
+    if month == 3 {
+        let start_day = nth_sunday(3, 2);
+        day > start_day || (day == start_day && hour >= 7)
+    } else {
+        // month == 11
+        let end_day = nth_sunday(11, 1);
+        day < end_day || (day == end_day && hour < 6)
+    }
+}
+
+/// Evaluates session windows using UTC timestamp with exact US EST/EDT offset awareness.
 /// Matches ICC Operational Manual Section 3.1:
-/// - London Open Window: ~08:00 EST (13:00 UTC in EST / 12:00 UTC in EDT, plus core London open 03:00-05:00 EST)
+/// - London Open Window: ~08:00 EST (13:00 UTC in EST / 12:00 UTC in EDT)
 /// - New York Open Window: ~09:30 EST (14:30 UTC in EST / 13:30 UTC in EDT)
 pub fn classify_session(timestamp_ms: i64) -> SessionKind {
     let secs = timestamp_ms.div_euclid(1000);
     let dt = chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0)
         .unwrap_or_else(|| chrono::DateTime::<chrono::Utc>::from_timestamp(0, 0).unwrap());
-    let month = chrono::Datelike::month(&dt);
-    // Approximate US DST (mid-March to early November = EDT UTC-4; otherwise EST UTC-5)
-    let est_offset_hours: i32 = if (4..=10).contains(&month) { -4 } else { -5 };
+    let est_offset_hours: i32 = if is_us_dst_utc(dt) { -4 } else { -5 };
     let utc_minutes = (chrono::Timelike::hour(&dt) as i32) * 60 + (chrono::Timelike::minute(&dt) as i32);
     let ny_minutes = (utc_minutes + est_offset_hours * 60).rem_euclid(1440);
 
     if (450..=525).contains(&ny_minutes) {
-        // 07:30 - 08:45 EST (ICC Manual Sec 3.1 London/NY prep window around 08:00 EST)
+        // 07:30 - 08:45 ET (ICC Manual Sec 3.1 London/NY prep window around 08:00 ET)
         SessionKind::LondonOpen
     } else if (540..=660).contains(&ny_minutes) {
-        // 09:00 - 11:00 EST (ICC Manual Sec 3.1 New York Open around 09:30 EST)
+        // 09:00 - 11:00 ET (ICC Manual Sec 3.1 New York Open around 09:30 ET)
         SessionKind::NewYorkOpen
     } else if (660..=720).contains(&ny_minutes) {
         SessionKind::LondonNyOverlap
@@ -433,7 +463,7 @@ impl InstrumentRegistry {
         }
         self.instruments
             .get(&upper)
-            .ok_or_else(|| DomainError::UnknownInstrument(upper))
+            .ok_or(DomainError::UnknownInstrument(upper))
     }
 
     pub fn list(&self) -> Vec<&InstrumentSpec> {
@@ -653,6 +683,37 @@ pub struct PlatformConfig {
     #[serde(default)]
     pub risk: RiskLimitsConfig,
     pub wave: WaveConfig,
+}
+
+impl Default for PlatformConfig {
+    fn default() -> Self {
+        Self {
+            execution: ExecutionConfig {
+                mode: ExecutionMode::Paper,
+                allow_live_proposals: true,
+                allow_automated_live_submission: false,
+                require_manual_live_review: true,
+                proposal_expiry_secs: 30,
+            },
+            models: ModelsConfig {
+                routing_mode: ModelRoutingMode::LocalOnly,
+                network_inference: false,
+                incremental_api_budget_usd: Decimal::ZERO,
+                allow_paid_api: false,
+                text_model: "deterministic-local-fastpath".into(),
+                vision_model: "deterministic-local-fastpath".into(),
+            },
+            risk: RiskLimitsConfig::default(),
+            wave: WaveConfig {
+                require_approved_rules: true,
+                require_closed_bars: true,
+                allow_wick_only_break: false,
+                indication_minutes: 15,
+                confirmation_minutes: 5,
+                enforce_session_windows: true,
+            },
+        }
+    }
 }
 
 impl PlatformConfig {

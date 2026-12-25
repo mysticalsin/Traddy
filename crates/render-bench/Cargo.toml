@@ -10,6 +10,7 @@ traddy-market-data = { path = "../market-data" }
 traddy-indicators = { path = "../indicators" }
 traddy-replay = { path = "../replay" }
 traddy-strategy = { path = "../strategy" }
+traddy-memory = { path = "../memory" }
 serde.workspace = true
 serde_json.workspace = true
 rust_decimal.workspace = true

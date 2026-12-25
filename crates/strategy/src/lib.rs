@@ -195,6 +195,15 @@ mod tests {
         let mc = evolution::block_bootstrap_monte_carlo(&[1.5, -1.0, 2.8, -1.0, 1.2, 3.0, -1.0], 2, 200, 99);
         assert!(mc.expectancy_p95_r >= mc.expectancy_p50_r);
         assert!(mc.expectancy_p50_r >= mc.expectancy_p05_r);
+
+        // Exact two-sided p-value: n=0 -> 1.0; n=4 all-positive -> exactly 2/16 = 0.125; symmetric zero-mean -> 1.0
+        assert_eq!(evolution::compute_exact_two_sided_p_value(&[]), 1.0);
+        assert!((evolution::compute_exact_two_sided_p_value(&[2.0, 2.0, 2.0, 2.0]) - 0.125).abs() < 1e-6);
+        assert_eq!(evolution::compute_exact_two_sided_p_value(&[1.5, -1.5, 1.0, -1.0]), 1.0);
+        let strong_sample: Vec<f64> = (0..36).map(|i| if i % 4 == 0 { -0.5 } else { 2.0 }).collect();
+        let noisy_sample: Vec<f64> = (0..36).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        assert!(evolution::compute_exact_two_sided_p_value(&strong_sample) < 0.01);
+        assert!(evolution::compute_exact_two_sided_p_value(&noisy_sample) > 0.9);
     }
 
     #[test]

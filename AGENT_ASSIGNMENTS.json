@@ -1,0 +1,149 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at_utc": "2026-12-25T07:24:36.511222+00:00",
+  "divisions": [
+    {
+      "division": "D01-Source-Recovery",
+      "owner": "source-recovery-agent",
+      "reviewer": "qa-independent-auditor",
+      "deliverables": [
+        "evidence/SOURCE_MANIFEST.json",
+        "evidence/COURSE_COVERAGE_REPORT.md"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D02-Quant-Wave-Confluence",
+      "owner": "quant-wave-agent",
+      "reviewer": "adversarial-skeptic-reviewer",
+      "deliverables": [
+        "crates/indicators",
+        "crates/strategy",
+        "EXPERIMENTS.jsonl"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D03-News-Fundamental",
+      "owner": "news-intel-agent",
+      "reviewer": "quant-statistician-reviewer",
+      "deliverables": [
+        "crates/strategy/src/news.rs"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D04-Digital-Twin-Data",
+      "owner": "data-twin-agent",
+      "reviewer": "qa-independent-auditor",
+      "deliverables": [
+        "crates/domain",
+        "crates/market-data"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D05-TradingView-Pine-IDE",
+      "owner": "pine-parity-agent",
+      "reviewer": "quant-wave-agent",
+      "deliverables": [
+        "crates/strategy/src/ide.rs",
+        "strategies/pine/icc_canonical_wave_v6.pine",
+        "tests/fixtures/pine_rust_parity.json"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D06-Replay-Journal-Coach",
+      "owner": "replay-coach-agent",
+      "reviewer": "qa-independent-auditor",
+      "deliverables": [
+        "crates/replay",
+        "apps/workstation/src/workspaces/WorkspacesSecondary.tsx"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D07-Hindsight-Knowledge-Graph",
+      "owner": "memory-kg-agent",
+      "reviewer": "security-resilience-agent",
+      "deliverables": [
+        "crates/memory"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D08-Model-Router-Adversarial",
+      "owner": "inference-swarm-agent",
+      "reviewer": "security-resilience-agent",
+      "deliverables": [
+        "crates/inference"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D09-Cloudflare-MCP",
+      "owner": "cloud-mcp-agent",
+      "reviewer": "security-resilience-agent",
+      "deliverables": [
+        "services/cloudflare-mcp"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D10-Hover-NOCA-Observation",
+      "owner": "observation-agent",
+      "reviewer": "security-resilience-agent",
+      "deliverables": [
+        "crates/observation",
+        "evidence/UPSTREAM_INSPECTION.md"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D11-Brokers-Funded-Risk",
+      "owner": "risk-funded-agent",
+      "reviewer": "qa-independent-auditor",
+      "deliverables": [
+        "crates/risk",
+        "crates/paper-broker",
+        "crates/adapter",
+        "adapters/metatrader"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D12-Render-240FPS-macOS",
+      "owner": "perf-render-agent",
+      "reviewer": "qa-independent-auditor",
+      "deliverables": [
+        "crates/render-bench",
+        "crates/desktop",
+        "src-tauri/tauri.conf.json",
+        "BENCHMARKS.json"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D13-Monochrome-Product-UI",
+      "owner": "product-design-agent",
+      "reviewer": "browser-visual-auditor",
+      "deliverables": [
+        "apps/workstation"
+      ],
+      "status": "ACTIVE"
+    },
+    {
+      "division": "D14-Security-Resilience-QA",
+      "owner": "security-resilience-agent",
+      "reviewer": "fresh-independent-final-auditor",
+      "deliverables": [
+        "crates/audit",
+        "crates/supervisor/tests/failure_injection.rs",
+        "QUALITY_SCORECARD.json",
+        "evidence/QA_AUDIT_REPORT.md"
+      ],
+      "status": "ACTIVE"
+    }
+  ]
+}

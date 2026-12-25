@@ -5,8 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-traddy-domain = { path = "../domain" }
 serde.workspace = true
 rust_decimal.workspace = true
-rust_decimal_macros.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+rust_decimal_macros.workspace = true

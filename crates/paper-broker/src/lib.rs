@@ -150,6 +150,7 @@ impl PaperBroker {
 
         let mut orders = HashMap::new();
         let mut idempotency_keys = HashSet::new();
+        let mut restored_cash = starting_cash_usd;
         {
             let mut stmt = conn
                 .prepare("SELECT payload_json FROM paper_orders ORDER BY updated_at_ms ASC")
@@ -160,6 +161,7 @@ impl PaperBroker {
             for r in rows {
                 let json = r.map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
                 if let Ok(ord) = serde_json::from_str::<PaperOrder>(&json) {
+                    restored_cash -= ord.commission_usd + ord.slippage_usd;
                     idempotency_keys.insert(ord.idempotency_key.clone());
                     orders.insert(ord.order_id.clone(), ord);
                 }
@@ -170,7 +172,7 @@ impl PaperBroker {
             conn,
             orders,
             idempotency_keys,
-            cash_usd: starting_cash_usd,
+            cash_usd: restored_cash,
             realized_pnl_usd: Decimal::ZERO,
         })
     }
@@ -325,7 +327,7 @@ impl PaperBroker {
 
     pub fn list_orders(&self) -> Vec<PaperOrder> {
         let mut out: Vec<_> = self.orders.values().cloned().collect();
-        out.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
+        out.sort_by_key(|a| std::cmp::Reverse(a.created_at_ms));
         out
     }
 

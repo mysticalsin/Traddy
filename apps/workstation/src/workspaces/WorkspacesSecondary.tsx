@@ -111,11 +111,43 @@ export const ReplayWorkspace: React.FC<{
 };
 
 /* ==================== 8. JOURNAL & AI TRADING COACH ==================== */
-export const JournalWorkspace: React.FC<{ backtest: any }> = ({ backtest }) => {
+const SAMPLE_BROKER_CSV = `timestamp,symbol,side,qty,entry_price,exit_price,commission,net_pnl,notes
+2026-12-18T14:35:00Z,XAUUSD,BUY,0.20,2651.20,2664.80,1.60,270.40,NY Open 15m BOS + FVG + 5m CHoCH
+2026-12-19T13:10:00Z,MNQ,SELL,1,21185.00,21198.50,1.24,-28.24,Stopped behind local creator
+2026-12-22T14:40:00Z,XAUUSD,BUY,0.20,2658.40,2673.90,1.60,308.40,TP1 50% + Runner to HTF target`;
+
+export const JournalWorkspace: React.FC<{
+  backtest: any;
+  actualFills?: any;
+  onRefreshActualFills?: () => void;
+}> = ({ backtest, actualFills, onRefreshActualFills }) => {
   const [filterSession, setFilterSession] = useState("ALL");
+  const [accountAlias, setAccountAlias] = useState("FTMO-Live-Review");
+  const [csvText, setCsvText] = useState("");
+  const [importMsg, setImportMsg] = useState("");
+
   if (!backtest) return <div className="panel">Loading Trade Journal & AI Coach...</div>;
   const p = backtest.primary;
   const trades = (p.trades || []).filter((t: any) => filterSession === "ALL" || t.session === filterSession);
+  const importedRows = actualFills?.fills || [];
+
+  const handleImportCsv = async () => {
+    if (!csvText.trim()) {
+      setImportMsg("Paste broker fill CSV rows or click 'Load Sample CSV' first.");
+      return;
+    }
+    try {
+      const res = await api.importJournalCsv(csvText, accountAlias);
+      setImportMsg(
+        `Imported ${res.added} ACTUAL_BROKER_IMPORT fills (net $${res.summary?.total_net_pnl_usd ?? "0.00"}${
+          res.errors?.length ? `, ${res.errors.length} skipped rows` : ""
+        }).`,
+      );
+      if (onRefreshActualFills) onRefreshActualFills();
+    } catch (e: any) {
+      setImportMsg(`Import error: ${e.message}`);
+    }
+  };
 
   return (
     <div className="stack">
@@ -123,7 +155,7 @@ export const JournalWorkspace: React.FC<{ backtest: any }> = ({ backtest }) => {
         <div>
           <h1 className="page-title">Trading Journal & AI Trading Coach</h1>
           <p className="page-subtitle">
-            TradeZella-inspired daily P&L calendar, MAE/MFE attribution, and source-grounded ICC coaching drills
+            TradeZella-inspired daily P&L calendar, MAE/MFE attribution, Actual Broker CSV import, and ICC coaching drills
           </p>
         </div>
         <select className="select" value={filterSession} onChange={(e) => setFilterSession(e.target.value)}>
@@ -149,14 +181,97 @@ export const JournalWorkspace: React.FC<{ backtest: any }> = ({ backtest }) => {
         </div>
         <div className="panel">
           <div className="kpi-label">Journal Provenance</div>
-          <div className="kpi-value mono">SIMULATED</div>
-          <div className="kpi-meta">Drive Trades/ folder empty</div>
+          <div className="kpi-value mono">{importedRows.length > 0 ? "SEGREGATED" : "SIMULATED"}</div>
+          <div className="kpi-meta mono">
+            {importedRows.length} Actual CSV · {trades.length} Synthetic
+          </div>
         </div>
+      </div>
+
+      <div className="panel stack">
+        <div className="panel-header">
+          <h2 className="panel-title">Actual Broker Fill CSV Importer</h2>
+          <span className="tag ok mono">ACTUAL_BROKER_IMPORT (NEVER MIXED WITH SYNTHETIC)</span>
+        </div>
+        <div className="row" style={{ gap: 8 }}>
+          <input
+            aria-label="Broker Account Alias"
+            className="input mono"
+            style={{ width: 220 }}
+            value={accountAlias}
+            onChange={(e) => setAccountAlias(e.target.value)}
+            placeholder="Account Alias"
+          />
+          <button className="btn small" onClick={() => setCsvText(SAMPLE_BROKER_CSV)}>
+            Load Sample CSV
+          </button>
+          <button className="btn small primary" onClick={handleImportCsv}>
+            Import Actual Fills
+          </button>
+          {actualFills && actualFills.imported_count > 0 && (
+            <span className="tag mono">
+              Actual Net: ${actualFills.total_net_pnl_usd} · Win Rate {Number(actualFills.win_rate_pct).toFixed(1)}%
+            </span>
+          )}
+        </div>
+        <textarea
+          aria-label="Broker Fill CSV Input"
+          className="input mono"
+          rows={4}
+          style={{ width: "100%", fontSize: 11, resize: "vertical" }}
+          placeholder="timestamp,symbol,side,qty,entry_price,exit_price,commission,net_pnl,notes"
+          value={csvText}
+          onChange={(e) => setCsvText(e.target.value)}
+        />
+        {importMsg && (
+          <div className="mono text-muted" style={{ fontSize: 11 }}>
+            {importMsg}
+          </div>
+        )}
+        {importedRows.length > 0 && (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fill ID</th>
+                  <th>Provenance</th>
+                  <th>Account</th>
+                  <th>Timestamp</th>
+                  <th>Symbol</th>
+                  <th>Side</th>
+                  <th>Entry → Exit</th>
+                  <th>Comm</th>
+                  <th>Net P&L</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {importedRows.map((f: any) => (
+                  <tr key={f.fill_id}>
+                    <td className="mono">{f.fill_id}</td>
+                    <td><span className="tag ok mono">{f.provenance}</span></td>
+                    <td className="mono">{f.account_alias}</td>
+                    <td className="mono">{f.timestamp}</td>
+                    <td className="mono"><strong>{f.symbol}</strong></td>
+                    <td className="mono">{f.side}</td>
+                    <td className="mono">{f.entry_price} → {f.exit_price}</td>
+                    <td className="mono">${Number(f.commission_usd).toFixed(2)}</td>
+                    <td className={`mono ${Number(f.net_pnl_usd) >= 0 ? "text-pos" : "text-neg"}`}>
+                      {Number(f.net_pnl_usd) < 0 ? `-$${Math.abs(Number(f.net_pnl_usd)).toFixed(2)}` : `$${Number(f.net_pnl_usd).toFixed(2)}`}
+                    </td>
+                    <td className="text-muted">{f.notes}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="panel">
         <div className="panel-header">
-          <h2 className="panel-title">Daily P&L Calendar</h2>
+          <h2 className="panel-title">Daily P&L Calendar (Synthetic Simulation)</h2>
+          <span className="tag warn mono">SYNTHETIC_SIMULATION</span>
         </div>
         <div className="cal-grid">
           {(p.daily_calendar || []).map((c: any) => (
@@ -196,6 +311,7 @@ export const JournalWorkspace: React.FC<{ backtest: any }> = ({ backtest }) => {
       <div className="panel">
         <div className="panel-header">
           <h2 className="panel-title">Simulated Trade Log ({trades.length})</h2>
+          <span className="tag warn mono">SYNTHETIC_SIMULATION</span>
         </div>
         <div className="table-wrap">
           <table>
@@ -580,7 +696,7 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
         <div>
           <h1 className="page-title">Hindsight Memory & Source Provenance Knowledge Graph</h1>
           <p className="page-subtitle mono">
-            Upstream: hindsightai/hindsight ({memory.upstream_endpoint}) · Local SQLite WAL + 128-d Vector Fallback · Strict as-of Temporal Filter
+            Upstream: hindsightai/hindsight@{memory.upstream_contract?.pinned_upstream_commit || "fc7ea87f381d"} ({memory.upstream_endpoint}/v1/default/banks/&#123;bank_id&#125;) · Local SQLite WAL + 128-d Vector Fallback · Strict as-of Filter
           </p>
         </div>
         <span className="tag ok mono">ZERO FUTURE LEAKAGE VERIFIED</span>

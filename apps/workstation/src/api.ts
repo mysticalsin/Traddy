@@ -67,4 +67,11 @@ export const api = {
       body: JSON.stringify({ topic }),
     }),
   benchmarks: () => request<any>("/api/benchmarks"),
+  experiments: () => request<any>("/api/experiments"),
+  actualFills: () => request<any>("/api/journal/actual-fills"),
+  importJournalCsv: (csv_text: string, account_alias: string) =>
+    request<any>("/api/journal/import-csv", {
+      method: "POST",
+      body: JSON.stringify({ csv_text, account_alias }),
+    }),
 };

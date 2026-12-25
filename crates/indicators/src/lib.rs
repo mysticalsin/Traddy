@@ -9,7 +9,8 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 use traddy_domain::{Candle, Side, Timeframe};
 
 #[derive(Debug, Clone)]
@@ -187,23 +188,36 @@ pub struct ConfirmedSwing {
     pub price: Decimal,
 }
 
-/// Strictly causal swing/pivot detector.
+#[derive(Debug, Clone, Copy)]
+struct SwingBarLite {
+    index: usize,
+    close_time_ms: i64,
+    high: Decimal,
+    low: Decimal,
+    timeframe: Timeframe,
+}
+
+/// Strictly causal swing/pivot detector (O(1) fixed ring buffer, zero per-bar String clones).
 /// A pivot at bar `p` is ONLY emitted once `right_bars` subsequent closed bars have completed,
 /// guaranteeing zero repainting and zero lookahead bias.
 #[derive(Debug, Clone)]
 pub struct CausalSwingDetector {
     left_bars: usize,
     right_bars: usize,
-    window: Vec<Candle>,
+    ring: VecDeque<SwingBarLite>,
+    seen_count: usize,
     swings: Vec<ConfirmedSwing>,
 }
 
 impl CausalSwingDetector {
     pub fn new(left_bars: usize, right_bars: usize) -> Self {
+        let l = left_bars.max(1);
+        let r = right_bars.max(1);
         Self {
-            left_bars: left_bars.max(1),
-            right_bars: right_bars.max(1),
-            window: Vec::new(),
+            left_bars: l,
+            right_bars: r,
+            ring: VecDeque::with_capacity(l + r + 2),
+            seen_count: 0,
             swings: Vec::new(),
         }
     }
@@ -213,26 +227,41 @@ impl CausalSwingDetector {
         if !candle.is_closed {
             return Vec::new();
         }
-        self.window.push(candle.clone());
-        let n = self.window.len();
         let needed = self.left_bars + self.right_bars + 1;
-        if n < needed {
+        let current_idx = self.seen_count;
+        self.seen_count += 1;
+
+        self.ring.push_back(SwingBarLite {
+            index: current_idx,
+            close_time_ms: candle.close_time_ms,
+            high: candle.high,
+            low: candle.low,
+            timeframe: candle.timeframe,
+        });
+        if self.ring.len() > needed {
+            self.ring.pop_front();
+        }
+        if self.ring.len() < needed {
             return Vec::new();
         }
-        let p = n - 1 - self.right_bars;
-        let pivot = &self.window[p];
+
+        let p_slot = self.left_bars;
+        let pivot = self.ring[p_slot];
         let mut is_high = true;
         let mut is_low = true;
 
-        for idx in (p - self.left_bars)..=(p + self.right_bars) {
-            if idx == p {
+        for (slot, b) in self.ring.iter().enumerate() {
+            if slot == p_slot {
                 continue;
             }
-            if self.window[idx].high >= pivot.high {
+            if b.high >= pivot.high {
                 is_high = false;
             }
-            if self.window[idx].low <= pivot.low {
+            if b.low <= pivot.low {
                 is_low = false;
+            }
+            if !is_high && !is_low {
+                return Vec::new();
             }
         }
 
@@ -241,8 +270,8 @@ impl CausalSwingDetector {
             let sw = ConfirmedSwing {
                 kind: SwingKind::High,
                 timeframe: pivot.timeframe,
-                pivot_index: p,
-                confirmed_at_index: n - 1,
+                pivot_index: pivot.index,
+                confirmed_at_index: current_idx,
                 pivot_time_ms: pivot.close_time_ms,
                 confirmed_time_ms: candle.close_time_ms,
                 price: pivot.high,
@@ -254,8 +283,8 @@ impl CausalSwingDetector {
             let sw = ConfirmedSwing {
                 kind: SwingKind::Low,
                 timeframe: pivot.timeframe,
-                pivot_index: p,
-                confirmed_at_index: n - 1,
+                pivot_index: pivot.index,
+                confirmed_at_index: current_idx,
                 pivot_time_ms: pivot.close_time_ms,
                 confirmed_time_ms: candle.close_time_ms,
                 price: pivot.low,
@@ -294,10 +323,21 @@ pub struct FairValueGap {
     pub mitigated_at_ms: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct FvgBarLite {
+    high: Decimal,
+    low: Decimal,
+    close_time_ms: i64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct FvgDetector {
-    recent: VecDeque<Candle>,
+    recent: VecDeque<FvgBarLite>,
     gaps: Vec<FairValueGap>,
+    /// Max-heap by zone_high for active bullish FVGs: mitigated iff candle.low <= zone_high (amortized O(log K))
+    bull_heap: BinaryHeap<(Decimal, usize)>,
+    /// Min-heap by zone_low for active bearish FVGs: mitigated iff candle.high >= zone_low (amortized O(log K))
+    bear_heap: BinaryHeap<Reverse<(Decimal, usize)>>,
     seq: u64,
 }
 
@@ -306,24 +346,46 @@ impl FvgDetector {
         if !candle.is_closed {
             return None;
         }
-        // Check mitigation on existing active gaps
-        for g in self.gaps.iter_mut().filter(|g| !g.mitigated) {
-            let touched = candle.low <= g.zone_high && candle.high >= g.zone_low;
-            if touched {
-                g.mitigated = true;
-                g.mitigated_at_ms = Some(candle.close_time_ms);
+        // Amortized O(log K): pop ONLY newly mitigated bullish FVGs whose zone_high >= candle.low
+        while let Some(&(zone_high, idx)) = self.bull_heap.peek() {
+            if candle.low <= zone_high {
+                self.bull_heap.pop();
+                let g = &mut self.gaps[idx];
+                if !g.mitigated {
+                    g.mitigated = true;
+                    g.mitigated_at_ms = Some(candle.close_time_ms);
+                }
+            } else {
+                break;
+            }
+        }
+        // Amortized O(log K): pop ONLY newly mitigated bearish FVGs whose zone_low <= candle.high
+        while let Some(&Reverse((zone_low, idx))) = self.bear_heap.peek() {
+            if candle.high >= zone_low {
+                self.bear_heap.pop();
+                let g = &mut self.gaps[idx];
+                if !g.mitigated {
+                    g.mitigated = true;
+                    g.mitigated_at_ms = Some(candle.close_time_ms);
+                }
+            } else {
+                break;
             }
         }
 
-        self.recent.push_back(candle.clone());
+        self.recent.push_back(FvgBarLite {
+            high: candle.high,
+            low: candle.low,
+            close_time_ms: candle.close_time_ms,
+        });
         if self.recent.len() > 3 {
             self.recent.pop_front();
         }
         if self.recent.len() < 3 {
             return None;
         }
-        let c1 = &self.recent[0];
-        let c3 = &self.recent[2];
+        let c1 = self.recent[0];
+        let c3 = self.recent[2];
 
         let created = if c3.low > c1.high {
             self.seq += 1;
@@ -354,13 +416,25 @@ impl FvgDetector {
         };
 
         if let Some(ref g) = created {
+            let idx = self.gaps.len();
+            match g.direction {
+                Side::Buy => self.bull_heap.push((g.zone_high, idx)),
+                Side::Sell => self.bear_heap.push(Reverse((g.zone_low, idx))),
+            }
             self.gaps.push(g.clone());
         }
         created
     }
 
     pub fn active_gaps(&self) -> Vec<&FairValueGap> {
-        self.gaps.iter().filter(|g| !g.mitigated).collect()
+        let mut out: Vec<&FairValueGap> = self
+            .bull_heap
+            .iter()
+            .map(|&(_, idx)| &self.gaps[idx])
+            .chain(self.bear_heap.iter().map(|&Reverse((_, idx))| &self.gaps[idx]))
+            .collect();
+        out.sort_by_key(|g| g.created_at_ms);
+        out
     }
 
     pub fn all_gaps(&self) -> &[FairValueGap] {

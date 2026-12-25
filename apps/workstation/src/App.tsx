@@ -108,11 +108,52 @@ export const App: React.FC = () => {
   const [swarm, setSwarm] = useState<any>(null);
   const [memory, setMemory] = useState<any>(null);
   const [benchmarks, setBenchmarks] = useState<any>(null);
+  const [experiments, setExperiments] = useState<any>(null);
+  const [actualFills, setActualFills] = useState<any>(null);
+  const [wsStatus, setWsStatus] = useState<"connecting" | "live" | "fallback">("connecting");
+  const [wsTick, setWsTick] = useState<any>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("traddy_theme", theme);
   }, [theme]);
+
+  // Resilient live WebSocket telemetry connection to /ws/stream
+  useEffect(() => {
+    let closed = false;
+    let ws: WebSocket | null = null;
+    try {
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${window.location.host}/ws/stream`);
+      ws.onopen = () => {
+        if (!closed) setWsStatus("live");
+      };
+      ws.onmessage = (ev) => {
+        if (closed) return;
+        try {
+          const msg = JSON.parse(ev.data);
+          setWsTick(msg);
+          setWsStatus("live");
+        } catch {
+          // ignore non-JSON frames
+        }
+      };
+      ws.onerror = () => {
+        if (!closed) setWsStatus("fallback");
+      };
+      ws.onclose = () => {
+        if (!closed) setWsStatus("fallback");
+      };
+    } catch {
+      setWsStatus("fallback");
+    }
+    return () => {
+      closed = true;
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        ws.close();
+      }
+    };
+  }, []);
 
   const loadCore = useCallback(async () => {
     try {
@@ -130,22 +171,28 @@ export const App: React.FC = () => {
     api.benchmarks().then(setBenchmarks).catch(() => {});
   }, [loadCore]);
 
-  // Lazy-load secondary workspace datasets when entered
+  // Lazy-load secondary workspace datasets when entered (surface errors cleanly instead of infinite loading)
   useEffect(() => {
-    if (workspace === "backtest" || workspace === "journal") {
-      api.backtest(symbol).then(setBacktest).catch(() => {});
+    const fail = (label: string) => (e: any) =>
+      setErrorBanner(`Failed to load ${label}: ${e?.message || "request error"}`);
+    if (workspace === "backtest") {
+      api.backtest(symbol).then((d) => { setBacktest(d); setErrorBanner(""); }).catch(fail("Backtest Lab"));
+      api.experiments().then(setExperiments).catch(fail("Experiment Ledger"));
+    } else if (workspace === "journal") {
+      api.backtest(symbol).then((d) => { setBacktest(d); setErrorBanner(""); }).catch(fail("Journal"));
+      api.actualFills().then(setActualFills).catch(fail("Actual Broker Fills"));
     } else if (workspace === "news") {
-      api.news().then(setNews).catch(() => {});
+      api.news().then((d) => { setNews(d); setErrorBanner(""); }).catch(fail("News Intelligence"));
     } else if (workspace === "strategy-ide") {
-      api.strategyIde().then(setIdeData).catch(() => {});
+      api.strategyIde().then((d) => { setIdeData(d); setErrorBanner(""); }).catch(fail("Strategy IDE"));
     } else if (workspace === "funded-accounts") {
-      api.fundedAccounts().then(setFunded).catch(() => {});
+      api.fundedAccounts().then((d) => { setFunded(d); setErrorBanner(""); }).catch(fail("Funded Accounts"));
     } else if (workspace === "library") {
-      api.library().then(setLibrary).catch(() => {});
+      api.library().then((d) => { setLibrary(d); setErrorBanner(""); }).catch(fail("Course Library"));
     } else if (workspace === "swarm") {
-      api.swarm().then(setSwarm).catch(() => {});
+      api.swarm().then((d) => { setSwarm(d); setErrorBanner(""); }).catch(fail("Swarm & CLIs"));
     } else if (workspace === "memory") {
-      api.memory().then(setMemory).catch(() => {});
+      api.memory().then((d) => { setMemory(d); setErrorBanner(""); }).catch(fail("Hindsight Memory"));
     }
   }, [workspace, symbol]);
 
@@ -229,8 +276,22 @@ export const App: React.FC = () => {
             <option value="US30">US30 · Dow CFD</option>
             <option value="USDJPY">USDJPY · Spot FX</option>
           </select>
-          <span className="provenance-pill warn mono">SYNTHETIC REPLAY · PAPER ONLY</span>
-          <span className="provenance-pill ok mono">API SPEND $0.00</span>
+          <span className="provenance-pill warn mono" title="Synthetic Replay · Paper-Only Default">
+            SYNTHETIC · PAPER ONLY
+          </span>
+          <span className="provenance-pill ok mono" title="Default incremental API budget is $0.00">
+            API $0.00
+          </span>
+          <span
+            className={`provenance-pill mono ${wsStatus === "live" ? "ok" : ""}`}
+            title={wsTick ? `Live WebSocket stream · audit seq #${wsTick.audit_chain_verified_count} · ${wsTick.storage_mode}` : "WebSocket telemetry channel"}
+          >
+            {wsStatus === "live"
+              ? `WS LIVE · #${wsTick?.audit_chain_verified_count ?? 0}`
+              : wsStatus === "connecting"
+                ? "WS SYNC"
+                : "HTTP POLL"}
+          </span>
         </div>
 
         <div className="topbar-right">
@@ -306,7 +367,14 @@ export const App: React.FC = () => {
         {workspace === "strategy-ide" && (
           <StrategyIdeWorkspace ideData={ideData} onCompiled={setIdeData} />
         )}
-        {workspace === "backtest" && <BacktestWorkspace backtest={backtest} theme={theme} />}
+        {workspace === "backtest" && (
+          <BacktestWorkspace
+            backtest={backtest}
+            experiments={experiments}
+            benchmarks={benchmarks}
+            theme={theme}
+          />
+        )}
         {workspace === "replay" && (
           <ReplayWorkspace
             market={market}
@@ -315,7 +383,13 @@ export const App: React.FC = () => {
             onRefresh={loadCore}
           />
         )}
-        {workspace === "journal" && <JournalWorkspace backtest={backtest} />}
+        {workspace === "journal" && (
+          <JournalWorkspace
+            backtest={backtest}
+            actualFills={actualFills}
+            onRefreshActualFills={() => api.actualFills().then(setActualFills).catch(() => {})}
+          />
+        )}
         {workspace === "funded-accounts" && <FundedAccountsWorkspace funded={funded} />}
         {workspace === "library" && <LibraryWorkspace library={library} />}
         {workspace === "swarm" && <SwarmWorkspace swarm={swarm} />}

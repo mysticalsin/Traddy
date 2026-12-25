@@ -6,26 +6,32 @@
 //! -> Hash-Chained AuditLedger -> HindsightMemory & KnowledgeGraph -> 12-Workspace UI.
 
 use axum::{
-    extract::{Query, State},
-    http::StatusCode,
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Query, State,
+    },
+    http::{HeaderValue, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
+use rusqlite::{params, Connection};
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::Path;
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use traddy_adapter::{default_adapter_registry, AdapterDescriptor, ForwardPaperLedger};
 use traddy_audit::AuditLedger;
 use traddy_desktop::{desktop_capabilities, DesktopShellCapabilities};
 use traddy_domain::{
-    classify_session, InstrumentRegistry, ModelRoutingMode, RiskLimitsConfig, Side, Timeframe,
-    WaveConfig,
+    classify_session, InstrumentRegistry, ModelRoutingMode, PlatformConfig, RiskLimitsConfig, Side,
+    Timeframe, WaveConfig,
 };
 use traddy_indicators::{
     classify_level_reaction, compute_wave_quality, default_tolerance, swing_to_level,
@@ -55,7 +61,7 @@ use traddy_strategy::{
     },
     evolution::{
         apply_multiple_testing_correction, block_bootstrap_monte_carlo, build_chronological_splits,
-        MonteCarloBand, ResearchSplitPlan, TrialRecord,
+        compute_exact_two_sided_p_value, MonteCarloBand, ResearchSplitPlan, TrialRecord,
     },
     ide::{compile_to_pine_v6, evaluate_ir_parity, IrParitySignal, StrategyIr},
     news::{EventStudySummary, NewsIntelligenceEngine},
@@ -63,9 +69,122 @@ use traddy_strategy::{
     wave::{RejectedSetup, WaveSetupProposal, WaveState, WaveStateMachine, WaveTransition},
 };
 
+/// Durable SQLite WAL store for supervisor safety flags (`kill_switch_engaged`) and `ACTUAL_BROKER_IMPORT` fills.
+struct SupervisorStateStore {
+    conn: Connection,
+}
+
+impl SupervisorStateStore {
+    fn open_in_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        Self::init(conn)
+    }
+
+    fn open_sqlite_wal(path: &str) -> Result<Self, String> {
+        let conn = Connection::open(path).map_err(|e| e.to_string())?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| e.to_string())?;
+        Self::init(conn)
+    }
+
+    fn init(conn: Connection) -> Result<Self, String> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS supervisor_kv (
+                key TEXT PRIMARY KEY,
+                val TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS actual_broker_fills (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                fill_id TEXT UNIQUE NOT NULL,
+                payload_json TEXT NOT NULL
+            );",
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Self { conn })
+    }
+
+    fn load_kill_switch(&self) -> bool {
+        self.conn
+            .query_row(
+                "SELECT val FROM supervisor_kv WHERE key = 'kill_switch_engaged'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .map(|v| v == "true")
+            .unwrap_or(false)
+    }
+
+    fn save_kill_switch(&self, engaged: bool) {
+        let _ = self.conn.execute(
+            "INSERT INTO supervisor_kv (key, val) VALUES ('kill_switch_engaged', ?1)
+             ON CONFLICT(key) DO UPDATE SET val = excluded.val",
+            params![if engaged { "true" } else { "false" }],
+        );
+    }
+
+    fn load_actual_fills(&self) -> Vec<ActualBrokerFill> {
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT payload_json FROM actual_broker_fills ORDER BY seq ASC")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    if let Ok(fill) = serde_json::from_str::<ActualBrokerFill>(&r) {
+                        out.push(fill);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn save_actual_fill(&self, fill: &ActualBrokerFill) {
+        if let Ok(json) = serde_json::to_string(fill) {
+            let _ = self.conn.execute(
+                "INSERT OR REPLACE INTO actual_broker_fills (fill_id, payload_json) VALUES (?1, ?2)",
+                params![fill.fill_id, json],
+            );
+        }
+    }
+}
+
+/// Actual broker execution record imported via CSV (strictly segregated from `SYNTHETIC_SIMULATION`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActualBrokerFill {
+    pub fill_id: String,
+    pub account_alias: String,
+    pub timestamp: String,
+    pub symbol: String,
+    pub side: String,
+    pub quantity: Decimal,
+    pub entry_price: Decimal,
+    pub exit_price: Decimal,
+    pub commission_usd: Decimal,
+    pub net_pnl_usd: Decimal,
+    pub notes: String,
+    pub provenance: String, // ALWAYS "ACTUAL_BROKER_IMPORT"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActualFillsSummary {
+    pub provenance: String,
+    pub imported_count: usize,
+    pub total_net_pnl_usd: Decimal,
+    pub total_commission_usd: Decimal,
+    pub win_count: usize,
+    pub loss_count: usize,
+    pub win_rate_pct: f64,
+    pub fills: Vec<ActualBrokerFill>,
+}
+
 pub struct SupervisorEngine {
+    pub workspace_root: String,
+    pub storage_mode: String,
     pub started_at: Instant,
     pub kill_switch_engaged: bool,
+    state_store: SupervisorStateStore,
     pub active_symbol: String,
     pub active_account_id: String,
     pub instruments: InstrumentRegistry,
@@ -84,6 +203,7 @@ pub struct SupervisorEngine {
     pub adapter_descriptors: Vec<AdapterDescriptor>,
     pub strategy_ir: StrategyIr,
     pub last_live_proposal: Option<ManualLiveProposal>,
+    pub imported_actual_fills: Vec<ActualBrokerFill>,
     pub chart_profiles_json: serde_json::Value,
     pub source_manifest_json: serde_json::Value,
     pub benchmarks_json: Option<serde_json::Value>,
@@ -102,10 +222,29 @@ pub struct ComputedPipeline {
 
 impl SupervisorEngine {
     pub fn bootstrap_offline_vertical_slice(workspace_root: &str) -> Result<Self, String> {
+        Self::bootstrap_with_storage(workspace_root, None)
+    }
+
+    /// Initializes the full Neon Swarm V8 supervisor.
+    /// Validates non-negotiable `PlatformConfig` safety invariants at boot.
+    /// When `data_dir` is `Some(dir)`, opens disk-backed SQLite WAL databases in `dir` and preserves
+    /// existing state (including an engaged emergency kill switch and imported broker fills) across restarts.
+    pub fn bootstrap_with_storage(
+        workspace_root: &str,
+        data_dir: Option<&str>,
+    ) -> Result<Self, String> {
+        let platform_cfg = PlatformConfig {
+            risk: RiskLimitsConfig::icc_paper_sandbox(),
+            ..Default::default()
+        };
+        platform_cfg
+            .validate_safety_invariants()
+            .map_err(|e| format!("boot safety invariant violation: {e}"))?;
+
         let instruments = InstrumentRegistry::canonical();
         let rules = RuleRegistry::seeded_from_verified_manifest();
         let funded_accounts = FundedAccountRegistry::default_verified_templates();
-        let risk_limits = RiskLimitsConfig::icc_paper_sandbox();
+        let risk_limits = platform_cfg.risk;
 
         // Build deterministic multi-symbol Digital Twins (explicitly synthetic)
         let mut twins = HashMap::new();
@@ -123,100 +262,153 @@ impl SupervisorEngine {
             twins.insert(sym.to_string(), twin);
         }
 
-        let mut paper_broker = PaperBroker::open_in_memory(dec!(100000)).map_err(|e| e.to_string())?;
-        let mut audit = AuditLedger::open_in_memory().map_err(|e| e.to_string())?;
-        let mut memory =
-            HindsightMemory::open_in_memory("http://127.0.0.1:8888").map_err(|e| e.to_string())?;
+        let (mut paper_broker, mut audit, mut memory, state_store, storage_mode) =
+            if let Some(dir) = data_dir {
+                std::fs::create_dir_all(dir)
+                    .map_err(|e| format!("failed to create data_dir '{dir}': {e}"))?;
+                let base = Path::new(dir);
+                let pb = PaperBroker::open_sqlite_wal(
+                    base.join("paper_broker.db").to_str().unwrap_or("paper_broker.db"),
+                    dec!(100000),
+                )
+                .map_err(|e| e.to_string())?;
+                let al = AuditLedger::open_sqlite_wal(
+                    base.join("audit_ledger.db").to_str().unwrap_or("audit_ledger.db"),
+                )
+                .map_err(|e| e.to_string())?;
+                let hm = HindsightMemory::open_sqlite_wal(
+                    base.join("hindsight_memory.db").to_str().unwrap_or("hindsight_memory.db"),
+                    "http://127.0.0.1:8888",
+                )
+                .map_err(|e| e.to_string())?;
+                let ss = SupervisorStateStore::open_sqlite_wal(
+                    base.join("supervisor_state.db")
+                        .to_str()
+                        .unwrap_or("supervisor_state.db"),
+                )?;
+                (pb, al, hm, ss, format!("SQLITE_WAL:{dir}"))
+            } else {
+                let pb = PaperBroker::open_in_memory(dec!(100000)).map_err(|e| e.to_string())?;
+                let al = AuditLedger::open_in_memory().map_err(|e| e.to_string())?;
+                let hm = HindsightMemory::open_in_memory("http://127.0.0.1:8888")
+                    .map_err(|e| e.to_string())?;
+                let ss = SupervisorStateStore::open_in_memory()?;
+                (pb, al, hm, ss, "IN_MEMORY".to_string())
+            };
+
+        let restored_kill_switch = state_store.load_kill_switch();
+        let restored_actual_fills = state_store.load_actual_fills();
+
         let knowledge_graph = KnowledgeGraph::seeded_verified();
         let news = NewsIntelligenceEngine::seeded();
         let model_router = ModelRouter::discover_local_environment(ModelRoutingMode::LocalOnly);
 
-        // Seed Hindsight memory banks with verified provenance & past observations
         let seed_ts = 1_793_620_000_000i64;
-        for r in &rules.rules {
-            let bank = if r.executable {
-                MemoryBank::ApprovedRules
-            } else {
-                MemoryBank::CourseEvidence
-            };
+        let memory_empty = memory.bank_counts().values().sum::<usize>() == 0;
+        if memory_empty {
+            // Seed Hindsight memory banks with verified provenance & past observations
+            for r in &rules.rules {
+                let bank = if r.executable {
+                    MemoryBank::ApprovedRules
+                } else {
+                    MemoryBank::CourseEvidence
+                };
+                let _ = memory.retain(MemoryRecord {
+                    id: format!("MEM-{}", r.id),
+                    bank,
+                    instrument: None,
+                    timeframe: Some("15m/5m".into()),
+                    regime: None,
+                    strategy_version: r.version.clone(),
+                    source_hash: r.source_sha256.clone().unwrap_or_else(|| "UNVERIFIED".into()),
+                    event_time_ms: seed_ts,
+                    outcome_available_at_ms: seed_ts,
+                    confidence: if r.executable { 0.95 } else { 0.45 },
+                    content: format!("[{:?}] {}: {} ({})", r.namespace, r.title, r.summary, r.locator),
+                    tags: vec![format!("{:?}", r.namespace), format!("{:?}", r.status)],
+                });
+            }
             let _ = memory.retain(MemoryRecord {
-                id: format!("MEM-{}", r.id),
-                bank,
-                instrument: None,
-                timeframe: Some("15m/5m".into()),
-                regime: None,
-                strategy_version: r.version.clone(),
-                source_hash: r.source_sha256.clone().unwrap_or_else(|| "UNVERIFIED".into()),
-                event_time_ms: seed_ts,
-                outcome_available_at_ms: seed_ts,
-                confidence: if r.executable { 0.95 } else { 0.45 },
-                content: format!("[{:?}] {}: {} ({})", r.namespace, r.title, r.summary, r.locator),
-                tags: vec![format!("{:?}", r.namespace), format!("{:?}", r.status)],
+                id: "MEM-WAVE-EX-01".into(),
+                bank: MemoryBank::WaveExamples,
+                instrument: Some("XAUUSD".into()),
+                timeframe: Some("15m".into()),
+                regime: Some("CUTTING_CYCLE".into()),
+                strategy_version: "1.0.0".into(),
+                source_hash: "a8d40400dc901bfc".into(),
+                event_time_ms: seed_ts + 1_000_000,
+                outcome_available_at_ms: seed_ts + 3_600_000,
+                confidence: 0.88,
+                content: "XAUUSD genuine 15m body-close BOS above London Boss followed by FVG pullback and 5m CHoCH in NY Open window.".into(),
+                tags: vec!["ICC".into(), "GENUINE_WAVE".into()],
+            });
+            let _ = memory.retain(MemoryRecord {
+                id: "MEM-COUNTER-01".into(),
+                bank: MemoryBank::Counterexamples,
+                instrument: Some("XAUUSD".into()),
+                timeframe: Some("15m".into()),
+                regime: Some("RANGE".into()),
+                strategy_version: "1.0.0".into(),
+                source_hash: "a8d40400dc901bfc".into(),
+                event_time_ms: seed_ts + 500_000,
+                outcome_available_at_ms: seed_ts + 1_400_000,
+                confidence: 0.92,
+                content: "Wick-only sweep above swing high during Asian range rejected per ICC-R03; price snapped back inside No-Trade Zone.".into(),
+                tags: vec!["WICK_SWEEP".into(), "ABSTAIN".into()],
             });
         }
 
-        // Run one realistic seeded paper order through RiskGate -> PaperBroker -> Audit -> Hindsight
-        let seed_ord = paper_broker
-            .submit_validated_paper_order(
-                "seed-paper-xau-001",
-                "LOCAL-PAPER-01",
-                "XAUUSD",
-                Side::Buy,
-                OrderType::Market,
-                dec!(0.20),
-                dec!(2646.50),
-                dec!(2669.00),
-                "ICC-R05-5M-CHOCH-SESSION",
-                seed_ts + 900_000,
-            )
-            .map_err(|e| e.to_string())?;
-        let filled = paper_broker
-            .apply_fill(&seed_ord.order_id, dec!(0.20), dec!(2654.10), dec!(1.60), dec!(0.40), seed_ts + 905_000)
-            .map_err(|e| e.to_string())?;
+        // Seed initial paper order + audit ledger ONLY on fresh store so crash/restart restores prior state
+        let broker_empty = paper_broker.list_orders().is_empty();
+        let audit_empty = audit.recent(1).unwrap_or_default().is_empty();
 
-        let _ = audit.append(
-            seed_ts,
-            "supervisor",
-            "BOOT",
-            "Neon Swarm V8 offline vertical slice initialized (paper-only default, live automation disabled)",
-            &serde_json::json!({"mode": "paper", "allow_automated_live_submission": false}),
-        );
-        let _ = audit.append(
-            seed_ts + 905_000,
-            "paper-broker",
-            "PAPER_FILL",
-            "Seeded synthetic paper fill reconciled in SQLite WAL",
-            &serde_json::json!({"order_id": filled.order_id, "symbol": "XAUUSD", "qty": "0.20", "price": "2654.10"}),
-        );
+        if audit_empty {
+            let _ = audit.append(
+                seed_ts,
+                "supervisor",
+                "BOOT",
+                "Neon Swarm V8 vertical slice initialized (paper-only default, live automation disabled)",
+                &serde_json::json!({
+                    "mode": "paper",
+                    "allow_automated_live_submission": false,
+                    "storage_mode": storage_mode,
+                }),
+            );
+        }
 
-        let _ = memory.retain(MemoryRecord {
-            id: "MEM-WAVE-EX-01".into(),
-            bank: MemoryBank::WaveExamples,
-            instrument: Some("XAUUSD".into()),
-            timeframe: Some("15m".into()),
-            regime: Some("CUTTING_CYCLE".into()),
-            strategy_version: "1.0.0".into(),
-            source_hash: "a8d40400dc901bfc".into(),
-            event_time_ms: seed_ts + 1_000_000,
-            outcome_available_at_ms: seed_ts + 3_600_000,
-            confidence: 0.88,
-            content: "XAUUSD genuine 15m body-close BOS above London Boss followed by FVG pullback and 5m CHoCH in NY Open window.".into(),
-            tags: vec!["ICC".into(), "GENUINE_WAVE".into()],
-        });
-        let _ = memory.retain(MemoryRecord {
-            id: "MEM-COUNTER-01".into(),
-            bank: MemoryBank::Counterexamples,
-            instrument: Some("XAUUSD".into()),
-            timeframe: Some("15m".into()),
-            regime: Some("RANGE".into()),
-            strategy_version: "1.0.0".into(),
-            source_hash: "a8d40400dc901bfc".into(),
-            event_time_ms: seed_ts + 500_000,
-            outcome_available_at_ms: seed_ts + 1_400_000,
-            confidence: 0.92,
-            content: "Wick-only sweep above swing high during Asian range rejected per ICC-R03; price snapped back inside No-Trade Zone.".into(),
-            tags: vec!["WICK_SWEEP".into(), "ABSTAIN".into()],
-        });
+        if broker_empty {
+            let seed_ord = paper_broker
+                .submit_validated_paper_order(
+                    "seed-paper-xau-001",
+                    "LOCAL-PAPER-01",
+                    "XAUUSD",
+                    Side::Buy,
+                    OrderType::Market,
+                    dec!(0.20),
+                    dec!(2646.50),
+                    dec!(2669.00),
+                    "ICC-R05-5M-CHOCH-SESSION",
+                    seed_ts + 900_000,
+                )
+                .map_err(|e| e.to_string())?;
+            let filled = paper_broker
+                .apply_fill(
+                    &seed_ord.order_id,
+                    dec!(0.20),
+                    dec!(2654.10),
+                    dec!(1.60),
+                    dec!(0.40),
+                    seed_ts + 905_000,
+                )
+                .map_err(|e| e.to_string())?;
+            let _ = audit.append(
+                seed_ts + 905_000,
+                "paper-broker",
+                "PAPER_FILL",
+                "Seeded synthetic paper fill reconciled in SQLite WAL",
+                &serde_json::json!({"order_id": filled.order_id, "symbol": "XAUUSD", "qty": "0.20", "price": "2654.10"}),
+            );
+        }
 
         let read_json = |rel: &str| -> serde_json::Value {
             let full = format!("{workspace_root}/{rel}");
@@ -231,8 +423,11 @@ impl SupervisorEngine {
             .and_then(|s| serde_json::from_str(&s).ok());
 
         Ok(Self {
+            workspace_root: workspace_root.to_string(),
+            storage_mode,
             started_at: Instant::now(),
-            kill_switch_engaged: false,
+            kill_switch_engaged: restored_kill_switch,
+            state_store,
             active_symbol: "XAUUSD".into(),
             active_account_id: "LOCAL-PAPER-01".into(),
             instruments,
@@ -251,11 +446,186 @@ impl SupervisorEngine {
             adapter_descriptors: default_adapter_registry(),
             strategy_ir: StrategyIr::icc_canonical_v1(),
             last_live_proposal: None,
+            imported_actual_fills: restored_actual_fills,
             chart_profiles_json: read_json("config/chart_profiles.json"),
             source_manifest_json: read_json("evidence/SOURCE_MANIFEST.json"),
             benchmarks_json,
             saved_checkpoint: None,
         })
+    }
+
+    /// Sets and durably persists the emergency kill switch state to SQLite WAL (fail-closed across restarts).
+    pub fn set_kill_switch(&mut self, engaged: bool) {
+        self.kill_switch_engaged = engaged;
+        self.state_store.save_kill_switch(engaged);
+    }
+
+    pub fn summarize_actual_fills(&self) -> ActualFillsSummary {
+        let mut total_net = Decimal::ZERO;
+        let mut total_comm = Decimal::ZERO;
+        let mut wins = 0usize;
+        let mut losses = 0usize;
+        for f in &self.imported_actual_fills {
+            total_net += f.net_pnl_usd;
+            total_comm += f.commission_usd;
+            if f.net_pnl_usd > Decimal::ZERO {
+                wins += 1;
+            } else if f.net_pnl_usd < Decimal::ZERO {
+                losses += 1;
+            }
+        }
+        let n = self.imported_actual_fills.len();
+        let win_rate_pct = if n > 0 {
+            (wins as f64 / n as f64) * 100.0
+        } else {
+            0.0
+        };
+        ActualFillsSummary {
+            provenance: "ACTUAL_BROKER_IMPORT".into(),
+            imported_count: n,
+            total_net_pnl_usd: total_net,
+            total_commission_usd: total_comm,
+            win_count: wins,
+            loss_count: losses,
+            win_rate_pct,
+            fills: self.imported_actual_fills.clone(),
+        }
+    }
+
+    /// Parses actual broker fills from CSV (header optional; supports standard columns:
+    /// `timestamp,symbol,side,qty,entry_price,exit_price,commission,net_pnl,notes`).
+    /// Strictly marks every imported record `ACTUAL_BROKER_IMPORT` separate from `SYNTHETIC_SIMULATION`.
+    pub fn import_actual_fills_csv(
+        &mut self,
+        csv_text: &str,
+        account_alias: &str,
+    ) -> (usize, Vec<String>, ActualFillsSummary) {
+        let mut added = 0usize;
+        let mut errors = Vec::new();
+        let alias = if account_alias.trim().is_empty() {
+            "BROKER-CSV-IMPORT"
+        } else {
+            account_alias.trim()
+        };
+
+        for (line_idx, raw_line) in csv_text.lines().enumerate() {
+            let line = raw_line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let lower = line.to_lowercase();
+            if line_idx == 0 && (lower.starts_with("timestamp") || lower.starts_with("time") || lower.contains("symbol,side")) {
+                continue;
+            }
+            let cols: Vec<&str> = line.split(',').map(|s| s.trim().trim_matches('"')).collect();
+            if cols.len() < 8 {
+                errors.push(format!("Line {}: expected at least 8 CSV columns, found {}", line_idx + 1, cols.len()));
+                continue;
+            }
+            let timestamp = cols[0].to_string();
+            let symbol = cols[1].to_uppercase();
+            let side = cols[2].to_uppercase();
+            if !matches!(side.as_str(), "BUY" | "SELL" | "LONG" | "SHORT") {
+                errors.push(format!("Line {}: invalid side '{}'", line_idx + 1, cols[2]));
+                continue;
+            }
+            let qty = match Decimal::from_str(cols[3]) {
+                Ok(v) if v > Decimal::ZERO => v,
+                _ => {
+                    errors.push(format!("Line {}: invalid positive qty '{}'", line_idx + 1, cols[3]));
+                    continue;
+                }
+            };
+            let entry_price = match Decimal::from_str(cols[4]) {
+                Ok(v) if v > Decimal::ZERO => v,
+                _ => {
+                    errors.push(format!("Line {}: invalid entry_price '{}'", line_idx + 1, cols[4]));
+                    continue;
+                }
+            };
+            let exit_price = match Decimal::from_str(cols[5]) {
+                Ok(v) if v > Decimal::ZERO => v,
+                _ => {
+                    errors.push(format!("Line {}: invalid exit_price '{}'", line_idx + 1, cols[5]));
+                    continue;
+                }
+            };
+            let commission_usd = match Decimal::from_str(cols[6]) {
+                Ok(v) => v,
+                Err(_) => {
+                    errors.push(format!("Line {}: invalid commission '{}'", line_idx + 1, cols[6]));
+                    continue;
+                }
+            };
+            let net_pnl_usd = match Decimal::from_str(cols[7]) {
+                Ok(v) => v,
+                Err(_) => {
+                    errors.push(format!("Line {}: invalid net_pnl '{}'", line_idx + 1, cols[7]));
+                    continue;
+                }
+            };
+            let notes = cols.get(8).copied().unwrap_or("").to_string();
+
+            let fill = ActualBrokerFill {
+                fill_id: format!("ACT-FILL-{:04}", self.imported_actual_fills.len() + 1),
+                account_alias: alias.to_string(),
+                timestamp,
+                symbol,
+                side,
+                quantity: qty,
+                entry_price,
+                exit_price,
+                commission_usd,
+                net_pnl_usd,
+                notes,
+                provenance: "ACTUAL_BROKER_IMPORT".into(),
+            };
+            self.state_store.save_actual_fill(&fill);
+            self.imported_actual_fills.push(fill);
+            added += 1;
+        }
+
+        let summary = self.summarize_actual_fills();
+        let now_ms = self
+            .twins
+            .get(&self.active_symbol)
+            .map(|t| t.virtual_clock_ms)
+            .unwrap_or(0);
+        if added > 0 {
+            let _ = self.audit.append(
+                now_ms,
+                "journal-importer",
+                "ACTUAL_FILL_CSV_IMPORT",
+                &format!(
+                    "Imported {} ACTUAL_BROKER_IMPORT fills for '{}' (total net PnL ${})",
+                    added, alias, summary.total_net_pnl_usd
+                ),
+                &serde_json::json!({
+                    "account_alias": alias,
+                    "added": added,
+                    "error_count": errors.len(),
+                    "provenance": "ACTUAL_BROKER_IMPORT"
+                }),
+            );
+            let _ = self.memory.retain(MemoryRecord {
+                id: format!("MEM-ACT-CSV-{}", uuid::Uuid::new_v4().simple()),
+                bank: MemoryBank::PaperTrades,
+                instrument: self.imported_actual_fills.last().map(|f| f.symbol.clone()),
+                timeframe: None,
+                regime: Some("ACTUAL_BROKER_IMPORT".into()),
+                strategy_version: "external-broker".into(),
+                source_hash: "USER_CSV_IMPORT".into(),
+                event_time_ms: now_ms,
+                outcome_available_at_ms: now_ms,
+                confidence: 1.0,
+                content: format!(
+                    "ACTUAL_BROKER_IMPORT ({}): {} fills imported, cumulative net PnL ${}, win rate {:.1}%.",
+                    alias, added, summary.total_net_pnl_usd, summary.win_rate_pct
+                ),
+                tags: vec!["ACTUAL_BROKER_IMPORT".into(), alias.to_string()],
+            });
+        }
+        (added, errors, summary)
     }
 
     pub fn default_wave_cfg() -> WaveConfig {
@@ -485,6 +855,7 @@ pub type SharedSupervisor = Arc<Mutex<SupervisorEngine>>;
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
+    storage_mode: String,
     uptime_secs: u64,
     execution_mode: &'static str,
     allow_automated_live_submission: bool,
@@ -500,6 +871,7 @@ async fn get_health(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     let audit_ok = guard.audit.verify_chain().unwrap_or(0);
     Json(HealthResponse {
         status: if guard.kill_switch_engaged { "KILL_SWITCH_HALTED" } else { "HEALTHY_PAPER_ONLY" },
+        storage_mode: guard.storage_mode.clone(),
         uptime_secs: guard.started_at.elapsed().as_secs(),
         execution_mode: "PAPER_SIMULATOR_DEFAULT",
         allow_automated_live_submission: false,
@@ -522,7 +894,7 @@ async fn post_kill_switch(
     Json(req): Json<KillSwitchReq>,
 ) -> impl IntoResponse {
     let mut guard = st.lock().unwrap();
-    guard.kill_switch_engaged = req.engaged;
+    guard.set_kill_switch(req.engaged);
     let reason = req.reason.unwrap_or_else(|| "Operator toggled emergency kill switch".into());
     let now_ms = guard
         .twins
@@ -891,6 +1263,19 @@ async fn get_backtest(
     let monte_carlo = block_bootstrap_monte_carlo(&r_vals, 2, 250, 42);
     let coach_findings = run_ai_trading_coach(&primary.trades, primary.rejected_setup_count);
 
+    let wave_only_rep = ablation_matrix
+        .iter()
+        .find(|r| r.ablation_mode == AblationMode::WaveOnly);
+    let wave_r_vals: Vec<f64> = wave_only_rep
+        .map(|r| r.trades.iter().map(|t| t.r_multiple).collect())
+        .unwrap_or_default();
+    let news_only_rep = ablation_matrix
+        .iter()
+        .find(|r| r.ablation_mode == AblationMode::NewsOnly);
+    let news_r_vals: Vec<f64> = news_only_rep
+        .map(|r| r.trades.iter().map(|t| t.r_multiple).collect())
+        .unwrap_or_default();
+
     let mut trials = vec![
         TrialRecord {
             trial_id: "TRIAL-ICC-V1-CONF".into(),
@@ -898,7 +1283,7 @@ async fn get_backtest(
             strategy_version: "1.0.0".into(),
             strategy_hash: guard.strategy_ir.ir_hash()[..12].to_string(),
             dataset_hash: primary.dataset_sha256[..12].to_string(),
-            raw_p_value: 0.032,
+            raw_p_value: compute_exact_two_sided_p_value(&r_vals),
             bonferroni_p_value: 1.0,
             bh_fdr_adjusted_p: 1.0,
             survives_fdr_05: false,
@@ -913,25 +1298,13 @@ async fn get_backtest(
             strategy_version: "1.0.0-wave".into(),
             strategy_hash: guard.strategy_ir.ir_hash()[..12].to_string(),
             dataset_hash: primary.dataset_sha256[..12].to_string(),
-            raw_p_value: 0.085,
+            raw_p_value: compute_exact_two_sided_p_value(&wave_r_vals),
             bonferroni_p_value: 1.0,
             bh_fdr_adjusted_p: 1.0,
             survives_fdr_05: false,
-            net_expectancy_r: ablation_matrix
-                .iter()
-                .find(|r| r.ablation_mode == AblationMode::WaveOnly)
-                .map(|r| r.expectancy_r)
-                .unwrap_or(0.0),
-            max_drawdown_pct: ablation_matrix
-                .iter()
-                .find(|r| r.ablation_mode == AblationMode::WaveOnly)
-                .map(|r| r.max_drawdown_pct)
-                .unwrap_or(0.0),
-            sample_size: ablation_matrix
-                .iter()
-                .find(|r| r.ablation_mode == AblationMode::WaveOnly)
-                .map(|r| r.total_trades)
-                .unwrap_or(0),
+            net_expectancy_r: wave_only_rep.map(|r| r.expectancy_r).unwrap_or(0.0),
+            max_drawdown_pct: wave_only_rep.map(|r| r.max_drawdown_pct).unwrap_or(0.0),
+            sample_size: wave_only_rep.map(|r| r.total_trades).unwrap_or(0),
             status: "BASELINE_CHALLENGER".into(),
         },
         TrialRecord {
@@ -940,13 +1313,13 @@ async fn get_backtest(
             strategy_version: "0.0.0".into(),
             strategy_hash: "news-abstain".into(),
             dataset_hash: primary.dataset_sha256[..12].to_string(),
-            raw_p_value: 1.0,
+            raw_p_value: compute_exact_two_sided_p_value(&news_r_vals),
             bonferroni_p_value: 1.0,
             bh_fdr_adjusted_p: 1.0,
             survives_fdr_05: false,
-            net_expectancy_r: 0.0,
-            max_drawdown_pct: 0.0,
-            sample_size: 0,
+            net_expectancy_r: news_only_rep.map(|r| r.expectancy_r).unwrap_or(0.0),
+            max_drawdown_pct: news_only_rep.map(|r| r.max_drawdown_pct).unwrap_or(0.0),
+            sample_size: news_only_rep.map(|r| r.total_trades).unwrap_or(0),
             status: "ABSTAIN_CONTEXT_ONLY".into(),
         },
     ];
@@ -1063,8 +1436,20 @@ async fn get_swarm(State(st): State<SharedSupervisor>) -> impl IntoResponse {
 async fn get_memory(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     let guard = st.lock().unwrap();
     let kg: KnowledgeGraphSnapshot = guard.knowledge_graph.snapshot();
+    let contract = &guard.memory.upstream_contract;
     Json(serde_json::json!({
         "upstream_endpoint": guard.memory.upstream_endpoint,
+        "upstream_contract": {
+            "base_url": contract.base_url,
+            "pinned_upstream_commit": contract.pinned_upstream_commit,
+            "sample_routes": {
+                "retain": contract.retain_url(MemoryBank::WaveExamples),
+                "recall": contract.recall_url(MemoryBank::WaveExamples),
+                "reflect": contract.reflect_url(MemoryBank::WaveExamples),
+                "graph": contract.graph_url(MemoryBank::WaveExamples),
+                "stats": contract.stats_url(MemoryBank::WaveExamples),
+            }
+        },
         "local_fallback_active": guard.memory.local_fallback_active,
         "bank_counts": guard.memory.bank_counts(),
         "records": guard.memory.export_all(),
@@ -1140,13 +1525,156 @@ async fn get_benchmarks(State(st): State<SharedSupervisor>) -> impl IntoResponse
     }
 }
 
+async fn get_experiments(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let root = {
+        let guard = st.lock().unwrap();
+        guard.workspace_root.clone()
+    };
+    let path = format!("{root}/EXPERIMENTS.jsonl");
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    let mut keep_count = 0usize;
+    let mut reject_count = 0usize;
+    let mut other_count = 0usize;
+
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                let dec = val.get("decision").and_then(|d| d.as_str()).unwrap_or("");
+                if dec.starts_with("KEEP") || dec.contains("VERIFIED") {
+                    keep_count += 1;
+                } else if dec.starts_with("REJECT") || dec.starts_with("SUPERSEDED") {
+                    reject_count += 1;
+                } else {
+                    other_count += 1;
+                }
+                entries.push(val);
+            }
+        }
+    }
+
+    Json(serde_json::json!({
+        "ledger_path": "EXPERIMENTS.jsonl",
+        "total_experiments": entries.len(),
+        "kept_or_verified": keep_count,
+        "rejected_or_superseded": reject_count,
+        "other": other_count,
+        "experiments": entries,
+    }))
+}
+
+#[derive(Deserialize)]
+struct CsvImportReq {
+    csv_text: String,
+    account_alias: Option<String>,
+}
+
+async fn post_journal_import_csv(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<CsvImportReq>,
+) -> impl IntoResponse {
+    let mut guard = st.lock().unwrap();
+    let alias = req.account_alias.unwrap_or_else(|| "BROKER-CSV-IMPORT".into());
+    let (added, errors, summary) = guard.import_actual_fills_csv(&req.csv_text, &alias);
+    let status = if added == 0 && !errors.is_empty() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    (
+        status,
+        Json(serde_json::json!({
+            "added": added,
+            "errors": errors,
+            "summary": summary,
+        })),
+    )
+}
+
+async fn get_journal_actual_fills(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = st.lock().unwrap();
+    Json(guard.summarize_actual_fills())
+}
+
+async fn ws_stream(ws: WebSocketUpgrade, State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_ws_stream(socket, st))
+}
+
+async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
+    let mut interval = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            _ = interval.tick() => {
+                let payload = {
+                    let guard = state.lock().unwrap();
+                    let sym = guard.active_symbol.clone();
+                    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD"));
+                    let (virtual_clock_ms, cursor_index, total_bars, last_price) = if let Some(t) = twin {
+                        let px = t.visible_bars(Timeframe::M5).last().map(|b| b.close.to_string()).unwrap_or_default();
+                        (t.virtual_clock_ms, t.cursor_index, t.total_bars(), px)
+                    } else {
+                        (0, 0, 0, String::new())
+                    };
+                    let audit_count = guard.audit.verify_chain().unwrap_or(0);
+                    serde_json::json!({
+                        "event": "TELEMETRY_TICK",
+                        "active_symbol": sym,
+                        "last_price": last_price,
+                        "virtual_clock_ms": virtual_clock_ms,
+                        "cursor_index": cursor_index,
+                        "total_bars": total_bars,
+                        "kill_switch_engaged": guard.kill_switch_engaged,
+                        "execution_mode": "PAPER_ONLY",
+                        "paper_cash_usd": guard.paper_broker.cash_usd.to_string(),
+                        "paper_order_count": guard.paper_broker.list_orders().len(),
+                        "actual_imported_fills": guard.imported_actual_fills.len(),
+                        "audit_chain_verified_count": audit_count,
+                        "storage_mode": guard.storage_mode,
+                        "uptime_secs": guard.started_at.elapsed().as_secs(),
+                    })
+                    .to_string()
+                };
+                if socket.send(Message::Text(payload)).await.is_err() {
+                    break;
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(Message::Ping(p))) => {
+                        if socket.send(Message::Pong(p)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 pub fn build_router(state: SharedSupervisor) -> Router {
+    let allowed_origins = [
+        HeaderValue::from_static("http://127.0.0.1:8787"),
+        HeaderValue::from_static("http://localhost:8787"),
+        HeaderValue::from_static("http://127.0.0.1:5173"),
+        HeaderValue::from_static("http://localhost:5173"),
+        HeaderValue::from_static("tauri://localhost"),
+        HeaderValue::from_static("http://tauri.localhost"),
+    ];
     let cors = CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(allowed_origins)
         .allow_methods(Any)
         .allow_headers(Any);
 
-    let root = std::env::var("TRADDY_ROOT").unwrap_or_else(|_| ".".to_string());
+    let root = {
+        let guard = state.lock().unwrap();
+        guard.workspace_root.clone()
+    };
     let dist_dir = format!("{root}/apps/workstation/dist");
     let index_html = format!("{dist_dir}/index.html");
     let static_ui = ServeDir::new(dist_dir).not_found_service(ServeFile::new(index_html));
@@ -1169,6 +1697,10 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/memory/recall", post(post_memory_recall))
         .route("/api/memory/reflect", post(post_memory_reflect))
         .route("/api/benchmarks", get(get_benchmarks))
+        .route("/api/experiments", get(get_experiments))
+        .route("/api/journal/import-csv", post(post_journal_import_csv))
+        .route("/api/journal/actual-fills", get(get_journal_actual_fills))
+        .route("/ws/stream", get(ws_stream))
         .fallback_service(static_ui)
         .layer(cors)
         .with_state(state)
