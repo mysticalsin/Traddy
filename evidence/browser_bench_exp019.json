@@ -1,103 +1,118 @@
 {
   "experiment_id": "EXP-019",
-  "timestamp_utc": "2026-12-25T16:47:10.085151+00:00",
+  "timestamp_utc": "2026-12-25T18:41:14.230029+00:00",
   "url": "http://127.0.0.1:8787",
-  "viewport": "1440x900",
+  "viewports_verified": [
+    "1440x900 (dark)",
+    "1024x768 (light)"
+  ],
   "browser_engine": "headless Google Chrome (Playwright sync_api)",
-  "hardware_caveat": "Measured in headless Linux Chromium (software Skia compositor at 60 Hz Chromium rAF cadence). Validates real DOM/Canvas2D interactive frame time, zero console/page errors, zero layout overflow, and replay responsiveness; 240 Hz display-to-glass requires Apple Silicon macOS with a 240 Hz ProMotion/external display.",
-  "cold_boot_to_kpis_ms": 796.02,
+  "hardware_caveat": "Measured in headless Linux Chromium (software Skia compositor at 60 Hz Chromium rAF cadence). Validates real DOM/Canvas2D interactive frame time, zero console/page errors, zero layout overflow in both Dark 1440x900 and Light 1024x768, and interactive Wave 17 controls; 240 Hz display-to-glass requires Apple Silicon macOS with a 240 Hz ProMotion/external display.",
+  "cold_boot_to_kpis_ms": 799.72,
   "workspaces_tested": 12,
   "workspace_nav_ms": [
     {
       "key": "1",
       "workspace": "Command Center",
-      "render_ms": 55.45,
+      "render_ms": 49.24,
       "horizontal_overflow": false
     },
     {
       "key": "2",
       "workspace": "Trading Terminal",
-      "render_ms": 68.39,
+      "render_ms": 71.88,
       "horizontal_overflow": false
     },
     {
       "key": "3",
       "workspace": "Market Structure",
-      "render_ms": 62.27,
+      "render_ms": 52.82,
       "horizontal_overflow": false
     },
     {
       "key": "4",
       "workspace": "Macro & News",
-      "render_ms": 37.36,
+      "render_ms": 42.75,
       "horizontal_overflow": false
     },
     {
       "key": "5",
       "workspace": "Strategy IDE",
-      "render_ms": 45.84,
+      "render_ms": 46.49,
       "horizontal_overflow": false
     },
     {
       "key": "6",
       "workspace": "Backtest & Evolution",
-      "render_ms": 54.83,
+      "render_ms": 45.23,
       "horizontal_overflow": false
     },
     {
       "key": "7",
       "workspace": "Replay & Coach",
-      "render_ms": 49.63,
+      "render_ms": 44.95,
       "horizontal_overflow": false
     },
     {
       "key": "8",
       "workspace": "TradeZella Journal",
-      "render_ms": 58.89,
+      "render_ms": 63.43,
       "horizontal_overflow": false
     },
     {
       "key": "9",
       "workspace": "Funded Accounts",
-      "render_ms": 38.98,
+      "render_ms": 67.26,
       "horizontal_overflow": false
     },
     {
       "key": "0",
       "workspace": "Library & Provenance",
-      "render_ms": 31.78,
+      "render_ms": 33.45,
       "horizontal_overflow": false
     },
     {
       "key": "-",
       "workspace": "Swarm & Adversarial",
-      "render_ms": 58.06,
+      "render_ms": 60.24,
       "horizontal_overflow": false
     },
     {
       "key": "=",
       "workspace": "Hindsight Memory",
-      "render_ms": 46.16,
+      "render_ms": 55.85,
       "horizontal_overflow": false
     }
   ],
-  "workspace_nav_p50_ms": 49.63,
-  "workspace_nav_p95_ms": 68.39,
+  "workspace_nav_p50_ms": 49.24,
+  "workspace_nav_p95_ms": 71.88,
   "horizontal_overflow_count": 0,
   "horizontal_overflow_details": [],
-  "terminal_pan_zoom_raf_samples": 64,
+  "light_1024x768_theme_verified": true,
+  "light_1024x768_overflow_count": 0,
+  "light_1024x768_overflow_details": [],
+  "terminal_pan_zoom_raf_samples": 56,
   "terminal_pan_zoom_raf_p50_ms": 16.7,
-  "terminal_pan_zoom_raf_p95_ms": 16.7,
+  "terminal_pan_zoom_raf_p95_ms": 16.8,
   "terminal_pan_zoom_raf_p99_ms": 16.8,
-  "terminal_canvas_draw_hud": "Draw 0.6ms \u00b7 p50 0.6 \u00b7 p95 5.4ms",
+  "terminal_canvas_draw_hud": "Draw 0.9ms \u00b7 p50 0.9 \u00b7 p95 6.7ms",
   "replay_step_samples": 15,
-  "replay_step_input_to_present_p50_ms": 33.5,
-  "replay_step_input_to_present_p95_ms": 53.59,
-  "replay_step_mean_ms": 34.58,
+  "replay_step_input_to_present_p50_ms": 33.4,
+  "replay_step_input_to_present_p95_ms": 47.45,
+  "replay_step_mean_ms": 34.56,
   "blind_guided_practice_masked_verified": true,
+  "blind_guided_practice_step_verified": true,
   "blind_guided_practice_grade_verified": true,
+  "wave17_interactive_checks": {
+    "terminal_4quad_charts": true,
+    "market_sql_console": true,
+    "ide_pine_indicator": true,
+    "backtest_parallel_sweep": true,
+    "funded_what_if_sim": true,
+    "memory_kg_acl_filter": true
+  },
   "settings_modal_shortcut_verified": true,
-  "chromium_js_heap_used_mb": 11.58,
+  "chromium_js_heap_used_mb": 9.7,
   "page_errors": [],
   "console_errors": [],
   "passed": true

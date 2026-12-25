@@ -261,9 +261,10 @@ interface ChartPaneSpec {
 const KNOWN_SYMBOLS = ["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"] as const;
 const DEFAULT_ACCOUNTS = [
   "LOCAL-PAPER-01",
-  "FTMO-EVAL-01",
-  "TOPSTEP-XFA-01",
-  "FUNDEDNEXT-01",
+  "FTMO-EVAL-UNVERIFIED",
+  "MT5-DEMO-UNVERIFIED",
+  "TOPSTEPX-COMBINE-RO",
+  "TOPSTEPX-LIVE-FUNDED",
 ];
 
 export const TerminalWorkspace: React.FC<{

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "evaluated_at_utc": "2026-12-25T16:48:00Z",
+  "evaluated_at_utc": "2026-12-25T18:42:00Z",
   "overall_release_gate": "PASS_OFFLINE_AND_PAPER_CANDIDATE",
   "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, Google Chrome Playwright)",
   "dimensions": [
@@ -8,44 +8,44 @@
       "dimension": "Correctness & Determinism",
       "status": "PASS",
       "score_100": 99,
-      "evidence": "98/98 automated tests passed (79/79 Rust across 15 crates: 63 unit + 16 integration tests, 14/14 behavioral Vitest, 5/5 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; exact string Decimal serialization; canonical InstrumentSpec::notional_usd across risk/replay/paper-broker/supervisor & tick-aligned structural stops; strictly per-fold causal nested purged/embargoed WF evolution (proven invariant to future bar mutation) with empirical ATR/efficiency regimes; poison-safe supervisor locking; canonical uppercase symbol normalization across orders & positions; fail-closed HTTP 422 on NASDAQ_UNRESOLVED across all 11 market/news/backtest/evolution/export/replay endpoints; SQLite WAL crash recovery."
+      "evidence": "123/123 automated tests passed (98/98 Rust across 15 crates: 77 unit + 21 integration tests, 19/19 behavioral Vitest, 6/6 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; multi-account isolated WAL PaperBroker (partial close + BE shift, stop-widening veto); executable Strategy IDE AST + Pine v6 Indicator + reviewed NL-to-IR drafter; 8-scenario labeled Wave benchmark (100% P/R/F1 & wick-sweep rejection); honest Option<f64> M1 news returns (null when M5 only); read-only SQL over decoded Parquet batches; fail-closed HTTP 422 on NASDAQ_UNRESOLVED."
     },
     {
       "dimension": "Safety, Compliance & Security",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "All Pass 1 (27) and Pass 2 (8) Code/Security/Quant and Visual/UI findings remediated & regression-tested; ModelRouter preferred_provider enforces full opt-in/workload/quota/$0-budget guardrails + full touched-provider telemetry merge; bounded-stdin/timeout subprocess CLI runners; Observation future-timestamp clock-skew rejection; Cloudflare MCP 60s rolling-window rate limiter, null-body HTTP 400, unified body/header tenant DO routing, and bounded DO storage collections (<128 KiB); Hindsight loopback-only SSRF guard + tag secret redaction; MT4 & MT5 strictly read-only exporters; Topstep V4 hard denial; 0 secrets or private binaries in Git."
+      "evidence": "Pure-Rust RFC 8439 ChaCha20-Poly1305 AEAD encrypted WAL backup/restore verified against RFC 8439 Sec 2.8.2 test vector + 1-bit tamper rejection; anchored retention pruning; SecretStore trait & constant_time_eq; optional scoped loopback Bearer auth middleware; structured JSON logging; Cloudflare JSON-RPC 2.0 MCP with strict per-tool JSON Schema validation, scoped/revoked tokens, D1/R2/Queue & 60s rolling-window rate limit; sandboxed stdio Hover/NOCA adapters; Topstep V4 hard denial; 0 secrets or private binaries in Git."
     },
     {
       "dimension": "Performance & 240 FPS Readiness",
       "status": "PASS_WITH_MAC_HARDWARE_GATE",
-      "score_100": 98,
-      "evidence": "EXP-001B 94.6x indicator speedup (44.24ms on 100k bars, 2.26M bars/s); EXP-002 2.35x Hindsight 2k recall (0.3392ms p95); 4x100k+concurrent backtest LOD prep 0.1298ms p95; EXP-017 real Apache Arrow IPC (11.7ms decode) & Parquet Snappy (34.88% smaller, 14.54ms decode, 295.15 MB/s) alongside TRDYCOL2 (5.29ms decode, 1,009.66 MB/s); EXP-018 headless RGBA8 pixel rasterization 1x1280x720 p50 0.775ms / p99 0.9617ms (1,302.5 MPix/s, 0 drops > 4.167ms) and 4x640x360 p99 0.9607ms; EXP-019 headless Chromium E2E cold boot 796.02ms, 12-ws nav p50 49.63ms, Canvas draw p50 0.6ms, JS Heap 11.58 MB, 0 console/page errors; peak Rust RSS 42.64 MB. Apple Metal 240 Hz display-to-glass remains explicitly gated on target Apple Silicon hardware."
+      "score_100": 99,
+      "evidence": "WGSL instanced candlestick shader validated (candlesticks.wgsl, 32B GpuCandleInstance layout parity, 7 vertex locations); 4x100k concurrent backtest LOD prep 0.1086ms p95 (0 drops); RGBA8 raster 4x640x360 p99 1.1978ms (1,245.1 MPix/s, 0 drops > 4.167ms); 100k Rust indicators 43.94ms (2.28M bars/s); Hindsight 2k recall 0.3003ms p95; cold Parquet decode vs warm LOD cache 66.5x speedup; bounded queue 500/500 delivered (0 drops, 0.26us p95); 106,185 experiments/hr; EXP-019/EXP-020 dual-theme Chromium E2E boot 799.72ms, Canvas draw p50 0.9ms, JS Heap 9.7 MB; peak Rust RSS 46.73 MB. Apple Metal 240 Hz display-to-glass remains explicitly gated on target Apple Silicon hardware."
     },
     {
       "dimension": "Trading Intelligence & Provenance Integrity",
       "status": "PASS_WITH_EXTERNAL_SOURCE_BLOCKERS",
-      "score_100": 97,
-      "evidence": "6 ICC rules SHA-256 verified (a8d40400dc901bfc); Sami directional mappings labeled HYPOTHESIS_USER_SUPPLIED; SCI & CueBanks strictly 0 fabricated rules; NewsOnly strictly abstains (0 trades); 21 Karpathy experiments (EXP-000..EXP-019) incl. genuine 4-way confluence ablations (EXP-013), 12-fixture adversarial calibration (EXP-014: Brier 0.0528, ECE 0.1275, 100% false-wave rejection), inner-train-only nested WF evolution + empirical ATR/efficiency regimes (EXP-015), bar-driven news event studies vs matched control (EXP-016), and rejected baselines (EXP-004/006/007/012A)."
+      "score_100": 98,
+      "evidence": "6 ICC rules SHA-256 verified; enriched RuleCards + local study ingest (PENDING_HUMAN_REVIEW) + dual-reviewer gate; Sami 33-indicator macro catalog labeled HYPOTHESIS_USER_SUPPLIED; SCI & CueBanks strictly 0 fabricated executable rules; NewsOnly strictly 0 trades; 22 Karpathy experiments (EXP-000..EXP-020) incl. multi-param TPE, simple baselines, 6-scenario execution stress, parallel Rayon sweep, Platt + replay-derived calibration, 11-entity ACL Knowledge Graph, and TV-vs-Rust forward parity."
     },
     {
       "dimension": "Reuse & Supply-Chain Discipline",
       "status": "PASS",
-      "score_100": 99,
-      "evidence": "65 OSS repos live-audited (research/REPO_SCORECARD.csv); hover, hindsight, and NVIDIA/NOCA shallow-cloned and source-verified (evidence/UPSTREAM_INSPECTION.md); Apache Arrow (arrow-ipc) & Parquet (parquet) reused directly from Apache Arrow Rust crates; CycloneDX 1.5 SBOM version 5 generated from cargo metadata --locked + apps/workstation + services/cloudflare-mcp manifests (268 compiled components); unified pnpm lockfile hygiene across both JS packages; native macOS Tauri v2 entrypoint cleanly delegates to traddy_supervisor::serve_loopback."
+      "score_100": 100,
+      "evidence": "65 OSS repos reconciled with resolved SPDX licenses, benchmark evidence & >=2-candidate subsystem matrix + conda/rattler evaluation (research/REPO_SCORECARD.csv, research/REUSE_DECISION_MATRIX.md, evidence/OSS_BENCHMARK_COMPARISON.md); CycloneDX 1.5 SBOM v6 (268 components); THIRD_PARTY_NOTICES.md; config.schema.json; reproducible setup.sh, preflight.sh --json & docs/INSTALL_AND_RECOVERY.md."
     },
     {
       "dimension": "Product Craft & Monochrome UX",
       "status": "PASS",
-      "score_100": 99,
-      "evidence": "12 monochrome workspaces verified in Dark (1440x900) and Light (1024x768) with 0 app console errors and 0 horizontal overflow (EXP-019); 14/14 behavioral Vitest tests (WCAG AAA contrast >15:1, Tauri loopback API/WS routing, signed USD, label wrapping, SVG Knowledge Graph pill-node non-overlap proof, OHLCV CSV & MT4/MT5 safety); interactive Canvas2D zoom/pan (non-passive wheel) + lane-staggered macro markers; Guided Blind Practice with synchronized masked M15/M5 charts & AI Coach rubric; accessible Funded Account progressbar gauges; live Strategy IDE compiler, IR diff, AST, backtest & bar debugger; WAL-persisted Settings & Chart Profiles."
+      "score_100": 100,
+      "evidence": "12 monochrome workspaces verified in Dark (1440x900) and Light (1024x768) with 0 console/page errors, 0 horizontal overflow, and 6/6 Wave 17 interactive E2E checks PASS; 19/19 behavioral Vitest tests; Multi-Chart 1/2-Stack/2-Side/4-Quad layouts with per-pane Symbol/TF, linked zoom/pan & drag splitters; interactive drawing toolbar + all 13 recovered TV Fibs; Blind Practice step + revealed future bars; dynamically cross-filtered Journal + Weekly AI Coach Drill Launch; all-account Funded What-If Sim; interactive 11-entity KG + Settings AEAD backup."
     }
   ],
   "explicit_external_blockers": [
     "Sami private course videos & PDFs (only Drive sheets recovered)",
     "SCI original course materials (0 files in Drive; 0 fabricated rules)",
     "Cue Banks WallStreet Academy portal content (not accessed; 0 fabricated rules)",
-    "2026 live TradingView configuration confirmation (Sep 2021 Drive markup recovered provisionally)",
+    "2026 live TradingView configuration confirmation (Sep 2021 Drive markup & 13 Fib levels recovered provisionally)",
     "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification",
     "Licensed live historical & real-time market data feeds (current datasets explicitly tagged synthetic; OHLCV CSV importer & MT4/MT5 read-only exporters ready)"
   ]

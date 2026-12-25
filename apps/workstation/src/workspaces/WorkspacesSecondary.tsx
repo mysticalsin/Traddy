@@ -1382,7 +1382,7 @@ export const FundedAccountsWorkspace: React.FC<{
   const [policyDdMode, setPolicyDdMode] = useState("TRAILING_EOD");
 
   // What-If Simulator states
-  const [simAcct, setSimAcct] = useState("FTMO-EVAL-01");
+  const [simAcct, setSimAcct] = useState("LOCAL-PAPER-01");
   const [simStartEq, setSimStartEq] = useState("100000");
   const [simDailyPnls, setSimDailyPnls] = useState("1200, -400, 950, 1100, 800");
   const [simFloatDd, setSimFloatDd] = useState("350");

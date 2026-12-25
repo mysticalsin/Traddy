@@ -285,15 +285,14 @@ export const App: React.FC = () => {
         setSettingsOpen(false);
         return;
       }
-      const tag = document.activeElement?.tagName;
-      if (
-        e.metaKey ||
-        e.ctrlKey ||
-        e.altKey ||
-        tag === "INPUT" ||
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = activeEl?.tagName;
+      const inputType = tag === "INPUT" ? (activeEl as HTMLInputElement).type : "";
+      const isTextEntry =
         tag === "TEXTAREA" ||
-        tag === "SELECT"
-      ) {
+        tag === "SELECT" ||
+        (tag === "INPUT" && !["checkbox", "radio", "range", "button", "submit"].includes(inputType));
+      if (e.metaKey || e.ctrlKey || e.altKey || isTextEntry) {
         return;
       }
       if (e.key.toLowerCase() === "t") {

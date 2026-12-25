@@ -1975,6 +1975,7 @@ name = "traddy-audit"
 version = "0.8.0"
 dependencies = [
  "hex",
+ "rand 0.8.8",
  "regex",
  "rusqlite",
  "serde",
@@ -2047,9 +2048,11 @@ dependencies = [
  "parquet",
  "rand 0.8.8",
  "rand_chacha 0.3.1",
+ "rusqlite",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
+ "serde_json",
  "sha2",
  "thiserror 2.0.24",
  "traddy-domain",
@@ -2077,6 +2080,7 @@ dependencies = [
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
+ "serde_json",
  "thiserror 2.0.24",
 ]
 
@@ -2166,6 +2170,7 @@ version = "0.8.0"
 dependencies = [
  "axum",
  "chrono",
+ "hex",
  "rayon",
  "rusqlite",
  "rust_decimal",

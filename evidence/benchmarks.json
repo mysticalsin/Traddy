@@ -1,9 +1,20 @@
 {
   "host_os": "linux",
   "host_arch": "x86_64",
-  "hardware_caveat": "Measured CPU geometry batching, LOD culling, real headless RGBA8 software pixel rasterization (EXP-018), 100k Rust indicators, 2k Hindsight recall, and Linux RSS on headless Linux x86_64 VM. Full Apple Metal/wgpu GPU display-to-glass 240 Hz verification requires target Apple Silicon macOS with 240 Hz display.",
+  "hardware_caveat": "Measured CPU geometry batching, LOD culling, WGSL shader validation, real headless RGBA8 software pixel rasterization (EXP-018), 100k Rust indicators, 2k Hindsight recall, bounded queue latency, cold-vs-warm cache, and Linux CPU/RSS on headless Linux x86_64 VM. Full Apple Metal/wgpu GPU display-to-glass 240 Hz verification requires target Apple Silicon macOS with 240 Hz display.",
   "target_fps": 240,
   "frame_budget_ms": 4.167,
+  "wgsl_shader_validation": {
+    "shader_path": "crates/render-bench/shaders/candlesticks.wgsl",
+    "gpu_instance_bytes": 32,
+    "expected_instance_bytes": 32,
+    "vertex_entrypoint_found": true,
+    "fragment_entrypoint_found": true,
+    "uniform_binding_found": true,
+    "location_bindings_verified": 7,
+    "braces_balanced": true,
+    "valid": true
+  },
   "chart_scenarios": [
     {
       "chart_count": 1,
@@ -11,10 +22,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": false,
       "frame_prep_latency": {
-        "p50_ms": 0.0121,
-        "p95_ms": 0.0124,
-        "p99_ms": 0.0382,
-        "max_ms": 0.0493,
+        "p50_ms": 0.0103,
+        "p95_ms": 0.0155,
+        "p99_ms": 0.058,
+        "max_ms": 0.1033,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -28,10 +39,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": false,
       "frame_prep_latency": {
-        "p50_ms": 0.0484,
-        "p95_ms": 0.0709,
-        "p99_ms": 0.0932,
-        "max_ms": 0.1236,
+        "p50_ms": 0.041,
+        "p95_ms": 0.0681,
+        "p99_ms": 0.1186,
+        "max_ms": 0.1533,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -45,10 +56,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": false,
       "frame_prep_latency": {
-        "p50_ms": 0.0967,
-        "p95_ms": 0.1314,
-        "p99_ms": 0.3245,
-        "max_ms": 0.4266,
+        "p50_ms": 0.0821,
+        "p95_ms": 0.1113,
+        "p99_ms": 0.1685,
+        "max_ms": 0.2481,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -62,10 +73,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": true,
       "frame_prep_latency": {
-        "p50_ms": 0.0845,
-        "p95_ms": 0.1298,
-        "p99_ms": 0.1655,
-        "max_ms": 0.197,
+        "p50_ms": 0.0683,
+        "p95_ms": 0.1086,
+        "p99_ms": 0.1296,
+        "max_ms": 0.1318,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -80,32 +91,32 @@
       "resolution_per_chart": "1280x720",
       "concurrent_backtest_running": false,
       "raster_latency": {
-        "p50_ms": 0.775,
-        "p95_ms": 0.8712,
-        "p99_ms": 0.9617,
-        "max_ms": 3.2322,
+        "p50_ms": 0.8249,
+        "p95_ms": 1.56,
+        "p99_ms": 1.7215,
+        "max_ms": 4.3763,
         "sample_count": 60,
         "meets_target": true,
         "target_ms": 4.167
       },
-      "dropped_frames_over_4_167ms": 0,
-      "megapixels_per_sec": 1302.5
+      "dropped_frames_over_4_167ms": 1,
+      "megapixels_per_sec": 1098.4
     },
     {
       "chart_count": 4,
       "resolution_per_chart": "640x360",
       "concurrent_backtest_running": false,
       "raster_latency": {
-        "p50_ms": 0.8458,
-        "p95_ms": 0.9557,
-        "p99_ms": 0.9607,
-        "max_ms": 2.4445,
+        "p50_ms": 0.8253,
+        "p95_ms": 0.9952,
+        "p99_ms": 1.1978,
+        "max_ms": 2.6794,
         "sample_count": 60,
         "meets_target": true,
         "target_ms": 4.167
       },
       "dropped_frames_over_4_167ms": 0,
-      "megapixels_per_sec": 1249.2
+      "megapixels_per_sec": 1245.1
     }
   ],
   "incremental_analysis_latency": {
@@ -117,20 +128,39 @@
     "meets_target": true,
     "target_ms": 100.0
   },
-  "rust_100k_indicators_total_ms": 44.24,
-  "rust_100k_indicators_bars_per_sec": 2260397.8,
+  "rust_100k_indicators_total_ms": 43.94,
+  "rust_100k_indicators_bars_per_sec": 2275830.7,
   "hindsight_2k_recall_latency": {
-    "p50_ms": 0.2284,
-    "p95_ms": 0.3392,
-    "p99_ms": 0.3871,
-    "max_ms": 0.4787,
+    "p50_ms": 0.2334,
+    "p95_ms": 0.3003,
+    "p99_ms": 0.3506,
+    "max_ms": 0.4725,
     "sample_count": 60,
     "meets_target": true,
     "target_ms": 25.0
   },
-  "replay_throughput_bars_per_sec": 163562.6,
+  "replay_throughput_bars_per_sec": 147479.1,
+  "experiments_per_hour_estimate": 106184.9,
+  "bounded_queue_telemetry": {
+    "capacity": 64,
+    "messages_delivered": 500,
+    "messages_dropped": 0,
+    "p95_enqueue_us": 0.26
+  },
+  "cold_vs_warm_cache": {
+    "cold_parquet_decode_ms": 0.865,
+    "warm_lod_batch_ms": 0.013,
+    "speedup_ratio": 66.5
+  },
+  "process_cpu": {
+    "user_cpu_secs": 0.04,
+    "system_cpu_secs": 0.01,
+    "total_cpu_secs": 0.05,
+    "wall_secs": 0.045,
+    "avg_cpu_utilization_pct": 112.1
+  },
   "process_memory": {
-    "rss_mb": 42.64,
-    "peak_rss_mb": 42.64
+    "rss_mb": 46.73,
+    "peak_rss_mb": 46.73
   }
 }

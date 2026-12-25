@@ -169,8 +169,9 @@ def main() -> int:
             )
             replay_step_latencies.append(round((time.perf_counter() - t_step) * 1000.0, 2))
 
-        # 5. Blind Guided Practice masked chart & AI Coach grading E2E verification
+        # 5. Blind Guided Practice: targeted Step +1 Bar, Submit ABSTAIN & revealed future verification
         blind_verified = False
+        blind_step_verified = False
         blind_grade_verified = False
         blind_btn = page.get_by_role("button", name="Guided Blind Practice")
         if blind_btn.count() > 0:
@@ -178,37 +179,130 @@ def main() -> int:
             page.wait_for_timeout(450)
             body_text = page.locator(".workspace-main").inner_text()
             blind_verified = "MASKED INDEX:" in body_text
-            abstain_btn = page.get_by_role("button", name="Submit ABSTAIN (Wait)")
+            step_btn = page.get_by_role("button", name="Step +1 Bar")
+            if step_btn.count() > 0 and step_btn.first.is_enabled():
+                step_btn.first.click()
+                page.wait_for_timeout(300)
+                blind_step_verified = "Stepped masked drill" in page.locator(".workspace-main").inner_text()
+            abstain_btn = page.get_by_role("button", name="Submit ABSTAIN")
             if abstain_btn.count() > 0 and abstain_btn.first.is_enabled():
                 abstain_btn.first.click()
                 page.wait_for_timeout(450)
                 graded_text = page.locator(".workspace-main").inner_text()
-                blind_grade_verified = "AI COACH GRADE:" in graded_text
+                blind_grade_verified = "AI COACH GRADE:" in graded_text and "REVEALED FUTURE" in graded_text
+
+        # 5b. Exercise Wave 17 interactive controls (Multi-Chart 4-Quad, Market SQL, Strategy IDE Indicator, Backtest Sweep, Funded What-If, Memory KG ACL)
+        wave17_checks: dict[str, bool] = {}
+
+        # Multi-Chart 4-Quad layout on Terminal
+        page.keyboard.press("2")
+        page.wait_for_timeout(250)
+        quad_btn = page.get_by_role("button", name="4-Quad")
+        if quad_btn.count() > 0:
+            quad_btn.first.click()
+            page.wait_for_timeout(350)
+            wave17_checks["terminal_4quad_charts"] = page.locator("canvas").count() >= 4
+            page.get_by_role("button", name="2-Stack").first.click()
+            page.wait_for_timeout(200)
+
+        # Market Read-Only SQL + Benchmark Console
+        page.keyboard.press("3")
+        page.wait_for_timeout(300)
+        sql_btn = page.get_by_role("button", name="Run Read-Only SQL + Benchmark")
+        if sql_btn.count() > 0:
+            sql_btn.first.click()
+            page.wait_for_timeout(550)
+            txt = page.locator(".workspace-main").inner_text().lower()
+            wave17_checks["market_sql_console"] = "engine:" in txt and "apache parquet (snappy)" in txt
+
+        # Strategy IDE Pine Indicator + NL Drafter
+        page.keyboard.press("5")
+        page.wait_for_timeout(300)
+        ind_btn = page.get_by_role("button", name="Pine Indicator")
+        if ind_btn.count() > 0:
+            ind_btn.first.click()
+            page.wait_for_timeout(200)
+            wave17_checks["ide_pine_indicator"] = "indicator(" in page.locator(".workspace-main").inner_text()
+
+        # Backtest Parallel Parameter Sweep
+        page.keyboard.press("6")
+        page.wait_for_timeout(350)
+        sweep_btn = page.get_by_role("button", name="Execute Sweep")
+        if sweep_btn.count() > 0:
+            sweep_btn.first.click()
+            page.wait_for_timeout(700)
+            wave17_checks["backtest_parallel_sweep"] = "cvar5" in page.locator(".workspace-main").inner_text().lower()
+
+        # Funded Accounts All 5 Accounts + What-If Simulator
+        page.keyboard.press("9")
+        page.wait_for_timeout(350)
+        sim_btn = page.get_by_role("button", name="Simulate Path")
+        if sim_btn.count() > 0:
+            sim_btn.first.click()
+            page.wait_for_timeout(450)
+            txt = page.locator(".workspace-main").inner_text().lower()
+            wave17_checks["funded_what_if_sim"] = (
+                "payout eligible:" in txt
+                and "topstepx-live-funded" in txt
+                and "mt5-demo-unverified" in txt
+            )
+
+        # Memory Interactive Knowledge Graph + Public-Only ACL
+        page.keyboard.press("=")
+        page.wait_for_timeout(350)
+        acl_lbl = page.get_by_text("Public-Only ACL")
+        if acl_lbl.count() > 0:
+            acl_lbl.first.click()
+            page.wait_for_timeout(350)
+            wave17_checks["memory_kg_acl_filter"] = (
+                "interactive provenance knowledge graph" in page.locator(".workspace-main").inner_text().lower()
+            )
 
         # 6. Settings modal shortcut (,)
         page.keyboard.press(",")
-        page.wait_for_timeout(200)
+        page.wait_for_timeout(250)
         settings_opened = page.locator('[aria-label="Workstation Settings"]').count() > 0
         page.keyboard.press("Escape")
-        page.wait_for_timeout(100)
+        page.wait_for_timeout(120)
 
-        # 7. Chromium JS Heap memory
+        # 7. Dual-Theme & Compact Viewport Pass: Light Mode @ 1024x768 across all 12 workspaces
+        page.set_viewport_size({"width": 1024, "height": 768})
+        page.keyboard.press("t")
+        page.wait_for_timeout(200)
+        light_theme_active = page.evaluate(
+            "() => document.documentElement.getAttribute('data-theme') === 'light'"
+        )
+        light_overflow_failures = []
+        for key, name in shortcuts:
+            page.keyboard.press(key)
+            page.evaluate(
+                "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+            )
+            dims = page.evaluate(
+                "() => ({ scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth })"
+            )
+            if dims["scrollW"] > dims["innerW"] + 1:
+                light_overflow_failures.append({"workspace": name, **dims})
+
+        # 8. Chromium JS Heap memory
         js_heap_mb = page.evaluate(
             "() => performance.memory ? +(performance.memory.usedJSHeapSize / (1024*1024)).toFixed(2) : null"
         )
 
         browser.close()
 
+    all_wave17_ok = len(wave17_checks) == 6 and all(wave17_checks.values())
     report = {
         "experiment_id": "EXP-019",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "url": BASE_URL,
-        "viewport": "1440x900",
+        "viewports_verified": ["1440x900 (dark)", "1024x768 (light)"],
         "browser_engine": "headless Google Chrome (Playwright sync_api)",
         "hardware_caveat": (
             "Measured in headless Linux Chromium (software Skia compositor at 60 Hz Chromium rAF cadence). "
-            "Validates real DOM/Canvas2D interactive frame time, zero console/page errors, zero layout overflow, "
-            "and replay responsiveness; 240 Hz display-to-glass requires Apple Silicon macOS with a 240 Hz ProMotion/external display."
+            "Validates real DOM/Canvas2D interactive frame time, zero console/page errors, zero layout overflow "
+            "in both Dark 1440x900 and Light 1024x768, and interactive Wave 17 controls; 240 Hz display-to-glass "
+            "requires Apple Silicon macOS with a 240 Hz ProMotion/external display."
         ),
         "cold_boot_to_kpis_ms": cold_boot_ms,
         "workspaces_tested": len(nav_results),
@@ -217,6 +311,9 @@ def main() -> int:
         "workspace_nav_p95_ms": pct([r["render_ms"] for r in nav_results], 95),
         "horizontal_overflow_count": len(overflow_failures),
         "horizontal_overflow_details": overflow_failures,
+        "light_1024x768_theme_verified": light_theme_active,
+        "light_1024x768_overflow_count": len(light_overflow_failures),
+        "light_1024x768_overflow_details": light_overflow_failures,
         "terminal_pan_zoom_raf_samples": len(raf_deltas),
         "terminal_pan_zoom_raf_p50_ms": pct(raf_deltas, 50),
         "terminal_pan_zoom_raf_p95_ms": pct(raf_deltas, 95),
@@ -229,7 +326,9 @@ def main() -> int:
         if replay_step_latencies
         else 0.0,
         "blind_guided_practice_masked_verified": blind_verified,
+        "blind_guided_practice_step_verified": blind_step_verified,
         "blind_guided_practice_grade_verified": blind_grade_verified,
+        "wave17_interactive_checks": wave17_checks,
         "settings_modal_shortcut_verified": settings_opened,
         "chromium_js_heap_used_mb": js_heap_mb,
         "page_errors": page_errors,
@@ -238,9 +337,13 @@ def main() -> int:
             len(page_errors) == 0
             and len(console_errors) == 0
             and len(overflow_failures) == 0
+            and light_theme_active
+            and len(light_overflow_failures) == 0
             and settings_opened
             and blind_verified
+            and blind_step_verified
             and blind_grade_verified
+            and all_wave17_ok
         ),
     }
 
@@ -253,3 +356,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
