@@ -540,18 +540,25 @@ impl WaveStateMachine {
             let local_creator = updated
                 .correction_extreme
                 .unwrap_or(updated.original_creator);
-            let buffer = dec!(0.20);
+            let tick = traddy_domain::InstrumentRegistry::canonical()
+                .resolve(&self.symbol)
+                .map(|s| s.tick_size)
+                .unwrap_or_else(|_| (bar.close * dec!(0.0001)).max(dec!(0.00001)));
+            // Tick-aligned structural buffer: 20 ticks for fine-tick instruments (XAUUSD 0.01 -> 0.20, 6J 0.0000005 -> 0.000010,
+            // USDJPY 0.001 -> 0.020), or 2 ticks for wide-tick futures (GC 0.10 -> 0.20, MNQ/NQ 0.25 -> 0.50, YM 1.0 -> 2.0).
+            let buffer_ticks = if tick >= dec!(0.10) { dec!(2) } else { dec!(20) };
+            let buffer = tick * buffer_ticks;
             let stop = match updated.side {
                 Side::Buy => local_creator - buffer,
                 Side::Sell => local_creator + buffer,
             };
             let risk_dist = (bar.close - stop).abs();
-            if risk_dist <= Decimal::ZERO {
+            if stop <= Decimal::ZERO || risk_dist <= Decimal::ZERO {
                 self.record_rejection(
                     bar.close_time_ms,
                     Some(updated.side),
-                    "ZERO_STOP_DISTANCE",
-                    "Invalid zero structural stop distance",
+                    "INVALID_STOP_DISTANCE",
+                    "Invalid non-positive structural stop price or zero stop distance",
                     "ICC-R06-RISK-COMMAND",
                     bar.close,
                 );

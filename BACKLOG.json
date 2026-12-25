@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-12-25T12:04:00Z",
+  "updated_at_utc": "2026-12-25T16:30:00Z",
   "backlog": [
     {
       "id": "B-01",
@@ -17,25 +17,25 @@
     {
       "id": "B-03",
       "priority": "P0",
-      "title": "Karpathy Perf Loop: baseline RSS/startup/Hindsight-2k/LOD/Rayon-parallel/TRDYCOL2 benchmarks -> verify empirical speedups & record rejected baselines",
+      "title": "Karpathy Perf Loop: baseline RSS/startup/Hindsight-2k/LOD/Rayon-parallel/TRDYCOL2/Arrow-Parquet/RGBA8-raster/Playwright-E2E benchmarks",
       "status": "DONE"
     },
     {
       "id": "B-04",
       "priority": "P0",
-      "title": "Karpathy Quant Loop: run controlled multi-regime & 5-instrument cross-asset experiments (EXP-003..EXP-012B) with sealed holdout, exact randomization p-values & BH-FDR",
+      "title": "Karpathy Quant Loop: run controlled multi-regime, 4-way ablation, nested WF evolution, bar-driven news & 5-instrument cross-asset experiments (EXP-003..EXP-019)",
       "status": "DONE"
     },
     {
       "id": "B-05",
       "priority": "P0",
-      "title": "Build comprehensive failure-injection, full 4-section TOML runtime enforcement, OHLCV CSV import, Pine parity, TRDYCOL2 overflow & Ralph WAL tests (59/59 Rust, 0 Clippy warnings)",
+      "title": "Build comprehensive failure-injection, full 4-section TOML runtime enforcement, OHLCV CSV import, Pine parity, TRDYCOL2/Arrow/Parquet & WAL recovery tests (77/77 Rust, 0 Clippy warnings)",
       "status": "DONE"
     },
     {
       "id": "B-06",
       "priority": "P1",
-      "title": "Add WebSocket live stream (/ws/stream), Actual Broker Fill & Historical OHLCV CSV importers, Ralph Orchestrator console, Hindsight probe, Live TV/MT5 bridge panel, Tauri loopback routing & 12 behavioral Vitest tests",
+      "title": "Deliver 12 monochrome workspaces with live WebSocket stream, interactive Canvas2D zoom/pan, Guided Blind Practice, Settings modal, Actual Fill & OHLCV CSV importers, Strategy IDE & 14 Vitest tests",
       "status": "DONE"
     },
     {
@@ -59,11 +59,35 @@
     {
       "id": "B-10",
       "priority": "P0",
-      "title": "Execute Iteration 4 Fresh Independent Audits (Pass 1 -> full remediation of HIGH-1/MEDIUM-1/MEDIUM-2/LOW-A..C -> Pass 2 PASS with 0 Critical/High/Medium/Low)",
+      "title": "Iteration 5: Genuine 4-way Confluence ablations, sealed holdout guard, live WAL PaperPosition/orderbook, instrument-aware spreads & full RiskGate governance",
       "status": "DONE"
     },
     {
       "id": "B-11",
+      "priority": "P0",
+      "title": "Iteration 6: Sandboxed CLI runners, 12-fixture calibrated adversarial panel (Brier 0.0528), Pine/Rust Strategy IDE + bar debugger, inner-train nested WF evolution & WAL ChampionRegistry",
+      "status": "DONE"
+    },
+    {
+      "id": "B-12",
+      "priority": "P0",
+      "title": "Iteration 7: Real Apache Arrow IPC & Parquet Snappy exports (EXP-017), bar-driven news event studies vs matched control (EXP-016), replay fill simulator, Blind Practice & AI Coach, observation runtime",
+      "status": "DONE"
+    },
+    {
+      "id": "B-13",
+      "priority": "P0",
+      "title": "Iteration 8: Headless RGBA8 software rasterizer (EXP-018), real Chromium Playwright E2E benchmark (EXP-019), Canvas2D zoom/pan HUD & Settings modal",
+      "status": "DONE"
+    },
+    {
+      "id": "B-14",
+      "priority": "P0",
+      "title": "Section 14 Pass 1 Remediation: Fix all 17 Code/Security/Quant findings + all 10 Visual/UI findings + BacktestLab hook ordering; verify 96/96 tests & EXP-019 clean before Pass 2 sign-off",
+      "status": "DONE"
+    },
+    {
+      "id": "B-15",
       "priority": "EXTERNAL_BLOCKED",
       "title": "Human inputs required for next phase: Sami/SCI/CueBanks missing course originals, 2026 TV confirmation, Apple Silicon 240Hz Metal capture, licensed historical OHLCV/real-time market data feeds",
       "status": "BLOCKED_EXTERNAL_HUMAN"

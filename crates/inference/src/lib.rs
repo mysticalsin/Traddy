@@ -676,26 +676,61 @@ impl ModelRouter {
 
         // Select target provider
         let decision = if let Some(pid) = preferred_provider {
+            self.roll_daily_quota_if_needed(pid);
             let p = self
                 .providers
                 .get(pid)
                 .ok_or_else(|| InferenceError::InvalidExecutable(pid.into()))?;
-            if !p.is_local
-                && (matches!(self.mode, ModelRoutingMode::LocalOnly)
+            if !p.is_local {
+                if matches!(self.mode, ModelRoutingMode::LocalOnly)
                     || (self.block_course_exfiltration
-                        && req.privacy == PrivacyClass::LicensedCourseContent))
-            {
-                return Err(InferenceError::CourseExfiltrationBlocked(pid.into()));
+                        && req.privacy == PrivacyClass::LicensedCourseContent)
+                {
+                    return Err(InferenceError::CourseExfiltrationBlocked(pid.into()));
+                }
+                if !p.external_opt_in || !p.analysis_only_enforced {
+                    return Err(InferenceError::CourseExfiltrationBlocked(format!(
+                        "{pid} (external opt-in or analysis-only guardrail not satisfied)"
+                    )));
+                }
+            }
+            if !p.installed {
+                return Err(InferenceError::InvalidExecutable(format!(
+                    "{pid} (provider not installed)"
+                )));
             }
             if p.circuit_open {
                 return Err(InferenceError::CircuitOpen(pid.into()));
             }
+            if !p.capabilities.allowed_workloads.contains(&req.workload) {
+                return Err(InferenceError::SubprocessFailed(
+                    pid.into(),
+                    format!(
+                        "workload {:?} not permitted by provider policy (allowed: {:?})",
+                        req.workload, p.capabilities.allowed_workloads
+                    ),
+                ));
+            }
+            if let Some(q) = p.documented_daily_quota {
+                if p.requests_used_today >= q {
+                    return Err(InferenceError::CircuitOpen(format!(
+                        "{pid} (daily quota {q} exhausted)"
+                    )));
+                }
+            }
+            if req.estimated_paid_cost_usd > Decimal::ZERO
+                && (!self.allow_paid_api
+                    || self.spent_today_usd + req.estimated_paid_cost_usd
+                        > self.incremental_api_budget_usd)
+            {
+                return Err(InferenceError::BudgetCeilingReached);
+            }
             RoutingDecision {
                 selected_provider: pid.into(),
                 mode: self.mode,
-                incremental_cost_usd: Decimal::ZERO,
+                incremental_cost_usd: req.estimated_paid_cost_usd,
                 fell_back_to_local: false,
-                reason: "Explicitly targeted sandboxed provider".into(),
+                reason: "Explicitly targeted sandboxed provider (all guardrails verified)".into(),
             }
         } else {
             self.select_provider_for_workload(
@@ -869,26 +904,34 @@ async fn execute_sandboxed_subprocess(
     })?;
     let child_pid = child.id();
 
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(stdin_payload.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-    }
-
+    let stdin_pipe = child.stdin.take();
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
+    let stdin_bytes = stdin_payload.as_bytes().to_vec();
 
     let cleanup_group = |pid: Option<u32>| {
         #[cfg(unix)]
         if let Some(p) = pid {
             if p > 1 && p != std::process::id() {
-                let _ = Command::new("/usr/bin/kill")
+                let kill_bin = if std::path::Path::new("/bin/kill").exists() {
+                    "/bin/kill"
+                } else {
+                    "/usr/bin/kill"
+                };
+                let _ = Command::new(kill_bin)
                     .args(["-s", "KILL", "--", &format!("-{p}")])
                     .output();
             }
         }
     };
 
-    let read_limited = async move {
+    let io_bounded = async move {
+        let write_in = async move {
+            if let Some(mut s) = stdin_pipe {
+                let _ = s.write_all(&stdin_bytes).await;
+                let _ = s.shutdown().await;
+            }
+        };
         let read_out = async move {
             let mut out_buf = Vec::new();
             if let Some(s) = stdout_pipe {
@@ -905,11 +948,12 @@ async fn execute_sandboxed_subprocess(
             }
             err_buf
         };
-        tokio::join!(read_out, read_err)
+        let ((), out_buf, err_buf) = tokio::join!(write_in, read_out, read_err);
+        (out_buf, err_buf)
     };
 
     let wait_and_read = async {
-        let (out_buf, err_buf) = read_limited.await;
+        let (out_buf, err_buf) = io_bounded.await;
         if out_buf.len() > MAX_SUBPROCESS_OUTPUT_BYTES {
             cleanup_group(child_pid);
             let _ = child.kill().await;
@@ -2028,5 +2072,53 @@ mod tests {
         assert!(matches!(c_err, InferenceError::Canceled(_)));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn preferred_provider_enforces_workload_optin_quota_and_budget_guardrails() {
+        let mut router = ModelRouter::discover_local_environment(ModelRoutingMode::GooglePreferred);
+        if let Some(gem) = router.providers.get_mut("gemini") {
+            gem.installed = true;
+            gem.external_opt_in = false;
+            gem.documented_daily_quota = Some(2);
+            gem.requests_used_today = 0;
+        }
+        let mut req = CliInferenceRequest {
+            task_id: "GUARD-01".into(),
+            evidence_ids: vec!["ICC-R05".into()],
+            prompt_payload: "Analyze XAUUSD".into(),
+            required_json_keys: vec!["stance".into()],
+            deadline_ms: 1_000,
+            estimated_paid_cost_usd: Decimal::ZERO,
+            privacy: PrivacyClass::PublicMarketData,
+            workload: WorkloadKind::RuntimeMarketAnalysis,
+        };
+
+        // 1. Blocked when external_opt_in = false
+        assert!(matches!(
+            router.infer(&req, Some("gemini"), None).await.unwrap_err(),
+            InferenceError::CourseExfiltrationBlocked(_)
+        ));
+
+        // 2. Opt-in enabled, still blocked for RuntimeMarketAnalysis because gemini allows CodingAgent only!
+        router.providers.get_mut("gemini").unwrap().external_opt_in = true;
+        let wl_err = router.infer(&req, Some("gemini"), None).await.unwrap_err();
+        assert!(wl_err.to_string().contains("workload"), "got {wl_err}");
+
+        // 3. Switch to CodingAgent workload, exhaust daily quota -> MUST block with CircuitOpen!
+        req.workload = WorkloadKind::CodingAgent;
+        router.providers.get_mut("gemini").unwrap().requests_used_today = 2;
+        assert!(matches!(
+            router.infer(&req, Some("gemini"), None).await.unwrap_err(),
+            InferenceError::CircuitOpen(_)
+        ));
+
+        // 4. Reset quota, request paid API spend > $0 default budget -> MUST block with BudgetCeilingReached!
+        router.providers.get_mut("gemini").unwrap().requests_used_today = 0;
+        req.estimated_paid_cost_usd = Decimal::new(50, 2);
+        assert!(matches!(
+            router.infer(&req, Some("gemini"), None).await.unwrap_err(),
+            InferenceError::BudgetCeilingReached
+        ));
     }
 }

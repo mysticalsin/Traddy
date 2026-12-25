@@ -124,14 +124,22 @@ export function computeKnowledgeGraphLayout(nodes: KgNode[], edges: KgEdge[]) {
       const lx = evalCubic(tPos, x1, cx1, cx2, x2);
       let ly = evalCubic(tPos, y1, cy1, cy2, y2);
 
-      // Deterministic collision de-confliction against all already-placed pills
+      // Deterministic collision de-confliction against BOTH already-placed pills AND all node bounding boxes
+      const nodeRects = Object.values(pos);
       const collides = (cx: number, cy: number) =>
         placedPills.some(
           (p) => Math.abs(cx - p.x) < (pillW + p.w) / 2 + 6 && Math.abs(cy - p.y) < pillH + 5,
+        ) ||
+        nodeRects.some(
+          (n) =>
+            cx + pillW / 2 + 5 > n.x &&
+            cx - pillW / 2 - 5 < n.x + NODE_W &&
+            cy + pillH / 2 + 5 > n.y &&
+            cy - pillH / 2 - 5 < n.y + NODE_H,
         );
       if (collides(lx, ly)) {
-        for (const offset of [20, -20, 38, -38, 56, -56]) {
-          if (!collides(lx, ly + offset)) {
+        for (const offset of [-18, 18, -34, 34, -50, 50, -68, 68]) {
+          if (ly + offset > 10 && !collides(lx, ly + offset)) {
             ly += offset;
             break;
           }
@@ -162,7 +170,7 @@ export const KnowledgeGraphSvg: React.FC<{
         viewBox={`0 0 ${width} ${height}`}
         role="img"
         aria-label="Course Provenance Knowledge Graph"
-        style={{ display: "block", minWidth: 920, height: "auto" }}
+        style={{ display: "block", width: "100%", height: "auto" }}
       >
         <defs>
           <marker

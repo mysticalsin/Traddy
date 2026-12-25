@@ -301,8 +301,9 @@ if shortSignal and strategy.position_size == 0 and not na(localCreator)
     strategy.entry("ICC_SHORT", strategy.short, comment="EVIDENCE:ICC-R05|PAPER_LEDGER_ONLY")
     waveBias := 0
 
-// Shift runner stop to exact Break-Even once TP1 is tagged!
+// Shift runner stop to exact filled Break-Even (`strategy.position_avg_price`) once TP1 is tagged!
 if strategy.position_size > 0
+    activeEntryPx := strategy.position_avg_price
     if not tp1Hit and high >= activeTp1Px
         tp1Hit     := true
         activeSlPx := activeEntryPx
@@ -310,6 +311,7 @@ if strategy.position_size > 0
     strategy.exit("ICC_L_TP2", "ICC_LONG", qty_percent=100, stop=activeSlPx, limit=activeTp2Px)
 
 if strategy.position_size < 0
+    activeEntryPx := strategy.position_avg_price
     if not tp1Hit and low <= activeTp1Px
         tp1Hit     := true
         activeSlPx := activeEntryPx
@@ -493,14 +495,46 @@ pub fn evaluate_ir_parity_with_trace(
         tp2_px: Decimal,
         tp1_hit: bool,
     }
+    struct PendingSim {
+        side: Side,
+        sl: Decimal,
+    }
     let mut pos: Option<ActiveSim> = None;
+    let mut pending: Option<PendingSim> = None;
     let mut tp1_be_shifts = 0usize;
 
     for (idx, bar) in bars.iter().enumerate() {
         if !bar.is_closed {
             continue;
         }
-        // Manage open parity trade (conservative SL-before-TP + TP1 60% BE shift matching Pine v6!)
+        // Fill any prior-bar closed-bar signal on THIS bar's open + slippage (`process_orders_on_close=false` parity!)
+        if pos.is_none() {
+            if let Some(pend) = pending.take() {
+                let entry_px = match pend.side {
+                    Side::Buy => bar.open + slip_px,
+                    Side::Sell => bar.open - slip_px,
+                };
+                let risk = match pend.side {
+                    Side::Buy => (entry_px - pend.sl).max(tick_dec),
+                    Side::Sell => (pend.sl - entry_px).max(tick_dec),
+                };
+                let (tp1_px, tp2_px) = match pend.side {
+                    Side::Buy => (entry_px + risk * ir.tp1_rr, entry_px + risk * ir.tp2_rr),
+                    Side::Sell => (entry_px - risk * ir.tp1_rr, entry_px - risk * ir.tp2_rr),
+                };
+                pos = Some(ActiveSim {
+                    entry_bar: idx,
+                    side: pend.side,
+                    entry_px,
+                    initial_sl: pend.sl,
+                    current_sl: pend.sl,
+                    tp1_px,
+                    tp2_px,
+                    tp1_hit: false,
+                });
+            }
+        }
+        // Manage open parity trade (conservative SL-before-TP + symmetric exit slippage + TP1 60% BE shift!)
         if let Some(mut active) = pos.take() {
             let risk = (active.entry_px - active.initial_sl).abs().max(tick_dec);
             let sl_hit = match active.side {
@@ -521,7 +555,11 @@ pub fn evaluate_ir_parity_with_trace(
                 .unwrap_or(0.0);
 
             if sl_hit {
-                let exit_px = active.current_sl;
+                // Symmetric adverse stop slippage matching Pine strategy.slippage on stop market exits
+                let exit_px = match active.side {
+                    Side::Buy => active.current_sl - slip_px,
+                    Side::Sell => active.current_sl + slip_px,
+                };
                 let rem_r = match active.side {
                     Side::Buy => ((exit_px - active.entry_px) / risk).to_f64().unwrap_or(0.0),
                     Side::Sell => ((active.entry_px - exit_px) / risk).to_f64().unwrap_or(0.0),
@@ -687,24 +725,16 @@ pub fn evaluate_ir_parity_with_trace(
                     close_price: bar.close,
                 });
                 note.push_str("LONG_SIGNAL; ");
-                if pos.is_none() {
+                // Exact Pine v6 parity: reset waveBias := 0 ONLY when flat and localCreator exists!
+                if pos.is_none() && pending.is_none() {
                     if let Some(lc) = local_creator {
-                        let entry_px = bar.close + slip_px;
-                        let sl = lc - tick_dec * dec!(20);
-                        let risk = (entry_px - sl).max(tick_dec);
-                        pos = Some(ActiveSim {
-                            entry_bar: idx,
+                        pending = Some(PendingSim {
                             side: Side::Buy,
-                            entry_px,
-                            initial_sl: sl,
-                            current_sl: sl,
-                            tp1_px: entry_px + risk * ir.tp1_rr,
-                            tp2_px: entry_px + risk * ir.tp2_rr,
-                            tp1_hit: false,
+                            sl: lc - tick_dec * dec!(20),
                         });
+                        wave_bias = 0;
                     }
                 }
-                wave_bias = 0;
             } else if wave_bias == -1 && correction_seen && sess_ok && bar.close < bar.open && bar.close < prev.low {
                 signals.push(IrParitySignal {
                     bar_index: idx,
@@ -714,24 +744,15 @@ pub fn evaluate_ir_parity_with_trace(
                     close_price: bar.close,
                 });
                 note.push_str("SHORT_SIGNAL; ");
-                if pos.is_none() {
+                if pos.is_none() && pending.is_none() {
                     if let Some(lc) = local_creator {
-                        let entry_px = bar.close - slip_px;
-                        let sl = lc + tick_dec * dec!(20);
-                        let risk = (sl - entry_px).max(tick_dec);
-                        pos = Some(ActiveSim {
-                            entry_bar: idx,
+                        pending = Some(PendingSim {
                             side: Side::Sell,
-                            entry_px,
-                            initial_sl: sl,
-                            current_sl: sl,
-                            tp1_px: entry_px - risk * ir.tp1_rr,
-                            tp2_px: entry_px - risk * ir.tp2_rr,
-                            tp1_hit: false,
+                            sl: lc + tick_dec * dec!(20),
                         });
+                        wave_bias = 0;
                     }
                 }
-                wave_bias = 0;
             }
         }
 

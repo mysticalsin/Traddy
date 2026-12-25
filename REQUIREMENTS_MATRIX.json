@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-12-25T11:12:00Z",
+  "updated_at_utc": "2026-12-25T16:30:00Z",
   "requirements": [
     {
       "id": "V8-R01",
@@ -14,15 +14,15 @@
       "id": "V8-R02",
       "spec": "MASTER_PROMPT.md §2",
       "area": "Rust Core & Crash Recovery",
-      "requirement": "15-crate Cargo workspace, Decimal/ticks money, SQLite WAL crash-recoverable persistence (orders, audit, memory, kill switch, actual fills), zero Clippy warnings",
+      "requirement": "15-crate Cargo workspace, Decimal/ticks money, poison-safe locking, SQLite WAL crash-recoverable persistence (orders, positions, audit, memory, kill switch, runtime settings, champion registry, CSV fills), zero Clippy warnings",
       "status": "VERIFIED",
-      "evidence": ["Cargo.toml", "crates/supervisor/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
+      "evidence": ["Cargo.toml", "crates/supervisor/src/lib.rs", "crates/paper-broker/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
     },
     {
       "id": "V8-R03",
       "spec": "MASTER_PROMPT.md §3 & GOOGLE_MODEL_ACCESS.md",
       "area": "AI Infrastructure",
-      "requirement": "CLI discovery (claude/codex/gemini/ollama), Google Pro/Ultra quota-aware router, $0 default spend, local fallback, no OAuth proxy",
+      "requirement": "Sandboxed CLI discovery & bounded-stdin/timeout runners (claude/codex/gemini/ollama), Google Pro/Ultra quota-aware router with full preferred_provider guardrails, $0 default spend, local fallback, no OAuth proxy",
       "status": "VERIFIED_LOCAL_AND_ROUTER",
       "evidence": ["crates/inference/src/lib.rs"]
     },
@@ -30,9 +30,9 @@
       "id": "V8-R04",
       "spec": "MASTER_PROMPT.md §4",
       "area": "Observation",
-      "requirement": "Read-only observation adapters (Hover reflexdesk, NVIDIA/NOCA, AXUI, Browser), synthetic broker UI fixtures, stale/wrong-account/modal rejection",
+      "requirement": "Read-only observation adapters (Hover reflexdesk, NVIDIA/NOCA, AXUI, Browser), live /api/observation/evaluate runtime, synthetic broker UI fixtures, stale/future-clock-skew/wrong-account/modal rejection",
       "status": "VERIFIED_CONTRACT_AND_TESTS",
-      "evidence": ["crates/observation/src/lib.rs", "evidence/UPSTREAM_INSPECTION.md"]
+      "evidence": ["crates/observation/src/lib.rs", "crates/supervisor/src/lib.rs", "evidence/UPSTREAM_INSPECTION.md"]
     },
     {
       "id": "V8-R05",
@@ -46,7 +46,7 @@
       "id": "V8-R06",
       "spec": "CLI_AND_WAVE_SPEC.md & MARKET_STATE_ENGINE.md",
       "area": "Wave & State Engine",
-      "requirement": "15m body close BOS -> FVG correction -> 5m pullback CHoCH; exact US DST session windows; wick-only rejected; no wave = WAIT; versioned MarketStateSnapshot",
+      "requirement": "15m body close BOS -> FVG correction -> 5m pullback CHoCH; canonical tick-aligned structural stops; exact US DST session windows; wick-only rejected; no wave = WAIT; versioned MarketStateSnapshot",
       "status": "VERIFIED",
       "evidence": ["crates/indicators/src/lib.rs", "crates/strategy/src/wave.rs", "crates/domain/src/lib.rs"]
     },
@@ -54,15 +54,15 @@
       "id": "V8-R07",
       "spec": "CONFLUENCE_ENGINE.md",
       "area": "Confluence",
-      "requirement": "6 independent evidence groups; correlated signals counted once; WaveOnly/LevelsOnly/NewsOnly/ConfluenceFull ablations",
+      "requirement": "6 independent evidence groups; correlated signals counted once; genuine 4-way WaveOnly/LevelsOnly/NewsOnly/ConfluenceFull ablations (EXP-013)",
       "status": "VERIFIED",
-      "evidence": ["crates/strategy/src/confluence.rs", "crates/replay/src/lib.rs"]
+      "evidence": ["crates/strategy/src/confluence.rs", "crates/replay/src/lib.rs", "EXPERIMENTS.jsonl"]
     },
     {
       "id": "V8-R08",
       "spec": "NEWS_INTELLIGENCE.md",
       "area": "Fundamental News",
-      "requirement": "Point-in-time vintages, Sami La Tempête/Le Calme hypotheses vs observed 1/5/15/30/60m event studies, regime splits, 95% CI, NewsOnly 0-trade abstention",
+      "requirement": "Point-in-time vintages, bar-driven 1/5/15/30/60m & session event studies vs matched non-event control with bootstrap 95% CIs & overlap flags (EXP-016), Sami hypotheses vs observed, NewsOnly 0-trade abstention",
       "status": "VERIFIED",
       "evidence": ["crates/strategy/src/news.rs", "EXPERIMENTS.jsonl"]
     },
@@ -70,7 +70,7 @@
       "id": "V8-R09",
       "spec": "MASTER_PROMPT.md §6 & KNOWLEDGE_GRAPH.md",
       "area": "Hindsight & KG",
-      "requirement": "Upstream-verified /v1/default/banks/{bank_id} contract (fc7ea87f381d), 8 isolated banks, 2.35x faster 2k recall, strict as-of zero-leakage, SQLite WAL, petgraph Knowledge Graph",
+      "requirement": "Upstream-verified /v1/default/banks/{bank_id} contract (fc7ea87f381d), 8 isolated banks, 2.35x faster 2k recall, strict as-of zero-leakage, loopback SSRF guard, SQLite WAL, petgraph Knowledge Graph",
       "status": "VERIFIED",
       "evidence": ["crates/memory/src/lib.rs", "BENCHMARKS.json", "evidence/UPSTREAM_INSPECTION.md"]
     },
@@ -78,23 +78,23 @@
       "id": "V8-R10",
       "spec": "ADVERSARIAL_AGENTS.md",
       "area": "Adversarial Research",
-      "requirement": "8 blinded independent reviewers + Judge; consensus never overrides missing wave or RiskGate",
+      "requirement": "8 blinded independent reviewers + Judge calibrated across 12 ground-truth fixtures (EXP-014: Brier 0.0528, ECE 0.1275, 100% false-wave rejection); consensus never overrides missing wave or RiskGate",
       "status": "VERIFIED",
-      "evidence": ["crates/inference/src/lib.rs"]
+      "evidence": ["crates/inference/src/lib.rs", "EXPERIMENTS.jsonl"]
     },
     {
       "id": "V8-R11",
       "spec": "STRATEGY_IDE.md, STRATEGY_EVOLUTION.md & TRADINGVIEW_VALIDATION.md",
       "area": "IDE, Pine v6 & Evolution",
-      "requirement": "Typed IR -> Pine v6 & Rust parity; multi-regime Karpathy experiments; exact randomization/t-test p-values; purged walk-forward, sealed holdout, BH-FDR, block MC",
+      "requirement": "Typed IR -> Pine v6 & Rust next-bar-open parity + interactive bar debugger; inner-train-only nested purged/embargoed WF evolution + empirical ATR/efficiency regimes (EXP-015) + WAL ChampionRegistry; exact randomization/t-test p-values, sealed holdout, BH-FDR, block MC",
       "status": "VERIFIED",
-      "evidence": ["crates/strategy/src/ide.rs", "crates/strategy/src/evolution.rs", "crates/replay/src/bin/karpathy_lab.rs", "EXPERIMENTS.jsonl", "strategies/pine/icc_canonical_wave_v6.pine"]
+      "evidence": ["crates/strategy/src/ide.rs", "crates/strategy/src/evolution.rs", "crates/replay/src/lib.rs", "EXPERIMENTS.jsonl", "strategies/pine/icc_canonical_wave_v6.pine"]
     },
     {
       "id": "V8-R12",
       "spec": "MARKET_DIGITAL_TWIN.md & DATA_INFRASTRUCTURE.md",
       "area": "Digital Twin & Data",
-      "requirement": "Virtual clock pause/seek/step/checkpoint/hidden future; canonical symbols (NASDAQ_UNRESOLVED fails closed); data-quality checks; segregated Actual Broker Fill CSV importer",
+      "requirement": "Virtual clock pause/seek/seek_timestamp/step/checkpoint/hidden future; canonical symbols (NASDAQ_UNRESOLVED fails closed HTTP 422 across all 9 endpoints); real Apache Arrow IPC & Parquet Snappy exports (EXP-017) + TRDYCOL2; data-quality checks; segregated Actual Broker Fill & Historical OHLCV CSV importers",
       "status": "VERIFIED",
       "evidence": ["crates/domain/src/lib.rs", "crates/market-data/src/lib.rs", "crates/supervisor/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
     },
@@ -102,7 +102,7 @@
       "id": "V8-R13",
       "spec": "BROKER_AND_FUNDED_ACCOUNTS.md & FUNDED_ACCOUNT_CENTER.md",
       "area": "Risk & Funded Accounts",
-      "requirement": "Fail-closed global & ProviderPolicy limits, ICC lot sizing, Topstep V4 override (remote & live funded denied), unknown policy -> observation only, idempotent PaperBroker, manual-only live proposals",
+      "requirement": "Fail-closed global & ProviderPolicy limits, USD-base FX notional fix, ICC lot sizing, Topstep V4 override (remote & live funded denied), unknown policy -> observation only, idempotent WAL PaperBroker + PaperPosition orderbook, manual-only live proposals",
       "status": "VERIFIED",
       "evidence": ["crates/risk/src/lib.rs", "crates/paper-broker/src/lib.rs", "crates/adapter/src/lib.rs"]
     },
@@ -110,7 +110,7 @@
       "id": "V8-R14",
       "spec": "CLOUD_MCP.md & RESILIENCE_AND_SECURITY.md",
       "area": "Cloudflare MCP & Resilience",
-      "requirement": "6 read / 4 write MCP tools, Durable Object SESSION_COORDINATOR persistence + prod 503 fail-closed, Topstep hard denial, restricted CORS, hash-chained audit, secret redaction, crash recovery & failure injection",
+      "requirement": "6 read / 4 write MCP tools, Durable Object SESSION_COORDINATOR persistence + 60s rolling-window rate limiter + null-body HTTP 400 + unified tenant routing + bounded DO storage + prod 503 fail-closed, Topstep hard denial, restricted CORS, hash-chained audit, secret redaction, crash recovery & 16 failure-injection tests",
       "status": "VERIFIED",
       "evidence": ["services/cloudflare-mcp/src/index.ts", "services/cloudflare-mcp/test/mcp.test.ts", "crates/audit/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
     },
@@ -118,32 +118,32 @@
       "id": "V8-R15",
       "spec": "EXPANDED_REUSE_RESEARCH.md",
       "area": "60+ OSS Reuse",
-      "requirement": "65 repos audited + isolated clones & comparative benchmarks of top candidates",
+      "requirement": "65 repos audited + isolated clones & comparative benchmarks + direct reuse of Apache Arrow/Parquet, petgraph, rusqlite, rayon, rust_decimal, axum, tauri",
       "status": "VERIFIED",
-      "evidence": ["research/REPO_SCORECARD.csv", "research/REUSE_DECISION_MATRIX.md", "evidence/UPSTREAM_INSPECTION.md"]
+      "evidence": ["research/REPO_SCORECARD.csv", "research/REUSE_DECISION_MATRIX.md", "evidence/UPSTREAM_INSPECTION.md", "evidence/SBOM.cdx.json"]
     },
     {
       "id": "V8-R16",
       "spec": "PERFORMANCE_240FPS.md",
       "area": "240 FPS & Profiling",
-      "requirement": "Measured 1/4/8x100k bars LOD prep, 94.6x indicator optimization, RSS memory, Hindsight retrieval latency, honest Mac Metal hardware caveat",
-      "status": "VERIFIED_CPU_AND_LOD_MAC_METAL_GATED",
-      "evidence": ["crates/render-bench/src/lib.rs", "BENCHMARKS.json", "EXPERIMENTS.jsonl"]
+      "requirement": "Measured 1/4/8x100k bars LOD prep, headless RGBA8 pixel rasterization (EXP-018: 1x1280x720 p99 0.9617ms, 1,302.5 MPix/s, 0 drops > 4.167ms), Chromium Playwright E2E (EXP-019: 0 errors, Canvas draw p50 0.7ms), 94.6x indicator optimization, RSS memory, Hindsight retrieval latency, honest Mac Metal hardware caveat",
+      "status": "VERIFIED_CPU_RASTER_AND_E2E_MAC_METAL_GATED",
+      "evidence": ["crates/render-bench/src/lib.rs", "BENCHMARKS.json", "evidence/browser_bench_exp019.json", "EXPERIMENTS.jsonl"]
     },
     {
       "id": "V8-R17",
       "spec": "DESIGN_AND_REPLAY.md, PRODUCT_DESIGN_SYSTEM.md & AI_TRADING_COACH.md",
       "area": "Workstation UI & Coach",
-      "requirement": "12 luxury monochrome workspaces (Dark 1440x900 & Light 1024x768), independent recovered chart colors, live WebSocket stream, actual fill CSV import, live Experiments ledger, 5-column responsive SVG KG",
+      "requirement": "12 luxury monochrome workspaces (Dark 1440x900 & Light 1024x768), interactive Canvas2D zoom/pan + lane-staggered macro labels, Guided Blind Practice + AI Coach grading, WAL-persisted Settings modal & Chart Profiles, live WebSocket stream, accessible Funded progressbars, 0-overlap responsive SVG KG, 14/14 Vitest tests",
       "status": "VERIFIED",
-      "evidence": ["apps/workstation/src/App.tsx", "apps/workstation/src/components/KnowledgeGraphSvg.tsx", "evidence/QA_AUDIT_REPORT.md"]
+      "evidence": ["apps/workstation/src/App.tsx", "apps/workstation/src/components/CanvasChart.tsx", "apps/workstation/src/components/KnowledgeGraphSvg.tsx", "apps/workstation/src/components/SettingsModal.tsx", "evidence/browser_bench_exp019.json"]
     },
     {
       "id": "V8-R18",
       "spec": "QUALITY_SCORECARD.md & PROTOCOL §14",
       "area": "Independent Final Audit",
-      "requirement": "Fresh independent code/security auditor + visual browser QA auditor inspect actual code, reproduce tests/benchmarks/UI, remediate all findings, and issue PASS sign-off",
-      "status": "VERIFIED_PASS",
+      "requirement": "Fresh independent code/security/quant auditor + visual browser QA auditor inspect actual code, reproduce tests/benchmarks/UI, remediate all Pass 1 findings, and issue zero-defect Pass 2 PASS sign-off",
+      "status": "READY_FOR_PASS_2_AUDIT",
       "evidence": ["evidence/QA_AUDIT_REPORT.md", "QUALITY_SCORECARD.json", "EVIDENCE_MANIFEST.json"]
     }
   ]

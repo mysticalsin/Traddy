@@ -103,14 +103,19 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(layout.edgeGeoms.length).toBe(edges.length);
     expect(layout.width).toBeGreaterThan(900);
 
-    // Pairwise bounding-box non-overlap invariant across ALL placed relation pills
+    // Pairwise bounding-box non-overlap invariant across ALL placed relation pills AND node boxes
     for (let i = 0; i < layout.edgeGeoms.length; i++) {
+      const a = layout.edgeGeoms[i]!;
       for (let j = i + 1; j < layout.edgeGeoms.length; j++) {
-        const a = layout.edgeGeoms[i]!;
         const b = layout.edgeGeoms[j]!;
         const xOverlap = Math.abs(a.lx - b.lx) < (a.pillW + b.pillW) / 2;
         const yOverlap = Math.abs(a.ly - b.ly) < (a.pillH + b.pillH) / 2;
         expect(xOverlap && yOverlap).toBe(false);
+      }
+      for (const n of Object.values(layout.pos)) {
+        const xHit = a.lx + a.pillW / 2 > n.x && a.lx - a.pillW / 2 < n.x + layout.NODE_W;
+        const yHit = a.ly + a.pillH / 2 > n.y && a.ly - a.pillH / 2 < n.y + layout.NODE_H;
+        expect(xHit && yHit).toBe(false);
       }
     }
   });

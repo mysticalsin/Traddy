@@ -1423,13 +1423,55 @@ async fn iteration8_tradezella_journal_wal_blind_practice_coach_and_settings_api
     let exp_json: serde_json::Value = serde_json::from_str(&exp_body).unwrap();
     assert!(exp_json["exported_count"].as_u64().unwrap() >= 5);
 
+    // 4. Verify NASDAQ_UNRESOLVED fails closed (HTTP 422) across ALL read/backtest/evolution/export endpoints!
+    for bad_path in [
+        "/api/overview?symbol=NASDAQ_UNRESOLVED",
+        "/api/market?symbol=NASDAQ_UNRESOLVED",
+        "/api/backtest?symbol=NASDAQ_UNRESOLVED",
+        "/api/evolution?symbol=NASDAQ_UNRESOLVED",
+        "/api/market/export-columnar?symbol=NASDAQ_UNRESOLVED",
+        "/api/market/export-arrow?symbol=NASDAQ_UNRESOLVED",
+        "/api/market/export-parquet?symbol=NASDAQ_UNRESOLVED",
+        "/api/market/data-quality?symbol=NASDAQ_UNRESOLVED",
+    ] {
+        let (code, body) = send_http_request(addr, "GET", bad_path, None).await;
+        assert_eq!(code, 422, "Endpoint {bad_path} MUST fail closed 422 on NASDAQ_UNRESOLVED, got {code}: {body}");
+        assert!(body.contains("FAIL_CLOSED_UNRESOLVED_INSTRUMENT"), "body={body}");
+    }
+
+    // 5. Verify seek_timestamp actually moves Digital Twin cursor & lowercase "xauusd" LIMIT order works with limit_or_stop_price!
+    let seek_req = serde_json::json!({
+        "action": "seek_timestamp",
+        "symbol": "XAUUSD",
+        "timestamp_ms": 1_793_622_600_000i64
+    })
+    .to_string();
+    let (code, seek_body) = send_http_request(addr, "POST", "/api/replay/control", Some(&seek_req)).await;
+    assert_eq!(code, 200, "seek_timestamp failed: {seek_body}");
+
+    let lim_req = serde_json::json!({
+        "symbol": "xauusd",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "limit_or_stop_price": "2640.00",
+        "stop_loss": "2635.00",
+        "take_profit": "2655.00",
+        "risk_pct": "0.5",
+        "mode": "paper"
+    })
+    .to_string();
+    let (code, lim_body) = send_http_request(addr, "POST", "/api/paper/order", Some(&lim_req)).await;
+    assert_eq!(code, 200, "lowercase xauusd LIMIT order failed: {lim_body}");
+
     server.abort();
 
-    // Verify SQLite WAL persistence across supervisor restart!
+    // Verify SQLite WAL persistence across supervisor restart (including /api/settings!)
     let recovered = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
     assert_eq!(recovered.journal_annotations["SIM-XAUUSD-1"].rating, 5);
     assert!(recovered.playbooks.iter().any(|p| p.name == "NY Open Clean Reclaim"));
     assert_eq!(recovered.blind_practice_history.len(), 1);
+    assert_eq!(recovered.model_router.mode, traddy_domain::ModelRoutingMode::GooglePreferred);
+    assert_eq!(recovered.google_tier, traddy_inference::GoogleSubscriptionTier::AiUltra2000);
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

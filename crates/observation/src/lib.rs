@@ -151,6 +151,14 @@ pub fn validate_observation(
             observed: snap.account_alias.clone(),
         });
     }
+    if snap.observed_at_ms > now_ms + 5_000 {
+        return Err(ObservationError::UnexpectedModalOrAuth(format!(
+            "CLOCK_SKEW_FUTURE_TIMESTAMP: observed_at_ms={} exceeds now_ms={} by {}ms",
+            snap.observed_at_ms,
+            now_ms,
+            snap.observed_at_ms - now_ms
+        )));
+    }
     let age_ms = (now_ms - snap.observed_at_ms).max(0);
     if age_ms > max_age_ms {
         return Err(ObservationError::StaleObservation { age_ms, max_ms: max_age_ms });
@@ -438,11 +446,16 @@ mod tests {
         ));
 
         // Lost focus -> MUST fail closed
-        let mut unfocused = tree;
+        let mut unfocused = tree.clone();
         unfocused.focused = false;
         assert_eq!(
             parse_broker_aria_tree(&unfocused, ObservationBackend::BrowserAccessibilityTree, 9_900).unwrap_err(),
             ObservationError::FocusLostOrDisconnected
         );
+
+        // Future-dated snapshot timestamp -> MUST fail closed (never clamped to 0ms fresh)
+        let future_snap = parse_broker_aria_tree(&tree, ObservationBackend::BrowserAccessibilityTree, 50_000).unwrap();
+        let err = validate_observation(&future_snap, "LOCAL-PAPER-01", 10_000, 2_000).unwrap_err();
+        assert!(err.to_string().contains("CLOCK_SKEW_FUTURE_TIMESTAMP"), "got {err}");
     }
 }

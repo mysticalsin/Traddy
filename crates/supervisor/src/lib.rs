@@ -413,6 +413,74 @@ impl SupervisorStateStore {
             );
         }
     }
+
+    fn load_runtime_settings(&self) -> Option<RuntimeSettingsSnapshot> {
+        self.conn
+            .query_row(
+                "SELECT val FROM supervisor_kv WHERE key = 'runtime_settings_json'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+    }
+
+    fn save_runtime_settings(&self, snap: &RuntimeSettingsSnapshot) {
+        if let Ok(json) = serde_json::to_string(snap) {
+            let _ = self.conn.execute(
+                "INSERT INTO supervisor_kv (key, val) VALUES ('runtime_settings_json', ?1)
+                 ON CONFLICT(key) DO UPDATE SET val = excluded.val",
+                params![json],
+            );
+        }
+    }
+}
+
+/// Durable WAL-persisted runtime settings (survives supervisor restarts cleanly).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RuntimeSettingsSnapshot {
+    model_routing_mode: ModelRoutingMode,
+    google_tier: GoogleSubscriptionTier,
+    chart_profiles_json: serde_json::Value,
+}
+
+/// Poison-safe lock acquisition for `SharedSupervisor` so a single panic can never permanently crash all endpoints.
+fn lock_state(st: &SharedSupervisor) -> std::sync::MutexGuard<'_, SupervisorEngine> {
+    st.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Fail-closed canonical instrument + active Digital Twin resolver.
+/// Normalizes casing (e.g. `"xauusd"` -> `"XAUUSD"`) and explicitly rejects `NASDAQ_UNRESOLVED`
+/// or unknown symbols with HTTP 422 instead of silently substituting `XAUUSD`.
+fn resolve_canonical_twin_symbol(
+    guard: &SupervisorEngine,
+    requested: Option<&str>,
+) -> Result<String, (StatusCode, Json<serde_json::Value>)> {
+    let raw = requested
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(guard.active_symbol.as_str());
+    let spec = guard.instruments.resolve(raw).map_err(|e| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({
+                "status": "FAIL_CLOSED_UNRESOLVED_INSTRUMENT",
+                "symbol": raw,
+                "error": format!("Instrument '{raw}' failed canonical resolution: {e}")
+            })),
+        )
+    })?;
+    if !guard.twins.contains_key(&spec.symbol) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({
+                "status": "FAIL_CLOSED_NO_ACTIVE_TWIN",
+                "symbol": spec.symbol,
+                "error": format!("No active Market Digital Twin loaded for canonical instrument '{}'", spec.symbol)
+            })),
+        ));
+    }
+    Ok(spec.symbol.clone())
 }
 
 /// TradeZella-style user journal annotation persisted in SQLite WAL.
@@ -850,9 +918,9 @@ impl SupervisorEngine {
                     playbook_id: "PB-ICC-CANONICAL".into(),
                     name: "ICC Canonical Wave (15m BOS -> FVG -> 5m CHoCH)".into(),
                     source_rule_ids: vec![
-                        "ICC-R01-WAVE-MODEL".into(),
-                        "ICC-R03-15M-BOS-BODY".into(),
-                        "ICC-R04-3CANDLE-FVG".into(),
+                        "ICC-R01-HTF-BIAS".into(),
+                        "ICC-R03-15M-BODY-BOS".into(),
+                        "ICC-R04-FVG-CORRECTION".into(),
                         "ICC-R05-5M-CHOCH-SESSION".into(),
                     ],
                     checklist: vec![
@@ -868,7 +936,7 @@ impl SupervisorEngine {
                     name: "No-Trade Zone & Wick-Sweep Abstention".into(),
                     source_rule_ids: vec![
                         "ICC-R02-NO-TRADE-ZONE".into(),
-                        "ICC-R03-15M-BOS-BODY".into(),
+                        "ICC-R03-15M-BODY-BOS".into(),
                     ],
                     checklist: vec![
                         "Identify mid-range chop or unconfirmed wick-only sweep".into(),
@@ -883,6 +951,16 @@ impl SupervisorEngine {
             playbooks = defaults;
         }
         let blind_practice_history = state_store.load_blind_practice_sessions();
+        let mut google_tier = GoogleSubscriptionTier::AiPro1500;
+        let mut chart_profiles_json = read_json("config/chart_profiles.json");
+        if let Some(saved_settings) = state_store.load_runtime_settings() {
+            model_router.mode = saved_settings.model_routing_mode;
+            google_tier = saved_settings.google_tier;
+            model_router.configure_google_tier(google_tier);
+            if saved_settings.chart_profiles_json.is_object() {
+                chart_profiles_json = saved_settings.chart_profiles_json;
+            }
+        }
 
         Ok(Self {
             workspace_root: workspace_root.to_string(),
@@ -922,10 +1000,10 @@ impl SupervisorEngine {
             playbooks,
             active_blind_drills: HashMap::new(),
             blind_practice_history,
-            google_tier: GoogleSubscriptionTier::AiPro1500,
+            google_tier,
             ralph_history: restored_ralph_history,
             ralph_max_budget: 10,
-            chart_profiles_json: read_json("config/chart_profiles.json"),
+            chart_profiles_json,
             source_manifest_json: read_json("evidence/SOURCE_MANIFEST.json"),
             benchmarks_json,
             saved_checkpoint: None,
@@ -1746,7 +1824,7 @@ struct HealthResponse {
 }
 
 async fn get_health(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let audit_ok = guard.audit.verify_chain().unwrap_or(0);
     let exec_mode_label = match guard.execution_config.mode {
         ExecutionMode::Paper => "PAPER_SIMULATOR_DEFAULT",
@@ -1781,7 +1859,7 @@ async fn post_kill_switch(
     State(st): State<SharedSupervisor>,
     Json(req): Json<KillSwitchReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     guard.set_kill_switch(req.engaged);
     let reason = req.reason.unwrap_or_else(|| "Operator toggled emergency kill switch".into());
     let now_ms = guard
@@ -1838,10 +1916,19 @@ async fn get_overview(
     State(st): State<SharedSupervisor>,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
-    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let guard = lock_state(&st);
+    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
     let pipe = guard.evaluate_current_pipeline(&sym);
-    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+        )
+            .into_response();
+    };
     let recent_audit = guard.audit.recent(15).unwrap_or_default();
     let orders = guard.paper_broker.list_orders();
     let positions = guard.paper_broker.list_positions();
@@ -1881,14 +1968,18 @@ async fn get_overview(
         "recent_audit": recent_audit,
         "last_live_proposal": guard.last_live_proposal,
     }))
+    .into_response()
 }
 
 async fn get_market(
     State(st): State<SharedSupervisor>,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
-    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
+    let guard = lock_state(&st);
+    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
     let tf = match q.tf.as_deref().unwrap_or("M5").to_uppercase().as_str() {
         "M15" | "15M" => Timeframe::M15,
         "M30" | "30M" => Timeframe::M30,
@@ -1897,7 +1988,13 @@ async fn get_market(
         "D1" | "1D" => Timeframe::D1,
         _ => Timeframe::M5,
     };
-    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+        )
+            .into_response();
+    };
     let pipe = guard.evaluate_current_pipeline(&sym);
 
     Json(serde_json::json!({
@@ -1924,14 +2021,16 @@ async fn get_market(
         "instruments": guard.instruments.list(),
         "chart_profiles": guard.chart_profiles_json,
     }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
 struct ReplayControlReq {
-    action: String, // step | seek | reset | pause | resume | checkpoint | restore | symbol | speed
+    action: String, // step | seek | seek_timestamp | reset | pause | resume | checkpoint | restore | symbol | speed
     symbol: Option<String>,
     steps: Option<usize>,
     index: Option<usize>,
+    timestamp_ms: Option<i64>,
     speed: Option<u32>,
 }
 
@@ -1939,10 +2038,10 @@ async fn post_replay_control(
     State(st): State<SharedSupervisor>,
     Json(req): Json<ReplayControlReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
-    if let Some(ref sym) = req.symbol {
-        if guard.twins.contains_key(sym) {
-            guard.active_symbol = sym.clone();
+    let mut guard = lock_state(&st);
+    if let Some(ref sym_raw) = req.symbol {
+        if let Ok(resolved) = resolve_canonical_twin_symbol(&guard, Some(sym_raw)) {
+            guard.active_symbol = resolved;
         }
     }
     let sym = guard.active_symbol.clone();
@@ -1957,6 +2056,18 @@ async fn post_replay_control(
             }
             "seek" => {
                 twin.seek_index(req.index.unwrap_or(120));
+            }
+            "seek_timestamp" => {
+                if let Some(target_ts) = req.timestamp_ms {
+                    let all_bars = twin.all_m5_bars_for_sealed_audit();
+                    if let Some((idx, _)) = all_bars
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, b)| (b.close_time_ms - target_ts).abs())
+                    {
+                        twin.seek_index(idx.max(32));
+                    }
+                }
             }
             "reset" => {
                 twin.seek_index(80);
@@ -1980,9 +2091,15 @@ async fn post_replay_control(
         guard.saved_checkpoint = Some(cp);
     }
 
-    let (clock, cursor, total) = {
-        let twin = guard.twins.get(&sym).unwrap();
-        (twin.virtual_clock_ms, twin.cursor_index, twin.total_bars())
+    let (clock, cursor, total) = match guard.twins.get(&sym) {
+        Some(twin) => (twin.virtual_clock_ms, twin.cursor_index, twin.total_bars()),
+        None => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin loaded for {sym}")})),
+            )
+                .into_response();
+        }
     };
 
     // Synchronize all sibling instrument Digital Twins to the shared virtual clock!
@@ -2039,6 +2156,7 @@ async fn post_replay_control(
         "paper_orders": guard.paper_broker.list_orders(),
         "paper_metrics": guard.paper_broker.account_metrics(),
     }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -2048,7 +2166,7 @@ struct PaperOrderReq {
     side: Side,
     #[serde(default)]
     order_type: Option<OrderType>,
-    #[serde(default)]
+    #[serde(default, alias = "limit_price")]
     limit_or_stop_price: Option<Decimal>,
     stop_loss: Decimal,
     take_profit: Decimal,
@@ -2061,7 +2179,7 @@ async fn post_paper_order(
     State(st): State<SharedSupervisor>,
     Json(req): Json<PaperOrderReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     if guard.execution_config.mode == ExecutionMode::ReadOnly {
         return (
             StatusCode::FORBIDDEN,
@@ -2092,12 +2210,12 @@ async fn post_paper_order(
             );
         }
     };
-    let (quote, now_ms) = match guard.twins.get(&req.symbol) {
+    let (quote, now_ms) = match guard.twins.get(&inst.symbol) {
         Some(t) => (t.current_quote_with_spec(&inst), t.virtual_clock_ms + 10),
         None => {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"error": "No active digital twin for symbol"})),
+                Json(serde_json::json!({"error": format!("No active digital twin for symbol '{}'", inst.symbol)})),
             );
         }
     };
@@ -2273,28 +2391,32 @@ async fn post_paper_order(
 #[derive(Deserialize)]
 struct CancelOrderReq {
     order_id: String,
+    reason: Option<String>,
 }
 
 async fn post_paper_order_cancel(
     State(st): State<SharedSupervisor>,
     Json(req): Json<CancelOrderReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let now_ms = guard
         .twins
         .get(&guard.active_symbol)
         .map(|t| t.virtual_clock_ms + 5)
         .unwrap_or(0);
+    let reason = req
+        .reason
+        .unwrap_or_else(|| "User canceled working paper order".into());
     match guard.paper_broker.cancel_order(&req.order_id, now_ms) {
         Ok(ord) => {
             let _ = guard.audit.append(
                 now_ms,
                 "paper-broker",
                 "PAPER_ORDER_CANCELED",
-                &format!("Canceled working paper order {}", ord.order_id),
-                &serde_json::json!({"order_id": ord.order_id}),
+                &format!("Canceled working paper order {}: {}", ord.order_id, reason),
+                &serde_json::json!({"order_id": ord.order_id, "reason": reason}),
             );
-            (StatusCode::OK, Json(serde_json::json!({"status": "CANCELED", "order": ord})))
+            (StatusCode::OK, Json(serde_json::json!({"status": "CANCELED", "order": ord, "reason": reason})))
         }
         Err(e) => (
             StatusCode::BAD_REQUEST,
@@ -2306,13 +2428,17 @@ async fn post_paper_order_cancel(
 #[derive(Deserialize)]
 struct ClosePositionReq {
     position_id: String,
+    reason: Option<String>,
 }
 
 async fn post_paper_position_close(
     State(st): State<SharedSupervisor>,
     Json(req): Json<ClosePositionReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
+    let reason = req
+        .reason
+        .unwrap_or_else(|| "Manual paper position close".into());
     let sym = match guard
         .paper_broker
         .list_positions()
@@ -2359,13 +2485,14 @@ async fn post_paper_position_close(
                 now_ms,
                 "paper-broker",
                 "MANUAL_POSITION_CLOSE",
-                &ev.detail,
-                &serde_json::json!(&ev),
+                &format!("{} ({})", ev.detail, reason),
+                &serde_json::json!({"event": &ev, "reason": reason}),
             );
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
                     "status": "CLOSED",
+                    "reason": reason,
                     "event": ev,
                     "paper_positions": guard.paper_broker.list_positions(),
                     "paper_metrics": guard.paper_broker.account_metrics(),
@@ -2394,9 +2521,18 @@ async fn get_backtest(
     State(st): State<SharedSupervisor>,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
-    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
-    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let guard = lock_state(&st);
+    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+        )
+            .into_response();
+    };
     let all_bars = twin.all_m5_bars_for_sealed_audit();
     let cost = SimulationCostModel::default();
     let cfg = guard.wave_config.clone();
@@ -2527,6 +2663,7 @@ async fn get_backtest(
         monte_carlo,
         coach_findings,
     })
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -2540,7 +2677,7 @@ async fn get_news(
     State(st): State<SharedSupervisor>,
     Query(q): Query<NewsQuery>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let active_sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
     let regime = q.regime.unwrap_or_else(|| "ALL".into());
     let surprise = q.surprise.unwrap_or_else(|| "ALL".into());
@@ -2609,7 +2746,7 @@ struct IdeCompileResponse {
 }
 
 async fn get_strategy_ide(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let ir = guard.strategy_ir.clone();
     let prev = guard.prev_strategy_ir.clone();
     let sym = guard.active_symbol.clone();
@@ -2619,7 +2756,13 @@ async fn get_strategy_ide(State(st): State<SharedSupervisor>) -> impl IntoRespon
         .ok()
         .and_then(|i| i.tick_size.to_string().parse::<f64>().ok())
         .unwrap_or(0.01);
-    let twin = guard.twins.get(&sym).unwrap();
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin loaded for {sym}")})),
+        )
+            .into_response();
+    };
     let m15 = twin.visible_bars(Timeframe::M15);
     let parity_report = evaluate_ir_parity_with_trace(&ir, &m15, tick_size);
     Json(IdeCompileResponse {
@@ -2631,13 +2774,14 @@ async fn get_strategy_ide(State(st): State<SharedSupervisor>) -> impl IntoRespon
         ir_diff: diff_strategy_ir(&prev, &ir),
         ir,
     })
+    .into_response()
 }
 
 async fn post_strategy_ide_compile(
     State(st): State<SharedSupervisor>,
     Json(ir): Json<StrategyIr>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let prev = guard.strategy_ir.clone();
     guard.prev_strategy_ir = prev.clone();
     guard.strategy_ir = ir.clone();
@@ -2648,7 +2792,13 @@ async fn post_strategy_ide_compile(
         .ok()
         .and_then(|i| i.tick_size.to_string().parse::<f64>().ok())
         .unwrap_or(0.01);
-    let twin = guard.twins.get(&sym).unwrap();
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin loaded for {sym}")})),
+        )
+            .into_response();
+    };
     let m15 = twin.visible_bars(Timeframe::M15);
     let parity_report = evaluate_ir_parity_with_trace(&ir, &m15, tick_size);
     Json(IdeCompileResponse {
@@ -2660,15 +2810,22 @@ async fn post_strategy_ide_compile(
         ir_diff: diff_strategy_ir(&prev, &ir),
         ir,
     })
+    .into_response()
 }
 
 async fn post_strategy_ide_backtest(
     State(st): State<SharedSupervisor>,
     Json(ir): Json<StrategyIr>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let sym = guard.active_symbol.clone();
-    let twin = guard.twins.get(&sym).unwrap();
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin loaded for {sym}")})),
+        )
+            .into_response();
+    };
     let research_bars = twin.research_bars_excluding_holdout(0.20);
     let mut cfg = guard.wave_config.clone();
     cfg.enforce_session_windows = ir.enforce_session_windows;
@@ -2693,6 +2850,7 @@ async fn post_strategy_ide_backtest(
         "research_bars_used": research_bars.len(),
         "report": report,
     }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -2707,9 +2865,18 @@ async fn get_evolution(
     State(st): State<SharedSupervisor>,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
-    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
-    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let guard = lock_state(&st);
+    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+        )
+            .into_response();
+    };
     let evo = run_nested_walk_forward_and_evolution(
         &sym,
         twin.all_m5_bars_for_sealed_audit(),
@@ -2723,21 +2890,31 @@ async fn get_evolution(
         "evolution": evo,
         "champion_registry": guard.champion_registry,
     }))
+    .into_response()
 }
 
 async fn post_evolution_run(
     State(st): State<SharedSupervisor>,
     Json(req): Json<EvolutionRunReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
-    let sym = req.symbol.unwrap_or_else(|| guard.active_symbol.clone());
-    let (all_bars, ds_hash, now_ms) = {
-        let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
-        (
+    let mut guard = lock_state(&st);
+    let sym = match resolve_canonical_twin_symbol(&guard, req.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
+    let (all_bars, ds_hash, now_ms) = match guard.twins.get(&sym) {
+        Some(twin) => (
             twin.all_m5_bars_for_sealed_audit().to_vec(),
             twin.dataset_sha256.clone(),
             twin.virtual_clock_ms,
-        )
+        ),
+        None => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+            )
+                .into_response();
+        }
     };
     let gens = req.generations.unwrap_or(2).clamp(1, 5);
     let pop = req.population_size.unwrap_or(5).clamp(3, 12);
@@ -2785,6 +2962,7 @@ async fn post_evolution_run(
         "evolution": evo,
         "champion_registry": guard.champion_registry,
     }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -2801,7 +2979,7 @@ async fn post_evolution_lifecycle(
     State(st): State<SharedSupervisor>,
     Json(req): Json<EvolutionLifecycleReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let now_ms = guard
         .twins
         .get(&guard.active_symbol)
@@ -2883,9 +3061,9 @@ async fn post_swarm_cli_test(
     State(st): State<SharedSupervisor>,
     Json(req): Json<CliTestReq>,
 ) -> impl IntoResponse {
-    // Clone router out of Mutex before awaiting so MutexGuard is NEVER held across .await!
-    let mut router_clone = {
-        let guard = st.lock().unwrap();
+    // Snapshot router before awaiting so MutexGuard is NEVER held across .await!
+    let mut router_snapshot = {
+        let guard = lock_state(&st);
         guard.model_router.clone()
     };
     let cli_req = CliInferenceRequest {
@@ -2900,13 +3078,27 @@ async fn post_swarm_cli_test(
         privacy: req.privacy.unwrap_or(PrivacyClass::PublicMarketData),
         workload: WorkloadKind::RuntimeMarketAnalysis,
     };
-    let res = router_clone
+    let res = router_snapshot
         .infer(&cli_req, req.provider.as_deref(), None)
         .await;
-    // Sync updated metrics & circuit-breaker state back into SupervisorEngine
+    // Merge ONLY the updated provider telemetry/quota/circuit back (never clobber concurrent /api/settings!)
     {
-        let mut guard = st.lock().unwrap();
-        guard.model_router = router_clone;
+        let mut guard = lock_state(&st);
+        let touched_id = match &res {
+            Ok(resp) => Some(resp.provider_id.as_str()),
+            Err(_) => req.provider.as_deref(),
+        };
+        if let Some(pid) = touched_id {
+            if let (Some(updated_p), Some(live_p)) = (
+                router_snapshot.providers.get(pid),
+                guard.model_router.providers.get_mut(pid),
+            ) {
+                live_p.metrics = updated_p.metrics.clone();
+                live_p.circuit_open = updated_p.circuit_open;
+                live_p.requests_used_today = updated_p.requests_used_today;
+                live_p.quota_date_utc = updated_p.quota_date_utc.clone();
+            }
+        }
     }
     match res {
         Ok(resp) => (StatusCode::OK, Json(serde_json::json!({"status": "OK", "response": resp}))),
@@ -2918,7 +3110,7 @@ async fn post_swarm_cli_test(
 }
 
 async fn get_funded_accounts(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let now_ms = guard
         .twins
         .get(&guard.active_symbol)
@@ -2962,7 +3154,7 @@ async fn post_funded_account_policy(
     if policy.is_topstep() {
         policy.remote_mcp_order_trigger_allowed = false;
     }
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let now_ms = guard
         .twins
         .get(&guard.active_symbol)
@@ -2990,7 +3182,7 @@ async fn post_funded_account_policy(
 }
 
 async fn get_library(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     Json(serde_json::json!({
         "rules": guard.rules.rules,
         "source_manifest": guard.source_manifest_json,
@@ -2998,7 +3190,7 @@ async fn get_library(State(st): State<SharedSupervisor>) -> impl IntoResponse {
 }
 
 async fn get_swarm(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let pipe = guard.evaluate_current_pipeline(&guard.active_symbol);
     Json(serde_json::json!({
         "adversarial_verdict": pipe.adversarial,
@@ -3021,7 +3213,7 @@ async fn get_swarm(State(st): State<SharedSupervisor>) -> impl IntoResponse {
 }
 
 async fn get_memory(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let kg: KnowledgeGraphSnapshot = guard.knowledge_graph.snapshot();
     let contract = &guard.memory.upstream_contract;
     Json(serde_json::json!({
@@ -3057,7 +3249,7 @@ async fn post_memory_recall(
     State(st): State<SharedSupervisor>,
     Json(req): Json<RecallReq>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let default_as_of = guard
         .twins
         .get(&guard.active_symbol)
@@ -3087,7 +3279,7 @@ async fn post_memory_reflect(
     State(st): State<SharedSupervisor>,
     Json(req): Json<ReflectReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let now_ms = guard
         .twins
         .get(&guard.active_symbol)
@@ -3103,7 +3295,7 @@ async fn post_memory_reflect(
 }
 
 async fn get_benchmarks(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     if let Some(ref b) = guard.benchmarks_json {
         Json(b.clone())
     } else {
@@ -3114,7 +3306,7 @@ async fn get_benchmarks(State(st): State<SharedSupervisor>) -> impl IntoResponse
 
 async fn get_experiments(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     let root = {
-        let guard = st.lock().unwrap();
+        let guard = lock_state(&st);
         guard.workspace_root.clone()
     };
     let path = format!("{root}/EXPERIMENTS.jsonl");
@@ -3163,7 +3355,7 @@ async fn post_journal_import_csv(
     State(st): State<SharedSupervisor>,
     Json(req): Json<CsvImportReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let alias = req.account_alias.unwrap_or_else(|| "BROKER-CSV-IMPORT".into());
     let (added, errors, summary) = guard.import_actual_fills_csv(&req.csv_text, &alias);
     let status = if added == 0 && !errors.is_empty() {
@@ -3182,7 +3374,7 @@ async fn post_journal_import_csv(
 }
 
 async fn get_journal_actual_fills(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     Json(guard.summarize_actual_fills())
 }
 
@@ -3196,7 +3388,7 @@ async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
         tokio::select! {
             _ = interval.tick() => {
                 let payload = {
-                    let guard = state.lock().unwrap();
+                    let guard = lock_state(&state);
                     let sym = guard.active_symbol.clone();
                     let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD"));
                     let (virtual_clock_ms, cursor_index, total_bars, last_price) = if let Some(t) = twin {
@@ -3265,7 +3457,7 @@ async fn post_market_import_csv(
     let src = req
         .source_label
         .unwrap_or_else(|| "USER_OHLCV_CSV".to_string());
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     match guard.import_market_ohlcv_csv(&req.symbol, tf, &req.csv_text, &src) {
         Ok((report, is_synthetic)) => (
             StatusCode::OK,
@@ -3295,9 +3487,18 @@ async fn get_market_export_columnar(
     State(st): State<SharedSupervisor>,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
-    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
-    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let guard = lock_state(&st);
+    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+        )
+            .into_response();
+    };
     let bars = twin.visible_bars(Timeframe::M5);
     let col = ColumnarBars::from_candles(&sym, Timeframe::M5, &bars);
     let bin = col.to_binary_bytes();
@@ -3321,15 +3522,25 @@ async fn get_market_export_columnar(
         "arrow_duckdb_compatible": false,
         "note": "Custom internal TRDYCOL2 snapshot format; use /api/market/export-arrow (ARROW1) or /api/market/export-parquet (PAR1 Snappy) for standard Apache Arrow / Parquet / DuckDB interchange."
     }))
+    .into_response()
 }
 
 async fn get_market_export_arrow(
     State(st): State<SharedSupervisor>,
     Query(q): Query<ExportQuery>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
-    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
-    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let guard = lock_state(&st);
+    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+        )
+            .into_response();
+    };
     let bars = twin.visible_bars(Timeframe::M5);
     let col = ColumnarBars::from_candles(&sym, Timeframe::M5, &bars);
     let arrow_bytes = match col.to_arrow_ipc_bytes() {
@@ -3388,9 +3599,18 @@ async fn get_market_export_parquet(
     State(st): State<SharedSupervisor>,
     Query(q): Query<ExportQuery>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
-    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
-    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let guard = lock_state(&st);
+    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+        )
+            .into_response();
+    };
     let bars = twin.visible_bars(Timeframe::M5);
     let col = ColumnarBars::from_candles(&sym, Timeframe::M5, &bars);
     let pq_bytes = match col.to_parquet_bytes() {
@@ -3450,9 +3670,18 @@ async fn get_market_data_quality(
     State(st): State<SharedSupervisor>,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
-    let sym = q.symbol.unwrap_or_else(|| guard.active_symbol.clone());
-    let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD")).unwrap();
+    let guard = lock_state(&st);
+    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+        Ok(s) => s,
+        Err(err) => return err.into_response(),
+    };
+    let Some(twin) = guard.twins.get(&sym) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+        )
+            .into_response();
+    };
     let bars = twin.visible_bars(Timeframe::M5);
     let primary_q = twin.current_quote();
     let secondary_q = guard
@@ -3482,13 +3711,14 @@ async fn get_market_data_quality(
         "quality_report": report,
         "ingest_manifests": guard.ingest_manifests,
     }))
+    .into_response()
 }
 
 async fn post_adapter_tv_alert(
     State(st): State<SharedSupervisor>,
     Json(alert): Json<TradingViewPaperAlert>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     match guard.ingest_tv_paper_alert(alert, 15_000) {
         Ok(accepted) => (
             StatusCode::OK,
@@ -3515,7 +3745,7 @@ async fn post_adapter_mt_snapshot(
     State(st): State<SharedSupervisor>,
     Json(snap): Json<MtReadOnlySnapshot>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     match guard.ingest_mt_readonly_snapshot(snap) {
         Ok(saved) => (
             StatusCode::OK,
@@ -3536,7 +3766,7 @@ async fn post_adapter_mt_snapshot(
 }
 
 async fn get_adapter_status(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let sym = &guard.active_symbol;
     let q = guard
         .twins
@@ -3585,7 +3815,7 @@ async fn get_adapter_status(State(st): State<SharedSupervisor>) -> impl IntoResp
 }
 
 async fn get_observation_status(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     Json(serde_json::json!({
         "manifests": guard.observation_manifests,
         "last_verified_snapshot": guard.last_observation_snapshot,
@@ -3608,7 +3838,7 @@ async fn post_observation_verify(
     State(st): State<SharedSupervisor>,
     Json(req): Json<ObservationVerifyReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let expected = req
         .expected_account_alias
         .unwrap_or_else(|| guard.active_account_id.clone());
@@ -3676,12 +3906,12 @@ async fn post_observation_verify(
 }
 
 async fn get_orchestrator(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     Json(guard.orchestrator_snapshot())
 }
 
 async fn post_orchestrator_run_iteration(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let rec = guard.run_ralph_iteration();
     let snap = guard.orchestrator_snapshot();
     Json(serde_json::json!({
@@ -3691,13 +3921,13 @@ async fn post_orchestrator_run_iteration(State(st): State<SharedSupervisor>) -> 
 }
 
 async fn post_memory_sync_upstream(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let report = guard.memory.probe_upstream_stats(MemoryBank::WaveExamples);
     Json(report)
 }
 
 async fn get_memory_export(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let records = guard.memory.export_all();
     Json(serde_json::json!({
         "schema_version": "1.0.0",
@@ -3708,7 +3938,7 @@ async fn get_memory_export(State(st): State<SharedSupervisor>) -> impl IntoRespo
 }
 
 async fn get_journal_annotations(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     let list: Vec<TradeAnnotation> = guard.journal_annotations.values().cloned().collect();
     Json(serde_json::json!({
         "annotations": list,
@@ -3736,7 +3966,7 @@ async fn post_journal_annotations(
             Json(serde_json::json!({"error": "trade_id cannot be empty"})),
         );
     }
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let now_ms = chrono::Utc::now().timestamp_millis();
     let ann = TradeAnnotation {
         trade_id: req.trade_id.trim().to_string(),
@@ -3764,7 +3994,7 @@ async fn post_journal_annotations(
 }
 
 async fn get_journal_playbooks(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     Json(serde_json::json!({
         "playbooks": guard.playbooks,
     }))
@@ -3788,7 +4018,7 @@ async fn post_journal_playbooks(
             Json(serde_json::json!({"error": "playbook name cannot be empty"})),
         );
     }
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let now_ms = chrono::Utc::now().timestamp_millis();
     let pb_id = req
         .playbook_id
@@ -3826,38 +4056,49 @@ async fn get_blind_practice(
     State(st): State<SharedSupervisor>,
     Query(q): Query<BlindDrillQuery>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let seed = q
         .seed
         .unwrap_or_else(|| (guard.blind_practice_history.len() as u64) + 1);
     let symbols = ["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"];
     let sym = symbols[(seed as usize) % symbols.len()];
     let (research_bars, wave_cfg, rules) = {
-        let twin = guard
-            .twins
-            .get(sym)
-            .or_else(|| guard.twins.get("XAUUSD"))
-            .unwrap();
+        let Some(twin) = guard.twins.get(sym).or_else(|| guard.twins.get("XAUUSD")) else {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": "No Market Digital Twin loaded for Blind Practice"})),
+            )
+                .into_response();
+        };
         (
             twin.research_bars_excluding_holdout(0.20).to_vec(),
             guard.wave_config.clone(),
             guard.rules.clone(),
         )
     };
+    if research_bars.is_empty() {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": "Insufficient research bars for Blind Practice"})),
+        )
+            .into_response();
+    }
     let max_idx = research_bars.len().saturating_sub(32).max(96);
     let cursor = 96 + (((seed as usize) * 37) % (max_idx.saturating_sub(95).max(1)));
     let visible = &research_bars[..=cursor.min(research_bars.len() - 1)];
 
-    // Evaluate genuine ICC WaveStateMachine strictly on visible bars (ZERO future leakage!)
+    // Evaluate genuine ICC WaveStateMachine with strictly causal interleaved M15 + M5 feeding (matching evaluate_current_pipeline!)
     let mut fsm = WaveStateMachine::new(sym, wave_cfg);
     let visible_m15 = traddy_market_data::resample_causal(visible, Timeframe::M15);
-    for b15 in &visible_m15 {
-        if b15.is_closed {
-            fsm.on_m15_bar(b15, &rules);
-        }
-    }
+    let mut m15_idx = 0usize;
     let mut last_prop: Option<WaveSetupProposal> = None;
-    for b5 in visible.iter().rev().take(12).rev() {
+    for b5 in visible {
+        while m15_idx < visible_m15.len() && visible_m15[m15_idx].close_time_ms <= b5.close_time_ms {
+            if visible_m15[m15_idx].is_closed {
+                fsm.on_m15_bar(&visible_m15[m15_idx], &rules);
+            }
+            m15_idx += 1;
+        }
         if let Some(p) = fsm.on_m5_bar(b5, &rules) {
             last_prop = Some(p);
         }
@@ -3878,13 +4119,13 @@ async fn get_blind_practice(
             "ABSTAIN".to_string(),
             "ICC-R02-NO-TRADE-ZONE".to_string(),
             format!(
-                "No genuine confirmed wave yet (state={:?}); waiting protects capital per ICC-R02.",
+                "No genuine confirmed wave yet (state={:?}); waiting protects capital per ICC-R02",
                 fsm.state
             ),
         ),
     };
 
-    // Apply deterministic blind masking (normalized price index ~100.00 + synthetic relative clock!)
+    // Apply deterministic blind masking (normalized price index + synchronized M5/M15 relative timeline!)
     let anchor_px = visible
         .last()
         .and_then(|b| b.close.to_f64())
@@ -3892,18 +4133,20 @@ async fn get_blind_practice(
         .max(1e-6);
     let price_scale = 100.0 / anchor_px;
     let price_offset = 1000.0 + ((seed % 17) as f64) * 13.0;
-    let base_fake_ts = 1_700_000_000_000i64;
-    let mask_bar = |i: usize, b: &traddy_domain::Candle| -> serde_json::Value {
+    let end_fake_ts = 1_700_000_000_000i64 + 48 * 900_000;
+    let mask_bar = |idx_from_end: usize, b: &traddy_domain::Candle| -> serde_json::Value {
         let m = |d: Decimal| {
             let v = d.to_f64().unwrap_or(anchor_px) * price_scale + price_offset;
             format!("{v:.2}")
         };
-        let fake_open = base_fake_ts + (i as i64) * b.timeframe.duration_ms();
+        let dur = b.timeframe.duration_ms();
+        let fake_close = end_fake_ts - (idx_from_end as i64) * dur;
+        let fake_open = fake_close - dur;
         serde_json::json!({
             "symbol": format!("BLIND-{:04}", (seed * 73 + 19) % 9999),
             "timeframe": format!("{:?}", b.timeframe),
             "open_time_ms": fake_open,
-            "close_time_ms": fake_open + b.timeframe.duration_ms(),
+            "close_time_ms": fake_close,
             "open": m(b.open),
             "high": m(b.high),
             "low": m(b.low),
@@ -3918,21 +4161,19 @@ async fn get_blind_practice(
 
     let drill_id = format!("DRILL-S{seed}-C{cursor}");
     let masked_label = format!("BLIND-{:04}", (seed * 73 + 19) % 9999);
-    let masked_m5: Vec<serde_json::Value> = visible
+    let m5_tail: Vec<&traddy_domain::Candle> = visible.iter().rev().take(96).rev().collect();
+    let m5_len = m5_tail.len();
+    let masked_m5: Vec<serde_json::Value> = m5_tail
         .iter()
-        .rev()
-        .take(96)
-        .rev()
         .enumerate()
-        .map(|(i, b)| mask_bar(i, b))
+        .map(|(i, b)| mask_bar(m5_len - 1 - i, b))
         .collect();
-    let masked_m15: Vec<serde_json::Value> = visible_m15
+    let m15_tail: Vec<&traddy_domain::Candle> = visible_m15.iter().rev().take(48).rev().collect();
+    let m15_len = m15_tail.len();
+    let masked_m15: Vec<serde_json::Value> = m15_tail
         .iter()
-        .rev()
-        .take(48)
-        .rev()
         .enumerate()
-        .map(|(i, b)| mask_bar(i, b))
+        .map(|(i, b)| mask_bar(m15_len - 1 - i, b))
         .collect();
 
     guard.active_blind_drills.insert(
@@ -3977,6 +4218,7 @@ async fn get_blind_practice(
             "average_grade_score": avg_grade,
         }
     }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -3991,7 +4233,7 @@ async fn post_blind_practice_submit(
     State(st): State<SharedSupervisor>,
     Json(req): Json<SubmitBlindDrillReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     let Some(drill) = guard.active_blind_drills.remove(&req.drill_id) else {
         return (
             StatusCode::BAD_REQUEST,
@@ -4006,12 +4248,21 @@ async fn post_blind_practice_submit(
         );
     }
 
-    let research_bars = guard
-        .twins
-        .get(&drill.real_symbol)
-        .unwrap()
-        .research_bars_excluding_holdout(0.20)
-        .to_vec();
+    let research_bars = match guard.twins.get(&drill.real_symbol) {
+        Some(twin) => twin.research_bars_excluding_holdout(0.20).to_vec(),
+        None => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin for {}", drill.real_symbol)})),
+            );
+        }
+    };
+    if research_bars.is_empty() {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": "No research bars available for grading"})),
+        );
+    }
     let cur_bar = &research_bars[drill.cursor_index.min(research_bars.len() - 1)];
     let entry_px = cur_bar.close.to_f64().unwrap_or(100.0);
     let future_end = (drill.cursor_index + 25).min(research_bars.len());
@@ -4155,7 +4406,7 @@ async fn post_blind_practice_submit(
 }
 
 async fn get_settings(State(st): State<SharedSupervisor>) -> impl IntoResponse {
-    let guard = st.lock().unwrap();
+    let guard = lock_state(&st);
     Json(serde_json::json!({
         "model_routing_mode": guard.model_router.mode,
         "google_tier": guard.google_tier,
@@ -4182,7 +4433,7 @@ async fn post_settings(
     State(st): State<SharedSupervisor>,
     Json(req): Json<UpdateSettingsReq>,
 ) -> impl IntoResponse {
-    let mut guard = st.lock().unwrap();
+    let mut guard = lock_state(&st);
     if let Some(mode) = req.model_routing_mode {
         guard.model_router.mode = mode;
     }
@@ -4212,11 +4463,17 @@ async fn post_settings(
     let routing_mode = guard.model_router.mode;
     let google_tier = guard.google_tier;
     let budget_usd = guard.model_router.incremental_api_budget_usd;
+    let profiles_snap = guard.chart_profiles_json.clone();
+    guard.state_store.save_runtime_settings(&RuntimeSettingsSnapshot {
+        model_routing_mode: routing_mode,
+        google_tier,
+        chart_profiles_json: profiles_snap,
+    });
     let _ = guard.audit.append(
         chrono::Utc::now().timestamp_millis(),
         "settings",
         "SETTINGS_UPDATED",
-        &format!("Updated routing={routing_mode:?}, google_tier={google_tier:?}"),
+        &format!("Updated routing={routing_mode:?}, google_tier={google_tier:?} (WAL persisted)"),
         &serde_json::json!({"incremental_api_budget_usd": budget_usd}),
     );
 
@@ -4245,7 +4502,7 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .allow_headers(Any);
 
     let root = {
-        let guard = state.lock().unwrap();
+        let guard = lock_state(&state);
         guard.workspace_root.clone()
     };
     let dist_dir = format!("{root}/apps/workstation/dist");

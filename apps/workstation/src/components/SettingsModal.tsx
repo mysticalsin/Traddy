@@ -146,9 +146,9 @@ export const SettingsModal: React.FC<{
               <div>Execution Mode: <strong>{settings?.execution_mode || "PAPER"}</strong></div>
               <div>Automated Live Submission: <strong className="text-neg">DISABLED (HARD LOCK)</strong></div>
               <div>Incremental API Budget: <strong className="text-pos">${settings?.incremental_api_budget_usd ?? 0}.00</strong></div>
-              <div>Max Risk / Trade: <strong>{settings?.risk_limits?.max_risk_per_trade_pct ?? "1.0"}%</strong></div>
-              <div>Daily Loss Cap: <strong>{settings?.risk_limits?.daily_loss_limit_pct ?? "3.0"}%</strong></div>
-              <div>Max Drawdown Cap: <strong>{settings?.risk_limits?.max_drawdown_pct ?? "6.0"}%</strong></div>
+              <div>Max Risk / Trade: <strong>{settings?.risk_limits?.max_risk_pct_per_trade ?? "1.0"}%</strong></div>
+              <div>Daily Loss Cap: <strong>{settings?.risk_limits?.max_daily_loss_pct ?? "3.0"}%</strong></div>
+              <div>Max Drawdown Cap: <strong>{settings?.risk_limits?.max_total_drawdown_pct ?? "8.0"}%</strong></div>
             </div>
           </div>
         </div>

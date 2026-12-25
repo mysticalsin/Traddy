@@ -153,9 +153,14 @@ export function sanitizeUntrustedPayload(value: unknown): {
   return { sanitized: walk(value), injectionDetected };
 }
 
+export interface RateBucket {
+  count: number;
+  windowStartMs: number;
+}
+
 export interface GatewayStateStore {
   idempotencyCache: Map<string, McpResponsePayload>;
-  rateCounts: Map<string, number>;
+  rateCounts: Map<string, RateBucket>;
   auditLog: Array<{ audit_id: string; tenant_id: string; tool: string; status: string; ts: number }>;
   storedRecords: {
     observations: unknown[];
@@ -220,7 +225,14 @@ export async function handleMcpRequest(
 
   let body: McpRequestPayload;
   try {
-    body = (await request.json()) as McpRequestPayload;
+    const raw: unknown = await request.json();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return Response.json(
+        { ok: false, error_code: "INVALID_JSON", error_message: "JSON body must be a non-null object", audit_id: auditId },
+        { status: 400 },
+      );
+    }
+    body = raw as McpRequestPayload;
   } catch {
     return Response.json(
       { ok: false, error_code: "INVALID_JSON", error_message: "Malformed JSON request", audit_id: auditId },
@@ -236,10 +248,11 @@ export async function handleMcpRequest(
   const headerTenant = request.headers.get("x-tenant-id")?.trim();
   if (
     !body.tenant_id ||
+    typeof body.tenant_id !== "string" ||
     !allowedTenants.includes(body.tenant_id) ||
     (headerTenant && headerTenant !== body.tenant_id)
   ) {
-    store.auditLog.push({ audit_id: auditId, tenant_id: body.tenant_id || "UNKNOWN", tool: body.tool || "UNKNOWN", status: "TENANT_DENIED", ts: nowMs });
+    store.auditLog.push({ audit_id: auditId, tenant_id: String(body.tenant_id || "UNKNOWN"), tool: String(body.tool || "UNKNOWN"), status: "TENANT_DENIED", ts: nowMs });
     return Response.json(
       { ok: false, error_code: "TENANT_ISOLATION_DENIED", error_message: "Unauthorized or mismatched tenant identity", audit_id: auditId },
       { status: 403 },
@@ -254,15 +267,19 @@ export async function handleMcpRequest(
     );
   }
 
-  // 4. Rate limit check (60 req/min per tenant in coordinator window)
-  const currentRate = store.rateCounts.get(body.tenant_id) ?? 0;
-  if (currentRate >= 60) {
+  // 4. Sliding-window rate limit check (60 req / 60s window per tenant; auto-resets after 60,000ms)
+  const existingBucket = store.rateCounts.get(body.tenant_id);
+  const bucket: RateBucket =
+    existingBucket && nowMs - existingBucket.windowStartMs < 60_000
+      ? existingBucket
+      : { count: 0, windowStartMs: nowMs };
+  if (bucket.count >= 60) {
     return Response.json(
-      { ok: false, error_code: "RATE_LIMITED", error_message: "Tenant rate limit exceeded", audit_id: auditId },
+      { ok: false, error_code: "RATE_LIMITED", error_message: "Tenant rate limit exceeded (60 req / 60s window)", audit_id: auditId },
       { status: 429 },
     );
   }
-  store.rateCounts.set(body.tenant_id, currentRate + 1);
+  store.rateCounts.set(body.tenant_id, { count: bucket.count + 1, windowStartMs: bucket.windowStartMs });
 
   // 5. Hard deny ANY live-order, remote trigger, or Topstep order-action tool
   const argsJson = JSON.stringify(body.arguments ?? {});
@@ -433,10 +450,12 @@ export class SessionCoordinator {
         this.store.idempotencyCache.set(k, v);
       }
     }
-    const savedRate = await this.ctx.storage.get<Array<[string, number]>>("rate_counts");
+    const savedRate = await this.ctx.storage.get<Array<[string, RateBucket]>>("rate_counts");
     if (Array.isArray(savedRate)) {
       for (const [k, v] of savedRate) {
-        this.store.rateCounts.set(k, v);
+        if (v && typeof v === "object" && typeof v.count === "number" && typeof v.windowStartMs === "number") {
+          this.store.rateCounts.set(k, v);
+        }
       }
     }
     const savedAudit = await this.ctx.storage.get<GatewayStateStore["auditLog"]>("audit_log");
@@ -454,7 +473,17 @@ export class SessionCoordinator {
 
   private async persist(): Promise<void> {
     if (!this.ctx?.storage) return;
-    await this.ctx.storage.put("idempotency_cache", Array.from(this.store.idempotencyCache.entries()));
+    // Bound persisted collections cleanly below Cloudflare DO 128 KiB per-key storage ceiling
+    const boundedIdem = Array.from(this.store.idempotencyCache.entries()).slice(-256);
+    if (this.store.idempotencyCache.size > 256) {
+      this.store.idempotencyCache = new Map(boundedIdem);
+    }
+    this.store.storedRecords.observations = this.store.storedRecords.observations.slice(-150);
+    this.store.storedRecords.paperResults = this.store.storedRecords.paperResults.slice(-150);
+    this.store.storedRecords.hypotheses = this.store.storedRecords.hypotheses.slice(-150);
+    this.store.storedRecords.reviews = this.store.storedRecords.reviews.slice(-150);
+
+    await this.ctx.storage.put("idempotency_cache", boundedIdem);
     await this.ctx.storage.put("rate_counts", Array.from(this.store.rateCounts.entries()));
     await this.ctx.storage.put("audit_log", this.store.auditLog.slice(-500));
     await this.ctx.storage.put("stored_records", this.store.storedRecords);
@@ -488,12 +517,29 @@ export class SessionCoordinator {
 
 export default {
   async fetch(request: Request, env: McpEnv): Promise<Response> {
-    const tenantHeader = (request.headers.get("x-tenant-id") || "").trim();
+    let routingKey = (request.headers.get("x-tenant-id") || "").trim();
+    let forwardedReq = request;
+    if (!routingKey && request.method === "POST") {
+      // Peek body once without consuming forwarded request so header-less requests route to the same tenant DO!
+      const rawText = await request.text();
+      try {
+        const parsed = JSON.parse(rawText) as { tenant_id?: unknown };
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.tenant_id === "string") {
+          routingKey = parsed.tenant_id.trim();
+        }
+      } catch {
+        // Malformed JSON handled downstream with HTTP 400
+      }
+      forwardedReq = new Request(request.url, {
+        method: request.method,
+        headers: request.headers,
+        body: rawText,
+      });
+    }
     if (env.SESSION_COORDINATOR) {
-      const routingKey = tenantHeader || "anonymous";
-      const id = env.SESSION_COORDINATOR.idFromName(`mcp-tenant:${routingKey}`);
+      const id = env.SESSION_COORDINATOR.idFromName(`mcp-tenant:${routingKey || "anonymous"}`);
       const stub = env.SESSION_COORDINATOR.get(id);
-      return stub.fetch(request);
+      return stub.fetch(forwardedReq);
     }
     // Fail closed if deployed to production without SESSION_COORDINATOR Durable Object binding
     if ((env.ENVIRONMENT || "").toLowerCase() === "production") {
@@ -509,6 +555,6 @@ export default {
     }
     // Non-production local fallback only
     const localStore = createInMemoryStore();
-    return handleMcpRequest(request, env, localStore);
+    return handleMcpRequest(forwardedReq, env, localStore);
   },
 };

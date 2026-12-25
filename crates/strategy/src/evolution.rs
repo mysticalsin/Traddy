@@ -529,6 +529,9 @@ pub fn block_bootstrap_monte_carlo(
     exp_samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     dd_samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let pct = |arr: &[f64], p: f64| -> f64 {
+        if arr.is_empty() {
+            return 0.0;
+        }
         let idx = (((arr.len() - 1) as f64) * p).round() as usize;
         (arr[idx.min(arr.len() - 1)] * 1000.0).round() / 1000.0
     };

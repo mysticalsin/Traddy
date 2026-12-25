@@ -102,7 +102,7 @@ export const ReplayWorkspace: React.FC<{
 
   const ctrl = async (action: string, extra: Record<string, unknown> = {}) => {
     const res = await api.replayControl({ action, symbol, ...extra });
-    const evCount = res.paper_events?.length ?? 0;
+    const evCount = res.execution_events?.length ?? 0;
     setStatusNote(
       `Twin ${action} → bar ${res.cursor_index}/${res.total_bars}${evCount > 0 ? ` · ${evCount} paper fill/stop event(s)` : ""}`,
     );
@@ -130,7 +130,7 @@ export const ReplayWorkspace: React.FC<{
         mode: "paper",
       };
       if (orderType !== "MARKET" && parseFloat(limitPrice) > 0) {
-        payload.limit_price = refPx.toFixed(2);
+        payload.limit_or_stop_price = refPx.toFixed(2);
       }
       const res = await api.submitPaperOrder(payload);
       setStatusNote(
@@ -142,17 +142,17 @@ export const ReplayWorkspace: React.FC<{
     }
   };
 
-  const openPositions: any[] = overview?.open_positions || [];
+  const openPositions: any[] = overview?.paper_positions || [];
   const workingOrders: any[] = (overview?.paper_orders || []).filter(
-    (o: any) => o.state === "WORKING" || o.state === "PENDING_NEW" || o.state === "PARTIAL_FILL",
+    (o: any) => o.state === "ACCEPTED" || o.state === "PARTIAL",
   );
   const tradeMarkers: ChartTradeMarker[] = openPositions
     .filter((p) => p.symbol === symbol)
     .map((p) => ({
       id: p.position_id,
       side: p.side,
-      entry_price: Number(p.entry_price),
-      stop_loss: Number(p.current_stop_loss ?? p.stop_loss),
+      entry_price: Number(p.avg_entry_price),
+      stop_loss: Number(p.stop_loss),
       take_profit: Number(p.take_profit),
       label: `POS ${p.side}`,
     }));
@@ -429,9 +429,9 @@ export const ReplayWorkspace: React.FC<{
                         <td className="mono">{pos.position_id}</td>
                         <td><span className="tag ok mono">OPEN POS {pos.tp1_hit ? "(BE)" : ""}</span></td>
                         <td className="mono">{pos.symbol} {pos.side}</td>
-                        <td className="mono">{pos.remaining_qty}</td>
-                        <td className="mono">{pos.entry_price}</td>
-                        <td className="mono">{pos.current_stop_loss} / {pos.take_profit}</td>
+                        <td className="mono">{pos.quantity}</td>
+                        <td className="mono">{pos.avg_entry_price}</td>
+                        <td className="mono">{pos.stop_loss} / {pos.take_profit}</td>
                         <td>
                           <button
                             className="btn small danger"
@@ -447,8 +447,8 @@ export const ReplayWorkspace: React.FC<{
                         <td className="mono">{ord.order_id}</td>
                         <td><span className="tag warn mono">{ord.state} ({ord.order_type})</span></td>
                         <td className="mono">{ord.symbol} {ord.side}</td>
-                        <td className="mono">{ord.quantity}</td>
-                        <td className="mono">{ord.limit_price || "MKT"}</td>
+                        <td className="mono">{ord.requested_qty}</td>
+                        <td className="mono">{ord.limit_or_stop_price || "MKT"}</td>
                         <td className="mono">{ord.stop_loss} / {ord.take_profit}</td>
                         <td>
                           <button
@@ -675,7 +675,7 @@ export const JournalWorkspace: React.FC<{
                   {formatUsdSigned(c.net_pnl_usd, true)}
                 </div>
                 <div className="mono text-muted" style={{ fontSize: 10.5 }}>
-                  {c.trade_count} trades · {c.win_count}W
+                  {c.trade_count} {c.trade_count === 1 ? "trade" : "trades"} · {c.win_count}W
                 </div>
               </button>
             ))}
@@ -687,6 +687,29 @@ export const JournalWorkspace: React.FC<{
             <h2 className="panel-title">Journal Equity Curve & Playbooks ({playbooks.length})</h2>
           </div>
           <EquityChart points={p.equity_curve || []} theme={theme} />
+          <div className="stack" style={{ gap: 6, marginTop: 10 }}>
+            {playbooks.map((pb: any) => (
+              <div
+                key={pb.playbook_id}
+                className="row"
+                style={{
+                  justifyContent: "space-between",
+                  padding: "5px 8px",
+                  border: "1px solid var(--border)",
+                  background: "var(--surface-subtle)",
+                  borderRadius: 3,
+                  fontSize: 11.5,
+                }}
+              >
+                <span>
+                  <strong className="mono">{pb.playbook_id}</strong> · {pb.name}
+                </span>
+                <span className="tag mono">
+                  {(pb.source_rule_ids || []).slice(0, 2).join(", ") || "ICC"}
+                </span>
+              </div>
+            ))}
+          </div>
           <div className="row" style={{ marginTop: 10 }}>
             <input
               className="input"
@@ -931,7 +954,7 @@ export const FundedAccountsWorkspace: React.FC<{
 
   if (!funded) return <div className="panel">Loading Funded Account Center...</div>;
 
-  const healthList: any[] = funded.account_health || [];
+  const healthList: any[] = funded.funded_health || [];
   const contracts: any[] = adapterStatus?.broker_adapter_contracts || [];
 
   const savePolicy = async () => {
@@ -1044,23 +1067,67 @@ export const FundedAccountsWorkspace: React.FC<{
       {healthList.length > 0 && (
         <div className="grid-3" style={{ marginBottom: 0 }}>
           {healthList.slice(0, 3).map((h: any) => {
-            const pct = Math.min(100, Math.max(0, Number(h.drawdown_used_pct || 0)));
-            const fillCls = pct >= 80 ? "err" : pct >= 50 ? "warn" : "";
+            const hasDailyLim = h.daily_loss_limit_usd !== null && Number(h.daily_loss_limit_usd) > 0;
+            const dailyPct = hasDailyLim
+              ? Math.min(100, Math.max(0, (Number(h.daily_loss_used_usd || 0) / Number(h.daily_loss_limit_usd)) * 100))
+              : 0;
+            const hasDdLim = h.drawdown_limit_usd !== null && Number(h.drawdown_limit_usd) > 0;
+            const ddPct = hasDdLim ? Math.min(100, Math.max(0, Number(h.drawdown_used_pct || 0))) : 0;
+            const dailyCls = dailyPct >= 80 ? "err" : dailyPct >= 50 ? "warn" : "";
+            const ddCls = ddPct >= 80 ? "err" : ddPct >= 50 ? "warn" : "";
+            const isPaper = h.effective_capability === "PAPER_ONLY" || h.effective_capability === "PAPER_SIMULATION";
             return (
-              <div key={h.account_id} className="panel">
+              <div key={h.account_id} className="panel stack" style={{ gap: 6 }}>
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <strong className="mono">{h.account_id}</strong>
-                  <span className={`tag mono ${h.status === "HEALTHY" ? "ok" : "warn"}`}>{h.status}</span>
+                  <span className={`tag mono ${isPaper ? "ok" : "warn"}`}>
+                    {h.effective_capability || "OBSERVATION_ONLY"}
+                  </span>
                 </div>
-                <div className="kpi-meta mono">
-                  Daily Headroom: {formatUsdSigned(h.daily_loss_headroom_usd ?? 0)} · DD Headroom:{" "}
-                  {formatUsdSigned(h.drawdown_headroom_usd ?? 0)}
+                <div>
+                  <div className="kpi-meta mono" style={{ marginTop: 0 }}>
+                    Daily Loss Headroom:{" "}
+                    {h.daily_loss_headroom_usd !== null && h.daily_loss_headroom_usd !== undefined
+                      ? `${formatUsdSigned(h.daily_loss_headroom_usd)} (${dailyPct.toFixed(1)}% used)`
+                      : "FAIL-CLOSED (UNSET)"}
+                  </div>
+                  <div
+                    className="headroom-track"
+                    role="progressbar"
+                    aria-label={`${h.account_id} Daily Loss Used`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(dailyPct)}
+                  >
+                    <div
+                      className={`headroom-fill ${hasDailyLim ? dailyCls : "warn"}`}
+                      style={{ width: `${hasDailyLim ? Math.max(4, dailyPct) : 100}%`, opacity: hasDailyLim ? 1 : 0.35 }}
+                    />
+                  </div>
                 </div>
-                <div className="headroom-track">
-                  <div className={`headroom-fill ${fillCls}`} style={{ width: `${Math.max(4, pct)}%` }} />
+                <div>
+                  <div className="kpi-meta mono" style={{ marginTop: 0 }}>
+                    Max DD Headroom:{" "}
+                    {h.drawdown_headroom_usd !== null && h.drawdown_headroom_usd !== undefined
+                      ? `${formatUsdSigned(h.drawdown_headroom_usd)} (${ddPct.toFixed(1)}% used)`
+                      : "FAIL-CLOSED (UNSET)"}
+                  </div>
+                  <div
+                    className="headroom-track"
+                    role="progressbar"
+                    aria-label={`${h.account_id} Max Drawdown Used`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(ddPct)}
+                  >
+                    <div
+                      className={`headroom-fill ${hasDdLim ? ddCls : "warn"}`}
+                      style={{ width: `${hasDdLim ? Math.max(4, ddPct) : 100}%`, opacity: hasDdLim ? 1 : 0.35 }}
+                    />
+                  </div>
                 </div>
-                <div className="kpi-meta mono">
-                  Mode: {h.drawdown_mode} · DD Used: {pct.toFixed(1)}%
+                <div className="kpi-meta mono" style={{ marginTop: 0 }}>
+                  Mode: {h.drawdown_mode} · Winning Days: {h.winning_days_count ?? 0}/{h.min_winning_days_for_payout ?? 0}
                 </div>
               </div>
             );

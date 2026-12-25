@@ -209,9 +209,46 @@ pub fn run_deterministic_backtest(
     let m15_bars = resample_causal(m5_bars, Timeframe::M15);
     let h1_bars = resample_causal(m5_bars, Timeframe::H1);
     let inst_reg = InstrumentRegistry::canonical();
-    let inst = inst_reg
-        .resolve(symbol)
-        .unwrap_or_else(|_| inst_reg.resolve("XAUUSD").unwrap());
+    let inst = match inst_reg.resolve(symbol) {
+        Ok(spec) => spec,
+        Err(err) => {
+            let start_eq = starting_equity_usd.to_f64().unwrap_or(100_000.0);
+            return BacktestReport {
+                run_id: format!("bt-failclosed-{}-{}", symbol, m5_bars.len()),
+                symbol: symbol.into(),
+                dataset_sha256: quality.dataset_sha256,
+                ablation_mode,
+                status_label: format!("FAIL_CLOSED_UNRESOLVED_INSTRUMENT: {err}"),
+                starting_equity_usd: start_eq,
+                ending_equity_usd: start_eq,
+                net_pnl_usd: 0.0,
+                total_trades: 0,
+                win_rate: 0.0,
+                expectancy_r: 0.0,
+                profit_factor: 0.0,
+                avg_win_r: 0.0,
+                avg_loss_r: 0.0,
+                avg_mae_r: 0.0,
+                avg_mfe_r: 0.0,
+                sharpe_per_trade: 0.0,
+                sortino_per_trade: 0.0,
+                max_drawdown_pct: 0.0,
+                longest_win_streak: 0,
+                longest_loss_streak: 0,
+                time_underwater_bars: 0,
+                abstention_bar_rate: 100.0,
+                rejected_setup_count: 0,
+                risk_vetoed_count: 0,
+                confluence_vetoed_count: 0,
+                gap_through_stop_count: 0,
+                limit_non_fill_count: 0,
+                sealed_holdout_excluded_bars: 0,
+                trades: Vec::new(),
+                equity_curve: Vec::new(),
+                daily_calendar: Vec::new(),
+            };
+        }
+    };
     let rule_reg = RuleRegistry::seeded_from_verified_manifest();
     let policies = FundedAccountRegistry::default_verified_templates();
     let limits = RiskLimitsConfig::icc_paper_sandbox();
@@ -1163,20 +1200,26 @@ pub fn run_nested_walk_forward_and_evolution(
     let mut best_genome = population[0].clone();
 
     for gen in 0..gens {
+        // STRICT NESTED WALK-FORWARD (NO OUTER-VALIDATION SELECTION LEAKAGE):
+        // Evolutionary selection scores genomes ONLY on each fold's inner validation tail
+        // inside `[fold.train_start..fold.train_end)`, NEVER reading outer OOS folds `[fold.val_start..fold.val_end)`.
         let scored: Vec<(Genome, EvolutionCandidateResult)> = population
             .par_iter()
             .map(|g| {
-                let mut oos_r_all = Vec::new();
+                let mut inner_r_all = Vec::new();
                 let mut worst_dd = 0.0f64;
                 let mut fold_exp_sum = 0.0f64;
                 let mut fold_cnt = 0usize;
                 for fold in &split_plan.folds {
-                    if fold.val_end <= research_bars.len() && fold.val_end > fold.val_start {
+                    if fold.train_end <= research_bars.len() && fold.train_end > fold.train_start + 30
+                    {
+                        let train_len = fold.train_end - fold.train_start;
+                        let inner_val_start = fold.train_start + (train_len * 65) / 100;
                         let (fold_r, fold_mean, fold_dd) =
-                            eval_oos_window(g, fold.val_start, fold.val_end);
+                            eval_oos_window(g, inner_val_start, fold.train_end);
                         fold_exp_sum += fold_mean;
                         worst_dd = worst_dd.max(fold_dd);
-                        oos_r_all.extend(fold_r);
+                        inner_r_all.extend(fold_r);
                         fold_cnt += 1;
                     }
                 }
@@ -1185,9 +1228,9 @@ pub fn run_nested_walk_forward_and_evolution(
                 } else {
                     0.0
                 };
-                // Multi-objective fitness: net OOS expectancy minus drawdown penalty (never win-rate only!)
+                // Multi-objective fitness: inner-OOS expectancy minus drawdown penalty (never win-rate only!)
                 let fitness = mean_exp - 0.15 * worst_dd;
-                let p_val = compute_exact_two_sided_p_value(&oos_r_all);
+                let p_val = compute_exact_two_sided_p_value(&inner_r_all);
                 (
                     g.clone(),
                     EvolutionCandidateResult {
@@ -1197,7 +1240,7 @@ pub fn run_nested_walk_forward_and_evolution(
                         enforce_session_windows: g.enforce_sessions,
                         slippage_ticks_tested: g.slippage_ticks,
                         oos_mean_expectancy_r: (mean_exp * 1000.0).round() / 1000.0,
-                        oos_total_trades: oos_r_all.len(),
+                        oos_total_trades: inner_r_all.len(),
                         oos_worst_dd_pct: (worst_dd * 100.0).round() / 100.0,
                         fitness_score: (fitness * 1000.0).round() / 1000.0,
                         raw_p_value: p_val,
@@ -1239,7 +1282,7 @@ pub fn run_nested_walk_forward_and_evolution(
         }
     }
 
-    // Nested walk-forward fold outcomes: evaluate train slice & strictly OOS validation window!
+    // Outer Nested Walk-Forward Evaluation: evaluate selected best_genome ONCE on untouched outer OOS folds!
     let mut fold_outcomes = Vec::new();
     for fold in &split_plan.folds {
         if fold.train_end <= research_bars.len()
@@ -1276,13 +1319,15 @@ pub fn run_nested_walk_forward_and_evolution(
         .map(|f| f.val_max_dd_pct)
         .fold(0.0f64, f64::max);
 
-    // 4-point Cost / Slippage / Spread Sensitivity Matrix on research slice (holdout untouched!)
+    // 4-point Cost / Slippage / Spread Sensitivity Matrix on research slice (honoring best_genome.enforce_sessions!)
     let stress_specs = [
         ("BASELINE_1X", dec!(1.5), 2i64, dec!(1.0)),
         ("STRESS_1.5X", dec!(2.25), 3i64, dec!(1.5)),
         ("STRESS_2X_ADVERSE", dec!(3.0), 4i64, dec!(2.0)),
         ("STRESS_3X_EXTREME", dec!(4.5), 6i64, dec!(3.0)),
     ];
+    let mut stress_wave_cfg = base_wave_cfg.clone();
+    stress_wave_cfg.enforce_session_windows = best_genome.enforce_sessions;
     let cost_sensitivity: Vec<CostSensitivityCell> = stress_specs
         .par_iter()
         .map(|(label, comm, slip, smult)| {
@@ -1301,7 +1346,7 @@ pub fn run_nested_walk_forward_and_evolution(
                 starting_equity_usd,
                 &cost,
                 AblationMode::ConfluenceFull,
-                base_wave_cfg.clone(),
+                stress_wave_cfg.clone(),
             );
             CostSensitivityCell {
                 label: (*label).into(),
@@ -1316,28 +1361,117 @@ pub fn run_nested_walk_forward_and_evolution(
         })
         .collect();
 
-    // Regime Stratification across 3 chronological research segments (Trending / Range / Expansion)
-    let seg_len = (research_bars.len() / 3).max(20);
-    let regime_names = ["TRENDING_SEGMENT", "CONSOLIDATION_SEGMENT", "HIGH_VOL_SEGMENT"];
-    let mut regime_breakdown = Vec::new();
-    for (idx, rname) in regime_names.iter().enumerate() {
-        let start = (idx * seg_len).min(research_bars.len());
-        let end = if idx == 2 {
-            research_bars.len()
-        } else {
-            ((idx + 1) * seg_len).min(research_bars.len())
-        };
-        if end > start {
-            let rep = eval_genome_on_slice(&best_genome, &research_bars[start..end]);
-            regime_breakdown.push(RegimeStratificationRow {
-                regime: (*rname).into(),
-                bar_count: end - start,
-                trades: rep.total_trades,
-                win_rate_pct: rep.win_rate,
-                expectancy_r: rep.expectancy_r,
-                max_drawdown_pct: rep.max_drawdown_pct,
-            });
+    // Empirical Regime Stratification using rolling 14-bar ATR and 14-bar Kaufman Directional Efficiency Ratio
+    // (NOT arbitrary chronological thirds): classifies each bar into HIGH_VOLATILITY, TRENDING, or CONSOLIDATION.
+    let full_best_rep = eval_genome_on_slice(&best_genome, research_bars);
+    let mut atr_vals = vec![0.0f64; research_bars.len()];
+    let mut eff_vals = vec![0.0f64; research_bars.len()];
+    for i in 0..research_bars.len() {
+        let win_start = i.saturating_sub(13);
+        let mut tr_sum = 0.0f64;
+        let mut path_sum = 0.0f64;
+        for k in win_start..=i {
+            let hi = research_bars[k].high.to_f64().unwrap_or(0.0);
+            let lo = research_bars[k].low.to_f64().unwrap_or(0.0);
+            let prev_c = if k > 0 {
+                research_bars[k - 1].close.to_f64().unwrap_or(lo)
+            } else {
+                research_bars[k].open.to_f64().unwrap_or(lo)
+            };
+            let tr = (hi - lo).max((hi - prev_c).abs()).max((lo - prev_c).abs());
+            tr_sum += tr;
+            if k > win_start {
+                let c_cur = research_bars[k].close.to_f64().unwrap_or(0.0);
+                let c_prev = research_bars[k - 1].close.to_f64().unwrap_or(0.0);
+                path_sum += (c_cur - c_prev).abs();
+            }
         }
+        let cnt = (i - win_start + 1) as f64;
+        atr_vals[i] = tr_sum / cnt;
+        let net_move = (research_bars[i].close.to_f64().unwrap_or(0.0)
+            - research_bars[win_start].close.to_f64().unwrap_or(0.0))
+        .abs();
+        eff_vals[i] = if path_sum > 1e-9 {
+            (net_move / path_sum).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+    let mut sorted_atr = atr_vals.clone();
+    sorted_atr.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let atr_p75 = if sorted_atr.is_empty() {
+        0.0
+    } else {
+        sorted_atr[((sorted_atr.len() - 1) * 75) / 100]
+    };
+
+    let mut bar_regime: Vec<&'static str> = Vec::with_capacity(research_bars.len());
+    let mut regime_bar_counts: [usize; 3] = [0; 3]; // [TRENDING, CONSOLIDATION, HIGH_VOL]
+    for i in 0..research_bars.len() {
+        let lbl = if atr_vals[i] > atr_p75 && atr_p75 > 0.0 {
+            regime_bar_counts[2] += 1;
+            "HIGH_VOLATILITY_REGIME"
+        } else if eff_vals[i] >= 0.32 {
+            regime_bar_counts[0] += 1;
+            "TRENDING_REGIME"
+        } else {
+            regime_bar_counts[1] += 1;
+            "CONSOLIDATION_REGIME"
+        };
+        bar_regime.push(lbl);
+    }
+
+    let regime_specs = [
+        ("TRENDING_REGIME", regime_bar_counts[0]),
+        ("CONSOLIDATION_REGIME", regime_bar_counts[1]),
+        ("HIGH_VOLATILITY_REGIME", regime_bar_counts[2]),
+    ];
+    let mut regime_breakdown = Vec::new();
+    for (rname, bar_count) in regime_specs {
+        let reg_trades: Vec<&SimulatedTrade> = full_best_rep
+            .trades
+            .iter()
+            .filter(|t| {
+                research_bars
+                    .iter()
+                    .position(|b| b.close_time_ms == t.entry_time_ms)
+                    .and_then(|idx| bar_regime.get(idx).copied())
+                    == Some(rname)
+            })
+            .collect();
+        let n = reg_trades.len();
+        let wins = reg_trades.iter().filter(|t| t.r_multiple > 0.0).count();
+        let exp_r = if n > 0 {
+            (reg_trades.iter().map(|t| t.r_multiple).sum::<f64>() / n as f64 * 1000.0).round()
+                / 1000.0
+        } else {
+            0.0
+        };
+        let win_rate_pct = if n > 0 {
+            ((wins as f64 / n as f64) * 1000.0).round() / 10.0
+        } else {
+            0.0
+        };
+        let mut eq = starting_equity_usd.to_f64().unwrap_or(100_000.0);
+        let mut peak = eq;
+        let mut max_dd = 0.0f64;
+        for t in &reg_trades {
+            eq += t.net_pnl_usd.to_f64().unwrap_or(0.0);
+            if eq > peak {
+                peak = eq;
+            }
+            if peak > 0.0 {
+                max_dd = max_dd.max(((peak - eq) / peak) * 100.0);
+            }
+        }
+        regime_breakdown.push(RegimeStratificationRow {
+            regime: rname.into(),
+            bar_count,
+            trades: n,
+            win_rate_pct,
+            expectancy_r: exp_r,
+            max_drawdown_pct: (max_dd * 100.0).round() / 100.0,
+        });
     }
 
     all_evaluated.sort_by(|a, b| {

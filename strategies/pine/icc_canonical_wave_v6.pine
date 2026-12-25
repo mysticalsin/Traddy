@@ -124,6 +124,7 @@ if shortSignal and strategy.position_size == 0 and not na(localCreator)
     waveBias := 0
 
 if strategy.position_size > 0
+    activeEntryPx := strategy.position_avg_price
     if not tp1Hit and high >= activeTp1Px
         tp1Hit     := true
         activeSlPx := activeEntryPx
@@ -131,6 +132,7 @@ if strategy.position_size > 0
     strategy.exit("ICC_L_TP2", "ICC_LONG", qty_percent=100, stop=activeSlPx, limit=activeTp2Px)
 
 if strategy.position_size < 0
+    activeEntryPx := strategy.position_avg_price
     if not tp1Hit and low <= activeTp1Px
         tp1Hit     := true
         activeSlPx := activeEntryPx

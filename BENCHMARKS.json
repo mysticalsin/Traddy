@@ -1,7 +1,7 @@
 {
   "host_os": "linux",
   "host_arch": "x86_64",
-  "hardware_caveat": "Measured CPU geometry batching + LOD culling + 100k Rust indicators + 2k Hindsight recall + Linux RSS on headless Linux x86_64 VM. Full Apple Metal/wgpu display-to-glass 240 Hz verification requires target Apple Silicon macOS with 240 Hz display.",
+  "hardware_caveat": "Measured CPU geometry batching, LOD culling, real headless RGBA8 software pixel rasterization (EXP-018), 100k Rust indicators, 2k Hindsight recall, and Linux RSS on headless Linux x86_64 VM. Full Apple Metal/wgpu GPU display-to-glass 240 Hz verification requires target Apple Silicon macOS with 240 Hz display.",
   "target_fps": 240,
   "frame_budget_ms": 4.167,
   "chart_scenarios": [
@@ -12,9 +12,9 @@
       "concurrent_backtest_running": false,
       "frame_prep_latency": {
         "p50_ms": 0.0121,
-        "p95_ms": 0.0134,
-        "p99_ms": 0.0381,
-        "max_ms": 0.0386,
+        "p95_ms": 0.0124,
+        "p99_ms": 0.0382,
+        "max_ms": 0.0493,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -28,10 +28,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": false,
       "frame_prep_latency": {
-        "p50_ms": 0.0485,
-        "p95_ms": 0.0853,
-        "p99_ms": 0.1516,
-        "max_ms": 0.161,
+        "p50_ms": 0.0484,
+        "p95_ms": 0.0709,
+        "p99_ms": 0.0932,
+        "max_ms": 0.1236,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -45,10 +45,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": false,
       "frame_prep_latency": {
-        "p50_ms": 0.0969,
-        "p95_ms": 0.1247,
-        "p99_ms": 0.1678,
-        "max_ms": 0.175,
+        "p50_ms": 0.0967,
+        "p95_ms": 0.1314,
+        "p99_ms": 0.3245,
+        "max_ms": 0.4266,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -62,10 +62,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": true,
       "frame_prep_latency": {
-        "p50_ms": 0.0487,
-        "p95_ms": 0.1025,
-        "p99_ms": 0.1264,
-        "max_ms": 0.1345,
+        "p50_ms": 0.0845,
+        "p95_ms": 0.1298,
+        "p99_ms": 0.1655,
+        "max_ms": 0.197,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -74,29 +74,63 @@
       "instances_per_frame_total": 3336
     }
   ],
+  "software_raster_scenarios": [
+    {
+      "chart_count": 1,
+      "resolution_per_chart": "1280x720",
+      "concurrent_backtest_running": false,
+      "raster_latency": {
+        "p50_ms": 0.775,
+        "p95_ms": 0.8712,
+        "p99_ms": 0.9617,
+        "max_ms": 3.2322,
+        "sample_count": 60,
+        "meets_target": true,
+        "target_ms": 4.167
+      },
+      "dropped_frames_over_4_167ms": 0,
+      "megapixels_per_sec": 1302.5
+    },
+    {
+      "chart_count": 4,
+      "resolution_per_chart": "640x360",
+      "concurrent_backtest_running": false,
+      "raster_latency": {
+        "p50_ms": 0.8458,
+        "p95_ms": 0.9557,
+        "p99_ms": 0.9607,
+        "max_ms": 2.4445,
+        "sample_count": 60,
+        "meets_target": true,
+        "target_ms": 4.167
+      },
+      "dropped_frames_over_4_167ms": 0,
+      "megapixels_per_sec": 1249.2
+    }
+  ],
   "incremental_analysis_latency": {
     "p50_ms": 0.0004,
     "p95_ms": 0.0007,
     "p99_ms": 0.0011,
-    "max_ms": 0.0024,
+    "max_ms": 0.0032,
     "sample_count": 500,
     "meets_target": true,
     "target_ms": 100.0
   },
-  "rust_100k_indicators_total_ms": 47.6,
-  "rust_100k_indicators_bars_per_sec": 2100840.3,
+  "rust_100k_indicators_total_ms": 44.24,
+  "rust_100k_indicators_bars_per_sec": 2260397.8,
   "hindsight_2k_recall_latency": {
-    "p50_ms": 0.2338,
-    "p95_ms": 0.3082,
-    "p99_ms": 0.4132,
-    "max_ms": 0.485,
+    "p50_ms": 0.2284,
+    "p95_ms": 0.3392,
+    "p99_ms": 0.3871,
+    "max_ms": 0.4787,
     "sample_count": 60,
     "meets_target": true,
     "target_ms": 25.0
   },
-  "replay_throughput_bars_per_sec": 321884.4,
+  "replay_throughput_bars_per_sec": 163562.6,
   "process_memory": {
-    "rss_mb": 41.49,
-    "peak_rss_mb": 41.59
+    "rss_mb": 42.64,
+    "peak_rss_mb": 42.64
   }
 }

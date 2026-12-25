@@ -424,5 +424,60 @@ mod tests {
         reg.retire_strategy("T-CHAMP-1", 4000, "Regime retired").unwrap();
         assert_eq!(reg.current_champion_id, None);
     }
+
+    #[test]
+    fn wave_stop_loss_is_tick_aligned_and_positive_for_6j_and_mnq() {
+        use rust_decimal::Decimal;
+        let rules = rules::RuleRegistry::seeded_from_verified_manifest();
+
+        // 1. 6J (~0.0065 price, tick 0.0000005): structural_stop_loss MUST remain strictly positive!
+        let m5_6j = generate_synthetic_icc_dataset("6J", dec!(0.0065), 384, 42);
+        let m15_6j = resample_causal(&m5_6j, Timeframe::M15);
+        let mut cfg = strict_wave_cfg();
+        cfg.enforce_session_windows = false;
+        let mut fsm_6j = wave::WaveStateMachine::new("6J", cfg.clone());
+        let mut idx15 = 0;
+        for b5 in &m5_6j {
+            while idx15 < m15_6j.len() && m15_6j[idx15].close_time_ms <= b5.close_time_ms {
+                fsm_6j.on_m15_bar(&m15_6j[idx15], &rules);
+                idx15 += 1;
+            }
+            fsm_6j.on_m5_bar(b5, &rules);
+        }
+        assert!(
+            !fsm_6j.proposals.is_empty(),
+            "6J dataset must yield >= 1 confirmed wave proposal"
+        );
+        for prop in &fsm_6j.proposals {
+            assert!(
+                prop.structural_stop_loss > Decimal::ZERO,
+                "6J stop must be positive (never -0.1935), got {}",
+                prop.structural_stop_loss
+            );
+            let buf = (prop.local_creator_level - prop.structural_stop_loss).abs();
+            assert_eq!(buf, dec!(0.0000100), "6J buffer must equal 20 * 0.0000005");
+        }
+
+        // 2. MNQ (~21000, tick 0.25): structural_stop_loss buffer MUST be exact 2 ticks = 0.50!
+        let m5_mnq = generate_synthetic_icc_dataset("MNQ", dec!(21000.00), 384, 7);
+        let m15_mnq = resample_causal(&m5_mnq, Timeframe::M15);
+        let mut fsm_mnq = wave::WaveStateMachine::new("MNQ", cfg);
+        let mut idx15_m = 0;
+        for b5 in &m5_mnq {
+            while idx15_m < m15_mnq.len() && m15_mnq[idx15_m].close_time_ms <= b5.close_time_ms {
+                fsm_mnq.on_m15_bar(&m15_mnq[idx15_m], &rules);
+                idx15_m += 1;
+            }
+            fsm_mnq.on_m5_bar(b5, &rules);
+        }
+        assert!(
+            !fsm_mnq.proposals.is_empty(),
+            "MNQ dataset must yield >= 1 confirmed wave proposal"
+        );
+        for prop in &fsm_mnq.proposals {
+            let buf = (prop.local_creator_level - prop.structural_stop_loss).abs();
+            assert_eq!(buf, dec!(0.50), "MNQ buffer must be tick-aligned 2 * 0.25 = 0.50");
+        }
+    }
 }
 

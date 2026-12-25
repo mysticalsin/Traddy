@@ -1,37 +1,40 @@
 {
   "schema_version": "1.0.0",
-  "generated_at_utc": "2026-12-25T12:04:00Z",
+  "generated_at_utc": "2026-12-25T16:30:00Z",
   "platform": "Traddy — Neon Swarm V8 Ultimate Edition",
-  "release_candidate_status": "ITERATION_4_PASS_2_CLEAN_ZERO_DEFECTS_TERMINATION_GATE_REACHED",
+  "release_candidate_status": "PASS_1_REMEDIATION_VERIFIED_READY_FOR_SECTION_14_PASS_2_AUDIT",
   "independent_audits": {
-    "code_test_security_performance_audit_iter4_pass2": {
-      "verdict": "PASS",
-      "critical_defects": 0,
-      "high_defects": 0,
-      "medium_defects": 0,
-      "low_defects": 0,
+    "code_test_security_performance_audit_pass1": {
+      "verdict": "FAIL_REMEDIATED",
+      "findings_remediated": {
+        "critical": 0,
+        "high": 6,
+        "medium": 6,
+        "low": 5
+      },
       "report_path": "evidence/QA_AUDIT_REPORT.md"
     },
-    "visual_browser_qa_audit_iter4_pass2": {
-      "verdict": "PASS",
-      "viewports_verified": ["1440x900 (Dark)", "1024x768 (Light)"],
-      "app_console_errors": 0,
-      "websocket_verified": "WS LIVE · #2/#5 (via resolveSupervisorEndpoints)",
-      "trdycol2_columnar_ui_verified": true,
-      "sample_csv_synthetic_honesty_verified": true,
-      "tv_alert_and_mt5_snapshot_bridge_ui_verified": true
+    "visual_browser_qa_audit_pass1": {
+      "verdict": "FAIL_REMEDIATED",
+      "findings_remediated": {
+        "critical": 0,
+        "high": 3,
+        "medium": 4,
+        "low": 3
+      },
+      "viewports_verified": ["1440x900 (Dark)", "1024x768 (Light)"]
     }
   },
   "automated_verification_suites": {
-    "total_tests_passed": 75,
+    "total_tests_passed": 96,
     "total_tests_failed": 0,
     "rust_workspace_tests": {
       "command": "cargo test --workspace",
-      "passed": 59,
+      "passed": 77,
       "failed": 0,
       "crates": 15,
-      "unit_tests": 47,
-      "failure_injection_integration_tests": 12
+      "unit_tests": 61,
+      "failure_injection_integration_tests": 16
     },
     "rust_strict_clippy": {
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
@@ -39,31 +42,51 @@
       "errors": 0
     },
     "cloudflare_mcp_tests": {
-      "command": "npm --prefix services/cloudflare-mcp test",
-      "passed": 4,
+      "command": "pnpm --dir services/cloudflare-mcp test",
+      "passed": 5,
       "failed": 0,
-      "includes_durable_object_persistence_test": true
+      "includes_durable_object_persistence_and_rate_window_tests": true
     },
     "workstation_ui_tests_and_build": {
-      "command": "npm --prefix apps/workstation run build && npm --prefix apps/workstation test",
-      "passed": 12,
+      "command": "pnpm --dir apps/workstation test && pnpm --dir apps/workstation build",
+      "passed": 14,
       "failed": 0,
-      "bundle_gzip_kb": 73.62
+      "bundle_gzip_kb": 88.21
     },
     "preflight_inventory": {
       "command": "./preflight.sh",
       "exit_code": 0
     },
-    "karpathy_iter4_perf_lab": {
+    "karpathy_perf_lab_arrow_parquet": {
       "command": "target/release/perf_lab_iter4",
-      "exp_011_rayon_speedup_x": 2.22,
+      "exp_011_rayon_speedup_x": 2.55,
       "exp_011_bit_identical": true,
-      "exp_012b_trdycol2_decode_speedup_x": 5.42,
-      "exp_012b_trdycol2_decode_mb_s": 1077.67,
-      "exp_012b_size_reduction_pct": 18.96
+      "exp_012b_trdycol2_decode_speedup_x": 5.47,
+      "exp_012b_trdycol2_decode_mb_s": 1009.66,
+      "exp_017_parquet_vs_json_reduction_pct": 34.88,
+      "exp_017_parquet_decode_ms": 14.54,
+      "exp_017_arrow_decode_ms": 11.7
+    },
+    "headless_rgba8_raster_bench": {
+      "command": "target/release/traddy-render-bench --out evidence/benchmarks.json",
+      "exp_018_1280x720_p50_ms": 0.775,
+      "exp_018_1280x720_p99_ms": 0.9617,
+      "exp_018_megapixels_per_sec": 1302.5,
+      "exp_018_dropped_frames_over_4_167ms": 0
+    },
+    "playwright_chromium_e2e_bench": {
+      "command": "python3 tests/bench_browser_e2e.py evidence/browser_bench_exp019.json",
+      "passed": true,
+      "cold_boot_to_kpis_ms": 749.85,
+      "workspace_nav_p50_ms": 46.4,
+      "horizontal_overflow_count": 0,
+      "console_errors": 0,
+      "page_errors": 0,
+      "chromium_js_heap_used_mb": 12.25,
+      "report_path": "evidence/browser_bench_exp019.json"
     },
     "ralph_cli_orchestrator_verification": {
-      "command": "target/release/traddy_ralph --root . --max-iters 3",
+      "command": "target/release/traddy_ralph --root . --max-iters 3 --out evidence/ralph_orchestrator_report.json",
       "iterations_executed": 2,
       "termination_state": "HALTED_EXTERNAL_BLOCKERS_ONLY",
       "report_path": "evidence/ralph_orchestrator_report.json"
@@ -94,6 +117,7 @@
     "upstream_clone_inspection": "evidence/UPSTREAM_INSPECTION.md",
     "compiled_cyclonedx_sbom": "evidence/SBOM.cdx.json",
     "benchmarks_measured": "BENCHMARKS.json",
+    "browser_e2e_benchmark": "evidence/browser_bench_exp019.json",
     "experiments_ledger": "EXPERIMENTS.jsonl",
     "ralph_orchestrator_report": "evidence/ralph_orchestrator_report.json",
     "pine_script_v6_canonical": "strategies/pine/icc_canonical_wave_v6.pine",

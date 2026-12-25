@@ -16,7 +16,7 @@
     {
       "file": "REQUIREMENTS_MATRIX.json",
       "present": true,
-      "bytes": 8052
+      "bytes": 9601
     },
     {
       "file": "ARCHITECTURE.md",
@@ -26,7 +26,7 @@
     {
       "file": "BACKLOG.json",
       "present": true,
-      "bytes": 3017
+      "bytes": 4097
     },
     {
       "file": "AGENT_ASSIGNMENTS.json",
@@ -36,22 +36,22 @@
     {
       "file": "PROGRESS.md",
       "present": true,
-      "bytes": 9758
+      "bytes": 14392
     },
     {
       "file": "EXPERIMENTS.jsonl",
       "present": true,
-      "bytes": 11064
+      "bytes": 17334
     },
     {
       "file": "BENCHMARKS.json",
       "present": true,
-      "bytes": 2852
+      "bytes": 3798
     },
     {
       "file": "DECISIONS.md",
       "present": true,
-      "bytes": 1404
+      "bytes": 3611
     },
     {
       "file": "BLOCKERS.md",
@@ -61,27 +61,27 @@
     {
       "file": "FAILURES.md",
       "present": true,
-      "bytes": 5086
+      "bytes": 6749
     },
     {
       "file": "EVIDENCE_MANIFEST.json",
       "present": true,
-      "bytes": 4412
+      "bytes": 5227
     },
     {
       "file": "QUALITY_SCORECARD.json",
       "present": true,
-      "bytes": 4385
+      "bytes": 5622
     },
     {
       "file": "NEXT_ITERATION.md",
       "present": true,
-      "bytes": 2327
+      "bytes": 2428
     }
   ],
-  "verified_requirements": 18,
+  "verified_requirements": 17,
   "total_requirements": 18,
-  "logged_experiments": 14,
+  "logged_experiments": 21,
   "external_blockers": [
     "Sami private course videos & PDFs (only Drive sheets recovered)",
     "SCI original course materials (0 files in Drive; 0 fabricated rules)",
@@ -93,158 +93,158 @@
   "history": [
     {
       "iteration_num": 1,
-      "timestamp_utc": "2026-12-25T12:05:22.537478030+00:00",
+      "timestamp_utc": "2026-12-25T16:33:19.697911204+00:00",
       "phase_outcome": "MEANINGFUL_EXPERIMENT_COMPLETED",
       "meaningful_progress": true,
       "cross_asset_results": [
         {
           "symbol": "MNQ",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 0,
-          "win_rate_pct": 0.0,
-          "expectancy_r": 0.0,
+          "total_bars": 921,
+          "total_trades": 2,
+          "win_rate_pct": 100.0,
+          "expectancy_r": 1.16,
           "max_drawdown_pct": 0.0,
-          "abstention_bar_rate_pct": 100.0,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "abstention_bar_rate_pct": 99.78,
+          "raw_p_value": 0.5,
+          "bh_fdr_adjusted_p": 0.5,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "5a4e4d70d4c5"
+          "dataset_sha256_short": "9f7d9bae8eae"
         },
         {
           "symbol": "US30",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 0,
+          "total_bars": 921,
+          "total_trades": 5,
           "win_rate_pct": 0.0,
-          "expectancy_r": 0.0,
-          "max_drawdown_pct": 0.0,
-          "abstention_bar_rate_pct": 100.0,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "expectancy_r": -1.54,
+          "max_drawdown_pct": 0.17,
+          "abstention_bar_rate_pct": 99.46,
+          "raw_p_value": 0.0625,
+          "bh_fdr_adjusted_p": 0.3125,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "c597902304f1"
+          "dataset_sha256_short": "87b59083e011"
         },
         {
           "symbol": "USDJPY",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 1,
+          "total_bars": 921,
+          "total_trades": 3,
           "win_rate_pct": 100.0,
-          "expectancy_r": 1.38,
+          "expectancy_r": 1.09,
           "max_drawdown_pct": 0.0,
           "abstention_bar_rate_pct": 99.67,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "raw_p_value": 0.25,
+          "bh_fdr_adjusted_p": 0.3125,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "742e668b8311"
+          "dataset_sha256_short": "675da6316362"
         },
         {
           "symbol": "XAGUSD",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 0,
-          "win_rate_pct": 0.0,
-          "expectancy_r": 0.0,
+          "total_bars": 921,
+          "total_trades": 4,
+          "win_rate_pct": 100.0,
+          "expectancy_r": 1.9,
           "max_drawdown_pct": 0.0,
-          "abstention_bar_rate_pct": 100.0,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "abstention_bar_rate_pct": 99.57,
+          "raw_p_value": 0.125,
+          "bh_fdr_adjusted_p": 0.3125,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "58029634a72b"
+          "dataset_sha256_short": "34ab57170abd"
         },
         {
           "symbol": "XAUUSD",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 1,
+          "total_bars": 921,
+          "total_trades": 3,
           "win_rate_pct": 100.0,
-          "expectancy_r": 1.86,
+          "expectancy_r": 1.93,
           "max_drawdown_pct": 0.0,
           "abstention_bar_rate_pct": 99.67,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "raw_p_value": 0.25,
+          "bh_fdr_adjusted_p": 0.3125,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "97864d60490b"
+          "dataset_sha256_short": "7d90ef4e154b"
         }
       ],
-      "summary": "Iteration #1: evaluated 5 instruments (0 real CSV, 5 synthetic; 2 total trades on 80% research split, 20% holdout sealed) with exact randomization p-values + BH-FDR."
+      "summary": "Iteration #1: evaluated 5 instruments (0 real CSV, 5 synthetic; 17 total trades on 80% research split, 20% holdout sealed) with exact randomization p-values + BH-FDR."
     },
     {
       "iteration_num": 2,
-      "timestamp_utc": "2026-12-25T12:05:22.555492976+00:00",
+      "timestamp_utc": "2026-12-25T16:33:19.713203489+00:00",
       "phase_outcome": "HALTED_ANTI_STAGNATION_EXTERNAL_BLOCKERS",
       "meaningful_progress": false,
       "cross_asset_results": [
         {
           "symbol": "MNQ",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 0,
-          "win_rate_pct": 0.0,
-          "expectancy_r": 0.0,
+          "total_bars": 921,
+          "total_trades": 2,
+          "win_rate_pct": 100.0,
+          "expectancy_r": 1.16,
           "max_drawdown_pct": 0.0,
-          "abstention_bar_rate_pct": 100.0,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "abstention_bar_rate_pct": 99.78,
+          "raw_p_value": 0.5,
+          "bh_fdr_adjusted_p": 0.5,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "5a4e4d70d4c5"
+          "dataset_sha256_short": "9f7d9bae8eae"
         },
         {
           "symbol": "US30",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 0,
+          "total_bars": 921,
+          "total_trades": 5,
           "win_rate_pct": 0.0,
-          "expectancy_r": 0.0,
-          "max_drawdown_pct": 0.0,
-          "abstention_bar_rate_pct": 100.0,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "expectancy_r": -1.54,
+          "max_drawdown_pct": 0.17,
+          "abstention_bar_rate_pct": 99.46,
+          "raw_p_value": 0.0625,
+          "bh_fdr_adjusted_p": 0.3125,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "c597902304f1"
+          "dataset_sha256_short": "87b59083e011"
         },
         {
           "symbol": "USDJPY",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 1,
+          "total_bars": 921,
+          "total_trades": 3,
           "win_rate_pct": 100.0,
-          "expectancy_r": 1.38,
+          "expectancy_r": 1.09,
           "max_drawdown_pct": 0.0,
           "abstention_bar_rate_pct": 99.67,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "raw_p_value": 0.25,
+          "bh_fdr_adjusted_p": 0.3125,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "742e668b8311"
+          "dataset_sha256_short": "675da6316362"
         },
         {
           "symbol": "XAGUSD",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 0,
-          "win_rate_pct": 0.0,
-          "expectancy_r": 0.0,
+          "total_bars": 921,
+          "total_trades": 4,
+          "win_rate_pct": 100.0,
+          "expectancy_r": 1.9,
           "max_drawdown_pct": 0.0,
-          "abstention_bar_rate_pct": 100.0,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "abstention_bar_rate_pct": 99.57,
+          "raw_p_value": 0.125,
+          "bh_fdr_adjusted_p": 0.3125,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "58029634a72b"
+          "dataset_sha256_short": "34ab57170abd"
         },
         {
           "symbol": "XAUUSD",
           "is_synthetic": true,
-          "total_bars": 307,
-          "total_trades": 1,
+          "total_bars": 921,
+          "total_trades": 3,
           "win_rate_pct": 100.0,
-          "expectancy_r": 1.86,
+          "expectancy_r": 1.93,
           "max_drawdown_pct": 0.0,
           "abstention_bar_rate_pct": 99.67,
-          "raw_p_value": 1.0,
-          "bh_fdr_adjusted_p": 1.0,
+          "raw_p_value": 0.25,
+          "bh_fdr_adjusted_p": 0.3125,
           "survives_fdr_05": false,
-          "dataset_sha256_short": "97864d60490b"
+          "dataset_sha256_short": "7d90ef4e154b"
         }
       ],
       "summary": "Iteration #2: Anti-Stagnation Protocol (§12) triggered — all 5 dataset hashes and cross-asset results are unchanged since Iteration #1. Halting cleanly; import new real OHLCV CSV data or resolve external blockers in BLOCKERS.md before resuming."

@@ -832,7 +832,17 @@ impl RiskGate {
         let max_leverage = policy
             .and_then(|p| p.max_exposure_leverage)
             .unwrap_or(dec!(20));
-        let proposed_notional = intent.entry_price * qty * instrument.contract_multiplier;
+        let proposed_notional = if instrument.quote_currency != "USD"
+            && instrument.symbol.starts_with("USD")
+        {
+            // USD-base FX spot/CFD (e.g., USDJPY: 1 lot = 100,000 USD base notional)
+            qty * instrument.contract_multiplier
+        } else if instrument.quote_currency != "USD" && !instrument.tick_size.is_zero() {
+            // Non-USD cross fallback using USD tick value conversion
+            (intent.entry_price / instrument.tick_size) * instrument.tick_value_usd * qty
+        } else {
+            intent.entry_price * qty * instrument.contract_multiplier
+        };
         let max_exposure_usd = account.equity_usd * max_leverage;
         if account.open_exposure_usd + proposed_notional > max_exposure_usd {
             return RiskDecision::Vetoed(vec![RiskVeto {
@@ -1116,6 +1126,40 @@ mod tests {
         let policies = FundedAccountRegistry::default_verified_templates();
         let mt5 = policies.get("MT5-DEMO-UNVERIFIED").unwrap();
         assert_eq!(mt5.effective_capability(), EffectiveCapability::ObservationOnly);
+    }
+
+    #[test]
+    fn usdjpy_exposure_uses_usd_base_notional_not_jpy_price() {
+        let reg = InstrumentRegistry::canonical();
+        let usdjpy = reg.resolve("USDJPY").unwrap();
+        let policies = FundedAccountRegistry::default_verified_templates();
+        let limits = RiskLimitsConfig::icc_paper_sandbox();
+        let mut intent = sample_intent();
+        intent.symbol = "USDJPY".into();
+        intent.entry_price = dec!(155.000);
+        intent.stop_loss = dec!(154.000);
+        intent.take_profit = dec!(158.000);
+        let q = Quote {
+            symbol: "USDJPY".into(),
+            bid: dec!(154.990),
+            ask: dec!(155.000),
+            event_time_ms: 10_000,
+            ingestion_time_ms: 10_010,
+            source: "TEST".into(),
+            is_synthetic: true,
+        };
+        let dec = RiskGate::evaluate(
+            &intent,
+            usdjpy,
+            &q,
+            10_050,
+            &sample_account(),
+            &limits,
+            policies.get("LOCAL-PAPER-01"),
+            false,
+        );
+        // 0.15 lots USDJPY = $15,000 USD notional (well inside 20x leverage on $100k = $2M), must NOT falsely veto!
+        assert!(matches!(dec, RiskDecision::Approved(_)), "Expected Approved for USDJPY, got {dec:?}");
     }
 
     proptest! {

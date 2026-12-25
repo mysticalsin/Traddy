@@ -187,4 +187,67 @@ test("default.fetch routes via SESSION_COORDINATOR DO persisting idempotency acr
   assert.equal(b2.idempotency_replay, true);
   assert.ok(backingStorage.has("audit_log"));
   assert.ok(backingStorage.has("idempotency_cache"));
+
+  // Third request omits x-tenant-id header -> MUST still route to mcp-tenant:tony-local via body tenant_id!
+  const headerlessReq = new Request("https://mcp.traddy.local/mcp/invoke", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${TEST_ENV.MCP_SCOPED_TOKEN}`,
+    },
+    body: JSON.stringify({ ...payload, timestamp_ms: Date.now() }),
+  });
+  routedTenantKey = "";
+  const r3 = await worker.fetch(headerlessReq, doEnv);
+  assert.equal(r3.status, 200);
+  assert.equal(routedTenantKey, "mcp-tenant:tony-local");
+  const b3 = (await r3.json()) as { idempotency_replay?: boolean };
+  assert.equal(b3.idempotency_replay, true);
 });
+
+test("rate limiter resets cleanly after 60s window and null JSON body returns HTTP 400", async () => {
+  const store = createInMemoryStore();
+  const baseTs = 1_793_620_000_000;
+
+  // Null JSON body returns 400 (never 500)
+  const nullReq = new Request("https://mcp.traddy.local/mcp/invoke", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${TEST_ENV.MCP_SCOPED_TOKEN}`,
+      "x-tenant-id": "tony-local",
+    },
+    body: "null",
+  });
+  const nullRes = await handleMcpRequest(nullReq, TEST_ENV, store, baseTs);
+  assert.equal(nullRes.status, 400);
+
+  // Exhaust 60 requests in first 60s window -> 61st returns 429
+  for (let i = 0; i < 60; i++) {
+    const ok = await handleMcpRequest(
+      makeReq({ tool: "get_strategy_version", tenant_id: "tony-local", timestamp_ms: baseTs + i * 100, arguments: {} }),
+      TEST_ENV,
+      store,
+      baseTs + i * 100,
+    );
+    assert.equal(ok.status, 200);
+  }
+  const limited = await handleMcpRequest(
+    makeReq({ tool: "get_strategy_version", tenant_id: "tony-local", timestamp_ms: baseTs + 10_000, arguments: {} }),
+    TEST_ENV,
+    store,
+    baseTs + 10_000,
+  );
+  assert.equal(limited.status, 429);
+
+  // Advance clock by 60,001ms -> rate window resets cleanly and request succeeds with 200!
+  const afterWindow = baseTs + 60_001;
+  const resetRes = await handleMcpRequest(
+    makeReq({ tool: "get_strategy_version", tenant_id: "tony-local", timestamp_ms: afterWindow, arguments: {} }),
+    TEST_ENV,
+    store,
+    afterWindow,
+  );
+  assert.equal(resetRes.status, 200);
+});
+

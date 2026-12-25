@@ -267,10 +267,11 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       }
     }
 
-    // Macro News Event vertical markers (when layers.news is active!)
+    // Macro News Event vertical markers with lane staggering & right-edge clamping (zero overlap/clipping!)
     if (layers.news && newsEvents.length > 0) {
       const firstT = parsed[0]!.t;
       const lastT = parsed[parsed.length - 1]!.t;
+      const placedLabels: Array<{ x0: number; x1: number; lane: number }> = [];
       for (const ev of newsEvents) {
         if (ev.release_time_ms < firstT - 900_000 || ev.release_time_ms > lastT + 900_000) {
           continue;
@@ -298,9 +299,23 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
         ctx.lineTo(x, padTop + plotH);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = ctx.strokeStyle;
         ctx.font = "9px ui-monospace, SFMono-Regular, monospace";
-        ctx.fillText(ev.title.slice(0, 14), x + 3, padTop + 10);
+        const label = ev.title.length > 16 ? `${ev.title.slice(0, 15)}…` : ev.title;
+        const textW = ctx.measureText(label).width + 6;
+        const clampedX = Math.max(padLeft + 3, Math.min(x + 3, padLeft + plotW - textW - 2));
+        let lane = 0;
+        while (
+          lane < 4 &&
+          placedLabels.some((p) => p.lane === lane && clampedX < p.x1 + 4 && clampedX + textW > p.x0 - 4)
+        ) {
+          lane++;
+        }
+        placedLabels.push({ x0: clampedX, x1: clampedX + textW, lane });
+        const labelY = padTop + 10 + lane * 12;
+        ctx.fillStyle = profile.background;
+        ctx.fillRect(clampedX - 2, labelY - 8, textW, 10);
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fillText(label, clampedX, labelY);
       }
     }
 
@@ -462,7 +477,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       const sorted = [...samples].sort((a, b) => a - b);
       const p50 = sorted[Math.floor(sorted.length * 0.5)] ?? drawMs;
       const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? drawMs;
-      perfHudRef.current.textContent = `Draw ${drawMs.toFixed(2)}ms · p50 ${p50.toFixed(2)} · p95 ${p95.toFixed(2)} / 4.17ms`;
+      perfHudRef.current.textContent = `Draw ${drawMs.toFixed(1)}ms · p50 ${p50.toFixed(1)} · p95 ${p95.toFixed(1)}ms`;
       perfHudRef.current.className = p95 <= 4.167 ? "tag ok canvas-draw-hud" : "tag warn canvas-draw-hud";
     }
   }, [
@@ -487,7 +502,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   return (
     <div className="chart-box">
       <div className="chart-hud mono">
-        <div className="row">
+        <div className="row" style={{ gap: 6 }}>
           <strong>{title}</strong>
           {activeBar && (
             <span className="text-muted">
@@ -496,13 +511,13 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
             </span>
           )}
         </div>
-        <div className="row">
-          <span className="tag">
-            {profile.name}
-            {profile.provisional ? " · PROVISIONAL" : ""}
-          </span>
-          <span ref={perfHudRef} className="tag ok canvas-draw-hud">
-            Draw 0.00ms / 4.17ms
+        <div className="chart-hud-controls">
+          <span
+            ref={perfHudRef}
+            className="tag ok canvas-draw-hud"
+            title={`Chart Profile: ${profile.name}${profile.provisional ? " (Provisional)" : ""}`}
+          >
+            Draw 0.0ms / 4.17ms
           </span>
           {clampedPan > 0 && (
             <button
@@ -510,7 +525,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
               onClick={() => setPanOffset(0)}
               title="Snap back to live edge"
             >
-              Live Edge (-{clampedPan})
+              Live (-{clampedPan})
             </button>
           )}
           <button

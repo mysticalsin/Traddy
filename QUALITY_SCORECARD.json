@@ -1,44 +1,44 @@
 {
   "schema_version": "1.0.0",
-  "evaluated_at_utc": "2026-12-25T12:04:00Z",
+  "evaluated_at_utc": "2026-12-25T16:30:00Z",
   "overall_release_gate": "PASS_OFFLINE_AND_PAPER_CANDIDATE",
-  "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5)",
+  "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, Google Chrome Playwright)",
   "dimensions": [
     {
       "dimension": "Correctness & Determinism",
       "status": "PASS",
       "score_100": 99,
-      "evidence": "75/75 automated tests passed (59/59 Rust across 15 crates + 12 integration tests, 12/12 behavioral Vitest, 4/4 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; exact string Decimal serialization; checked arithmetic & overflow/unknown-TF/trailing-byte rejection in TRDYCOL2; bit-identical Rayon parallel vs sequential sweeps; SQLite WAL crash recovery across PaperBroker, AuditLedger, Hindsight, KillSwitch, CSV fills, Ralph checkpoints, TV forward alerts, and MT4/MT5 snapshots."
+      "evidence": "96/96 automated tests passed (77/77 Rust across 15 crates: 61 unit + 16 integration tests, 14/14 behavioral Vitest, 5/5 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; exact string Decimal serialization; canonical tick-aligned structural stops (20 fine ticks / 2 wide ticks) & USD-base FX notional; true inner-train-only nested purged/embargoed WF evolution with empirical ATR/efficiency regimes; poison-safe supervisor locking; fail-closed HTTP 422 on NASDAQ_UNRESOLVED across all 9 market/backtest/evolution/export endpoints; SQLite WAL crash recovery across PaperBroker, AuditLedger, Hindsight, KillSwitch, RuntimeSettings, ChampionRegistry, CSV fills, Ralph checkpoints, TV forward alerts, and MT4/MT5 snapshots."
     },
     {
       "dimension": "Safety, Compliance & Security",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "0 Critical / 0 High / 0 Medium / 0 Low findings in Iteration 4 Pass 2 audit; full 4-section TOML boot & runtime enforcement (execution ReadOnly/allow_live_proposals/proposal_expiry_secs, risk, wave, models); Hindsight loopback-only SSRF guard + content & tag secret redaction; MT4 & MT5 strictly read-only exporters verified zero live order APIs; Topstep V4 hard denial in Rust RiskGate and Cloudflare MCP; Durable Object ctx.storage persistence + prod 503 fail-closed; restricted CORS; 0 secrets or private binaries in Git."
+      "evidence": "All 17 Pass 1 Code/Security/Quant findings and all 10 Pass 1 Visual/UI findings remediated & unit-tested; ModelRouter preferred_provider enforces full opt-in/workload/quota/$0-budget guardrails; bounded-stdin/timeout subprocess CLI runners; Observation future-timestamp clock-skew rejection; Cloudflare MCP 60s rolling-window rate limiter, null-body HTTP 400, unified body/header tenant DO routing, and bounded DO storage collections (<128 KiB); Hindsight loopback-only SSRF guard + content & tag secret redaction; MT4 & MT5 strictly read-only exporters; Topstep V4 hard denial; 0 secrets or private binaries in Git."
     },
     {
       "dimension": "Performance & 240 FPS Readiness",
       "status": "PASS_WITH_MAC_HARDWARE_GATE",
-      "score_100": 97,
-      "evidence": "94.6x indicator speedup (47.6ms on 100k bars, 2.10M bars/s); 2.35x Hindsight 2k recall (0.3082ms p95); 4x100k+concurrent backtest LOD prep 0.1025ms p95 (0 dropped > 4.167ms); EXP-011 Rayon parallel 5-asset sweep 2.22x-2.71x speedup; EXP-012B TRDYCOL2 100k decode 4.96ms (5.42x faster than JSON, 1,077.67 MB/s, 18.96% smaller); peak RSS 41.59 MB. Apple Metal 240 Hz display-to-glass remains explicitly gated on target Apple Silicon hardware."
+      "score_100": 98,
+      "evidence": "EXP-001B 94.6x indicator speedup (44.24ms on 100k bars, 2.26M bars/s); EXP-002 2.35x Hindsight 2k recall (0.3392ms p95); 4x100k+concurrent backtest LOD prep 0.1298ms p95; EXP-017 real Apache Arrow IPC (11.7ms decode) & Parquet Snappy (34.88% smaller, 14.54ms decode, 295.15 MB/s) alongside TRDYCOL2 (5.29ms decode, 1,009.66 MB/s); EXP-018 headless RGBA8 pixel rasterization 1x1280x720 p50 0.775ms / p99 0.9617ms (1,302.5 MPix/s, 0 drops > 4.167ms) and 4x640x360 p99 0.9607ms; EXP-019 headless Chromium E2E cold boot 749.85ms, 12-ws nav p50 46.4ms, Canvas draw p50 0.7ms, JS Heap 12.25 MB, 0 console/page errors; peak Rust RSS 42.64 MB. Apple Metal 240 Hz display-to-glass remains explicitly gated on target Apple Silicon hardware."
     },
     {
       "dimension": "Trading Intelligence & Provenance Integrity",
       "status": "PASS_WITH_EXTERNAL_SOURCE_BLOCKERS",
-      "score_100": 96,
-      "evidence": "6 ICC rules SHA-256 verified (a8d40400dc901bfc); Sami directional mappings labeled HYPOTHESIS_USER_SUPPLIED; SCI & CueBanks strictly 0 fabricated rules; NewsOnly strictly abstains (0 trades); 14 Karpathy experiments (EXP-000..EXP-012B) incl. rejected baselines (EXP-004/006/007/012A); sample CSV fixtures explicitly remain synthetic while real user exports stamp is_synthetic=false."
+      "score_100": 97,
+      "evidence": "6 ICC rules SHA-256 verified (a8d40400dc901bfc); Sami directional mappings labeled HYPOTHESIS_USER_SUPPLIED; SCI & CueBanks strictly 0 fabricated rules; NewsOnly strictly abstains (0 trades); 21 Karpathy experiments (EXP-000..EXP-019) incl. genuine 4-way confluence ablations (EXP-013), 12-fixture adversarial calibration (EXP-014: Brier 0.0528, ECE 0.1275, 100% false-wave rejection), inner-train-only nested WF evolution + empirical ATR/efficiency regimes (EXP-015), bar-driven news event studies vs matched control (EXP-016), and rejected baselines (EXP-004/006/007/012A)."
     },
     {
       "dimension": "Reuse & Supply-Chain Discipline",
       "status": "PASS",
-      "score_100": 98,
-      "evidence": "65 OSS repos live-audited (research/REPO_SCORECARD.csv); hover, hindsight, and NVIDIA/NOCA shallow-cloned and source-verified (evidence/UPSTREAM_INSPECTION.md); CycloneDX 1.5 SBOM version 4 generated from cargo metadata --locked + apps/workstation + services/cloudflare-mcp manifests (203 compiled components); native macOS Tauri v2 entrypoint cleanly delegates to traddy_supervisor::serve_loopback."
+      "score_100": 99,
+      "evidence": "65 OSS repos live-audited (research/REPO_SCORECARD.csv); hover, hindsight, and NVIDIA/NOCA shallow-cloned and source-verified (evidence/UPSTREAM_INSPECTION.md); Apache Arrow (arrow-ipc) & Parquet (parquet) reused directly from Apache Arrow Rust crates; CycloneDX 1.5 SBOM version 5 generated from cargo metadata --locked + apps/workstation + services/cloudflare-mcp manifests (268 compiled components); unified pnpm lockfile hygiene across both JS packages; native macOS Tauri v2 entrypoint cleanly delegates to traddy_supervisor::serve_loopback."
     },
     {
       "dimension": "Product Craft & Monochrome UX",
       "status": "PASS",
-      "score_100": 98,
-      "evidence": "12 monochrome workspaces verified in Dark (1440x900) and Light (1024x768) with 0 app console errors; WCAG AAA >15:1 contrast; Tauri WKWebView loopback API/WS routing verified in Vitest; live TRDYCOL2 verifier, honest sample-vs-real OHLCV CSV importer, live TV forward-paper & MT5 read-only bridge UI, Ralph Orchestrator console, Hindsight :8888 probe, and 0-overlap 5-column SVG Knowledge Graph."
+      "score_100": 99,
+      "evidence": "12 monochrome workspaces verified in Dark (1440x900) and Light (1024x768) with 0 app console errors and 0 horizontal overflow (EXP-019); 14/14 behavioral Vitest tests (WCAG AAA contrast >15:1, Tauri loopback API/WS routing, signed USD, label wrapping, SVG Knowledge Graph pill-node non-overlap proof, OHLCV CSV & MT4/MT5 safety); interactive Canvas2D zoom/pan (non-passive wheel) + lane-staggered macro markers; Guided Blind Practice with synchronized masked M15/M5 charts & AI Coach rubric; accessible Funded Account progressbar gauges; live Strategy IDE compiler, IR diff, AST, backtest & bar debugger; WAL-persisted Settings & Chart Profiles."
     }
   ],
   "explicit_external_blockers": [
