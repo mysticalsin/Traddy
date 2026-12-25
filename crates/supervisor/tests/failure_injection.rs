@@ -1938,6 +1938,197 @@ async fn wave15_quant_lab_coach_blind_step_calibration_kg_and_forward_parity_e2e
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+async fn send_http_request_with_auth(
+    addr: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    bearer: Option<&str>,
+) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let body_bytes = body.unwrap_or("").as_bytes();
+    let auth_line = bearer
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth_line}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body_bytes.len()
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+    if !body_bytes.is_empty() {
+        stream.write_all(body_bytes).await.unwrap();
+    }
+    let mut resp = Vec::new();
+    stream.read_to_end(&mut resp).await.unwrap();
+    let resp_str = String::from_utf8_lossy(&resp).to_string();
+    let (head, body_part) = resp_str.split_once("\r\n\r\n").unwrap_or((&resp_str, ""));
+    let code: u16 = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(500);
+    (code, body_part.to_string())
+}
+
+#[tokio::test]
+async fn wave16a_parquet_sql_aead_backup_doc_ingest_reconcile_and_scoped_auth_e2e() {
+    let tmp = unique_temp_dir("wave16a-e2e");
+    let data_dir = tmp.to_string_lossy().to_string();
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // 1. Parquet & Arrow IPC round-trip import -> WAL manifest persistence + SQL analytics
+    let synth = traddy_market_data::generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 80, 91);
+    let col = traddy_market_data::ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &synth);
+    let pq_hex = hex::encode(col.to_parquet_bytes().unwrap());
+    let imp_pq = serde_json::json!({
+        "symbol": "XAUUSD",
+        "bytes_hex": pq_hex,
+        "source_label": "WAVE16_PARQUET_E2E"
+    })
+    .to_string();
+    let (code, pq_body) = send_http_request(addr, "POST", "/api/market/import-parquet", Some(&imp_pq)).await;
+    assert_eq!(code, 200, "import-parquet failed: {pq_body}");
+    assert!(pq_body.contains("IMPORTED_PARQUET"));
+
+    let ipc_hex = hex::encode(col.to_arrow_ipc_bytes().unwrap());
+    let imp_ipc = serde_json::json!({
+        "symbol": "XAUUSD",
+        "bytes_hex": ipc_hex,
+        "source_label": "WAVE16_ARROW_E2E"
+    })
+    .to_string();
+    let (code, ipc_body) = send_http_request(addr, "POST", "/api/market/import-arrow", Some(&imp_ipc)).await;
+    assert_eq!(code, 200, "import-arrow failed: {ipc_body}");
+    assert!(ipc_body.contains("IMPORTED_ARROW"));
+
+    let sql_req = serde_json::json!({
+        "symbol": "XAUUSD",
+        "sql": "SELECT symbol, COUNT(*) AS bars, ROUND(AVG(close), 2) AS avg_px FROM bars GROUP BY symbol",
+        "include_format_benchmark": true
+    })
+    .to_string();
+    let (code, sql_body) = send_http_request(addr, "POST", "/api/market/query", Some(&sql_req)).await;
+    assert_eq!(code, 200, "market query failed: {sql_body}");
+    let sql_json: serde_json::Value = serde_json::from_str(&sql_body).unwrap();
+    assert_eq!(sql_json["query_result"]["row_count"], 1);
+    assert!(sql_json["format_benchmark"]["parquet_bytes"].as_u64().unwrap() > 0);
+
+    // Mutating SQL MUST fail closed (400)
+    let bad_sql = serde_json::json!({"symbol": "XAUUSD", "sql": "DROP TABLE bars"}).to_string();
+    let (code, _) = send_http_request(addr, "POST", "/api/market/query", Some(&bad_sql)).await;
+    assert_eq!(code, 400);
+
+    // 2. Local document ingest -> DRAFT_PENDING_REVIEW -> dual-reviewer sign-off
+    let ing_req = serde_json::json!({
+        "namespace": "RESEARCH_HYPOTHESIS",
+        "source_id": "PRIVATE_STUDY_2026.md",
+        "title": "Session Liquidity Study",
+        "content": "# London Open Rejection\nRequire closed 15m body break before entering pullback inside London Open."
+    })
+    .to_string();
+    let (code, ing_body) = send_http_request(addr, "POST", "/api/library/ingest", Some(&ing_req)).await;
+    assert_eq!(code, 200, "library ingest failed: {ing_body}");
+    let ing_json: serde_json::Value = serde_json::from_str(&ing_body).unwrap();
+    let draft_id = ing_json["drafts"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(ing_json["drafts"][0]["executable"], false);
+
+    let rev1 = serde_json::json!({"rule_id": draft_id, "reviewer_id": "rev-one", "approve": true}).to_string();
+    let (code, r1_body) = send_http_request(addr, "POST", "/api/library/rules/review", Some(&rev1)).await;
+    assert_eq!(code, 200);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&r1_body).unwrap()["rule"]["executable"], false);
+
+    let rev2 = serde_json::json!({"rule_id": draft_id, "reviewer_id": "rev-two", "approve": true}).to_string();
+    let (code, r2_body) = send_http_request(addr, "POST", "/api/library/rules/review", Some(&rev2)).await;
+    assert_eq!(code, 200);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&r2_body).unwrap()["rule"]["executable"], true);
+
+    // 3. AEAD Encrypted WAL Backup + Restore Verify + Tamper Rejection (422) + Reconcile + Security Status
+    let bk_req = serde_json::json!({"passphrase": "Traddy-Wave16-AEAD!"}).to_string();
+    let (code, bk_body) = send_http_request(addr, "POST", "/api/ops/backup", Some(&bk_req)).await;
+    assert_eq!(code, 200, "ops backup failed: {bk_body}");
+    let bk_json: serde_json::Value = serde_json::from_str(&bk_body).unwrap();
+    let backup_hex = bk_json["backup_hex"].as_str().unwrap().to_string();
+    assert!(bk_json["file_count"].as_u64().unwrap() >= 1);
+
+    let ver_req = serde_json::json!({"passphrase": "Traddy-Wave16-AEAD!", "backup_hex": backup_hex}).to_string();
+    let (code, ver_body) = send_http_request(addr, "POST", "/api/ops/restore-verify", Some(&ver_req)).await;
+    assert_eq!(code, 200, "restore-verify failed: {ver_body}");
+    assert!(ver_body.contains("VERIFIED_AUTHENTICATED"));
+
+    // Corrupt last hex nibble (tag flip) -> MUST fail closed with 422!
+    let mut tampered = backup_hex.clone();
+    let last = tampered.pop().unwrap();
+    tampered.push(if last == '0' { '1' } else { '0' });
+    let bad_ver = serde_json::json!({"passphrase": "Traddy-Wave16-AEAD!", "backup_hex": tampered}).to_string();
+    let (code, _) = send_http_request(addr, "POST", "/api/ops/restore-verify", Some(&bad_ver)).await;
+    assert_eq!(code, 422);
+
+    let (code, rec_body) = send_http_request(addr, "POST", "/api/ops/reconcile", Some("{}")).await;
+    assert_eq!(code, 200, "reconcile failed: {rec_body}");
+    assert!(rec_body.contains("internal_open_positions"));
+
+    let (code, sec_body) = send_http_request(addr, "GET", "/api/ops/security-status", None).await;
+    assert_eq!(code, 200);
+    let sec: serde_json::Value = serde_json::from_str(&sec_body).unwrap();
+    assert_eq!(sec["aead_backup_algorithm"], "RFC8439-ChaCha20-Poly1305");
+    assert_eq!(sec["allow_automated_live_submission"], false);
+
+    server.abort();
+
+    // 4. Verify WAL restart preserves both RawIngestManifest and reviewed RuleCard!
+    let recovered = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+    assert!(recovered.ingest_manifests.iter().any(|m| m.source == "WAVE16_PARQUET_E2E"));
+    assert!(recovered.rules.rules.iter().any(|r| r.id == draft_id && r.executable));
+
+    // 5. Scoped Loopback Auth middleware test (401 missing/revoked, 403 readonly POST, 200 admin)
+    let auth_app = traddy_supervisor::build_router_with_auth_config(
+        Arc::new(Mutex::new(recovered)),
+        traddy_supervisor::LoopbackAuthConfig {
+            admin_token: Some("adm-secret-token-123".into()),
+            readonly_token: Some("ro-secret-token-456".into()),
+            revoked_tokens: vec!["revoked-token-999".into()],
+        },
+    );
+    let auth_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let auth_addr = auth_listener.local_addr().unwrap();
+    let auth_server = tokio::spawn(async move { axum::serve(auth_listener, auth_app).await.unwrap() });
+
+    // /api/health stays accessible for liveness checks
+    let (code, _) = send_http_request_with_auth(auth_addr, "GET", "/api/health", None, None).await;
+    assert_eq!(code, 200);
+    // Missing token -> 401
+    let (code, _) = send_http_request_with_auth(auth_addr, "GET", "/api/overview", None, None).await;
+    assert_eq!(code, 401);
+    // Revoked token -> 401
+    let (code, _) = send_http_request_with_auth(auth_addr, "GET", "/api/overview", None, Some("revoked-token-999")).await;
+    assert_eq!(code, 401);
+    // Read-only token -> 200 on GET, 403 on POST!
+    let (code, _) = send_http_request_with_auth(auth_addr, "GET", "/api/overview", None, Some("ro-secret-token-456")).await;
+    assert_eq!(code, 200);
+    let (code, _) = send_http_request_with_auth(auth_addr, "POST", "/api/ops/reconcile", Some("{}"), Some("ro-secret-token-456")).await;
+    assert_eq!(code, 403);
+    // Admin token -> 200 on POST!
+    let (code, _) = send_http_request_with_auth(auth_addr, "POST", "/api/ops/reconcile", Some("{}"), Some("adm-secret-token-123")).await;
+    assert_eq!(code, 200);
+
+    auth_server.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+
 
 
 

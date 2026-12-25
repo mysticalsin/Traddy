@@ -40,6 +40,16 @@ pub struct RuleCard {
     pub reviewers: Vec<String>,
     pub status: RuleApprovalStatus,
     pub executable: bool,
+    #[serde(default)]
+    pub preconditions: Vec<String>,
+    #[serde(default)]
+    pub entry_criteria: Vec<String>,
+    #[serde(default)]
+    pub exit_criteria: Vec<String>,
+    #[serde(default)]
+    pub timeframe_scope: Vec<String>,
+    #[serde(default)]
+    pub instrument_scope: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +82,11 @@ impl RuleRegistry {
                     reviewers: vec!["team-b-icc-extractor".into(), "team-l-qa-auditor".into()],
                     status: RuleApprovalStatus::ApprovedVerified,
                     executable: true,
+                    preconditions: vec!["Closed Daily/H4/H1 bars with monotonic timestamps".into()],
+                    entry_criteria: vec!["Confirmed HH/HL or LL/LH directional sequence".into()],
+                    exit_criteria: vec!["Macro bias invalidated on body close beyond Original Creator".into()],
+                    timeframe_scope: vec!["D1".into(), "H4".into(), "H1".into()],
+                    instrument_scope: vec!["XAUUSD".into(), "XAGUSD".into(), "MNQ".into(), "US30".into(), "USDJPY".into()],
                 },
                 RuleCard {
                     id: "ICC-R02-NO-TRADE-ZONE".into(),
@@ -87,6 +102,11 @@ impl RuleRegistry {
                     reviewers: vec!["team-b-icc-extractor".into(), "team-l-qa-auditor".into()],
                     status: RuleApprovalStatus::ApprovedVerified,
                     executable: true,
+                    preconditions: vec!["Active structural range defined by prior swing high and swing low".into()],
+                    entry_criteria: vec!["None — strict WAIT posture while inside range".into()],
+                    exit_criteria: vec!["Abstention lifts only after closed 15M body-close BOS".into()],
+                    timeframe_scope: vec!["M15".into(), "M5".into()],
+                    instrument_scope: vec!["ALL".into()],
                 },
                 RuleCard {
                     id: "ICC-R03-15M-BODY-BOS".into(),
@@ -102,6 +122,11 @@ impl RuleRegistry {
                     reviewers: vec!["team-b-icc-extractor".into(), "team-l-qa-auditor".into()],
                     status: RuleApprovalStatus::ApprovedVerified,
                     executable: true,
+                    preconditions: vec!["Closed M15 candle".into(), "Confirmed causal swing high/low pivot".into()],
+                    entry_criteria: vec!["M15 candle body closes strictly beyond swing level (not wick-only)".into()],
+                    exit_criteria: vec!["Transitions wave FSM to BosWaitPullback".into()],
+                    timeframe_scope: vec!["M15".into()],
+                    instrument_scope: vec!["ALL".into()],
                 },
                 RuleCard {
                     id: "ICC-R04-FVG-CORRECTION".into(),
@@ -117,6 +142,11 @@ impl RuleRegistry {
                     reviewers: vec!["team-b-icc-extractor".into(), "team-l-qa-auditor".into()],
                     status: RuleApprovalStatus::ApprovedVerified,
                     executable: true,
+                    preconditions: vec!["Active Phase 1 Indication (ICC-R03)".into(), "Unmitigated 3-candle FVG or Discount/Premium zone".into()],
+                    entry_criteria: vec!["Price retraces into FVG / discount-premium zone without violating Original Creator".into()],
+                    exit_criteria: vec!["Transitions wave FSM to PullbackWaitChoch".into()],
+                    timeframe_scope: vec!["M15".into(), "M5".into()],
+                    instrument_scope: vec!["ALL".into()],
                 },
                 RuleCard {
                     id: "ICC-R05-5M-CHOCH-SESSION".into(),
@@ -132,6 +162,11 @@ impl RuleRegistry {
                     reviewers: vec!["team-b-icc-extractor".into(), "team-l-qa-auditor".into()],
                     status: RuleApprovalStatus::ApprovedVerified,
                     executable: true,
+                    preconditions: vec!["Active Phase 2 Correction (ICC-R04)".into(), "DST-aware London or NY volume window".into()],
+                    entry_criteria: vec!["Closed M5 body CHoCH in direction of Indication".into()],
+                    exit_criteria: vec!["Structural SL beyond Local Creator; TP1 partial + BE; TP2 runner".into()],
+                    timeframe_scope: vec!["M5".into()],
+                    instrument_scope: vec!["ALL".into()],
                 },
                 RuleCard {
                     id: "ICC-R06-RISK-COMMAND".into(),
@@ -147,6 +182,11 @@ impl RuleRegistry {
                     reviewers: vec!["team-b-icc-extractor".into(), "team-l-qa-auditor".into()],
                     status: RuleApprovalStatus::ApprovedVerified,
                     executable: true,
+                    preconditions: vec!["Authoritative RiskGate limits loaded and non-zero".into()],
+                    entry_criteria: vec!["Exact risk-unit sizing capped at 0.5%-1.0% equity".into()],
+                    exit_criteria: vec!["Partial 50%-70% at TP1, SL moved to BE, never widen SL".into()],
+                    timeframe_scope: vec!["ALL".into()],
+                    instrument_scope: vec!["ALL".into()],
                 },
                 RuleCard {
                     id: "SAMI-H01-TEMPETE-CALME".into(),
@@ -162,6 +202,11 @@ impl RuleRegistry {
                     reviewers: vec!["team-d-news".into()],
                     status: RuleApprovalStatus::HypothesisUserSupplied,
                     executable: false,
+                    preconditions: vec!["Point-in-time economic release vintage (no future leakage)".into()],
+                    entry_criteria: vec!["Context-only modifier; NEVER standalone entry trigger".into()],
+                    exit_criteria: vec!["Volatility blackout warning around high-impact releases".into()],
+                    timeframe_scope: vec!["M5".into(), "M15".into(), "H1".into()],
+                    instrument_scope: vec!["XAUUSD".into(), "MNQ".into(), "US30".into(), "USDJPY".into()],
                 },
                 RuleCard {
                     id: "CUE-U01-LEVEL-REACTION".into(),
@@ -177,6 +222,11 @@ impl RuleRegistry {
                     reviewers: vec![],
                     status: RuleApprovalStatus::UnverifiedMissingSource,
                     executable: false,
+                    preconditions: vec!["BLOCKED — Original WSA lessons unrecovered".into()],
+                    entry_criteria: vec![],
+                    exit_criteria: vec![],
+                    timeframe_scope: vec![],
+                    instrument_scope: vec![],
                 },
                 RuleCard {
                     id: "SCI-U01-MISSING".into(),
@@ -192,6 +242,11 @@ impl RuleRegistry {
                     reviewers: vec![],
                     status: RuleApprovalStatus::UnverifiedMissingSource,
                     executable: false,
+                    preconditions: vec!["BLOCKED — Original SCI course not located".into()],
+                    entry_criteria: vec![],
+                    exit_criteria: vec![],
+                    timeframe_scope: vec![],
+                    instrument_scope: vec![],
                 },
             ],
         }
@@ -215,5 +270,185 @@ impl RuleRegistry {
             .iter()
             .filter(|r| r.namespace == ns && r.status == RuleApprovalStatus::ApprovedVerified && r.executable)
             .collect()
+    }
+
+    /// Ingests an authorized local user-supplied Markdown/text note into strictly non-executable
+    /// `PendingHumanReview` draft `RuleCard`s with cryptographic SHA-256 provenance and exact line locators.
+    /// NEVER fabricates rules or auto-activates execution without dual human review.
+    pub fn ingest_local_document(
+        &mut self,
+        namespace: InstructorNamespace,
+        source_id: &str,
+        document_title: &str,
+        raw_text: &str,
+    ) -> Result<Vec<RuleCard>, String> {
+        use sha2::{Digest, Sha256};
+
+        let trimmed = raw_text.trim();
+        if trimmed.len() < 12 {
+            return Err("Document content too short; provide authorized notes/transcripts (>=12 chars).".into());
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(trimmed.as_bytes());
+        let sha_hex = hex::encode(hasher.finalize());
+        let short_sha = &sha_hex[..10];
+
+        let mut sections: Vec<(usize, usize, String, String)> = Vec::new();
+        let mut cur_heading = document_title.trim().to_string();
+        if cur_heading.is_empty() {
+            cur_heading = source_id.to_string();
+        }
+        let mut cur_start = 1usize;
+        let mut cur_lines: Vec<String> = Vec::new();
+
+        for (idx, line) in trimmed.lines().enumerate() {
+            let line_no = idx + 1;
+            let l = line.trim();
+            if l.starts_with('#') {
+                if !cur_lines.is_empty() {
+                    sections.push((cur_start, line_no.saturating_sub(1), cur_heading.clone(), cur_lines.join(" ")));
+                    cur_lines.clear();
+                }
+                cur_heading = l.trim_start_matches('#').trim().to_string();
+                cur_start = line_no;
+            } else if !l.is_empty() {
+                cur_lines.push(l.to_string());
+            }
+        }
+        if !cur_lines.is_empty() {
+            sections.push((cur_start, trimmed.lines().count(), cur_heading, cur_lines.join(" ")));
+        }
+        if sections.is_empty() {
+            return Err("No extractable non-empty text sections found in document.".into());
+        }
+
+        let ns_prefix = match namespace {
+            InstructorNamespace::Icc => "ICC",
+            InstructorNamespace::Sami => "SAMI",
+            InstructorNamespace::Sci => "SCI",
+            InstructorNamespace::CueBanks => "CUE",
+            InstructorNamespace::ResearchHypothesis => "HYP",
+        };
+        let mut added = Vec::new();
+        for (i, (start_ln, end_ln, heading, body)) in sections.into_iter().take(12).enumerate() {
+            let id = format!("{ns_prefix}-DRAFT-{short_sha}-{}", i + 1);
+            let excerpt: String = body.chars().take(360).collect();
+            let card = RuleCard {
+                id: id.clone(),
+                version: "0.1.0-draft".into(),
+                namespace,
+                title: format!("[DRAFT_PENDING_REVIEW] {heading}"),
+                source_id: source_id.trim().to_string(),
+                source_sha256: Some(sha_hex.clone()),
+                locator: format!("{source_id} lines {start_ln}-{end_ln}"),
+                summary: excerpt,
+                invalidation: "Draft pending dual-reviewer human verification before any rule execution.".into(),
+                contradictions: vec![],
+                reviewers: vec![],
+                status: RuleApprovalStatus::PendingHumanReview,
+                executable: false,
+                preconditions: vec!["Requires dual distinct reviewer approval before execution".into()],
+                entry_criteria: vec![],
+                exit_criteria: vec![],
+                timeframe_scope: vec![],
+                instrument_scope: vec![],
+            };
+            if let Some(slot) = self.rules.iter_mut().find(|r| r.id == id) {
+                *slot = card.clone();
+            } else {
+                self.rules.push(card.clone());
+            }
+            added.push(card);
+        }
+        Ok(added)
+    }
+
+    /// Dual-reviewer approval gate: transitions a `PendingHumanReview` / `HypothesisUserSupplied`
+    /// card to `ApprovedVerified` ONLY when `source_sha256` is present AND >= 2 distinct reviewers sign off.
+    pub fn review_rule_card(
+        &mut self,
+        rule_id: &str,
+        reviewer_id: &str,
+        approve: bool,
+        note: Option<&str>,
+    ) -> Result<RuleCard, String> {
+        let reviewer = reviewer_id.trim();
+        if reviewer.is_empty() {
+            return Err("reviewer_id cannot be empty".into());
+        }
+        let card = self
+            .rules
+            .iter_mut()
+            .find(|r| r.id == rule_id)
+            .ok_or_else(|| format!("unknown rule_id '{rule_id}'"))?;
+
+        if !approve {
+            card.status = RuleApprovalStatus::Deprecated;
+            card.executable = false;
+            if let Some(n) = note.filter(|s| !s.trim().is_empty()) {
+                card.contradictions.push(format!("Rejected by {reviewer}: {}", n.trim()));
+            }
+            return Ok(card.clone());
+        }
+
+        if card.source_sha256.is_none() {
+            return Err(format!(
+                "Cannot approve rule '{}' without verified source_sha256 provenance",
+                card.id
+            ));
+        }
+        if !card.reviewers.iter().any(|r| r.eq_ignore_ascii_case(reviewer)) {
+            card.reviewers.push(reviewer.to_string());
+        }
+        if card.reviewers.len() >= 2 {
+            card.status = RuleApprovalStatus::ApprovedVerified;
+            card.executable = true;
+            if card.title.starts_with("[DRAFT_PENDING_REVIEW] ") {
+                card.title = card.title.trim_start_matches("[DRAFT_PENDING_REVIEW] ").to_string();
+            }
+        } else {
+            card.status = RuleApprovalStatus::PendingHumanReview;
+            card.executable = false;
+        }
+        Ok(card.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wave16_local_doc_ingest_requires_dual_review_and_never_fabricates() {
+        let mut reg = RuleRegistry::seeded_from_verified_manifest();
+        let drafts = reg
+            .ingest_local_document(
+                InstructorNamespace::ResearchHypothesis,
+                "USER_NOTES_2026.md",
+                "London Liquidity Notes",
+                "# London Sweep\nWait for closed M15 body beyond London high before considering pullback.\n# Session Cut\nNever chase mid-range entries outside volume window.",
+            )
+            .unwrap();
+        assert_eq!(drafts.len(), 2);
+        assert!(drafts.iter().all(|d| !d.executable && d.status == RuleApprovalStatus::PendingHumanReview));
+        assert!(drafts[0].source_sha256.is_some());
+        assert!(drafts[0].locator.contains("lines "));
+
+        // First reviewer sign-off keeps card non-executable until second independent reviewer signs off
+        let r1 = reg.review_rule_card(&drafts[0].id, "reviewer-alpha", true, None).unwrap();
+        assert!(!r1.executable);
+        assert_eq!(r1.status, RuleApprovalStatus::PendingHumanReview);
+
+        // Duplicate same reviewer MUST NOT satisfy dual-review gate!
+        let r1_dup = reg.review_rule_card(&drafts[0].id, "reviewer-alpha", true, None).unwrap();
+        assert!(!r1_dup.executable);
+
+        // Second distinct reviewer promotes to ApprovedVerified
+        let r2 = reg.review_rule_card(&drafts[0].id, "reviewer-beta", true, None).unwrap();
+        assert!(r2.executable);
+        assert_eq!(r2.status, RuleApprovalStatus::ApprovedVerified);
+
+        // Missing-source SCI card can NEVER be approved even with reviewers!
+        assert!(reg.review_rule_card("SCI-U01-MISSING", "reviewer-alpha", true, None).is_err());
     }
 }

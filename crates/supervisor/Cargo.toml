@@ -32,6 +32,7 @@ uuid.workspace = true
 rusqlite.workspace = true
 chrono.workspace = true
 rayon.workspace = true
+hex.workspace = true
 
 
 

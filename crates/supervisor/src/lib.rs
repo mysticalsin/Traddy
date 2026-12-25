@@ -38,7 +38,10 @@ use traddy_adapter::{
     LocalPaperSimAdapter, MockMt5ReadOnlyAdapter, MockTopstepPolicyLockedAdapter,
     MtReadOnlySnapshot, RustReplaySignalRef, TradingViewPaperAlert,
 };
-use traddy_audit::AuditLedger;
+use traddy_audit::{
+    constant_time_eq, create_encrypted_wal_backup, verify_and_decrypt_wal_backup, AuditLedger,
+    EnvAndKeyringSecretStore, SecretStore,
+};
 use traddy_desktop::{desktop_capabilities, DesktopShellCapabilities};
 use traddy_domain::{
     classify_session, is_us_dst_utc, CliConfig, ExecutionConfig, ExecutionMode,
@@ -55,8 +58,10 @@ use traddy_inference::{
     CliInferenceRequest, GoogleSubscriptionTier, ModelRouter, PrivacyClass, WorkloadKind,
 };
 use traddy_market_data::{
-    generate_synthetic_icc_dataset, parse_ohlcv_csv, validate_bar_series_with_options,
-    ColumnarBars, DataQualityReport, MarketDigitalTwin, RawIngestManifest, TwinCheckpoint,
+    benchmark_columnar_formats, detect_bar_revisions, detect_corporate_action_splits,
+    generate_synthetic_icc_dataset, parse_ohlcv_csv, run_historical_sql_query,
+    validate_bar_series_with_options, ColumnarBars, DataQualityReport, MarketDigitalTwin,
+    RawIngestManifest, TwinCheckpoint,
 };
 use traddy_memory::{
     HindsightMemory, KnowledgeGraph, KnowledgeGraphSnapshot, MemoryBank, MemoryRecord, RecallQuery,
@@ -97,7 +102,7 @@ use traddy_strategy::{
         evaluate_ir_parity_with_trace, IrParityReport, IrParitySignal, StrategyIr, StrategyIrDiff,
     },
     news::{EventStudySummary, NewsIntelligenceEngine},
-    rules::RuleRegistry,
+    rules::{InstructorNamespace, RuleCard, RuleRegistry},
     wave::{
         run_wave_labeled_benchmark, RejectedSetup, WaveSetupProposal, WaveState, WaveStateMachine,
         WaveTransition,
@@ -106,7 +111,7 @@ use traddy_strategy::{
 
 /// Durable SQLite WAL store for supervisor safety flags (`kill_switch_engaged`),
 /// `ACTUAL_BROKER_IMPORT` fills, Ralph Loop orchestrator checkpoints, forward paper TV alerts,
-/// and read-only MetaTrader 4/5 account snapshots.
+/// read-only MetaTrader 4/5 account snapshots, raw ingest provenance manifests, and user-ingested draft rules.
 struct SupervisorStateStore {
     conn: Connection,
 }
@@ -164,10 +169,72 @@ impl SupervisorStateStore {
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT UNIQUE NOT NULL,
                 payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS raw_ingest_manifests (
+                dataset_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ingested_rule_cards (
+                rule_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL
             );",
         )
         .map_err(|e| e.to_string())?;
         Ok(Self { conn })
+    }
+
+    fn save_ingest_manifest(&self, manifest: &RawIngestManifest) {
+        if let Ok(json) = serde_json::to_string(manifest) {
+            let _ = self.conn.execute(
+                "INSERT INTO raw_ingest_manifests (dataset_id, payload_json) VALUES (?1, ?2)
+                 ON CONFLICT(dataset_id) DO UPDATE SET payload_json = excluded.payload_json",
+                params![manifest.dataset_id, json],
+            );
+        }
+    }
+
+    fn load_ingest_manifests(&self) -> Vec<RawIngestManifest> {
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT payload_json FROM raw_ingest_manifests ORDER BY rowid ASC")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    if let Ok(m) = serde_json::from_str::<RawIngestManifest>(&r) {
+                        out.push(m);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn save_rule_card(&self, card: &RuleCard) {
+        if let Ok(json) = serde_json::to_string(card) {
+            let _ = self.conn.execute(
+                "INSERT INTO ingested_rule_cards (rule_id, payload_json) VALUES (?1, ?2)
+                 ON CONFLICT(rule_id) DO UPDATE SET payload_json = excluded.payload_json",
+                params![card.id, json],
+            );
+        }
+    }
+
+    fn load_rule_cards(&self) -> Vec<RuleCard> {
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT payload_json FROM ingested_rule_cards ORDER BY rowid ASC")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    if let Ok(c) = serde_json::from_str::<RuleCard>(&r) {
+                        out.push(c);
+                    }
+                }
+            }
+        }
+        out
     }
 
     fn load_kill_switch(&self) -> bool {
@@ -578,6 +645,7 @@ pub struct ActualFillsSummary {
 
 pub struct SupervisorEngine {
     pub workspace_root: String,
+    pub data_dir_path: Option<String>,
     pub storage_mode: String,
     pub config_source: String,
     pub started_at: Instant,
@@ -983,7 +1051,7 @@ impl SupervisorEngine {
         let champion_registry = state_store.load_champion_registry();
         let initial_ir = StrategyIr::icc_canonical_v1();
 
-        let ingest_manifests: Vec<RawIngestManifest> = twins
+        let mut ingest_manifests: Vec<RawIngestManifest> = twins
             .iter()
             .map(|(sym, twin)| RawIngestManifest {
                 dataset_id: format!("DS-SYNTH-{sym}-{}", &twin.dataset_sha256[..8]),
@@ -1000,6 +1068,19 @@ impl SupervisorEngine {
                 is_clean: true,
             })
             .collect();
+        for saved_m in state_store.load_ingest_manifests() {
+            if !ingest_manifests.iter().any(|m| m.dataset_id == saved_m.dataset_id) {
+                ingest_manifests.push(saved_m);
+            }
+        }
+        let mut rules = rules;
+        for saved_r in state_store.load_rule_cards() {
+            if let Some(slot) = rules.rules.iter_mut().find(|r| r.id == saved_r.id) {
+                *slot = saved_r;
+            } else {
+                rules.rules.push(saved_r);
+            }
+        }
 
         // Run initial fail-closed synthetic broker ARIA observation check so supervisor health is live
         let init_q = twins
@@ -1084,6 +1165,7 @@ impl SupervisorEngine {
 
         Ok(Self {
             workspace_root: workspace_root.to_string(),
+            data_dir_path: data_dir.map(str::to_string),
             storage_mode,
             config_source,
             started_at: Instant::now(),
@@ -1193,7 +1275,7 @@ impl SupervisorEngine {
         let ds_sha = twin.dataset_sha256.clone();
         self.twins.insert(sym.clone(), twin);
         self.active_symbol = sym.clone();
-        self.ingest_manifests.push(RawIngestManifest {
+        let manifest = RawIngestManifest {
             dataset_id: format!("DS-CSV-{sym}-{}", &ds_sha[..ds_sha.len().min(8)]),
             symbol: sym.clone(),
             timeframe,
@@ -1210,7 +1292,9 @@ impl SupervisorEngine {
             dataset_sha256: ds_sha,
             is_synthetic,
             is_clean: report.is_clean,
-        });
+        };
+        self.state_store.save_ingest_manifest(&manifest);
+        self.ingest_manifests.push(manifest);
 
         let _ = self.audit.append(
             clock,
@@ -5967,7 +6051,655 @@ async fn post_settings(
     }))
 }
 
+// ============================================================================
+// Wave 16A: Parquet/Arrow Import, Read-Only SQL Analytics, Local Doc Ingest,
+// AEAD WAL Backup/Restore, Audit Retention, Broker Reconciliation & Scoped Auth
+// ============================================================================
+
+#[derive(Deserialize)]
+struct BinaryMarketImportReq {
+    symbol: Option<String>,
+    bytes_hex: String,
+    source_label: Option<String>,
+}
+
+fn ingest_columnar_into_supervisor(
+    guard: &mut SupervisorEngine,
+    col: ColumnarBars,
+    format_tag: &str,
+    source_label: &str,
+) -> Result<serde_json::Value, String> {
+    let sym = col.symbol.trim().to_uppercase();
+    guard
+        .instruments
+        .resolve(&sym)
+        .map_err(|e| format!("unresolved instrument '{sym}': {e}"))?;
+    let bars = col.to_candles(source_label).map_err(|e| e.to_string())?;
+    let report = validate_bar_series_with_options(&bars, None, 0, 3.0, None, 25.0);
+    if !report.is_clean {
+        return Err(format!(
+            "{format_tag} failed data quality gate (dup={}, non_mono={}, invalid={}, unclosed={}, rollover={})",
+            report.duplicate_count,
+            report.non_monotonic_count,
+            report.invalid_ohlc_count,
+            report.unclosed_count,
+            report.rollover_jump_count
+        ));
+    }
+    let is_equity_or_etf = matches!(sym.as_str(), "QQQ" | "SPY" | "IWM" | "DIA");
+    let split_report = detect_corporate_action_splits(&bars, is_equity_or_etf);
+    let revision_report = guard
+        .twins
+        .get(&sym)
+        .map(|existing| detect_bar_revisions(existing.all_m5_bars_for_sealed_audit(), &bars));
+
+    let bar_count = bars.len();
+    let tf = col.timeframe;
+    let mut twin = MarketDigitalTwin::new(&sym, bars, 0).map_err(|e| e.to_string())?;
+    let initial_cursor = if bar_count > 10 {
+        ((bar_count as f64) * 0.80).floor() as usize
+    } else {
+        bar_count.saturating_sub(1)
+    };
+    twin.seek_index(initial_cursor);
+    let clock = twin.virtual_clock_ms;
+    let ds_sha = twin.dataset_sha256.clone();
+    guard.twins.insert(sym.clone(), twin);
+    guard.active_symbol = sym.clone();
+    if let Ok(mut cache) = guard.pipeline_cache.lock() {
+        cache.clear();
+    }
+
+    let manifest = RawIngestManifest {
+        dataset_id: format!("DS-{format_tag}-{sym}-{}", &ds_sha[..ds_sha.len().min(8)]),
+        symbol: sym.clone(),
+        timeframe: tf,
+        source: source_label.to_string(),
+        license_metadata: "USER_AUTHORIZED_COLUMNAR_IMPORT".into(),
+        utc_offset_minutes: 0,
+        exchange_tz: "America/New_York".into(),
+        ingested_at_ms: clock,
+        bar_count,
+        dataset_sha256: ds_sha,
+        is_synthetic: false,
+        is_clean: report.is_clean && split_report.split_clean,
+    };
+    guard.state_store.save_ingest_manifest(&manifest);
+    guard.ingest_manifests.push(manifest.clone());
+    let _ = guard.audit.append(
+        clock,
+        "market-data-importer",
+        &format!("IMPORT_{format_tag}"),
+        &format!("Imported {bar_count} bars for {sym} via {format_tag} (WAL manifest persisted)"),
+        &serde_json::json!({
+            "dataset_id": manifest.dataset_id,
+            "split_clean": split_report.split_clean,
+        }),
+    );
+
+    Ok(serde_json::json!({
+        "status": format!("IMPORTED_{format_tag}"),
+        "manifest": manifest,
+        "data_quality": report,
+        "split_report": split_report,
+        "revision_report": revision_report,
+    }))
+}
+
+async fn post_market_import_parquet(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<BinaryMarketImportReq>,
+) -> impl IntoResponse {
+    let raw = match hex::decode(req.bytes_hex.trim()) {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": format!("invalid hex payload: {e}")})),
+            );
+        }
+    };
+    let mut col = match ColumnarBars::from_parquet_bytes(&raw) {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": e.to_string()})),
+            );
+        }
+    };
+    if let Some(s) = req.symbol.filter(|s| !s.trim().is_empty()) {
+        col.symbol = s.trim().to_uppercase();
+    }
+    let src = req.source_label.unwrap_or_else(|| "PARQUET_IMPORT".into());
+    let mut guard = lock_state(&st);
+    match ingest_columnar_into_supervisor(&mut guard, col, "PARQUET", &src) {
+        Ok(v) => (StatusCode::OK, Json(v)),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": e}))),
+    }
+}
+
+async fn post_market_import_arrow(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<BinaryMarketImportReq>,
+) -> impl IntoResponse {
+    let raw = match hex::decode(req.bytes_hex.trim()) {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": format!("invalid hex payload: {e}")})),
+            );
+        }
+    };
+    let mut col = match ColumnarBars::from_arrow_ipc_bytes(&raw) {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": e.to_string()})),
+            );
+        }
+    };
+    if let Some(s) = req.symbol.filter(|s| !s.trim().is_empty()) {
+        col.symbol = s.trim().to_uppercase();
+    }
+    let src = req.source_label.unwrap_or_else(|| "ARROW_IPC_IMPORT".into());
+    let mut guard = lock_state(&st);
+    match ingest_columnar_into_supervisor(&mut guard, col, "ARROW", &src) {
+        Ok(v) => (StatusCode::OK, Json(v)),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": e}))),
+    }
+}
+
+#[derive(Deserialize)]
+struct MarketSqlQueryReq {
+    symbol: Option<String>,
+    sql: String,
+    max_rows: Option<usize>,
+    include_format_benchmark: Option<bool>,
+}
+
+async fn post_market_query(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<MarketSqlQueryReq>,
+) -> impl IntoResponse {
+    let col = {
+        let guard = lock_state(&st);
+        let sym = match resolve_canonical_twin_symbol(&guard, req.symbol.as_deref()) {
+            Ok(s) => s,
+            Err(err) => return err.into_response(),
+        };
+        let Some(twin) = guard.twins.get(&sym) else {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+            )
+                .into_response();
+        };
+        // Strictly restrict SQL analytics to visible (non-future) bars so zero lookahead leakage occurs!
+        let vis = twin.visible_bars(Timeframe::M5);
+        ColumnarBars::from_candles(&sym, Timeframe::M5, &vis)
+    };
+    let sql_res = match run_historical_sql_query(&col, &req.sql, req.max_rows.unwrap_or(100)) {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": e.to_string()})),
+            )
+                .into_response();
+        }
+    };
+    let format_benchmark = if req.include_format_benchmark.unwrap_or(false) {
+        benchmark_columnar_formats(&col).ok()
+    } else {
+        None
+    };
+    Json(serde_json::json!({
+        "query_result": sql_res,
+        "format_benchmark": format_benchmark,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct LibraryIngestReq {
+    namespace: Option<String>,
+    source_id: String,
+    title: String,
+    content: String,
+}
+
+async fn post_library_ingest(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<LibraryIngestReq>,
+) -> impl IntoResponse {
+    let ns = match req
+        .namespace
+        .as_deref()
+        .unwrap_or("RESEARCH_HYPOTHESIS")
+        .trim()
+        .to_uppercase()
+        .as_str()
+    {
+        "ICC" => InstructorNamespace::Icc,
+        "SAMI" => InstructorNamespace::Sami,
+        "SCI" => InstructorNamespace::Sci,
+        "CUE_BANKS" | "CUEBANKS" => InstructorNamespace::CueBanks,
+        _ => InstructorNamespace::ResearchHypothesis,
+    };
+    let mut guard = lock_state(&st);
+    match guard
+        .rules
+        .ingest_local_document(ns, &req.source_id, &req.title, &req.content)
+    {
+        Ok(drafts) => {
+            for d in &drafts {
+                guard.state_store.save_rule_card(d);
+            }
+            let _ = guard.audit.append(
+                chrono::Utc::now().timestamp_millis(),
+                "library-ingest",
+                "LOCAL_DOC_INGESTED_DRAFT",
+                &format!(
+                    "Ingested {} non-executable DRAFT_PENDING_REVIEW card(s) from {}",
+                    drafts.len(),
+                    req.source_id
+                ),
+                &serde_json::json!({"namespace": ns, "draft_count": drafts.len()}),
+            );
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "INGESTED_DRAFT_PENDING_REVIEW",
+                    "draft_count": drafts.len(),
+                    "drafts": drafts,
+                    "rules": guard.rules.rules,
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": e})),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct LibraryRuleReviewReq {
+    rule_id: String,
+    reviewer_id: String,
+    approve: bool,
+    note: Option<String>,
+}
+
+async fn post_library_rule_review(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<LibraryRuleReviewReq>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    match guard
+        .rules
+        .review_rule_card(&req.rule_id, &req.reviewer_id, req.approve, req.note.as_deref())
+    {
+        Ok(updated) => {
+            guard.state_store.save_rule_card(&updated);
+            let _ = guard.audit.append(
+                chrono::Utc::now().timestamp_millis(),
+                &req.reviewer_id,
+                "RULE_REVIEWED",
+                &format!(
+                    "Rule {} reviewed by {} (approve={}, status={:?}, executable={})",
+                    updated.id, req.reviewer_id, req.approve, updated.status, updated.executable
+                ),
+                &serde_json::json!({"reviewers": updated.reviewers}),
+            );
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "REVIEW_RECORDED",
+                    "rule": updated,
+                    "rules": guard.rules.rules,
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({"error": e})),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct OpsBackupReq {
+    passphrase: String,
+}
+
+async fn post_ops_backup(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<OpsBackupReq>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Some(ref dir) = guard.data_dir_path {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for ent in entries.flatten() {
+                let p = ent.path();
+                if p.is_file() {
+                    let name = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    if name.ends_with(".db") || name.ends_with(".sqlite") {
+                        if let Ok(bytes) = std::fs::read(&p) {
+                            files.push((name, bytes));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if files.is_empty() {
+        let mem_snap = serde_json::json!({
+            "storage_mode": guard.storage_mode,
+            "active_symbol": guard.active_symbol,
+            "active_account_id": guard.active_account_id,
+            "kill_switch_engaged": guard.kill_switch_engaged,
+            "memory_records": guard.memory.export_all().len(),
+            "ingest_manifests": guard.ingest_manifests.len(),
+        });
+        files.push((
+            "in_memory_snapshot.json".into(),
+            serde_json::to_vec_pretty(&mem_snap).unwrap_or_default(),
+        ));
+    }
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    match create_encrypted_wal_backup(&files, &req.passphrase, now_ms) {
+        Ok(blob) => {
+            let blob_hex = hex::encode(&blob);
+            let _ = guard.audit.append(
+                now_ms,
+                "ops-backup",
+                "AEAD_BACKUP_CREATED",
+                &format!("Created RFC8439 ChaCha20-Poly1305 encrypted backup ({} files, {} bytes)", files.len(), blob.len()),
+                &serde_json::json!({"file_count": files.len(), "encrypted_bytes": blob.len()}),
+            );
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "ENCRYPTED_BACKUP_READY",
+                    "aead_algorithm": "RFC8439-ChaCha20-Poly1305",
+                    "file_count": files.len(),
+                    "encrypted_bytes": blob.len(),
+                    "backup_hex": blob_hex,
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": e.to_string()})),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct OpsRestoreVerifyReq {
+    passphrase: String,
+    backup_hex: String,
+}
+
+async fn post_ops_restore_verify(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<OpsRestoreVerifyReq>,
+) -> impl IntoResponse {
+    let raw = match hex::decode(req.backup_hex.trim()) {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": format!("invalid backup hex: {e}")})),
+            );
+        }
+    };
+    let mut guard = lock_state(&st);
+    match verify_and_decrypt_wal_backup(&raw, &req.passphrase) {
+        Ok((summary, _payload)) => {
+            let _ = guard.audit.append(
+                chrono::Utc::now().timestamp_millis(),
+                "ops-backup",
+                "AEAD_RESTORE_VERIFIED",
+                &format!("Verified AEAD backup ({} files, {} bytes)", summary.verified_files, summary.total_bytes),
+                &serde_json::json!({"verified_files": summary.verified_files}),
+            );
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "VERIFIED_AUTHENTICATED",
+                    "summary": summary,
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({
+                "status": "REJECTED_TAMPER_OR_WRONG_KEY",
+                "error": e.to_string(),
+            })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct OpsPruneAuditReq {
+    max_rows: Option<usize>,
+    max_age_days: Option<i64>,
+}
+
+async fn post_ops_prune_audit(
+    State(st): State<SharedSupervisor>,
+    Json(req): Json<OpsPruneAuditReq>,
+) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    let max_rows = req.max_rows.unwrap_or(5_000).max(10);
+    let max_age_ms = req.max_age_days.unwrap_or(90).max(1) * 86_400_000;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    match guard.audit.prune_retention(max_rows, max_age_ms, now_ms) {
+        Ok(rep) => {
+            let chain_ok = guard.audit.verify_chain().is_ok();
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "RETENTION_PRUNED",
+                    "report": rep,
+                    "anchored_chain_verified": chain_ok,
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": e.to_string()})),
+        ),
+    }
+}
+
+async fn post_ops_reconcile(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let mut guard = lock_state(&st);
+    let acct = guard.active_account_id.clone();
+    let internal_positions: Vec<_> = guard
+        .paper_broker
+        .list_positions()
+        .into_iter()
+        .filter(|p| p.account_id == acct)
+        .collect();
+    let internal_net_qty: Decimal = internal_positions.iter().map(|p| p.quantity).sum();
+    let mut mismatches: Vec<String> = Vec::new();
+    let mut compared_source = "NONE".to_string();
+
+    if let Some(obs) = guard.last_observation_snapshot.clone() {
+        if obs.account_alias == acct {
+            compared_source = format!("{:?}", obs.backend);
+            if (obs.open_position_qty - internal_net_qty).abs() > dec!(0.0001) {
+                mismatches.push(format!(
+                    "Position qty drift on {}: internal={} vs observed={}",
+                    acct, internal_net_qty, obs.open_position_qty
+                ));
+            }
+        }
+    }
+    if let Some(mt) = guard.mt_snapshots.last() {
+        compared_source = format!("MT_READONLY:{}", mt.adapter);
+        let mt_open = mt.open_orders as usize;
+        if mt_open != internal_positions.len() {
+            mismatches.push(format!(
+                "Open position count drift on {}: internal={} vs MT snapshot={}",
+                acct,
+                internal_positions.len(),
+                mt_open
+            ));
+        }
+    }
+
+    let status = if mismatches.is_empty() {
+        "RECONCILED_CLEAN"
+    } else {
+        "DRIFT_DETECTED_REVIEW_REQUIRED"
+    };
+    let _ = guard.audit.append(
+        chrono::Utc::now().timestamp_millis(),
+        "reconciliation-engine",
+        status,
+        &format!("Broker reconciliation on {} against {} -> {}", acct, compared_source, status),
+        &serde_json::json!({"mismatches": mismatches}),
+    );
+
+    Json(serde_json::json!({
+        "account_id": acct,
+        "status": status,
+        "compared_source": compared_source,
+        "internal_open_positions": internal_positions.len(),
+        "internal_total_qty": internal_net_qty,
+        "mismatches": mismatches,
+        "account_locked_unknown": guard.paper_broker.has_unknown_order(&acct),
+    }))
+}
+
+async fn get_ops_security_status(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+    let guard = lock_state(&st);
+    let store = EnvAndKeyringSecretStore::new("traddy-v8");
+    let auth_cfg = LoopbackAuthConfig::from_env();
+    let chain_verified_entries = guard.audit.verify_chain().ok();
+    Json(serde_json::json!({
+        "secret_store_backend": store.backend_name(),
+        "loopback_auth_enabled": auth_cfg.is_enforced(),
+        "revoked_token_count": auth_cfg.revoked_tokens.len(),
+        "aead_backup_algorithm": "RFC8439-ChaCha20-Poly1305",
+        "audit_chain_verified_entries": chain_verified_entries,
+        "storage_mode": guard.storage_mode,
+        "wal_persisted_manifests": guard.ingest_manifests.len(),
+        "allow_automated_live_submission": false,
+        "allow_live_proposals": guard.execution_config.allow_live_proposals,
+        "kill_switch_engaged": guard.kill_switch_engaged,
+    }))
+}
+
+/// Optional scoped Bearer auth policy for loopback API endpoints (`RESILIENCE_AND_SECURITY.md`).
+/// When both `admin_token` and `readonly_token` are `None`, local loopback runs friction-free;
+/// when configured, enforces constant-time token comparison, rejects revoked tokens (`401`),
+/// and restricts read-only tokens from mutating `POST`/`PUT`/`DELETE` routes (`403`).
+#[derive(Debug, Clone, Default)]
+pub struct LoopbackAuthConfig {
+    pub admin_token: Option<String>,
+    pub readonly_token: Option<String>,
+    pub revoked_tokens: Vec<String>,
+}
+
+impl LoopbackAuthConfig {
+    pub fn from_env() -> Self {
+        let store = EnvAndKeyringSecretStore::new("traddy-v8");
+        let revoked_tokens = store
+            .get_secret("TRADDY_REVOKED_TOKENS")
+            .map(|s| {
+                s.split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            admin_token: store.get_secret("TRADDY_API_TOKEN"),
+            readonly_token: store.get_secret("TRADDY_READONLY_TOKEN"),
+            revoked_tokens,
+        }
+    }
+
+    pub fn is_enforced(&self) -> bool {
+        self.admin_token.is_some() || self.readonly_token.is_some()
+    }
+}
+
+async fn scoped_loopback_auth_middleware(
+    axum::extract::State(cfg): axum::extract::State<Arc<LoopbackAuthConfig>>,
+    req: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if !cfg.is_enforced() || !req.uri().path().starts_with("/api/") || req.uri().path() == "/api/health" {
+        return next.run(req).await;
+    }
+    let auth_header = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let Some(token) = auth_header.strip_prefix("Bearer ").map(str::trim) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "missing Bearer token for protected loopback API"})),
+        )
+            .into_response();
+    };
+    if cfg
+        .revoked_tokens
+        .iter()
+        .any(|rev| constant_time_eq(rev.as_bytes(), token.as_bytes()))
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "token has been revoked"})),
+        )
+            .into_response();
+    }
+    let is_admin = cfg
+        .admin_token
+        .as_deref()
+        .is_some_and(|adm| constant_time_eq(adm.as_bytes(), token.as_bytes()));
+    let is_readonly = cfg
+        .readonly_token
+        .as_deref()
+        .is_some_and(|ro| constant_time_eq(ro.as_bytes(), token.as_bytes()));
+
+    if !is_admin && !is_readonly {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "invalid Bearer token"})),
+        )
+            .into_response();
+    }
+    if is_readonly && !is_admin && req.method() != axum::http::Method::GET {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "read-only token cannot invoke mutating API endpoint"})),
+        )
+            .into_response();
+    }
+    next.run(req).await
+}
+
 pub fn build_router(state: SharedSupervisor) -> Router {
+    build_router_with_auth_config(state, LoopbackAuthConfig::from_env())
+}
+
+pub fn build_router_with_auth_config(state: SharedSupervisor, auth_cfg: LoopbackAuthConfig) -> Router {
     let allowed_origins = [
         HeaderValue::from_static("http://127.0.0.1:8787"),
         HeaderValue::from_static("http://localhost:8787"),
@@ -5996,6 +6728,9 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/overview", get(get_overview))
         .route("/api/market", get(get_market))
         .route("/api/market/import-csv", post(post_market_import_csv))
+        .route("/api/market/import-parquet", post(post_market_import_parquet))
+        .route("/api/market/import-arrow", post(post_market_import_arrow))
+        .route("/api/market/query", post(post_market_query))
         .route("/api/market/export-columnar", get(get_market_export_columnar))
         .route("/api/market/export-arrow", get(get_market_export_arrow))
         .route("/api/market/export-parquet", get(get_market_export_parquet))
@@ -6028,6 +6763,13 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/observation/status", get(get_observation_status))
         .route("/api/observation/verify", post(post_observation_verify))
         .route("/api/library", get(get_library))
+        .route("/api/library/ingest", post(post_library_ingest))
+        .route("/api/library/rules/review", post(post_library_rule_review))
+        .route("/api/ops/backup", post(post_ops_backup))
+        .route("/api/ops/restore-verify", post(post_ops_restore_verify))
+        .route("/api/ops/prune-audit", post(post_ops_prune_audit))
+        .route("/api/ops/reconcile", post(post_ops_reconcile))
+        .route("/api/ops/security-status", get(get_ops_security_status))
         .route("/api/swarm", get(get_swarm))
         .route("/api/swarm/calibration", get(get_swarm_calibration))
         .route("/api/swarm/cli-test", post(post_swarm_cli_test))
@@ -6055,6 +6797,10 @@ pub fn build_router(state: SharedSupervisor) -> Router {
         .route("/api/orchestrator/run-iteration", post(post_orchestrator_run_iteration))
         .route("/ws/stream", get(ws_stream))
         .fallback_service(static_ui)
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(auth_cfg),
+            scoped_loopback_auth_middleware,
+        ))
         .layer(cors)
         .with_state(state)
 }

@@ -1626,5 +1626,473 @@ time,open,high,low,close,volume
         assert!(!vis_m1.is_empty());
         assert!(vis_m1.iter().all(|b| b.close_time_ms <= m1_twin.virtual_clock_ms));
     }
+
+    #[test]
+    fn wave16_parquet_arrow_to_candles_sql_analytics_splits_and_revisions() {
+        let bars = generate_synthetic_icc_dataset("QQQ", dec!(500.00), 120, 7);
+        let col = ColumnarBars::from_candles("QQQ", Timeframe::M5, &bars);
+
+        // 1. Round-trip Parquet & Arrow IPC back into validated Candles
+        let pq = col.to_parquet_bytes().unwrap();
+        let ipc = col.to_arrow_ipc_bytes().unwrap();
+        let from_pq = ColumnarBars::from_parquet_bytes(&pq).unwrap().to_candles("PARQUET_IMPORT").unwrap();
+        let from_ipc = ColumnarBars::from_arrow_ipc_bytes(&ipc).unwrap().to_candles("ARROW_IMPORT").unwrap();
+        assert_eq!(from_pq.len(), 120);
+        assert_eq!(from_ipc.len(), 120);
+        assert!(!from_pq[0].is_synthetic);
+
+        // 2. Bar-revision detector catches retroactive closed-bar mutation fail-closed
+        let mut revised = bars.clone();
+        revised[10].close += dec!(1.25);
+        let rev_rep = detect_bar_revisions(&bars, &revised);
+        assert_eq!(rev_rep.revised_bar_count, 1);
+        assert!(!rev_rep.revision_clean);
+
+        // 3. Unadjusted 2:1 equity/ETF split detector catches 50% overnight drop
+        let mut split_bars = bars.clone();
+        for b in &mut split_bars[60..] {
+            b.open *= dec!(0.5);
+            b.high *= dec!(0.5);
+            b.low *= dec!(0.5);
+            b.close *= dec!(0.5);
+        }
+        let split_rep = detect_corporate_action_splits(&split_bars, true);
+        assert_eq!(split_rep.suspected_split_count, 1);
+        assert!(!split_rep.split_clean);
+
+        // 4. Read-only SQL analytics over Parquet-decoded dataset (rejects mutating SQL!)
+        let sql_res = run_historical_sql_query(
+            &col,
+            "SELECT symbol, COUNT(*) AS n, ROUND(AVG(close), 2) AS avg_close, ROUND(MAX(high) - MIN(low), 2) AS span FROM bars GROUP BY symbol",
+            50,
+        )
+        .unwrap();
+        assert_eq!(sql_res.row_count, 1);
+        assert_eq!(sql_res.rows[0]["n"], serde_json::json!(120));
+        assert!(run_historical_sql_query(&col, "DROP TABLE bars", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM bars; DELETE FROM bars", 10).is_err());
+
+        // 5. Real 3-way columnar format benchmark (Parquet vs Arrow IPC vs TRDYCOL2)
+        let bench = benchmark_columnar_formats(&col).unwrap();
+        assert!(bench.parquet_bytes > 0);
+        assert!(bench.arrow_ipc_bytes > 0);
+        assert!(bench.trdycol2_bytes > 0);
+        assert_eq!(bench.row_count, 120);
+    }
 }
+
+impl ColumnarBars {
+    /// Converts Arrow/Parquet-decoded `ColumnarBars` back into canonical validated `Vec<Candle>`.
+    pub fn to_candles(&self, source_label: &str) -> Result<Vec<Candle>, MarketDataError> {
+        let mut out = Vec::with_capacity(self.len());
+        for i in 0..self.len() {
+            let to_dec = |v: f64, col: &str| -> Result<Decimal, MarketDataError> {
+                Decimal::from_f64_retain(v)
+                    .map(|d| d.round_dp(6))
+                    .ok_or_else(|| MarketDataError::Integrity(format!("non-finite {col} at row {i}")))
+            };
+            let c = Candle {
+                symbol: self.symbol.clone(),
+                timeframe: self.timeframe,
+                open_time_ms: self.open_times_ms[i],
+                close_time_ms: self.close_times_ms[i],
+                open: to_dec(self.opens[i], "open")?,
+                high: to_dec(self.highs[i], "high")?,
+                low: to_dec(self.lows[i], "low")?,
+                close: to_dec(self.closes[i], "close")?,
+                volume: to_dec(self.volumes[i].max(0.0), "volume")?,
+                spread_ticks: 0,
+                is_closed: true,
+                source: source_label.to_string(),
+                is_synthetic: false,
+            };
+            c.validate()
+                .map_err(|e| MarketDataError::Integrity(format!("row {i} invalid OHLCV: {e}")))?;
+            out.push(c);
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BarRevisionDetail {
+    pub open_time_ms: i64,
+    pub previous_close: String,
+    pub revised_close: String,
+    pub previous_volume: String,
+    pub revised_volume: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BarRevisionReport {
+    pub compared_bars: usize,
+    pub revised_bar_count: usize,
+    pub revision_clean: bool,
+    pub revisions: Vec<BarRevisionDetail>,
+}
+
+/// Detects retroactive OHLCV bar revisions across two snapshots of closed bars (`DATA_INFRASTRUCTURE.md`).
+pub fn detect_bar_revisions(previous: &[Candle], revised: &[Candle]) -> BarRevisionReport {
+    let mut prev_map = HashMap::with_capacity(previous.len());
+    for b in previous {
+        if b.is_closed {
+            prev_map.insert(b.open_time_ms, b);
+        }
+    }
+    let mut compared_bars = 0usize;
+    let mut revisions = Vec::new();
+    for b in revised {
+        if let Some(old) = prev_map.get(&b.open_time_ms) {
+            compared_bars += 1;
+            if old.open != b.open
+                || old.high != b.high
+                || old.low != b.low
+                || old.close != b.close
+                || old.volume != b.volume
+            {
+                revisions.push(BarRevisionDetail {
+                    open_time_ms: b.open_time_ms,
+                    previous_close: old.close.to_string(),
+                    revised_close: b.close.to_string(),
+                    previous_volume: old.volume.to_string(),
+                    revised_volume: b.volume.to_string(),
+                });
+            }
+        }
+    }
+    BarRevisionReport {
+        compared_bars,
+        revised_bar_count: revisions.len(),
+        revision_clean: revisions.is_empty(),
+        revisions,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuspectedSplitEvent {
+    pub bar_index: usize,
+    pub open_time_ms: i64,
+    pub prev_close: f64,
+    pub next_open: f64,
+    pub implied_ratio: f64,
+    pub suspected_action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CorporateActionSplitReport {
+    pub checked_bars: usize,
+    pub is_equity_or_etf: bool,
+    pub suspected_split_count: usize,
+    pub split_clean: bool,
+    pub events: Vec<SuspectedSplitEvent>,
+}
+
+/// Detects unadjusted corporate-action stock/ETF splits (e.g., 2:1, 3:1, 4:1, 5:1, 10:1 or reverse splits)
+/// where consecutive bar prices jump close to an integer split ratio (`DATA_INFRASTRUCTURE.md`).
+pub fn detect_corporate_action_splits(
+    candles: &[Candle],
+    is_equity_or_etf: bool,
+) -> CorporateActionSplitReport {
+    if !is_equity_or_etf || candles.len() < 2 {
+        return CorporateActionSplitReport {
+            checked_bars: candles.len(),
+            is_equity_or_etf,
+            suspected_split_count: 0,
+            split_clean: true,
+            events: Vec::new(),
+        };
+    }
+    const COMMON_RATIOS: [f64; 6] = [2.0, 3.0, 4.0, 5.0, 10.0, 20.0];
+    let mut events = Vec::new();
+    for i in 1..candles.len() {
+        let prev_c = candles[i - 1].close.to_f64().unwrap_or(0.0);
+        let next_o = candles[i].open.to_f64().unwrap_or(0.0);
+        if prev_c <= 0.0 || next_o <= 0.0 {
+            continue;
+        }
+        let ratio = (prev_c / next_o).max(next_o / prev_c);
+        for &target in &COMMON_RATIOS {
+            if (ratio - target).abs() / target <= 0.04 {
+                let direction = if prev_c > next_o {
+                    format!("{target:.0}:1 forward split (unadjusted)")
+                } else {
+                    format!("1:{target:.0} reverse split (unadjusted)")
+                };
+                events.push(SuspectedSplitEvent {
+                    bar_index: i,
+                    open_time_ms: candles[i].open_time_ms,
+                    prev_close: prev_c,
+                    next_open: next_o,
+                    implied_ratio: (ratio * 1000.0).round() / 1000.0,
+                    suspected_action: direction,
+                });
+                break;
+            }
+        }
+    }
+    CorporateActionSplitReport {
+        checked_bars: candles.len(),
+        is_equity_or_etf,
+        suspected_split_count: events.len(),
+        split_clean: events.is_empty(),
+        events,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoricalSqlQueryResult {
+    pub engine_used: String,
+    pub duckdb_cli_detected: bool,
+    pub query: String,
+    pub columns: Vec<String>,
+    pub row_count: usize,
+    pub elapsed_ms: f64,
+    pub rows: Vec<serde_json::Value>,
+}
+
+fn validate_readonly_select_sql(sql: &str) -> Result<String, MarketDataError> {
+    let trimmed = sql.trim().trim_end_matches(';').trim();
+    if trimmed.is_empty() {
+        return Err(MarketDataError::Integrity("SQL query cannot be empty".into()));
+    }
+    if trimmed.contains(';') {
+        return Err(MarketDataError::Integrity(
+            "multiple SQL statements separated by ';' are forbidden".into(),
+        ));
+    }
+    let upper = trimmed.to_uppercase();
+    if !(upper.starts_with("SELECT ") || upper.starts_with("WITH ")) {
+        return Err(MarketDataError::Integrity(
+            "only read-only SELECT / WITH queries are permitted".into(),
+        ));
+    }
+    for forbidden in [
+        "DROP ", "DELETE ", "INSERT ", "UPDATE ", "ALTER ", "CREATE ", "ATTACH ", "DETACH ",
+        "PRAGMA ", "REPLACE ", "COPY ", "INSTALL ", "LOAD ", "CALL ",
+    ] {
+        if upper.contains(forbidden) {
+            return Err(MarketDataError::Integrity(format!(
+                "forbidden mutating SQL keyword detected: {}",
+                forbidden.trim()
+            )));
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Executes read-only analytical SQL over a Parquet/Arrow-backed `ColumnarBars` dataset.
+/// Uses native `duckdb` CLI directly over exported Snappy Parquet when installed on host,
+/// otherwise uses an embedded in-memory SQLite SQL engine hydrated directly from decoded Parquet bytes.
+pub fn run_historical_sql_query(
+    bars: &ColumnarBars,
+    sql: &str,
+    max_rows: usize,
+) -> Result<HistoricalSqlQueryResult, MarketDataError> {
+    let clean_sql = validate_readonly_select_sql(sql)?;
+    let max_rows = max_rows.clamp(1, 500);
+    let t0 = std::time::Instant::now();
+
+    // Always verify round-trip Parquet materialization so SQL queries run against genuine Parquet artifacts.
+    let parquet_bytes = bars.to_parquet_bytes()?;
+    let duckdb_cli = std::process::Command::new("duckdb")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    if duckdb_cli {
+        let tmp_pq = std::env::temp_dir().join(format!(
+            "traddy_duckdb_{}_{}.parquet",
+            std::process::id(),
+            bars.len()
+        ));
+        if std::fs::write(&tmp_pq, &parquet_bytes).is_ok() {
+            let escaped_path = tmp_pq.to_string_lossy().replace('\'', "''");
+            let setup_sql = format!(
+                "CREATE TEMP VIEW bars AS SELECT '{}' AS symbol, '{:?}' AS timeframe, *, (high - low) AS bar_range, ABS(close - open) AS body_abs, (close >= open) AS is_bullish FROM read_parquet('{}'); SELECT * FROM ({}) AS _q LIMIT {};",
+                bars.symbol.replace('\'', "''"),
+                bars.timeframe,
+                escaped_path,
+                clean_sql,
+                max_rows
+            );
+            let out = std::process::Command::new("duckdb")
+                .args(["-json", "-c", &setup_sql])
+                .output();
+            let _ = std::fs::remove_file(&tmp_pq);
+            if let Ok(o) = out {
+                if o.status.success() {
+                    if let Ok(rows) = serde_json::from_slice::<Vec<serde_json::Value>>(&o.stdout) {
+                        let columns: Vec<String> = rows
+                            .first()
+                            .and_then(|r| r.as_object())
+                            .map(|m| m.keys().cloned().collect())
+                            .unwrap_or_default();
+                        return Ok(HistoricalSqlQueryResult {
+                            engine_used: "duckdb_native_parquet".into(),
+                            duckdb_cli_detected: true,
+                            query: clean_sql,
+                            columns,
+                            row_count: rows.len(),
+                            elapsed_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+                            rows,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Embedded in-memory SQL engine hydrated from decoded Apache Parquet batches.
+    let decoded = ColumnarBars::from_parquet_bytes(&parquet_bytes)?;
+    let conn = rusqlite::Connection::open_in_memory()
+        .map_err(|e| MarketDataError::Integrity(format!("SQL engine init: {e}")))?;
+    conn.execute_batch(
+        "CREATE TABLE bars (
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            open_time_ms INTEGER NOT NULL,
+            close_time_ms INTEGER NOT NULL,
+            open REAL NOT NULL,
+            high REAL NOT NULL,
+            low REAL NOT NULL,
+            close REAL NOT NULL,
+            volume REAL NOT NULL,
+            session TEXT NOT NULL,
+            bar_range REAL NOT NULL,
+            body_abs REAL NOT NULL,
+            is_bullish INTEGER NOT NULL
+        );
+        CREATE INDEX idx_bars_time ON bars(open_time_ms);",
+    )
+    .map_err(|e| MarketDataError::Integrity(format!("SQL schema init: {e}")))?;
+
+    {
+        let mut ins = conn
+            .prepare_cached(
+                "INSERT INTO bars (symbol, timeframe, open_time_ms, close_time_ms, open, high, low, close, volume, session, bar_range, body_abs, is_bullish)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            )
+            .map_err(|e| MarketDataError::Integrity(format!("SQL insert prep: {e}")))?;
+        let tf_str = format!("{:?}", decoded.timeframe);
+        for i in 0..decoded.len() {
+            let sess = format!("{:?}", traddy_domain::classify_session(decoded.close_times_ms[i]));
+            let range = decoded.highs[i] - decoded.lows[i];
+            let body = (decoded.closes[i] - decoded.opens[i]).abs();
+            let bull = i64::from(decoded.closes[i] >= decoded.opens[i]);
+            ins.execute(rusqlite::params![
+                decoded.symbol,
+                tf_str,
+                decoded.open_times_ms[i],
+                decoded.close_times_ms[i],
+                decoded.opens[i],
+                decoded.highs[i],
+                decoded.lows[i],
+                decoded.closes[i],
+                decoded.volumes[i],
+                sess,
+                range,
+                body,
+                bull,
+            ])
+            .map_err(|e| MarketDataError::Integrity(format!("SQL insert row {i}: {e}")))?;
+        }
+    }
+
+    let wrapped_sql = format!("SELECT * FROM ({clean_sql}) LIMIT {max_rows}");
+    let mut stmt = conn
+        .prepare(&wrapped_sql)
+        .map_err(|e| MarketDataError::Integrity(format!("SQL syntax error: {e}")))?;
+    let columns: Vec<String> = stmt.column_names().into_iter().map(str::to_string).collect();
+    let col_count = columns.len();
+    let mut rows_out = Vec::new();
+    let mut qrows = stmt
+        .query([])
+        .map_err(|e| MarketDataError::Integrity(format!("SQL execution error: {e}")))?;
+    while let Some(r) = qrows
+        .next()
+        .map_err(|e| MarketDataError::Integrity(format!("SQL row fetch: {e}")))?
+    {
+        let mut obj = serde_json::Map::new();
+        for (idx, col_name) in columns.iter().enumerate().take(col_count) {
+            let val = match r.get_ref(idx) {
+                Ok(rusqlite::types::ValueRef::Null) => serde_json::Value::Null,
+                Ok(rusqlite::types::ValueRef::Integer(i)) => serde_json::json!(i),
+                Ok(rusqlite::types::ValueRef::Real(f)) => serde_json::json!(f),
+                Ok(rusqlite::types::ValueRef::Text(t)) => {
+                    serde_json::json!(String::from_utf8_lossy(t).to_string())
+                }
+                Ok(rusqlite::types::ValueRef::Blob(b)) => serde_json::json!(hex::encode(b)),
+                Err(_) => serde_json::Value::Null,
+            };
+            obj.insert(col_name.clone(), val);
+        }
+        rows_out.push(serde_json::Value::Object(obj));
+    }
+
+    Ok(HistoricalSqlQueryResult {
+        engine_used: "embedded_sql_over_parquet_batches".into(),
+        duckdb_cli_detected: duckdb_cli,
+        query: clean_sql,
+        columns,
+        row_count: rows_out.len(),
+        elapsed_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
+        rows: rows_out,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ColumnarFormatBenchmark {
+    pub symbol: String,
+    pub row_count: usize,
+    pub parquet_bytes: usize,
+    pub parquet_encode_ms: f64,
+    pub parquet_decode_ms: f64,
+    pub arrow_ipc_bytes: usize,
+    pub arrow_ipc_encode_ms: f64,
+    pub arrow_ipc_decode_ms: f64,
+    pub trdycol2_bytes: usize,
+    pub trdycol2_encode_ms: f64,
+    pub trdycol2_decode_ms: f64,
+}
+
+/// Benchmarks real encode/decode throughput & byte footprints across Parquet (Snappy), Arrow IPC, and TRDYCOL2.
+pub fn benchmark_columnar_formats(bars: &ColumnarBars) -> Result<ColumnarFormatBenchmark, MarketDataError> {
+    let t0 = std::time::Instant::now();
+    let pq = bars.to_parquet_bytes()?;
+    let pq_enc = t0.elapsed().as_secs_f64() * 1000.0;
+    let t1 = std::time::Instant::now();
+    let _ = ColumnarBars::from_parquet_bytes(&pq)?;
+    let pq_dec = t1.elapsed().as_secs_f64() * 1000.0;
+
+    let t2 = std::time::Instant::now();
+    let ipc = bars.to_arrow_ipc_bytes()?;
+    let ipc_enc = t2.elapsed().as_secs_f64() * 1000.0;
+    let t3 = std::time::Instant::now();
+    let _ = ColumnarBars::from_arrow_ipc_bytes(&ipc)?;
+    let ipc_dec = t3.elapsed().as_secs_f64() * 1000.0;
+
+    let t4 = std::time::Instant::now();
+    let col2 = bars.to_binary_bytes();
+    let col2_enc = t4.elapsed().as_secs_f64() * 1000.0;
+    let t5 = std::time::Instant::now();
+    let _ = ColumnarBars::from_binary_bytes(&col2)?;
+    let col2_dec = t5.elapsed().as_secs_f64() * 1000.0;
+
+    let r3 = |v: f64| (v * 1000.0).round() / 1000.0;
+    Ok(ColumnarFormatBenchmark {
+        symbol: bars.symbol.clone(),
+        row_count: bars.len(),
+        parquet_bytes: pq.len(),
+        parquet_encode_ms: r3(pq_enc),
+        parquet_decode_ms: r3(pq_dec),
+        arrow_ipc_bytes: ipc.len(),
+        arrow_ipc_encode_ms: r3(ipc_enc),
+        arrow_ipc_decode_ms: r3(ipc_dec),
+        trdycol2_bytes: col2.len(),
+        trdycol2_encode_ms: r3(col2_enc),
+        trdycol2_decode_ms: r3(col2_dec),
+    })
+}
+
 

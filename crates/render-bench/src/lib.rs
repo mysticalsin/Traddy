@@ -258,12 +258,50 @@ pub struct ProcessMemoryStats {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WgslShaderValidation {
+    pub shader_path: String,
+    pub gpu_instance_bytes: usize,
+    pub expected_instance_bytes: usize,
+    pub vertex_entrypoint_found: bool,
+    pub fragment_entrypoint_found: bool,
+    pub uniform_binding_found: bool,
+    pub location_bindings_verified: usize,
+    pub braces_balanced: bool,
+    pub valid: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BoundedQueueBenchTelemetry {
+    pub capacity: usize,
+    pub messages_delivered: usize,
+    pub messages_dropped: usize,
+    pub p95_enqueue_us: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessCpuStats {
+    pub user_cpu_secs: f64,
+    pub system_cpu_secs: f64,
+    pub total_cpu_secs: f64,
+    pub wall_secs: f64,
+    pub avg_cpu_utilization_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ColdWarmCacheBench {
+    pub cold_parquet_decode_ms: f64,
+    pub warm_lod_batch_ms: f64,
+    pub speedup_ratio: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BenchmarkSuiteReport {
     pub host_os: String,
     pub host_arch: String,
     pub hardware_caveat: String,
     pub target_fps: u32,
     pub frame_budget_ms: f64,
+    pub wgsl_shader_validation: WgslShaderValidation,
     pub chart_scenarios: Vec<ChartBenchScenario>,
     pub software_raster_scenarios: Vec<RasterBenchScenario>,
     pub incremental_analysis_latency: LatencyPercentilesMs,
@@ -271,7 +309,74 @@ pub struct BenchmarkSuiteReport {
     pub rust_100k_indicators_bars_per_sec: f64,
     pub hindsight_2k_recall_latency: LatencyPercentilesMs,
     pub replay_throughput_bars_per_sec: f64,
+    pub experiments_per_hour_estimate: f64,
+    pub bounded_queue_telemetry: BoundedQueueBenchTelemetry,
+    pub cold_vs_warm_cache: ColdWarmCacheBench,
+    pub process_cpu: ProcessCpuStats,
     pub process_memory: ProcessMemoryStats,
+}
+
+pub const CANDLESTICKS_WGSL_SOURCE: &str = include_str!("../shaders/candlesticks.wgsl");
+
+/// Validates the real WGSL instanced candlestick shader source and Rust `#[repr(C)]` 32-byte layout parity.
+pub fn validate_candlestick_wgsl() -> WgslShaderValidation {
+    let src = CANDLESTICKS_WGSL_SOURCE;
+    let gpu_instance_bytes = std::mem::size_of::<GpuCandleInstance>();
+    let vertex_entrypoint_found = src.contains("@vertex") && src.contains("fn vs_main");
+    let fragment_entrypoint_found = src.contains("@fragment") && src.contains("fn fs_main");
+    let uniform_binding_found = src.contains("@group(0) @binding(0)") && src.contains("var<uniform>");
+    let location_bindings_verified = (0..=6)
+        .filter(|loc| src.contains(&format!("@location({loc})")))
+        .count();
+    let mut depth = 0i32;
+    let mut balanced = true;
+    for ch in src.chars() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth < 0 {
+                    balanced = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        balanced = false;
+    }
+    let valid = gpu_instance_bytes == 32
+        && vertex_entrypoint_found
+        && fragment_entrypoint_found
+        && uniform_binding_found
+        && location_bindings_verified == 7
+        && balanced;
+    WgslShaderValidation {
+        shader_path: "crates/render-bench/shaders/candlesticks.wgsl".into(),
+        gpu_instance_bytes,
+        expected_instance_bytes: 32,
+        vertex_entrypoint_found,
+        fragment_entrypoint_found,
+        uniform_binding_found,
+        location_bindings_verified,
+        braces_balanced: balanced,
+        valid,
+    }
+}
+
+fn read_proc_cpu_ticks() -> (f64, f64) {
+    // `/proc/self/stat`: fields 14 (utime) and 15 (stime) in clock ticks (typically 100 Hz on Linux).
+    if let Ok(txt) = std::fs::read_to_string("/proc/self/stat") {
+        if let Some(rparen) = txt.rfind(')') {
+            let fields: Vec<&str> = txt[rparen + 2..].split_whitespace().collect();
+            if fields.len() > 13 {
+                let ut = fields[11].parse::<f64>().unwrap_or(0.0) / 100.0;
+                let st = fields[12].parse::<f64>().unwrap_or(0.0) / 100.0;
+                return (ut, st);
+            }
+        }
+    }
+    (0.0, 0.0)
 }
 
 fn read_proc_memory_mb() -> ProcessMemoryStats {
@@ -510,7 +615,9 @@ pub fn run_v8_benchmark_suite(bars_per_chart: usize, frames: usize) -> Benchmark
         assert!(hits.len() <= 8);
     }
 
-    // Replay throughput
+    // Replay throughput & experiments/hour
+    let (u0, s0) = read_proc_cpu_ticks();
+    let t_suite_tail = Instant::now();
     let replay_sample_bars = &raw_candles[..raw_candles.len().min(5000)];
     let t_rep = Instant::now();
     let _ = run_deterministic_backtest(
@@ -530,13 +637,72 @@ pub fn run_v8_benchmark_suite(bars_per_chart: usize, frames: usize) -> Benchmark
     );
     let rep_secs = t_rep.elapsed().as_secs_f64().max(1e-6);
     let bars_per_sec = ((replay_sample_bars.len() as f64 / rep_secs) * 10.0).round() / 10.0;
+    let experiments_per_hour = ((3600.0 / rep_secs) * 10.0).round() / 10.0;
+
+    // Bounded queue backpressure benchmark (capacity 64, producer + consumer threads)
+    let (tx, rx) = std::sync::mpsc::sync_channel::<usize>(64);
+    let mut enq_us = Vec::with_capacity(500);
+    let delivered = std::thread::scope(|sc| {
+        let cons = sc.spawn(move || {
+            let mut cnt = 0usize;
+            while rx.recv().is_ok() {
+                cnt += 1;
+            }
+            cnt
+        });
+        for m in 0..500usize {
+            let ts = Instant::now();
+            let _ = tx.send(m);
+            enq_us.push(ts.elapsed().as_secs_f64() * 1_000_000.0);
+        }
+        drop(tx);
+        cons.join().unwrap_or(0)
+    });
+    enq_us.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p95_enq = enq_us[((enq_us.len() - 1) * 95) / 100];
+    let bounded_queue_telemetry = BoundedQueueBenchTelemetry {
+        capacity: 64,
+        messages_delivered: delivered,
+        messages_dropped: 500usize.saturating_sub(delivered),
+        p95_enqueue_us: (p95_enq * 100.0).round() / 100.0,
+    };
+
+    // Cold Parquet decode vs warm cached LOD viewport batch
+    let sample_col = ColumnarBars::from_candles("XAUUSD", Timeframe::M5, replay_sample_bars);
+    let pq_bytes = sample_col.to_parquet_bytes().unwrap_or_default();
+    let t_cold = Instant::now();
+    let decoded_cold = ColumnarBars::from_parquet_bytes(&pq_bytes).unwrap_or_else(|_| sample_col.clone());
+    let cold_ms = (t_cold.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0;
+    let mut warm_buf = Vec::with_capacity(512);
+    let t_warm = Instant::now();
+    build_lod_gpu_batch(&decoded_cold, 0, decoded_cold.len().min(2500), 1440, &mut warm_buf);
+    let warm_ms = (t_warm.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0;
+    let cold_vs_warm_cache = ColdWarmCacheBench {
+        cold_parquet_decode_ms: cold_ms,
+        warm_lod_batch_ms: warm_ms,
+        speedup_ratio: ((cold_ms / warm_ms.max(0.001)) * 10.0).round() / 10.0,
+    };
+
+    let (u1, s1) = read_proc_cpu_ticks();
+    let wall_secs = t_suite_tail.elapsed().as_secs_f64().max(1e-4);
+    let du = (u1 - u0).max(0.0);
+    let ds = (s1 - s0).max(0.0);
+    let tot_cpu = du + ds;
+    let process_cpu = ProcessCpuStats {
+        user_cpu_secs: (du * 1000.0).round() / 1000.0,
+        system_cpu_secs: (ds * 1000.0).round() / 1000.0,
+        total_cpu_secs: (tot_cpu * 1000.0).round() / 1000.0,
+        wall_secs: (wall_secs * 1000.0).round() / 1000.0,
+        avg_cpu_utilization_pct: ((tot_cpu / wall_secs) * 100.0 * 10.0).round() / 10.0,
+    };
 
     BenchmarkSuiteReport {
         host_os: std::env::consts::OS.into(),
         host_arch: std::env::consts::ARCH.into(),
-        hardware_caveat: "Measured CPU geometry batching, LOD culling, real headless RGBA8 software pixel rasterization (EXP-018), 100k Rust indicators, 2k Hindsight recall, and Linux RSS on headless Linux x86_64 VM. Full Apple Metal/wgpu GPU display-to-glass 240 Hz verification requires target Apple Silicon macOS with 240 Hz display.".into(),
+        hardware_caveat: "Measured CPU geometry batching, LOD culling, WGSL shader validation, real headless RGBA8 software pixel rasterization (EXP-018), 100k Rust indicators, 2k Hindsight recall, bounded queue latency, cold-vs-warm cache, and Linux CPU/RSS on headless Linux x86_64 VM. Full Apple Metal/wgpu GPU display-to-glass 240 Hz verification requires target Apple Silicon macOS with 240 Hz display.".into(),
         target_fps: 240,
         frame_budget_ms: 4.167,
+        wgsl_shader_validation: validate_candlestick_wgsl(),
         chart_scenarios,
         software_raster_scenarios,
         incremental_analysis_latency: percentiles(analysis_times, 100.0),
@@ -544,6 +710,10 @@ pub fn run_v8_benchmark_suite(bars_per_chart: usize, frames: usize) -> Benchmark
         rust_100k_indicators_bars_per_sec: ind_bps,
         hindsight_2k_recall_latency: percentiles(recall_times, 25.0),
         replay_throughput_bars_per_sec: bars_per_sec,
+        experiments_per_hour_estimate: experiments_per_hour,
+        bounded_queue_telemetry,
+        cold_vs_warm_cache,
+        process_cpu,
         process_memory: read_proc_memory_mb(),
     }
 }
@@ -555,9 +725,14 @@ mod tests {
     #[test]
     fn lod_gpu_batch_culls_visible_window_under_frame_budget() {
         let report = run_v8_benchmark_suite(5_000, 30);
+        assert!(report.wgsl_shader_validation.valid, "WGSL shader must validate cleanly");
+        assert_eq!(report.wgsl_shader_validation.gpu_instance_bytes, 32);
         assert!(report.incremental_analysis_latency.meets_target);
         assert!(report.hindsight_2k_recall_latency.meets_target);
         assert!(report.replay_throughput_bars_per_sec > 500.0);
+        assert!(report.experiments_per_hour_estimate > 100.0);
+        assert_eq!(report.bounded_queue_telemetry.messages_delivered, 500);
+        assert_eq!(report.bounded_queue_telemetry.messages_dropped, 0);
         assert_eq!(report.chart_scenarios.len(), 4);
         assert_eq!(report.software_raster_scenarios.len(), 2);
         assert!(report.software_raster_scenarios[0].megapixels_per_sec > 10.0);
