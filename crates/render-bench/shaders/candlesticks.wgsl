@@ -57,7 +57,7 @@ fn vs_main(
     if (quad_idx == 1u || quad_idx == 2u || quad_idx == 4u) {
         ux = 0.5;
     }
-    if (quad_idx == 2u || quad_idx == 3u || quad_idx == 5u) {
+    if (quad_idx == 2u || quad_idx == 4u || quad_idx == 5u) {
         uy = 1.0;
     }
 

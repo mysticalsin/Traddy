@@ -1061,9 +1061,23 @@ export async function handleMcpRequest(
     if (rpc.method === "tools/call") {
       const params = (rpc.params && typeof rpc.params === "object" ? rpc.params : {}) as Record<string, unknown>;
       const toolName = typeof params.name === "string" ? params.name : "";
-      const args = (params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
-        ? params.arguments
-        : {}) as Record<string, unknown>;
+      if (
+        params.arguments !== undefined &&
+        (typeof params.arguments !== "object" || params.arguments === null || Array.isArray(params.arguments))
+      ) {
+        return jsonRpcError(
+          rpcId,
+          -32602,
+          "params.arguments must be a plain JSON object when provided",
+          {
+            error_code: "SCHEMA_VALIDATION_FAILED",
+            audit_id: auditId,
+            http_status: 400,
+          },
+          400,
+        );
+      }
+      const args = (params.arguments ?? {}) as Record<string, unknown>;
       const meta = (params._meta && typeof params._meta === "object" ? params._meta : {}) as Record<string, unknown>;
       const tenantId =
         (typeof meta.tenant_id === "string" && meta.tenant_id) ||

@@ -256,6 +256,16 @@ impl PaperBroker {
         Self::init(conn, starting_cash_usd)
     }
 
+    /// Flushes and truncates the SQLite WAL sidecar into the main `.db` file prior to snapshotting/backup.
+    pub fn checkpoint_wal(&self) -> Result<(), PaperBrokerError> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                let _busy: i64 = r.get(0)?;
+                Ok(())
+            })
+            .map_err(|e| PaperBrokerError::Storage(format!("wal_checkpoint failed: {e}")))
+    }
+
     fn init(conn: Connection, starting_cash_usd: Decimal) -> Result<Self, PaperBrokerError> {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS paper_orders (
@@ -1255,17 +1265,14 @@ impl PaperBroker {
                 };
                 let notional = inst.notional_usd(fill_px, fill_qty);
                 let comm = ((notional * commission_bps) / dec!(10000)).round_dp(2);
-                let slip_cost = if matches!(ord.order_type, OrderType::Limit) {
-                    Decimal::ZERO
-                } else {
-                    (Decimal::from(slippage_ticks.max(0)) * inst.tick_value_usd * fill_qty).round_dp(2)
-                };
+                // NOTE: Market & Stop `fill_px` ALREADY embed exact adverse `+/- slip_px` above;
+                // passing `Decimal::ZERO` here avoids double-charging slippage in cash & PnL.
                 let (updated_ord, _pos) = self.apply_fill_and_open_position(
                     &ord_id,
                     fill_qty,
                     fill_px,
                     comm,
-                    slip_cost,
+                    Decimal::ZERO,
                     bar.close_time_ms,
                 )?;
                 touched_accounts.insert(updated_ord.account_id.clone());
@@ -1282,12 +1289,22 @@ impl PaperBroker {
                     order_or_position_id: updated_ord.order_id.clone(),
                     quantity: fill_qty,
                     price: fill_px.round_dp(4),
-                    realized_pnl_usd: -(comm + slip_cost),
-                    costs_usd: comm + slip_cost,
+                    realized_pnl_usd: -comm,
+                    costs_usd: comm,
                     gap_through_slippage: gapped,
                     detail: format!(
-                        "{} {} {} @ {} (filled {}/{})",
-                        ev_type, fill_qty, bar.symbol, fill_px, updated_ord.filled_qty, updated_ord.requested_qty
+                        "{} {} {} @ {} (filled {}/{}{})",
+                        ev_type,
+                        fill_qty,
+                        bar.symbol,
+                        fill_px,
+                        updated_ord.filled_qty,
+                        updated_ord.requested_qty,
+                        if matches!(ord.order_type, OrderType::Limit) || slippage_ticks <= 0 {
+                            String::new()
+                        } else {
+                            format!(", incl {}t price slip", slippage_ticks)
+                        }
                     ),
                 });
             }
@@ -2156,5 +2173,117 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn market_and_stop_bar_fills_charge_slippage_once_not_twice() {
+        let reg = InstrumentRegistry::canonical();
+        let xau = reg.resolve("XAUUSD").unwrap(); // tick_size = 0.01, tick_value_usd = 1.00 per lot
+        let mut broker = PaperBroker::open_in_memory(dec!(100000)).unwrap();
+
+        // Resting Market BUY 1.00 lot XAUUSD with 0 commission, 2 ticks slippage, 0 spread
+        broker
+            .submit_resting_order(
+                "slip-once-mkt-1",
+                "SLIP-ACCT",
+                "XAUUSD",
+                Side::Buy,
+                OrderType::Market,
+                None,
+                dec!(1.00),
+                dec!(2640.00),
+                dec!(2680.00),
+                "EV-SLIP-1",
+                1_700_000_000_000,
+            )
+            .unwrap();
+
+        let bar = Candle {
+            symbol: "XAUUSD".into(),
+            timeframe: Timeframe::M5,
+            open_time_ms: 1_700_000_000_000,
+            close_time_ms: 1_700_000_300_000,
+            open: dec!(2650.00),
+            high: dec!(2652.00),
+            low: dec!(2649.00),
+            close: dec!(2650.00),
+            volume: dec!(1000),
+            spread_ticks: 2, // half_spread = 1 tick ($0.01)
+            is_closed: true,
+            is_synthetic: true,
+            source: "TEST".into(),
+        };
+        let evs = broker
+            .process_closed_bar(&bar, xau, Decimal::ZERO, 2, true)
+            .unwrap();
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].event_type, "MARKET_FILL");
+        // Fill price embeds 1-tick half_spread ($0.01) + 2-tick slippage ($0.02): 2650.03
+        assert_eq!(evs[0].price, dec!(2650.03));
+        // Cash MUST NOT be separately charged $2.00 on top of the slipped entry price!
+        assert_eq!(evs[0].costs_usd, Decimal::ZERO);
+        assert_eq!(broker.account_metrics_for("SLIP-ACCT").cash_usd, dec!(100000.00));
+
+        // Close flat at unslipped 2650.00 with 0 exit slippage & 0 commission -> realized loss MUST be exactly -$3.00 (1x half_spread + 1x slip, NOT -$5.00!)
+        let pos_id = broker.list_positions()[0].position_id.clone();
+        let flat_quote = Quote {
+            symbol: "XAUUSD".into(),
+            bid: dec!(2650.00),
+            ask: dec!(2650.00),
+            event_time_ms: 1_700_000_310_000,
+            ingestion_time_ms: 1_700_000_310_000,
+            source: "TEST".into(),
+            is_synthetic: true,
+        };
+        let close_ev = broker
+            .close_position_market(&pos_id, &flat_quote, xau, Decimal::ZERO, 0, 1_700_000_310_000)
+            .unwrap();
+        assert_eq!(close_ev.realized_pnl_usd, dec!(-3.00));
+        assert_eq!(broker.account_metrics_for("SLIP-ACCT").cash_usd, dec!(99997.00));
+
+        // Now verify resting STOP BUY @ 2651.00 with 2 ticks slippage fills @ 2651.02 and loses exactly -$2.00 (1x, NOT -$4.00!) when closed @ 2651.00
+        broker
+            .submit_resting_order(
+                "slip-once-stp-1",
+                "SLIP-STP-ACCT",
+                "XAUUSD",
+                Side::Buy,
+                OrderType::Stop,
+                Some(dec!(2651.00)),
+                dec!(1.00),
+                dec!(2640.00),
+                dec!(2680.00),
+                "EV-SLIP-2",
+                1_700_000_320_000,
+            )
+            .unwrap();
+        let evs_stp = broker
+            .process_closed_bar(&bar, xau, Decimal::ZERO, 2, true)
+            .unwrap();
+        assert_eq!(evs_stp.len(), 1);
+        assert_eq!(evs_stp[0].event_type, "STOP_FILL");
+        assert_eq!(evs_stp[0].price, dec!(2651.02));
+        assert_eq!(evs_stp[0].costs_usd, Decimal::ZERO);
+        assert_eq!(broker.account_metrics_for("SLIP-STP-ACCT").cash_usd, dec!(100000.00));
+        let stp_pos_id = broker
+            .list_positions()
+            .into_iter()
+            .find(|p| p.account_id == "SLIP-STP-ACCT")
+            .unwrap()
+            .position_id;
+        let flat_stp_quote = Quote {
+            symbol: "XAUUSD".into(),
+            bid: dec!(2651.00),
+            ask: dec!(2651.00),
+            event_time_ms: 1_700_000_330_000,
+            ingestion_time_ms: 1_700_000_330_000,
+            source: "TEST".into(),
+            is_synthetic: true,
+        };
+        let close_stp = broker
+            .close_position_market(&stp_pos_id, &flat_stp_quote, xau, Decimal::ZERO, 0, 1_700_000_330_000)
+            .unwrap();
+        assert_eq!(close_stp.realized_pnl_usd, dec!(-2.00));
+        assert_eq!(broker.account_metrics_for("SLIP-STP-ACCT").cash_usd, dec!(99998.00));
     }
 }

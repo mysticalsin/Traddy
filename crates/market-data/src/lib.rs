@@ -1632,14 +1632,31 @@ time,open,high,low,close,volume
         let bars = generate_synthetic_icc_dataset("QQQ", dec!(500.00), 120, 7);
         let col = ColumnarBars::from_candles("QQQ", Timeframe::M5, &bars);
 
-        // 1. Round-trip Parquet & Arrow IPC back into validated Candles
+        // 1. Round-trip Parquet & Arrow IPC back into validated Candles (preserving is_synthetic provenance!)
         let pq = col.to_parquet_bytes().unwrap();
         let ipc = col.to_arrow_ipc_bytes().unwrap();
         let from_pq = ColumnarBars::from_parquet_bytes(&pq).unwrap().to_candles("PARQUET_IMPORT").unwrap();
         let from_ipc = ColumnarBars::from_arrow_ipc_bytes(&ipc).unwrap().to_candles("ARROW_IMPORT").unwrap();
         assert_eq!(from_pq.len(), 120);
         assert_eq!(from_ipc.len(), 120);
-        assert!(!from_pq[0].is_synthetic);
+        assert!(from_pq.iter().all(|c| c.is_synthetic), "synthetic Parquet round-trip must preserve is_synthetic=true");
+        assert!(from_ipc.iter().all(|c| c.is_synthetic), "synthetic Arrow IPC round-trip must preserve is_synthetic=true");
+
+        let mut real_bars = bars.clone();
+        for b in &mut real_bars {
+            b.is_synthetic = false;
+        }
+        let real_col = ColumnarBars::from_candles("QQQ", Timeframe::M5, &real_bars);
+        let real_pq = ColumnarBars::from_parquet_bytes(&real_col.to_parquet_bytes().unwrap())
+            .unwrap()
+            .to_candles("REAL_PARQUET")
+            .unwrap();
+        let real_ipc = ColumnarBars::from_arrow_ipc_bytes(&real_col.to_arrow_ipc_bytes().unwrap())
+            .unwrap()
+            .to_candles("REAL_ARROW")
+            .unwrap();
+        assert!(real_pq.iter().all(|c| !c.is_synthetic), "real Parquet round-trip must preserve is_synthetic=false");
+        assert!(real_ipc.iter().all(|c| !c.is_synthetic), "real Arrow IPC round-trip must preserve is_synthetic=false");
 
         // 2. Bar-revision detector catches retroactive closed-bar mutation fail-closed
         let mut revised = bars.clone();
@@ -1660,17 +1677,32 @@ time,open,high,low,close,volume
         assert_eq!(split_rep.suspected_split_count, 1);
         assert!(!split_rep.split_clean);
 
-        // 4. Read-only SQL analytics over Parquet-decoded dataset (rejects mutating SQL!)
+        // 4. Read-only SQL analytics over Parquet-decoded dataset (including multiline + session column + strict sandbox!)
         let sql_res = run_historical_sql_query(
             &col,
-            "SELECT symbol, COUNT(*) AS n, ROUND(AVG(close), 2) AS avg_close, ROUND(MAX(high) - MIN(low), 2) AS span FROM bars GROUP BY symbol",
+            "SELECT\n  symbol, COUNT(*) AS n, ROUND(AVG(close), 2) AS avg_close, ROUND(MAX(high) - MIN(low), 2) AS span\nFROM bars\nGROUP BY symbol",
             50,
         )
         .unwrap();
         assert_eq!(sql_res.row_count, 1);
         assert_eq!(sql_res.rows[0]["n"], serde_json::json!(120));
+        let sess_res = run_historical_sql_query(
+            &col,
+            "SELECT session, COUNT(*) AS n FROM bars GROUP BY session",
+            20,
+        )
+        .unwrap();
+        assert!(sess_res.row_count >= 1);
         assert!(run_historical_sql_query(&col, "DROP TABLE bars", 10).is_err());
         assert!(run_historical_sql_query(&col, "SELECT * FROM bars; DELETE FROM bars", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM read_text('/etc/passwd')", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT\n*\nFROM\nread_parquet('/etc/hosts')", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM glob('/etc/*')", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM duckdb_settings()", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM pragma_version()", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM bars -- comment", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT /* bypass */ * FROM bars", 10).is_err());
+        assert!(run_historical_sql_query(&col, "WITH a AS (SELECT * FROM bars) SELECT * FROM '/etc/passwd'", 10).is_err());
 
         // 5. Real 3-way columnar format benchmark (Parquet vs Arrow IPC vs TRDYCOL2)
         let bench = benchmark_columnar_formats(&col).unwrap();
@@ -1704,13 +1736,60 @@ impl ColumnarBars {
                 spread_ticks: 0,
                 is_closed: true,
                 source: source_label.to_string(),
-                is_synthetic: false,
+                is_synthetic: self.is_synthetic,
             };
             c.validate()
                 .map_err(|e| MarketDataError::Integrity(format!("row {i} invalid OHLCV: {e}")))?;
             out.push(c);
         }
         Ok(out)
+    }
+
+    /// Exports an analytical Snappy Parquet file including DST-aware `session` labels for DuckDB parity.
+    fn to_duckdb_sql_parquet_bytes(&self) -> Result<Vec<u8>, MarketDataError> {
+        let sessions: Vec<String> = self
+            .close_times_ms
+            .iter()
+            .map(|&ts| format!("{:?}", traddy_domain::classify_session(ts)))
+            .collect();
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("open_time_ms", DataType::Int64, false),
+            Field::new("close_time_ms", DataType::Int64, false),
+            Field::new("open", DataType::Float64, false),
+            Field::new("high", DataType::Float64, false),
+            Field::new("low", DataType::Float64, false),
+            Field::new("close", DataType::Float64, false),
+            Field::new("volume", DataType::Float64, false),
+            Field::new("session", DataType::Utf8, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(self.open_times_ms.clone())),
+                Arc::new(Int64Array::from(self.close_times_ms.clone())),
+                Arc::new(Float64Array::from(self.opens.clone())),
+                Arc::new(Float64Array::from(self.highs.clone())),
+                Arc::new(Float64Array::from(self.lows.clone())),
+                Arc::new(Float64Array::from(self.closes.clone())),
+                Arc::new(Float64Array::from(self.volumes.clone())),
+                Arc::new(arrow_array::StringArray::from(sessions)),
+            ],
+        )
+        .map_err(|e| MarketDataError::Integrity(format!("DuckDB Parquet batch error: {e}")))?;
+
+        let mut buf = Vec::new();
+        let props = WriterProperties::builder()
+            .set_compression(Compression::SNAPPY)
+            .build();
+        let mut writer = ArrowWriter::try_new(&mut buf, schema, Some(props))
+            .map_err(|e| MarketDataError::Integrity(format!("DuckDB Parquet writer init: {e}")))?;
+        writer
+            .write(&batch)
+            .map_err(|e| MarketDataError::Integrity(format!("DuckDB Parquet write: {e}")))?;
+        writer
+            .close()
+            .map_err(|e| MarketDataError::Integrity(format!("DuckDB Parquet close: {e}")))?;
+        Ok(buf)
     }
 }
 
@@ -1860,28 +1939,109 @@ fn validate_readonly_select_sql(sql: &str) -> Result<String, MarketDataError> {
             "multiple SQL statements separated by ';' are forbidden".into(),
         ));
     }
-    let upper = trimmed.to_uppercase();
+    if trimmed.contains("--") || trimmed.contains("/*") || trimmed.contains("*/") {
+        return Err(MarketDataError::Integrity(
+            "SQL comments ('--', '/*', '*/') are forbidden in sandboxed read-only analytics".into(),
+        ));
+    }
+    let normalized = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let upper = normalized.to_uppercase();
     if !(upper.starts_with("SELECT ") || upper.starts_with("WITH ")) {
         return Err(MarketDataError::Integrity(
             "only read-only SELECT / WITH queries are permitted".into(),
         ));
     }
-    for forbidden in [
-        "DROP ", "DELETE ", "INSERT ", "UPDATE ", "ALTER ", "CREATE ", "ATTACH ", "DETACH ",
-        "PRAGMA ", "REPLACE ", "COPY ", "INSTALL ", "LOAD ", "CALL ",
-    ] {
-        if upper.contains(forbidden) {
+    // Reject DuckDB replacement-scan filesystem/URL literals directly following FROM/JOIN
+    if upper.contains("FROM '")
+        || upper.contains("FROM \"/")
+        || upper.contains("JOIN '")
+        || upper.contains("JOIN \"/")
+    {
+        return Err(MarketDataError::Integrity(
+            "direct filesystem/URL table literals are forbidden; query the in-memory `bars` table only".into(),
+        ));
+    }
+    let lower = normalized.to_lowercase();
+    for tok in lower.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+        if tok.is_empty() {
+            continue;
+        }
+        if tok.starts_with("pragma_")
+            || matches!(
+                tok,
+                "drop"
+                    | "delete"
+                    | "insert"
+                    | "update"
+                    | "alter"
+                    | "create"
+                    | "attach"
+                    | "detach"
+                    | "pragma"
+                    | "replace"
+                    | "copy"
+                    | "install"
+                    | "load"
+                    | "call"
+                    | "set"
+                    | "reset"
+                    | "export"
+                    | "import"
+                    | "vacuum"
+                    | "checkpoint"
+                    | "execute"
+                    | "prepare"
+                    | "deallocate"
+                    | "grant"
+                    | "revoke"
+                    | "merge"
+                    | "truncate"
+                    | "read_text"
+                    | "read_blob"
+                    | "read_csv"
+                    | "read_csv_auto"
+                    | "read_json"
+                    | "read_json_auto"
+                    | "read_ndjson"
+                    | "read_ndjson_auto"
+                    | "read_parquet"
+                    | "read_xlsx"
+                    | "glob"
+                    | "sniff_csv"
+                    | "parquet_scan"
+                    | "parquet_metadata"
+                    | "parquet_schema"
+                    | "parquet_file_metadata"
+                    | "parquet_kv_metadata"
+                    | "sqlite_scan"
+                    | "sqlite_attach"
+                    | "postgres_scan"
+                    | "mysql_scan"
+                    | "iceberg_scan"
+                    | "delta_scan"
+                    | "httpfs"
+                    | "getenv"
+                    | "current_setting"
+                    | "duckdb_settings"
+                    | "duckdb_secrets"
+                    | "duckdb_extensions"
+                    | "duckdb_databases"
+                    | "load_extension"
+            )
+        {
             return Err(MarketDataError::Integrity(format!(
-                "forbidden mutating SQL keyword detected: {}",
-                forbidden.trim()
+                "forbidden SQL keyword or external table function detected: {tok}"
             )));
         }
     }
-    Ok(trimmed.to_string())
+    Ok(normalized)
 }
 
+static DUCKDB_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Executes read-only analytical SQL over a Parquet/Arrow-backed `ColumnarBars` dataset.
-/// Uses native `duckdb` CLI directly over exported Snappy Parquet when installed on host,
+/// Uses native `duckdb` CLI directly over exported Snappy Parquet when installed on host
+/// (materializing `bars` then locking `enable_external_access = false` before user SQL),
 /// otherwise uses an embedded in-memory SQLite SQL engine hydrated directly from decoded Parquet bytes.
 pub fn run_historical_sql_query(
     bars: &ColumnarBars,
@@ -1901,15 +2061,22 @@ pub fn run_historical_sql_query(
         .unwrap_or(false);
 
     if duckdb_cli {
+        let duckdb_pq_bytes = bars.to_duckdb_sql_parquet_bytes()?;
+        let seq = DUCKDB_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
         let tmp_pq = std::env::temp_dir().join(format!(
-            "traddy_duckdb_{}_{}.parquet",
+            "traddy_duckdb_{}_{}_{}.parquet",
             std::process::id(),
-            bars.len()
+            seq,
+            nanos
         ));
-        if std::fs::write(&tmp_pq, &parquet_bytes).is_ok() {
+        if std::fs::write(&tmp_pq, &duckdb_pq_bytes).is_ok() {
             let escaped_path = tmp_pq.to_string_lossy().replace('\'', "''");
             let setup_sql = format!(
-                "CREATE TEMP VIEW bars AS SELECT '{}' AS symbol, '{:?}' AS timeframe, *, (high - low) AS bar_range, ABS(close - open) AS body_abs, (close >= open) AS is_bullish FROM read_parquet('{}'); SELECT * FROM ({}) AS _q LIMIT {};",
+                "CREATE TEMP TABLE bars AS SELECT '{}' AS symbol, '{:?}' AS timeframe, open_time_ms, close_time_ms, open, high, low, close, volume, session, (high - low) AS bar_range, ABS(close - open) AS body_abs, (close >= open) AS is_bullish FROM read_parquet('{}'); SET enable_external_access = false; SET lock_configuration = true; SELECT * FROM ({}) AS _q LIMIT {};",
                 bars.symbol.replace('\'', "''"),
                 bars.timeframe,
                 escaped_path,
@@ -1938,6 +2105,11 @@ pub fn run_historical_sql_query(
                             rows,
                         });
                     }
+                } else {
+                    let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    return Err(MarketDataError::Integrity(format!(
+                        "DuckDB read-only sandbox rejected query: {stderr}"
+                    )));
                 }
             }
         }

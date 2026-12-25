@@ -345,12 +345,16 @@ pub fn validate_candlestick_wgsl() -> WgslShaderValidation {
     if depth != 0 {
         balanced = false;
     }
+    let quad_geometry_valid = src.contains("if (quad_idx == 1u || quad_idx == 2u || quad_idx == 4u)")
+        && src.contains("if (quad_idx == 2u || quad_idx == 4u || quad_idx == 5u)")
+        && !src.contains("if (quad_idx == 2u || quad_idx == 3u || quad_idx == 5u)");
     let valid = gpu_instance_bytes == 32
         && vertex_entrypoint_found
         && fragment_entrypoint_found
         && uniform_binding_found
         && location_bindings_verified == 7
-        && balanced;
+        && balanced
+        && quad_geometry_valid;
     WgslShaderValidation {
         shader_path: "crates/render-bench/shaders/candlesticks.wgsl".into(),
         gpu_instance_bytes,
@@ -736,6 +740,42 @@ mod tests {
         assert_eq!(report.chart_scenarios.len(), 4);
         assert_eq!(report.software_raster_scenarios.len(), 2);
         assert!(report.software_raster_scenarios[0].megapixels_per_sec > 10.0);
+    }
+
+    #[test]
+    fn wgsl_candlestick_quad_triangles_are_non_degenerate_and_cover_unit_square() {
+        // Mirrors exact vertex mapping in crates/render-bench/shaders/candlesticks.wgsl
+        let val = validate_candlestick_wgsl();
+        assert!(val.valid, "WGSL shader validation must pass");
+
+        let mut corners = Vec::with_capacity(6);
+        for quad_idx in 0u32..6u32 {
+            let ux: f64 = if quad_idx == 1 || quad_idx == 2 || quad_idx == 4 {
+                0.5
+            } else {
+                -0.5
+            };
+            let uy: f64 = if quad_idx == 2 || quad_idx == 4 || quad_idx == 5 {
+                1.0
+            } else {
+                0.0
+            };
+            corners.push((ux, uy));
+        }
+
+        let tri_area = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| -> f64 {
+            0.5 * ((b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1)).abs()
+        };
+        let area_1 = tri_area(corners[0], corners[1], corners[2]);
+        let area_2 = tri_area(corners[3], corners[4], corners[5]);
+        assert!((area_1 - 0.5).abs() < 1e-9, "triangle 1 area must be 0.5, got {area_1}");
+        assert!((area_2 - 0.5).abs() < 1e-9, "triangle 2 area must be 0.5, got {area_2}");
+
+        let unique: std::collections::HashSet<(i32, i32)> = corners
+            .iter()
+            .map(|(x, y)| ((*x * 10.0).round() as i32, (*y * 10.0).round() as i32))
+            .collect();
+        assert_eq!(unique.len(), 4, "quad must cover all 4 distinct unit-square corners");
     }
 }
 

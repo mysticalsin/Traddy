@@ -72,6 +72,16 @@ impl AuditLedger {
         Self::init(conn)
     }
 
+    /// Flushes and truncates the SQLite WAL sidecar into the main `.db` file prior to snapshotting/backup.
+    pub fn checkpoint_wal(&self) -> Result<(), AuditError> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                let _busy: i64 = r.get(0)?;
+                Ok(())
+            })
+            .map_err(|e| AuditError::Storage(format!("wal_checkpoint failed: {e}")))
+    }
+
     fn init(conn: Connection) -> Result<Self, AuditError> {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS audit_events (
@@ -83,6 +93,12 @@ impl AuditLedger {
                 payload_json TEXT NOT NULL,
                 prev_hash TEXT NOT NULL,
                 entry_hash TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS audit_retention_anchors (
+                pruned_through_seq INTEGER PRIMARY KEY,
+                anchor_hash TEXT NOT NULL,
+                pruned_at_ms INTEGER NOT NULL,
+                pruned_count INTEGER NOT NULL
             );",
         )
         .map_err(|e| AuditError::Storage(e.to_string()))?;
@@ -96,6 +112,12 @@ impl AuditLedger {
                 let s: i64 = r.get(0).map_err(|e| AuditError::Storage(e.to_string()))?;
                 let h: String = r.get(1).map_err(|e| AuditError::Storage(e.to_string()))?;
                 (s + 1, h)
+            } else if let Ok((pruned_seq, anchor_hash)) = conn.query_row(
+                "SELECT pruned_through_seq, anchor_hash FROM audit_retention_anchors ORDER BY pruned_through_seq DESC LIMIT 1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            ) {
+                (pruned_seq + 1, anchor_hash)
             } else {
                 (1, "GENESIS_00000000000000000000000000000000".into())
             }
@@ -332,21 +354,41 @@ impl AuditLedger {
             )
             .map_err(|e| AuditError::Storage(e.to_string()))?;
 
-        let pruned = self
-            .conn
-            .execute(
-                "DELETE FROM audit_events WHERE seq <= ?1",
-                params![cutoff_seq],
-            )
+        self.conn
+            .execute_batch("BEGIN IMMEDIATE;")
             .map_err(|e| AuditError::Storage(e.to_string()))?;
 
-        self.conn
-            .execute(
-                "INSERT OR REPLACE INTO audit_retention_anchors (pruned_through_seq, anchor_hash, pruned_at_ms, pruned_count)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![cutoff_seq, anchor_hash, now_ms, pruned as i64],
-            )
-            .map_err(|e| AuditError::Storage(e.to_string()))?;
+        let prune_res = (|| -> Result<usize, AuditError> {
+            let pruned = self
+                .conn
+                .execute(
+                    "DELETE FROM audit_events WHERE seq <= ?1",
+                    params![cutoff_seq],
+                )
+                .map_err(|e| AuditError::Storage(e.to_string()))?;
+
+            self.conn
+                .execute(
+                    "INSERT OR REPLACE INTO audit_retention_anchors (pruned_through_seq, anchor_hash, pruned_at_ms, pruned_count)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![cutoff_seq, anchor_hash, now_ms, pruned as i64],
+                )
+                .map_err(|e| AuditError::Storage(e.to_string()))?;
+            Ok(pruned)
+        })();
+
+        let pruned = match prune_res {
+            Ok(p) => {
+                self.conn
+                    .execute_batch("COMMIT;")
+                    .map_err(|e| AuditError::Storage(e.to_string()))?;
+                p
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                return Err(e);
+            }
+        };
 
         let remaining: usize = self
             .conn
@@ -934,5 +976,43 @@ mod tests {
         assert!(!constant_time_eq(b"secret-tok", b"secret-toX"));
         let store = EnvAndKeyringSecretStore::new("traddy-v8");
         assert!(!store.backend_name().is_empty());
+    }
+
+    #[test]
+    fn full_retention_prune_reopen_and_append_keeps_hash_chain_valid() {
+        let path = std::env::temp_dir().join(format!(
+            "traddy_audit_full_prune_{}_{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let path_str = path.to_string_lossy().to_string();
+        {
+            let mut ledger = AuditLedger::open_sqlite_wal(&path_str).unwrap();
+            for i in 1..=4 {
+                ledger
+                    .append(i * 1000, "sys", "EVENT", &format!("old-{i}"), &serde_json::json!({"i": i}))
+                    .unwrap();
+            }
+            // Age-prune ALL 4 rows so audit_events becomes empty while anchor records seq=4
+            let rep = ledger.prune_retention(100, 1_000, 100_000).unwrap();
+            assert_eq!(rep.pruned_rows, 4);
+            assert_eq!(rep.remaining_rows, 0);
+            assert_eq!(ledger.verify_chain().unwrap(), 0);
+            ledger.checkpoint_wal().unwrap();
+        }
+        {
+            let mut reopened = AuditLedger::open_sqlite_wal(&path_str).unwrap();
+            let ev5 = reopened
+                .append(200_000, "sys", "EVENT", "post-prune-5", &serde_json::json!({"i": 5}))
+                .unwrap();
+            assert_eq!(ev5.seq, 5, "reopened ledger after full prune must resume at seq = pruned_through_seq + 1");
+            assert_eq!(reopened.verify_chain().unwrap(), 1, "post-prune hash chain must verify cleanly against stored anchor");
+        }
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{path_str}-wal"));
+        let _ = std::fs::remove_file(format!("{path_str}-shm"));
     }
 }

@@ -745,7 +745,7 @@ pub fn run_deterministic_backtest(
             }
         }
 
-        if open_pos.is_none() && pending_limit.is_none() {
+        if open_pos.is_none() && pending_limit.is_none() && pending_delayed.is_none() {
             let mut raw_signals = Vec::with_capacity(5);
             if htf_bias != Polarity::Neutral {
                 raw_signals.push(RawSignal {
@@ -1625,6 +1625,9 @@ pub fn run_nested_walk_forward_and_evolution(
                 spread_multiplier: *smult,
                 partial_tp1_fraction: Decimal::try_from(best_genome.partial_tp1)
                     .unwrap_or(dec!(0.60)),
+                tp1_rr_override: Decimal::try_from(best_genome.tp1_rr).ok(),
+                tp2_rr_override: Decimal::try_from(best_genome.tp2_rr).ok(),
+                limit_entry_offset_ticks: best_genome.limit_entry_offset_ticks,
                 ..SimulationCostModel::default()
             };
             let rep = run_deterministic_backtest(

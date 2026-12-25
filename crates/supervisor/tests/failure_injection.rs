@@ -2128,6 +2128,208 @@ async fn wave16a_parquet_sql_aead_backup_doc_ingest_reconcile_and_scoped_auth_e2
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+async fn send_ws_handshake(
+    addr: std::net::SocketAddr,
+    path: &str,
+    origin: Option<&str>,
+    bearer: Option<&str>,
+) -> u16 {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let origin_hdr = origin
+        .map(|o| format!("Origin: {o}\r\n"))
+        .unwrap_or_default();
+    let auth_hdr = bearer
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{origin_hdr}{auth_hdr}\r\n"
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = [0u8; 1024];
+    let n = stream.read(&mut buf).await.unwrap_or(0);
+    let head = String::from_utf8_lossy(&buf[..n]);
+    head.lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(500)
+}
+
+#[tokio::test]
+async fn pass4_audit_remediations_ws_origin_auth_wal_backup_restore_provenance_and_422() {
+    let tmp = unique_temp_dir("pass4-remed");
+    let restore_dir = unique_temp_dir("pass4-restore");
+    let data_dir = tmp.to_string_lossy().to_string();
+    let workspace_root = std::env::current_dir()
+        .unwrap()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let engine = SupervisorEngine::bootstrap_with_storage(&workspace_root, Some(&data_dir)).unwrap();
+    let app = build_router(Arc::new(Mutex::new(engine)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // [L-03] POST /api/paper/order with NASDAQ_UNRESOLVED MUST fail closed with HTTP 422
+    let bad_order = serde_json::json!({
+        "symbol": "NASDAQ_UNRESOLVED",
+        "side": "BUY",
+        "stop_loss": "20000.00",
+        "take_profit": "21000.00",
+        "risk_pct": "0.5",
+        "idempotency_key": "nasdaq-422-check"
+    })
+    .to_string();
+    let (code, body) = send_http_request(addr, "POST", "/api/paper/order", Some(&bad_order)).await;
+    assert_eq!(code, 422, "NASDAQ_UNRESOLVED on /api/paper/order MUST return 422, got {code}: {body}");
+
+    // [H-04] Synthetic Parquet preserves is_synthetic=true; real Parquet preserves is_synthetic=false
+    let synth = traddy_market_data::generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 60, 17);
+    let synth_col = traddy_market_data::ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &synth);
+    let imp_synth = serde_json::json!({
+        "symbol": "XAUUSD",
+        "bytes_hex": hex::encode(synth_col.to_parquet_bytes().unwrap()),
+        "source_label": "PASS4_SYNTH_PQ"
+    })
+    .to_string();
+    let (code, s_body) = send_http_request(addr, "POST", "/api/market/import-parquet", Some(&imp_synth)).await;
+    assert_eq!(code, 200, "synthetic parquet import failed: {s_body}");
+    let s_json: serde_json::Value = serde_json::from_str(&s_body).unwrap();
+    assert_eq!(s_json["manifest"]["is_synthetic"], true, "synthetic Parquet MUST remain is_synthetic=true");
+
+    let mut real_bars = synth.clone();
+    for b in &mut real_bars {
+        b.is_synthetic = false;
+    }
+    let real_col = traddy_market_data::ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &real_bars);
+    let imp_real = serde_json::json!({
+        "symbol": "XAUUSD",
+        "bytes_hex": hex::encode(real_col.to_parquet_bytes().unwrap()),
+        "source_label": "PASS4_REAL_PQ"
+    })
+    .to_string();
+    let (code, r_body) = send_http_request(addr, "POST", "/api/market/import-parquet", Some(&imp_real)).await;
+    assert_eq!(code, 200, "real parquet import failed: {r_body}");
+    let r_json: serde_json::Value = serde_json::from_str(&r_body).unwrap();
+    assert_eq!(r_json["manifest"]["is_synthetic"], false, "real Parquet MUST stay is_synthetic=false");
+
+    // [H-03] Submit a brand-new paper order (live WAL write!) and immediately take an AEAD backup.
+    // Decrypt the backup and write ONLY the extracted `.db` files into a brand-new empty directory
+    // (no `-wal` sidecars!). Cold-booting from `restore_dir` MUST preserve the fresh paper order & manifest!
+    let (code, mkt_body) = send_http_request(addr, "GET", "/api/market?symbol=XAUUSD&tf=M5", None).await;
+    assert_eq!(code, 200);
+    let mkt: serde_json::Value = serde_json::from_str(&mkt_body).unwrap();
+    let ask: f64 = mkt["quote"]["ask"].as_str().unwrap().parse().unwrap();
+    let fresh_order = serde_json::json!({
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "stop_loss": format!("{:.2}", ask - 5.0),
+        "take_profit": format!("{:.2}", ask + 15.0),
+        "risk_pct": "0.5",
+        "idempotency_key": "pass4-wal-backup-order-001"
+    })
+    .to_string();
+    let (code, ord_body) = send_http_request(addr, "POST", "/api/paper/order", Some(&fresh_order)).await;
+    assert_eq!(code, 200, "fresh order before backup failed: {ord_body}");
+
+    let bk_req = serde_json::json!({"passphrase": "Pass4-WAL-Checkpoint!"}).to_string();
+    let (code, bk_body) = send_http_request(addr, "POST", "/api/ops/backup", Some(&bk_req)).await;
+    assert_eq!(code, 200, "ops backup failed: {bk_body}");
+    let bk_json: serde_json::Value = serde_json::from_str(&bk_body).unwrap();
+    let backup_bytes = hex::decode(bk_json["backup_hex"].as_str().unwrap()).unwrap();
+    let (_summary, payload) =
+        traddy_audit::verify_and_decrypt_wal_backup(&backup_bytes, "Pass4-WAL-Checkpoint!").unwrap();
+    for f in &payload.files {
+        let raw = hex::decode(&f.content_hex).unwrap();
+        std::fs::write(restore_dir.join(&f.relative_name), raw).unwrap();
+    }
+
+    // [H-02] Even with auth disabled, /ws/stream MUST reject untrusted browser Origin (403) and allow loopback Origin (101)
+    assert_eq!(
+        send_ws_handshake(addr, "/ws/stream", Some("https://untrusted.example"), None).await,
+        403
+    );
+    assert_eq!(
+        send_ws_handshake(addr, "/ws/stream", Some("http://localhost.attacker.example"), None).await,
+        403
+    );
+    assert_eq!(
+        send_ws_handshake(addr, "/ws/stream", Some("http://127.0.0.1:8787"), None).await,
+        101
+    );
+
+    server.abort();
+
+    // Verify cold-restored database from extracted AEAD backup contains the fresh WAL order & manifest!
+    let restored = SupervisorEngine::bootstrap_with_storage(
+        &workspace_root,
+        Some(restore_dir.to_str().unwrap()),
+    )
+    .unwrap();
+    assert!(
+        restored
+            .paper_broker
+            .list_orders()
+            .iter()
+            .any(|o| o.idempotency_key == "pass4-wal-backup-order-001"),
+        "WAL-checkpointed AEAD backup MUST preserve recently committed paper order!"
+    );
+    assert!(
+        restored
+            .ingest_manifests
+            .iter()
+            .any(|m| m.source == "PASS4_REAL_PQ"),
+        "WAL-checkpointed AEAD backup MUST preserve recently committed ingest manifest!"
+    );
+    assert!(restored.audit.verify_chain().unwrap() > 0);
+
+    // [H-02] When LoopbackAuthConfig is enforced, /ws/stream MUST require valid Bearer or ?token=
+    let auth_app = traddy_supervisor::build_router_with_auth_config(
+        Arc::new(Mutex::new(restored)),
+        traddy_supervisor::LoopbackAuthConfig {
+            admin_token: Some("ws-adm-token".into()),
+            readonly_token: Some("ws-ro-token".into()),
+            revoked_tokens: vec!["ws-revoked-token".into()],
+        },
+    );
+    let auth_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let auth_addr = auth_listener.local_addr().unwrap();
+    let auth_server = tokio::spawn(async move { axum::serve(auth_listener, auth_app).await.unwrap() });
+
+    assert_eq!(
+        send_ws_handshake(auth_addr, "/ws/stream", Some("http://127.0.0.1:8787"), None).await,
+        401,
+        "/ws/stream without token MUST fail with 401 when auth enforced"
+    );
+    assert_eq!(
+        send_ws_handshake(auth_addr, "/ws/stream", Some("http://127.0.0.1:8787"), Some("ws-revoked-token")).await,
+        401,
+        "/ws/stream with revoked token MUST fail with 401"
+    );
+    assert_eq!(
+        send_ws_handshake(auth_addr, "/ws/stream?token=ws-ro-token", Some("https://evil.example"), None).await,
+        403,
+        "/ws/stream with untrusted Origin MUST fail with 403 even with valid token"
+    );
+    assert_eq!(
+        send_ws_handshake(auth_addr, "/ws/stream?token=ws-ro-token", Some("http://127.0.0.1:8787"), None).await,
+        101,
+        "/ws/stream with valid ?token= and loopback Origin MUST upgrade cleanly (101)"
+    );
+    assert_eq!(
+        send_ws_handshake(auth_addr, "/ws/stream", Some("tauri://localhost"), Some("ws-adm-token")).await,
+        101,
+        "/ws/stream with valid Bearer header and tauri://localhost Origin MUST upgrade cleanly (101)"
+    );
+
+    auth_server.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = std::fs::remove_dir_all(&restore_dir);
+}
+
 
 
 

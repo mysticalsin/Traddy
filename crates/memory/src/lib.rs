@@ -268,6 +268,16 @@ impl HindsightMemory {
         Self::init(conn, upstream_endpoint)
     }
 
+    /// Flushes and truncates the SQLite WAL sidecar into the main `.db` file prior to snapshotting/backup.
+    pub fn checkpoint_wal(&self) -> Result<(), MemoryError> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                let _busy: i64 = r.get(0)?;
+                Ok(())
+            })
+            .map_err(|e| MemoryError::Storage(format!("wal_checkpoint failed: {e}")))
+    }
+
     fn init(conn: Connection, upstream_endpoint: &str) -> Result<Self, MemoryError> {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS memory_meta (

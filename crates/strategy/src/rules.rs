@@ -341,15 +341,15 @@ impl RuleRegistry {
                 source_id: source_id.trim().to_string(),
                 source_sha256: Some(sha_hex.clone()),
                 locator: format!("{source_id} lines {start_ln}-{end_ln}"),
-                summary: excerpt,
+                summary: excerpt.clone(),
                 invalidation: "Draft pending dual-reviewer human verification before any rule execution.".into(),
                 contradictions: vec![],
                 reviewers: vec![],
                 status: RuleApprovalStatus::PendingHumanReview,
                 executable: false,
                 preconditions: vec!["Requires dual distinct reviewer approval before execution".into()],
-                entry_criteria: vec![],
-                exit_criteria: vec![],
+                entry_criteria: vec![format!("Documented section '{heading}': {excerpt}")],
+                exit_criteria: vec!["Structural stop/invalidation verified by dual reviewers prior to activation".into()],
                 timeframe_scope: vec![],
                 instrument_scope: vec![],
             };
@@ -364,7 +364,8 @@ impl RuleRegistry {
     }
 
     /// Dual-reviewer approval gate: transitions a `PendingHumanReview` / `HypothesisUserSupplied`
-    /// card to `ApprovedVerified` ONLY when `source_sha256` is present AND >= 2 distinct reviewers sign off.
+    /// card to `ApprovedVerified` ONLY when `source_sha256` is present, status is NOT
+    /// `UnverifiedMissingSource`, entry/exit criteria are non-empty, AND >= 2 distinct reviewers sign off.
     pub fn review_rule_card(
         &mut self,
         rule_id: &str,
@@ -391,9 +392,21 @@ impl RuleRegistry {
             return Ok(card.clone());
         }
 
+        if card.status == RuleApprovalStatus::UnverifiedMissingSource {
+            return Err(format!(
+                "Cannot approve rule '{}': status is UNVERIFIED_MISSING_SOURCE (missing original course lessons)",
+                card.id
+            ));
+        }
         if card.source_sha256.is_none() {
             return Err(format!(
                 "Cannot approve rule '{}' without verified source_sha256 provenance",
+                card.id
+            ));
+        }
+        if card.entry_criteria.is_empty() || card.exit_criteria.is_empty() {
+            return Err(format!(
+                "Cannot approve rule '{}': entry_criteria and exit_criteria must both be non-empty",
                 card.id
             ));
         }
@@ -448,7 +461,12 @@ mod tests {
         assert!(r2.executable);
         assert_eq!(r2.status, RuleApprovalStatus::ApprovedVerified);
 
-        // Missing-source SCI card can NEVER be approved even with reviewers!
+        // Missing-source SCI and Cue Banks unverified cards can NEVER be approved even with distinct reviewers!
         assert!(reg.review_rule_card("SCI-U01-MISSING", "reviewer-alpha", true, None).is_err());
+        assert!(reg.review_rule_card("CUE-U01-LEVEL-REACTION", "reviewer-alpha", true, None).is_err());
+        assert!(reg.review_rule_card("CUE-U01-LEVEL-REACTION", "reviewer-beta", true, None).is_err());
+        let cue = reg.rules.iter().find(|r| r.id == "CUE-U01-LEVEL-REACTION").unwrap();
+        assert!(!cue.executable);
+        assert_eq!(cue.status, RuleApprovalStatus::UnverifiedMissingSource);
     }
 }

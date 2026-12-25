@@ -6,10 +6,10 @@ All category counts, SPDX licenses, URLs, decisions, and benchmark rationales be
 
 | V8 Category | Required Min | Audited | Adopted / Adapters / Evaluated | License Vetoes |
 |---|---:|---:|---|---:|
-| Trading/Backtesting | 20 | 20 | Reference benchmarks only (`NautilusTrader`, `Barter-rs`, `HftBacktest`, `QuantStats`) (0) | 5 |
-| Quantitative | 10 | 10 | Reference benchmarks only (`NautilusTrader`, `Barter-rs`, `HftBacktest`, `QuantStats`) (0) | 0 |
+| Trading/Backtesting | 20 | 20 | Reference benchmarks only (`NautilusTrader`, `Barter-rs`, `HftBacktest`, `vectorbt`) (0) | 5 |
+| Quantitative | 10 | 10 | Reference benchmarks only (`QuantStats`, `Riskfolio-Lib`, `Qlib`, `TA-Lib`) (0) | 0 |
 | Charting | 5 | 7 | `wgpu`, `Tauri`, `Lightweight Charts` (3) | 0 |
-| Journal/Replay | 5 | 5 | Reference benchmarks only (`NautilusTrader`, `Barter-rs`, `HftBacktest`, `QuantStats`) (0) | 4 |
+| Journal/Replay | 5 | 5 | Deferred reference (`Portfolio Performance`); custom Rust journal/replay chosen after 4 copyleft vetoes (0) | 4 |
 | Orchestration | 5 | 6 | `OpenAI Codex CLI`, `MCP Rust SDK`, `Gemini CLI`, `Claude Code`, `Ollama`, `llama.cpp` (6) | 0 |
 | Memory/Graph | 5 | 5 | `petgraph`, `Hindsight` (2) | 0 |
 | Computer Interaction | 5 | 5 | `Hover`, `NVIDIA NOCA` (2) | 1 |

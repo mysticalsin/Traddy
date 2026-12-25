@@ -22,10 +22,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": false,
       "frame_prep_latency": {
-        "p50_ms": 0.0103,
-        "p95_ms": 0.0155,
-        "p99_ms": 0.058,
-        "max_ms": 0.1033,
+        "p50_ms": 0.0097,
+        "p95_ms": 0.0099,
+        "p99_ms": 0.0351,
+        "max_ms": 0.058,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -39,10 +39,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": false,
       "frame_prep_latency": {
-        "p50_ms": 0.041,
-        "p95_ms": 0.0681,
-        "p99_ms": 0.1186,
-        "max_ms": 0.1533,
+        "p50_ms": 0.0386,
+        "p95_ms": 0.0618,
+        "p99_ms": 0.0852,
+        "max_ms": 0.1196,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -56,10 +56,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": false,
       "frame_prep_latency": {
-        "p50_ms": 0.0821,
-        "p95_ms": 0.1113,
-        "p99_ms": 0.1685,
-        "max_ms": 0.2481,
+        "p50_ms": 0.0772,
+        "p95_ms": 0.1034,
+        "p99_ms": 0.1242,
+        "max_ms": 0.1615,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -73,10 +73,10 @@
       "viewport_bars": 2500,
       "concurrent_backtest_running": true,
       "frame_prep_latency": {
-        "p50_ms": 0.0683,
-        "p95_ms": 0.1086,
-        "p99_ms": 0.1296,
-        "max_ms": 0.1318,
+        "p50_ms": 0.0658,
+        "p95_ms": 0.1036,
+        "p99_ms": 0.1411,
+        "max_ms": 0.2026,
         "sample_count": 120,
         "meets_target": true,
         "target_ms": 4.167
@@ -92,75 +92,75 @@
       "concurrent_backtest_running": false,
       "raster_latency": {
         "p50_ms": 0.8249,
-        "p95_ms": 1.56,
-        "p99_ms": 1.7215,
-        "max_ms": 4.3763,
+        "p95_ms": 1.4316,
+        "p99_ms": 1.9852,
+        "max_ms": 4.7824,
         "sample_count": 60,
         "meets_target": true,
         "target_ms": 4.167
       },
       "dropped_frames_over_4_167ms": 1,
-      "megapixels_per_sec": 1098.4
+      "megapixels_per_sec": 1103.0
     },
     {
       "chart_count": 4,
       "resolution_per_chart": "640x360",
       "concurrent_backtest_running": false,
       "raster_latency": {
-        "p50_ms": 0.8253,
-        "p95_ms": 0.9952,
-        "p99_ms": 1.1978,
-        "max_ms": 2.6794,
+        "p50_ms": 0.8385,
+        "p95_ms": 1.1729,
+        "p99_ms": 1.36,
+        "max_ms": 2.7597,
         "sample_count": 60,
         "meets_target": true,
         "target_ms": 4.167
       },
       "dropped_frames_over_4_167ms": 0,
-      "megapixels_per_sec": 1245.1
+      "megapixels_per_sec": 1198.6
     }
   ],
   "incremental_analysis_latency": {
     "p50_ms": 0.0004,
     "p95_ms": 0.0007,
     "p99_ms": 0.0011,
-    "max_ms": 0.0032,
+    "max_ms": 0.0069,
     "sample_count": 500,
     "meets_target": true,
     "target_ms": 100.0
   },
-  "rust_100k_indicators_total_ms": 43.94,
-  "rust_100k_indicators_bars_per_sec": 2275830.7,
+  "rust_100k_indicators_total_ms": 53.55,
+  "rust_100k_indicators_bars_per_sec": 1867413.6,
   "hindsight_2k_recall_latency": {
-    "p50_ms": 0.2334,
-    "p95_ms": 0.3003,
-    "p99_ms": 0.3506,
-    "max_ms": 0.4725,
+    "p50_ms": 0.2362,
+    "p95_ms": 0.4963,
+    "p99_ms": 0.6671,
+    "max_ms": 0.7147,
     "sample_count": 60,
     "meets_target": true,
     "target_ms": 25.0
   },
-  "replay_throughput_bars_per_sec": 147479.1,
-  "experiments_per_hour_estimate": 106184.9,
+  "replay_throughput_bars_per_sec": 136036.8,
+  "experiments_per_hour_estimate": 97946.5,
   "bounded_queue_telemetry": {
     "capacity": 64,
     "messages_delivered": 500,
     "messages_dropped": 0,
-    "p95_enqueue_us": 0.26
+    "p95_enqueue_us": 1.68
   },
   "cold_vs_warm_cache": {
-    "cold_parquet_decode_ms": 0.865,
-    "warm_lod_batch_ms": 0.013,
-    "speedup_ratio": 66.5
+    "cold_parquet_decode_ms": 0.855,
+    "warm_lod_batch_ms": 0.012,
+    "speedup_ratio": 71.3
   },
   "process_cpu": {
     "user_cpu_secs": 0.04,
     "system_cpu_secs": 0.01,
     "total_cpu_secs": 0.05,
-    "wall_secs": 0.045,
-    "avg_cpu_utilization_pct": 112.1
+    "wall_secs": 0.048,
+    "avg_cpu_utilization_pct": 103.7
   },
   "process_memory": {
-    "rss_mb": 46.73,
-    "peak_rss_mb": 46.73
+    "rss_mb": 46.91,
+    "peak_rss_mb": 46.91
   }
 }

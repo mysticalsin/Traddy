@@ -351,6 +351,34 @@ test("POST /mcp implements standard MCP JSON-RPC 2.0 (initialize, tools/list, to
   assert.equal(badRpc.status, 400);
   const badRpcJson = (await badRpc.json()) as { error: { code: number } };
   assert.equal(badRpcJson.error.code, -32602);
+
+  // 6. Non-object params.arguments (array / string) MUST fail closed with -32602 rather than coercing to {}
+  for (const invalidArgs of [["not", "an", "object"], "invalid-string", 42, null]) {
+    const nonObjRpc = await handleMcpRequest(
+      makeReq(
+        {
+          jsonrpc: "2.0",
+          id: 5,
+          method: "tools/call",
+          params: {
+            name: "get_strategy_version",
+            arguments: invalidArgs,
+            _meta: { tenant_id: "tony-local", timestamp_ms: now },
+          },
+        },
+        TEST_ENV.MCP_SCOPED_TOKEN,
+        "tony-local",
+        "/mcp",
+      ),
+      fullEnv,
+      store,
+      now,
+    );
+    assert.equal(nonObjRpc.status, 400);
+    const nonObjJson = (await nonObjRpc.json()) as { error: { code: number; data: { error_code: string } } };
+    assert.equal(nonObjJson.error.code, -32602);
+    assert.equal(nonObjJson.error.data.error_code, "SCHEMA_VALIDATION_FAILED");
+  }
 });
 
 test("default.fetch routes via SESSION_COORDINATOR DO persisting idempotency across DO restarts and fails closed in production", async () => {

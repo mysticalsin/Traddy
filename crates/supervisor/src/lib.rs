@@ -129,6 +129,15 @@ impl SupervisorStateStore {
         Self::init(conn)
     }
 
+    fn checkpoint_wal(&self) -> Result<(), String> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                let _busy: i64 = r.get(0)?;
+                Ok(())
+            })
+            .map_err(|e| format!("supervisor state wal_checkpoint failed: {e}"))
+    }
+
     fn init(conn: Connection) -> Result<Self, String> {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS supervisor_kv (
@@ -2788,10 +2797,13 @@ async fn post_paper_order(
     let inst = match guard.instruments.resolve(&req.symbol) {
         Ok(i) => i.clone(),
         Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"error": e.to_string()})),
-            );
+            let status = match e {
+                traddy_domain::DomainError::UnresolvedInstrument(_) => {
+                    StatusCode::UNPROCESSABLE_ENTITY
+                }
+                _ => StatusCode::BAD_REQUEST,
+            };
+            return (status, Json(serde_json::json!({"error": e.to_string()})));
         }
     };
     let (quote, now_ms) = match guard.twins.get(&inst.symbol) {
@@ -4654,8 +4666,52 @@ async fn get_journal_actual_fills(State(st): State<SharedSupervisor>) -> impl In
     Json(guard.summarize_actual_fills())
 }
 
-async fn ws_stream(ws: WebSocketUpgrade, State(st): State<SharedSupervisor>) -> impl IntoResponse {
+fn is_allowed_loopback_origin(origin: &str) -> bool {
+    let o = origin.trim();
+    if matches!(
+        o,
+        "http://127.0.0.1"
+            | "http://localhost"
+            | "https://127.0.0.1"
+            | "https://localhost"
+            | "tauri://localhost"
+            | "http://tauri.localhost"
+            | "https://tauri.localhost"
+    ) {
+        return true;
+    }
+    for prefix in [
+        "http://127.0.0.1:",
+        "http://localhost:",
+        "https://127.0.0.1:",
+        "https://localhost:",
+    ] {
+        if let Some(port) = o.strip_prefix(prefix) {
+            return !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+        }
+    }
+    false
+}
+
+async fn ws_stream(
+    headers: axum::http::HeaderMap,
+    ws: WebSocketUpgrade,
+    State(st): State<SharedSupervisor>,
+) -> axum::response::Response {
+    if let Some(origin) = headers.get(axum::http::header::ORIGIN) {
+        let origin_str = origin.to_str().unwrap_or("");
+        if !is_allowed_loopback_origin(origin_str) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "WebSocket Origin rejected: only loopback/Tauri origins are permitted"
+                })),
+            )
+                .into_response();
+        }
+    }
     ws.on_upgrade(move |socket| handle_ws_stream(socket, st))
+        .into_response()
 }
 
 async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
@@ -6121,7 +6177,7 @@ fn ingest_columnar_into_supervisor(
         ingested_at_ms: clock,
         bar_count,
         dataset_sha256: ds_sha,
-        is_synthetic: false,
+        is_synthetic: col.is_synthetic,
         is_clean: report.is_clean && split_report.split_clean,
     };
     guard.state_store.save_ingest_manifest(&manifest);
@@ -6381,6 +6437,31 @@ async fn post_ops_backup(
     Json(req): Json<OpsBackupReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
+    // Flush & truncate all active SQLite WAL sidecars into their main `.db` files before snapshotting
+    // so zero recently committed transactions are lost in uncheckpointed `-wal` files!
+    if let Err(e) = guard
+        .audit
+        .checkpoint_wal()
+        .map_err(|e| format!("audit checkpoint: {e}"))
+        .and_then(|_| {
+            guard
+                .paper_broker
+                .checkpoint_wal()
+                .map_err(|e| format!("paper_broker checkpoint: {e}"))
+        })
+        .and_then(|_| {
+            guard
+                .memory
+                .checkpoint_wal()
+                .map_err(|e| format!("memory checkpoint: {e}"))
+        })
+        .and_then(|_| guard.state_store.checkpoint_wal())
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": format!("WAL checkpoint before backup failed: {e}")})),
+        );
+    }
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(ref dir) = guard.data_dir_path {
         if let Ok(entries) = std::fs::read_dir(dir) {
@@ -6638,23 +6719,62 @@ impl LoopbackAuthConfig {
     }
 }
 
+fn extract_query_param(query: Option<&str>, key: &str) -> Option<String> {
+    let q = query?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key && !v.trim().is_empty() {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
 async fn scoped_loopback_auth_middleware(
     axum::extract::State(cfg): axum::extract::State<Arc<LoopbackAuthConfig>>,
     req: axum::http::Request<axum::body::Body>,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    if !cfg.is_enforced() || !req.uri().path().starts_with("/api/") || req.uri().path() == "/api/health" {
+    let path = req.uri().path();
+    let is_ws = path.starts_with("/ws/");
+    let is_api = path.starts_with("/api/");
+
+    // Unconditionally block Cross-Site WebSocket Hijacking (CSWSH) from non-loopback origins.
+    if is_ws {
+        if let Some(origin) = req.headers().get(axum::http::header::ORIGIN) {
+            let origin_str = origin.to_str().unwrap_or("");
+            if !is_allowed_loopback_origin(origin_str) {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error": "WebSocket Origin rejected: only loopback/Tauri origins are permitted"
+                    })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    if !cfg.is_enforced() || (!is_api && !is_ws) || path == "/api/health" {
         return next.run(req).await;
     }
+
     let auth_header = req
         .headers()
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let Some(token) = auth_header.strip_prefix("Bearer ").map(str::trim) else {
+    let header_token = auth_header.strip_prefix("Bearer ").map(|s| s.trim().to_string());
+    let ws_query_token = if is_ws {
+        extract_query_param(req.uri().query(), "token")
+    } else {
+        None
+    };
+    let Some(token) = header_token.or(ws_query_token) else {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error": "missing Bearer token for protected loopback API"})),
+            Json(serde_json::json!({"error": "missing Bearer token for protected loopback endpoint"})),
         )
             .into_response();
     };

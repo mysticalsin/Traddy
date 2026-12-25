@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0.0",
-  "generated_at_utc": "2026-12-25T18:42:00Z",
+  "generated_at_utc": "2026-12-25T19:05:00Z",
   "platform": "Traddy — Neon Swarm V8 Ultimate Edition",
-  "release_candidate_status": "WAVE_18A_VERIFIED_READY_FOR_SECTION_14_PASS_4_AUDIT",
+  "release_candidate_status": "WAVE_18B_REMEDIATED_READY_FOR_SECTION_14_PASS_5_AUDIT",
   "independent_audits": {
     "code_test_security_performance_audit_pass3": {
       "verdict": "PASS",
@@ -24,20 +24,27 @@
       "report_path": "evidence/QA_AUDIT_REPORT.md"
     },
     "section_14_pass4_post_waves_11_17": {
-      "verdict": "PENDING_WAVE_18B",
+      "verdict": "FAIL_REMEDIATED_IN_WAVE_18B",
+      "audited_commit": "a25c0aa",
+      "code_findings": "0 Critical / 4 High / 4 Medium / 5 Low (ALL 13 fixed & regression-tested)",
+      "visual_findings": "0 Critical / 0 High / 0 Medium / 1 Low (FIXED: .tabs wrap)",
+      "report_path": "FAILURES.md"
+    },
+    "section_14_pass5_final": {
+      "verdict": "PENDING_EXECUTION",
       "report_path": "evidence/QA_AUDIT_REPORT.md"
     }
   },
   "automated_verification_suites": {
-    "total_tests_passed": 123,
+    "total_tests_passed": 127,
     "total_tests_failed": 0,
     "rust_workspace_tests": {
       "command": "cargo test --workspace",
-      "passed": 98,
+      "passed": 102,
       "failed": 0,
       "crates": 15,
-      "unit_tests": 77,
-      "failure_injection_integration_tests": 21
+      "unit_tests": 80,
+      "failure_injection_integration_tests": 22
     },
     "rust_strict_clippy": {
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
@@ -64,28 +71,28 @@
       "command": "target/release/traddy-render-bench --out BENCHMARKS.json",
       "wgsl_shader_valid": true,
       "wgsl_instance_bytes": 32,
-      "lod_4x100k_concurrent_p95_ms": 0.1086,
-      "raster_4x640x360_p99_ms": 1.1978,
+      "lod_4x100k_concurrent_p95_ms": 0.1036,
+      "raster_4x640x360_p99_ms": 1.36,
       "raster_4x640x360_dropped_frames": 0,
-      "rust_100k_indicators_ms": 43.94,
-      "hindsight_2k_recall_p95_ms": 0.3003,
-      "cold_parquet_vs_warm_lod_speedup_x": 66.5,
+      "rust_100k_indicators_ms": 53.55,
+      "hindsight_2k_recall_p95_ms": 0.4963,
+      "cold_parquet_vs_warm_lod_speedup_x": 71.3,
       "bounded_queue_dropped": 0,
-      "experiments_per_hour_estimate": 106184.9,
-      "peak_rss_mb": 46.73
+      "experiments_per_hour_estimate": 97946.5,
+      "peak_rss_mb": 46.91
     },
     "playwright_chromium_e2e_bench": {
       "command": "python3 tests/bench_browser_e2e.py evidence/browser_bench_exp019.json",
       "passed": true,
       "viewports_verified": ["1440x900 (dark)", "1024x768 (light)"],
-      "cold_boot_to_kpis_ms": 799.72,
-      "workspace_nav_p50_ms": 49.24,
+      "cold_boot_to_kpis_ms": 836.52,
+      "workspace_nav_p50_ms": 53.87,
       "horizontal_overflow_count_dark": 0,
       "horizontal_overflow_count_light_1024": 0,
       "console_errors": 0,
       "page_errors": 0,
       "wave17_interactive_checks_passed": 6,
-      "chromium_js_heap_used_mb": 9.7,
+      "chromium_js_heap_used_mb": 9.48,
       "report_path": "evidence/browser_bench_exp019.json"
     },
     "ralph_cli_orchestrator_verification": {
