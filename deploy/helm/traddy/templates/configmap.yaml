@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-traddy-config
+  labels:
+    app.kubernetes.io/name: traddy-enterprise
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  TRADDY_DEPLOYMENT_MODE: {{ .Values.deploymentMode | quote }}
+  TRADDY_EXTERNAL_EGRESS_ENABLED: {{ .Values.enterprise.externalEgressEnabled | quote }}
+  TRADDY_LOG_FORMAT: {{ .Values.enterprise.logFormat | quote }}
+  RUST_LOG: {{ .Values.enterprise.rustLog | quote }}
+  TRADDY_OIDC_ISSUER: {{ .Values.enterprise.authIssuer | quote }}
+  TRADDY_OIDC_AUDIENCE: {{ .Values.enterprise.authAudience | quote }}
+  TRADDY_BIND_ADDR: "0.0.0.0:8787"
+  TRADDY_PORT: "8787"
+  {{- if .Values.enterprise.tenantSiloId }}
+  TRADDY_TENANT_SILO_ID: {{ .Values.enterprise.tenantSiloId | quote }}
+  {{- end }}

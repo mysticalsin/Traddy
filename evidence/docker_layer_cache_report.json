@@ -1,0 +1,45 @@
+{
+  "generated_at_utc": "2026-12-26T11:32:17.362316+00:00",
+  "status": "PASSED",
+  "image_tag": "traddy-enterprise:0.8.0",
+  "runtime_base": "gcr.io/distroless/cc-debian12:nonroot",
+  "image_size_mb": 64.48,
+  "layer_cache_benchmark": {
+    "build_1_cold_deps_sec": 269.95,
+    "build_2_1line_rust_and_ui_edit_sec": 71.36,
+    "clean_restore_rebuild_sec": 2.36,
+    "rebuild_speedup_x": 3.78,
+    "ui_deps_stage_cached": true,
+    "ui_deps_cached_steps": 4,
+    "rust_deps_stage_cached": true,
+    "rust_deps_cached_steps": 22
+  },
+  "mcp_container_build": {
+    "image_tag": "traddy-mcp:0.8.0",
+    "passed": true,
+    "elapsed_sec": 14.01
+  },
+  "container_smoke_tests": {
+    "fail_closed_saas_without_auth_exit_2": true,
+    "fail_closed_saas_exit_code": 2,
+    "fail_closed_airgap_with_egress_exit_2": true,
+    "fail_closed_airgap_exit_code": 2,
+    "authenticated_runtime_probes": {
+      "livez_status": 200,
+      "readyz_status": 200,
+      "unauth_overview_status": 401,
+      "unauth_metrics_status": 401,
+      "auth_metrics_status": 200,
+      "metrics_contains_traddy_series": true,
+      "auth_tenant_me_status": 200,
+      "auth_tenant_me_isolated": true,
+      "native_healthcheck_exit_code": 0,
+      "runs_as_nonroot": true,
+      "airgap_zero_egress_boots_clean": true,
+      "passed": true
+    }
+  },
+  "airgap_bundle_verification": {
+    "passed": true
+  }
+}

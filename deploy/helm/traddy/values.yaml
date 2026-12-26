@@ -1,0 +1,79 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/mysticalsin/traddy-enterprise
+  tag: "0.8.0"
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  automountServiceAccountToken: false
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 65532
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 8787
+
+deploymentMode: saas_pooled
+
+enterprise:
+  externalEgressEnabled: false
+  logFormat: json
+  rustLog: info
+  authIssuer: "https://idp.traddy.internal"
+  authAudience: "traddy-enterprise-api"
+  # Secrets MUST be injected via pre-existing Kubernetes Secret / ExternalSecrets / CSI Vault provider.
+  existingSecretName: "traddy-enterprise-secrets"
+  jwtSecretKey: "TRADDY_JWT_HS256_SECRET"
+  masterKekKey: "TRADDY_MASTER_KEK_MATERIAL"
+  tenantSiloId: ""
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+terminationGracePeriodSeconds: 45
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  airGappedDenyAllEgress: false
+  allowedIngressNamespaces:
+    - ingress-nginx
+    - monitoring
+  postgresCidr: "10.0.0.0/8"
+  postgresPort: 5432
+
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  scrapeTimeout: 5s

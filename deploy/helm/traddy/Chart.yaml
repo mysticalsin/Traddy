@@ -1,0 +1,13 @@
+apiVersion: v2
+name: traddy-enterprise
+description: Traddy Trading Intelligence V8 Enterprise — Multi-Tenant SaaS (Pooled/Silo) & On-Premises Air-Gapped Helm Chart
+type: application
+version: 0.8.0
+appVersion: "0.8.0"
+keywords:
+  - trading
+  - quant
+  - multi-tenant
+  - enterprise
+  - regulated
+  - sec-17a-4

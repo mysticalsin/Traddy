@@ -1,0 +1,22 @@
+# Overlay: On-Premises / Air-Gapped Regulated Bank Deployment
+# Zero external internet egress (enforced by BOTH Traddy fail-closed boot guard AND Kubernetes NetworkPolicy).
+# All OCI images must be loaded from the internal private registry via deploy/airgap/package_airgap_bundle.sh.
+deploymentMode: on_prem_air_gapped
+replicaCount: 2
+
+image:
+  repository: registry.internal.bank/traddy/traddy-enterprise
+  tag: "0.8.0"
+  pullPolicy: Never
+
+enterprise:
+  externalEgressEnabled: false
+  existingSecretName: "traddy-hsm-pkcs11-secrets"
+  authIssuer: "https://idp.internal.bank"
+  authAudience: "traddy-onprem"
+
+networkPolicy:
+  enabled: true
+  airGappedDenyAllEgress: true
+  postgresCidr: "10.20.0.0/16"
+  postgresPort: 5432

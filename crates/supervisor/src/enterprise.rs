@@ -245,16 +245,16 @@ impl EnterpriseRuntime {
     ) -> Result<Self, String> {
         let auth_configured = hs256_secret.is_some() || ed25519_verifying_key.is_some();
         let kms_configured = master_kek_material.is_some();
-        let tls_or_mesh = std::env::var("TRADDY_TLS_OR_MESH_VERIFIED")
+        let external_egress_enabled = std::env::var("TRADDY_EXTERNAL_EGRESS_ENABLED")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(true);
+            .unwrap_or(false);
 
         validate_enterprise_boot_policy(
             deployment_mode,
             &bind_addr.to_string(),
             auth_configured,
             kms_configured,
-            tls_or_mesh,
+            external_egress_enabled,
         )
         .map_err(|e| format!("FAIL-CLOSED ENTERPRISE BOOT GUARD: {e}"))?;
 
@@ -382,10 +382,12 @@ impl EnterpriseRuntime {
             "desktop_local" | "local" | "" => DeploymentMode::DesktopLocal,
             "saas_pooled" => DeploymentMode::SaasPooled,
             "saas_silo" => DeploymentMode::SaasSilo,
-            "on_prem_airgapped" | "onprem" | "airgapped" => DeploymentMode::OnPremAirGapped,
+            "on_prem_air_gapped" | "on_prem_airgapped" | "onprem" | "airgapped" => {
+                DeploymentMode::OnPremAirGapped
+            }
             other => {
                 return Err(format!(
-                    "invalid TRADDY_DEPLOYMENT_MODE '{other}' (expected desktop_local|saas_pooled|saas_silo|on_prem_airgapped)"
+                    "invalid TRADDY_DEPLOYMENT_MODE '{other}' (expected desktop_local|saas_pooled|saas_silo|on_prem_air_gapped)"
                 ));
             }
         };

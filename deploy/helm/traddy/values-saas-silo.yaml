@@ -1,0 +1,23 @@
+# Overlay: Multi-Tenant SaaS Silo Deployment (Tier-1 Bank Dedicated Cell)
+# Dedicated Kubernetes namespace, dedicated PostgreSQL 16 cluster, and tenant-exclusive BYOK KMS key.
+deploymentMode: saas_silo
+replicaCount: 2
+
+enterprise:
+  externalEgressEnabled: false
+  tenantSiloId: "bank_dedicated_cell"
+  existingSecretName: "traddy-silo-byok-secrets"
+  authIssuer: "https://sso.bank.example.com"
+  authAudience: "traddy-silo-bank"
+
+resources:
+  requests:
+    cpu: "1"
+    memory: 1Gi
+  limits:
+    cpu: "4"
+    memory: 4Gi
+
+networkPolicy:
+  enabled: true
+  airGappedDenyAllEgress: false

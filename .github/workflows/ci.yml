@@ -1,0 +1,98 @@
+name: Traddy Enterprise CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-core-and-db-gates:
+    name: Rust Workspace, Clippy, DAG & EXPLAIN QUERY PLAN Gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Architecture Boundary & Static Safety Checker
+        run: python3 scripts/check_architecture_boundaries.py
+      - name: Clippy (-D warnings across all 18 crates)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Workspace Tests (including 27+ proptests & multi-tenant security)
+        run: cargo test --workspace
+      - name: SQLite EXPLAIN QUERY PLAN & PG16 FORCE RLS Gate
+        run: cargo test -p traddy-supervisor --test db_query_plan_gate
+
+  verification-fortress:
+    name: DST Chaos, Degenerate Stress, Z3 SMT & Tier-1 Mutation Gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Z3 SMT Solver
+        run: pip3 install --break-system-packages z3-solver
+      - name: Run 10k-Seed DST + 1k Degenerate Stress + Rust BFS Verifier
+        run: cargo run --release -p traddy-dst-harness -- --seeds 10000 --degenerate 1000 --out-dir evidence
+      - name: Run Z3 SMT Enterprise Invariant Proofs
+        run: python3 formal/z3/verify_enterprise_invariants.py
+      - name: Run Targeted Tier-1 Safety Mutation Gate (100% kill rate required)
+        run: python3 scripts/run_mutation_gate.py
+
+  frontend-and-mcp:
+    name: Workstation UI & Cloudflare MCP Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            apps/workstation/pnpm-lock.yaml
+            services/cloudflare-mcp/pnpm-lock.yaml
+      - name: Workstation Install, Test & Production Build
+        run: |
+          pnpm --dir apps/workstation install --frozen-lockfile
+          pnpm --dir apps/workstation test
+          pnpm --dir apps/workstation build
+      - name: Cloudflare MCP Install, Typecheck & Tests
+        run: |
+          pnpm --dir services/cloudflare-mcp install --frozen-lockfile
+          pnpm --dir services/cloudflare-mcp exec tsc --noEmit
+          pnpm --dir services/cloudflare-mcp test
+
+  docker-layer-cache-build:
+    name: BuildKit Multi-Stage Distroless Container & Fail-Closed Smoke Test
+    runs-on: ubuntu-24.04
+    needs: [rust-core-and-db-gates, frontend-and-mcp]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: traddy-enterprise:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Fail-Closed Enterprise Boot Guard Smoke Test
+        run: |
+          if docker run --rm -e TRADDY_DEPLOYMENT_MODE=saas_pooled traddy-enterprise:ci; then
+            echo "ERROR: Container booted in saas_pooled without AuthN/KMS!"
+            exit 1
+          fi
+          echo "PASS: Container refused to boot without AuthN/KMS (fail-closed)"

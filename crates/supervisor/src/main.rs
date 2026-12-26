@@ -32,8 +32,44 @@ async fn shutdown_signal(runtime: Arc<EnterpriseRuntime>) {
     }
 }
 
+fn run_healthcheck_probe() -> i32 {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    let port: u16 = std::env::var("TRADDY_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(8787);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
+        return 1;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let req = format!("GET /api/livez HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
+        return 1;
+    }
+    let mut buf = [0u8; 256];
+    match stream.read(&mut buf) {
+        Ok(n) if n > 0 => {
+            let head = String::from_utf8_lossy(&buf[..n]);
+            if head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200") {
+                0
+            } else {
+                1
+            }
+        }
+        _ => 1,
+    }
+}
+
 #[tokio::main]
 async fn main() {
+    if std::env::args().any(|a| a == "--healthcheck") {
+        std::process::exit(run_healthcheck_probe());
+    }
+
     let env_filter = std::env::var("RUST_LOG").unwrap_or_else(|_| "info".to_string());
     if std::env::var("TRADDY_LOG_FORMAT")
         .map(|v| v.eq_ignore_ascii_case("json"))

@@ -1,0 +1,79 @@
+# Traddy Enterprise Local/On-Prem Evaluation Stack
+# Boots Traddy Supervisor (saas_pooled fail-closed), PostgreSQL 16 with FORCE RLS migrations,
+# and Prometheus scraping /metrics. Never commits real secrets — supply via env or .env.local.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: traddy_enterprise
+      POSTGRES_USER: traddy_admin
+      POSTGRES_PASSWORD: ${TRADDY_PG_ADMIN_PASSWORD:?set TRADDY_PG_ADMIN_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./deploy/postgres/0001_enterprise_core.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./deploy/postgres/0002_indexes_and_constraints.sql:/docker-entrypoint-initdb.d/02_indexes.sql:ro
+      - ./deploy/postgres/0003_rls_policies.sql:/docker-entrypoint-initdb.d/03_rls_worm.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U traddy_admin -d traddy_enterprise"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  traddy-supervisor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      TRADDY_DEPLOYMENT_MODE: ${TRADDY_DEPLOYMENT_MODE:-saas_pooled}
+      TRADDY_BIND_ADDR: "0.0.0.0:8787"
+      TRADDY_PORT: "8787"
+      TRADDY_LOG_FORMAT: "json"
+      TRADDY_JWT_HS256_SECRET: ${TRADDY_JWT_HS256_SECRET:?set TRADDY_JWT_HS256_SECRET (min 32 bytes)}
+      TRADDY_MASTER_KEK_MATERIAL: ${TRADDY_MASTER_KEK_MATERIAL:?set TRADDY_MASTER_KEK_MATERIAL (min 32 bytes)}
+      TRADDY_OIDC_ISSUER: ${TRADDY_OIDC_ISSUER:-https://idp.traddy.internal}
+      TRADDY_OIDC_AUDIENCE: ${TRADDY_OIDC_AUDIENCE:-traddy-enterprise-api}
+    volumes:
+      - traddy_data:/var/lib/traddy
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=15d"
+    configs:
+      - source: prometheus_config
+        target: /etc/prometheus/prometheus.yml
+    depends_on:
+      - traddy-supervisor
+
+configs:
+  prometheus_config:
+    content: |
+      global:
+        scrape_interval: 15s
+      scrape_configs:
+        - job_name: traddy-supervisor
+          metrics_path: /metrics
+          static_configs:
+            - targets: ['traddy-supervisor:8787']
+
+volumes:
+  pg_data:
+  traddy_data:
