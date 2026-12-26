@@ -197,7 +197,7 @@ export interface RpcMap {
   "data.delete": { params: IdParams; result: Empty };
   /** Gaps, spikes and coverage of a dataset. */
   "data.quality": { params: IdParams; result: QualityReport };
-  /** Bars for a chart. */
+  /** Bars for a chart: the newest, or those from `after` on. At most 20,000. */
   "data.bars": { params: DataBarsParams; result: BarsCol };
   /** One line per market: price, wave state and decision. */
   "market.watch": { params: Empty; result: Array<WatchRow> };
@@ -279,7 +279,7 @@ export interface RpcMap {
   "strategy.pine": { params: SpecPineParams; result: PineExport };
   /** Why each rule did or did not hold, long and short. */
   "strategy.trace": { params: SpecTraceParams; result: Array<TraceReport> };
-  /** Every signal on a dataset. */
+  /** Every signal on a dataset, oldest first. Only the newest 5,000 when there are more. */
   "strategy.signals": { params: SpecRunParams; result: Array<StrategySignal> };
   /** A fast single run while editing. */
   "strategy.quick": { params: SpecRunParams; result: QuickResult };

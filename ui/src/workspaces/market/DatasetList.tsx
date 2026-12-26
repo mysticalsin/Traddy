@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useRef } from "react";
 import type { Query } from "@/api";
 import type { DatasetMeta } from "@/api/types/DatasetMeta";
-import { TF_LONG } from "@/desk/words";
+import { TF_SHORT } from "@/desk/words";
 import { Button, Panel, panelState, ProvenanceTag } from "@/kit";
 import { cx } from "@/lib/cx";
 import s from "./market.module.css";
@@ -37,10 +37,12 @@ export function DatasetList({ query, selected, zone, onSelect, onImport }: { que
             <button type="button" className={cx(s.set, d.id === selected && s.setOn)} aria-current={d.id === selected || undefined} onClick={() => onSelect(d.id)}>
               <span className={s.setName}>{d.name}</span>
               <Verdict verdict={d.verdict} />
-              <span className={cx(s.setLine, "num")}>
-                {d.instrument_id}, {count(d.bars, "bar")} of {TF_LONG[d.base_tf]}
+              <span className={cx(s.setLines, "num")}>
+                <span className={s.setLine}>
+                  {d.instrument_id} {TF_SHORT[d.base_tf]}, {count(d.bars, "bar")}
+                </span>
+                <span className={s.setLine}>{period(d, zone)}</span>
               </span>
-              <span className={cx(s.setLine, "num")}>{period(d, zone)}</span>
               <ProvenanceTag kind={d.provenance} />
             </button>
           </li>

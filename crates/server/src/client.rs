@@ -37,3 +37,12 @@ fn http(port: u16, method: &str, path: &str, body: &str, patience: Duration) -> 
         None => Err(std::io::Error::other("the answer was cut short")),
     }
 }
+
+/// Takes the result out of an answer envelope.
+pub fn open(answer: &str) -> ApiResult<Value> {
+    let mut v: Value = serde_json::from_str(answer).map_err(|_| ApiError::unavailable("The Traddy server gave an answer that cannot be read."))?;
+    if v["ok"] == true {
+        return Ok(v["result"].take());
+    }
+    Err(serde_json::from_value(v["error"].take()).unwrap_or_else(|_| ApiError::internal("The Traddy server failed without saying why.")))
+}

@@ -1,13 +1,27 @@
 import { useEffect, useState } from "react";
 import { type DocumentSummary, type Source, useAction } from "@/api";
 import { Button, ConfirmDialog, CopyButton, Drawer, errorText, Field, Row, Segmented, Select, Stack, TextArea, TextInput, toast } from "@/kit";
-import { absent, newId, plural, SOURCE_KINDS, sourceIsHere } from "../model";
+import { absent, plural, SOURCE_KINDS, sourceIsHere } from "../model";
 import s from "./sources.module.css";
 
 export const blankSource = (): Source => ({ id: "", namespace: "", title: "", kind: "course", status: "missing", location: null, document_ids: [], note: "", updated_at: 0 });
 
 /** One source: what is absent, what to do, and everything that is known about it. */
-export function SourceDrawer({ source, documents, namespaces, onClose, onImport, onDocument }: { source: Source | null; documents: readonly DocumentSummary[]; namespaces: readonly string[]; onClose: () => void; onImport: (sourceId: string) => void; onDocument: (id: string) => void }) {
+export function SourceDrawer({
+  source,
+  documents,
+  namespaces,
+  onClose,
+  onImport,
+  onDocument,
+}: {
+  source: Source | null;
+  documents: readonly DocumentSummary[];
+  namespaces: readonly string[];
+  onClose: () => void;
+  onImport: (sourceId: string) => void;
+  onDocument: (id: string) => void;
+}) {
   const save = useAction("library.save_source");
   const remove = useAction("library.delete_source");
   const [draft, setDraft] = useState<Source | null>(null);
@@ -28,7 +42,7 @@ export function SourceDrawer({ source, documents, namespaces, onClose, onImport,
   const submit = async () => {
     if (!draft.title.trim() || !draft.namespace.trim()) return setMissing(true);
     const location = draft.location?.trim() || null;
-    const done = await save.run({ ...draft, id: draft.id || newId("src"), title: draft.title.trim(), namespace: draft.namespace.trim(), location, note: draft.note.trim() });
+    const done = await save.run({ ...draft, title: draft.title.trim(), namespace: draft.namespace.trim(), location, note: draft.note.trim() });
     if (!done) return;
     toast(fresh ? `“${done.title}” is on the list.` : "The source is saved.", "done");
     onClose();
@@ -43,7 +57,7 @@ export function SourceDrawer({ source, documents, namespaces, onClose, onImport,
         footer={
           <>
             {!fresh && (
-              <Button variant="danger" onClick={() => setDeleting(true)}>
+              <Button variant="danger" disabled={mine.length > 0} title={mine.length > 0 ? "Delete its documents first" : undefined} onClick={() => setDeleting(true)}>
                 Delete source
               </Button>
             )}
@@ -76,13 +90,14 @@ export function SourceDrawer({ source, documents, namespaces, onClose, onImport,
                   {here ? "Import more text" : "Import its text"}
                 </Button>
               </Row>
+              {mine.length > 0 && <p className={s.muted}>While it has documents it keeps its author and cannot be deleted.</p>}
             </div>
           )}
           <Field label="Title" error={missing && !draft.title.trim() ? "Name the source." : null}>
             <TextInput data-autofocus={fresh || undefined} value={draft.title} onChange={(title) => set({ title })} />
           </Field>
           <Field label="Author or school" hint="Teachings of different authors are never mixed." error={missing && !draft.namespace.trim() ? "Say whose teaching this is." : null}>
-            <TextInput value={draft.namespace} onChange={(namespace) => set({ namespace })} list="source-authors" autoComplete="off" />
+            <TextInput value={draft.namespace} disabled={mine.length > 0} onChange={(namespace) => set({ namespace })} list="source-authors" autoComplete="off" />
           </Field>
           <datalist id="source-authors">
             {namespaces.map((n) => (
@@ -92,19 +107,24 @@ export function SourceDrawer({ source, documents, namespaces, onClose, onImport,
           <Field label="Kind">
             <Select value={SOURCE_KINDS.some((k) => k.value === draft.kind) ? draft.kind : "other"} onChange={(kind) => set({ kind })} options={SOURCE_KINDS} />
           </Field>
-          <Field label="What you know">
-            <Segmented
-              value={draft.status}
-              onChange={(status) => set({ status })}
-              options={[
-                { value: "missing", label: "Missing" },
-                { value: "located", label: "Place known" },
-                { value: "imported", label: "Imported" },
-              ]}
-            />
-          </Field>
+          {mine.length === 0 && (
+            <Field label="What you know">
+              <Segmented
+                value={draft.status}
+                onChange={(status) => set({ status })}
+                options={[
+                  { value: "missing", label: "Missing" },
+                  { value: "located", label: "Place known" },
+                ]}
+              />
+            </Field>
+          )}
           <Field label="Where the original is" optional hint="A folder, a link or a shelf. It stays on this machine, so leave out passwords.">
-            <TextInput value={draft.location ?? ""} onChange={(location) => set({ location })} suffix={draft.location ? <CopyButton text={draft.location} label="Copy the place" /> : undefined} />
+            <TextInput
+              value={draft.location ?? ""}
+              onChange={(location) => set({ location })}
+              suffix={draft.location ? <CopyButton text={draft.location} label="Copy the place" /> : undefined}
+            />
           </Field>
           <Field label="Licence and notes" optional hint="What you may do with it, and what is odd about it.">
             <TextArea rows={4} value={draft.note} onChange={(note) => set({ note })} />
@@ -132,7 +152,7 @@ export function SourceDrawer({ source, documents, namespaces, onClose, onImport,
           onClose();
         }}
       >
-        <p>{mine.length > 0 ? `Its ${plural(mine.length, "document")} stay${mine.length === 1 ? "s" : ""}, without a source.` : "Coverage will stop reporting it as absent. If it exists somewhere, keep it on the list."}</p>
+        <p>Coverage will stop reporting it as absent. If it exists somewhere, keep it on the list.</p>
         {remove.error && (
           <p className={s.failed} role="alert">
             {errorText(remove.error)}

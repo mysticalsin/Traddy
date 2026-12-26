@@ -4,7 +4,7 @@ import { HeatGrid } from "@/charts";
 import { KeyValue, Segmented, Select, Stat } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatMoney, formatPercent, formatQuantity, formatR } from "@/lib/format";
-import { luck, pct } from "./words";
+import { pct } from "./words";
 import s from "./Report.module.css";
 
 type Measure = "expectancy_r" | "net" | "n" | "validation_r";
@@ -81,10 +81,10 @@ export function SweepMap({ sweep }: { sweep: SweepResult }) {
         <div className={s.sweepFigures}>
           <Stat
             size="sm"
-            label={`Chance this is luck, after ${sweep.trials.toLocaleString("en-US")} tries`}
+            label={`Luck alone does this well, in ${sweep.trials.toLocaleString("en-US")} tries`}
             value={sweep.adjusted_p === null || sweep.adjusted_p === undefined ? "Not measured" : formatPercent(sweep.adjusted_p)}
             loss={(sweep.adjusted_p ?? 0) >= 0.05}
-            note={`Under 5% is needed. Blind luck finds a winner ${pct(luck(sweep.trials) * 100)} of the time.`}
+            note={"Of the time. Under 5% is needed (adjusted p)."}
           />
           <Stat
             size="sm"
@@ -92,7 +92,7 @@ export function SweepMap({ sweep }: { sweep: SweepResult }) {
             value={pct(support)}
             note={support === null || support === undefined ? "No neighbours to compare" : support < 50 ? "A lone peak. Treat it as luck." : "The result does not hang on one exact setting."}
           />
-          <Stat size="sm" label="Probability of a real edge" value={sweep.deflated_sharpe === null || sweep.deflated_sharpe === undefined ? "Not measured" : formatPercent(sweep.deflated_sharpe)} note="Sharpe ratio, discounted for the number of tries" />
+          <Stat size="sm" label="Sharpe ratio is more than luck" value={sweep.deflated_sharpe === null || sweep.deflated_sharpe === undefined ? "Not measured" : formatPercent(sweep.deflated_sharpe)} note="Probability after counting every try (deflated Sharpe)" />
         </div>
         {cell && (
           <div>

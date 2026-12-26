@@ -2,13 +2,12 @@ import { X } from "@phosphor-icons/react/X";
 import { useEffect, useState } from "react";
 import { type Citation, type RuleCard, useAction } from "@/api";
 import { Button, Checkbox, Drawer, errorText, Field, IconButton, Select, Stack, TextArea, TextInput, toast } from "@/kit";
-import { newId } from "../model";
 import s from "./rules.module.css";
 
 /** A card that does not exist yet, for words found in a document. */
 export function blankCard(namespace: string, cite: Citation): RuleCard {
   return {
-    id: newId("rule"),
+    id: "",
     namespace,
     title: "",
     statement: "",
@@ -55,9 +54,25 @@ export function EditCard({ card, cards, onClose, onSaved }: { card: RuleCard | n
   const set = (patch: Partial<RuleCard>) => setDraft({ ...draft, ...patch });
   const submit = async () => {
     if (!draft.title.trim() || !draft.statement.trim()) return setMissing(true);
-    const done = await save.run({ ...draft, title: draft.title.trim(), statement: draft.statement.trim(), interpretation: draft.interpretation.trim(), ambiguities: lines(unclear), counterexamples: lines(counter) });
+    const done = await save.run({
+      ...draft,
+      title: draft.title.trim(),
+      statement: draft.statement.trim(),
+      interpretation: draft.interpretation.trim(),
+      ambiguities: lines(unclear),
+      counterexamples: lines(counter),
+    });
     if (!done) return;
-    toast(fresh ? "The rule is saved as a draft." : done.version === card.version ? "Nothing was changed." : approved ? `Saved as version ${done.version}. The rule is back in review.` : `Saved as version ${done.version}.`, "done");
+    toast(
+      fresh
+        ? "The rule is saved as a draft."
+        : done.version === card.version
+          ? "Nothing was changed."
+          : approved
+            ? `Saved as version ${done.version}. The rule is back in review.`
+            : `Saved as version ${done.version}.`,
+      "done",
+    );
     onSaved(done);
   };
   const others = cards.filter((c) => c.id !== card.id && !draft.contradicts.includes(c.id));
@@ -103,7 +118,12 @@ export function EditCard({ card, cards, onClose, onSaved }: { card: RuleCard | n
                       <span className="num">{c.locator}</span>
                     </p>
                   </div>
-                  <IconButton size="sm" label={`Remove the quote from ${c.locator}`} icon={<X weight="light" size={14} />} onClick={() => set({ evidence: draft.evidence.filter((_, n) => n !== i) })} />
+                  <IconButton
+                    size="sm"
+                    label={`Remove the quote from ${c.locator}`}
+                    icon={<X weight="light" size={14} />}
+                    onClick={() => set({ evidence: draft.evidence.filter((_, n) => n !== i) })}
+                  />
                 </li>
               ))}
             </ul>
@@ -113,7 +133,12 @@ export function EditCard({ card, cards, onClose, onSaved }: { card: RuleCard | n
           <section aria-label="Where the numbers come from" className={s.origins}>
             <h3 className={s.subhead}>Where the numbers come from</h3>
             {draft.params.map((p) => (
-              <Checkbox key={p.key} label={`A source states “${p.label}”`} checked={!p.hypothesis} onChange={(on) => set({ params: draft.params.map((q) => (q.key === p.key ? { ...q, hypothesis: !on } : q)) })} />
+              <Checkbox
+                key={p.key}
+                label={`A source states “${p.label}”`}
+                checked={!p.hypothesis}
+                onChange={(on) => set({ params: draft.params.map((q) => (q.key === p.key ? { ...q, hypothesis: !on } : q)) })}
+              />
             ))}
           </section>
         )}
@@ -136,7 +161,12 @@ export function EditCard({ card, cards, onClose, onSaved }: { card: RuleCard | n
           {draft.contradicts.map((id) => (
             <span key={id} className={s.citeEdit}>
               {cards.find((c) => c.id === id)?.title ?? id}
-              <IconButton size="sm" label={`Remove the contradiction with ${cards.find((c) => c.id === id)?.title ?? id}`} icon={<X weight="light" size={14} />} onClick={() => set({ contradicts: draft.contradicts.filter((x) => x !== id) })} />
+              <IconButton
+                size="sm"
+                label={`Remove the contradiction with ${cards.find((c) => c.id === id)?.title ?? id}`}
+                icon={<X weight="light" size={14} />}
+                onClick={() => set({ contradicts: draft.contradicts.filter((x) => x !== id) })}
+              />
             </span>
           ))}
         </div>

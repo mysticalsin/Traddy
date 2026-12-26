@@ -329,7 +329,9 @@ impl Job {
                 let top: Vec<usize> = ranking(&sweep.cells.iter().collect::<Vec<_>>()).into_iter().take(VALIDATED_CELLS).collect();
                 let lanes = top.iter().map(|i| self.cell_lane(&sweep.cells[*i].values, self.parts.validation)).collect::<ApiResult<Vec<_>>>()?;
                 for (i, lane) in top.iter().zip(self.pass(lanes, None)) {
-                    sweep.cells[*i].validation_r = self.stats(&lane.out).expectancy_r.map(|e| e.value);
+                    let found = self.stats(&lane.out).expectancy_r;
+                    sweep.cells[*i].validation_n = found.as_ref().map(|e| e.n);
+                    sweep.cells[*i].validation_r = found.map(|e| e.value);
                 }
                 self.report.sweep = Some(sweep);
             }

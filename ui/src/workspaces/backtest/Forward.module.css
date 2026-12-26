@@ -1,0 +1,122 @@
+.ledger {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-4) var(--sp-6);
+  padding: var(--sp-5) var(--sp-4) var(--sp-4);
+}
+.head > :first-child {
+  flex: 1 1 320px;
+}
+.latency {
+  display: flex;
+  gap: var(--sp-5);
+}
+.latency dt {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.latency dd {
+  font-size: var(--fs-20);
+}
+.filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+.kinds {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.kinds > * {
+  width: max-content;
+}
+.table {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.detail {
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  border-top: 1px solid var(--line-strong);
+}
+.warn {
+  color: var(--warn);
+}
+.error {
+  color: var(--danger);
+}
+.note {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.steps {
+  display: flex;
+  flex-direction: column;
+}
+.steps > li {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+  padding: var(--sp-4) 0;
+  border-top: 1px solid var(--line);
+}
+.steps > li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.steps > li > button {
+  align-self: flex-start;
+}
+div.steps {
+  gap: var(--sp-3);
+}
+.steps p {
+  color: var(--ink-2);
+}
+.steps p b {
+  color: var(--ink);
+}
+.steps .warn {
+  color: var(--warn);
+}
+.steps .error {
+  color: var(--danger);
+}
+.url {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 4px 4px 4px var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.url code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+.choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: end;
+  gap: var(--sp-2);
+}
+.choices > :last-child {
+  justify-self: start;
+}

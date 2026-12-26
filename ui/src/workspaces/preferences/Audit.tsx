@@ -1,10 +1,12 @@
-import { useDeferredValue, useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { type AuditEvent, rpc, RpcError, useAction, useQuery } from "@/api";
-import { Button, CodeBlock, type Column, DataTable, EmptyState, ExportDialog, KeyValue, Panel, panelState, SearchInput, Select } from "@/kit";
+import { Button, CodeBlock, type Column, DataTable, EmptyState, KeyValue, Panel, panelState, SearchInput, Select } from "@/kit";
 import { formatDateTime, formatQuantity } from "@/lib/format";
+import { useMedia } from "@/lib/hooks";
 import { useDisplayZone } from "@/shell/status";
 import { Failure, Lead, why } from "./parts";
 import s from "./preferences.module.css";
+import { SaveDialog } from "./SaveDialog";
 
 const PAGE = 200;
 const WHO = { person: "You", tool: "A tool" } as const;
@@ -17,6 +19,9 @@ const columns = (zone: string): Column<AuditEvent>[] => [
   { key: "summary", header: "What happened", width: 260, grow: 1, cell: (e) => e.summary },
   { key: "actor", header: "By", width: 64, grow: 0, cell: (e) => WHO[e.actor] },
 ];
+/** On a phone only what happened and when. The detail has the rest. */
+const NARROW = ["seq", "summary", "at"];
+const narrowColumns = (zone: string) => NARROW.flatMap((key) => columns(zone).filter((c) => c.key === key)).map((c) => (c.key === "seq" ? { ...c, width: 52 } : c));
 
 /** Entries of one filter, newest first. Pages are kept by number, so entries that arrive meanwhile leave no gap. */
 function useEntries(kind: string | null, text: string) {
@@ -79,9 +84,9 @@ function Detail({ event, zone }: { event: AuditEvent; zone: string }) {
   );
 }
 
-export function Audit() {
+export function Audit({ startKind = "all" }: { startKind?: string }) {
   const zone = useDisplayZone();
-  const [kind, setKind] = useState<string>("all");
+  const [kind, setKind] = useState(startKind);
   const [text, setText] = useState("");
   const wanted = useDeferredValue(text.trim());
   const { first, events, more, loadOlder, older, filter } = useEntries(kind === "all" ? null : kind, wanted);
@@ -90,10 +95,18 @@ export function Audit() {
   const verify = useAction("system.verify_audit", { quiet: true });
   const [check, setCheck] = useState<{ ok: boolean; message: string; at: number; broken: number | null }>();
   const [file, setFile] = useState<{ busy: boolean; text?: string; count?: number; error?: RpcError }>({ busy: false });
+  const phone = useMedia("(max-width: 720px)");
+  const detail = useRef<HTMLDivElement>(null);
   const page = first.data;
   const event = events.find((e) => e.seq === picked);
   const narrowed = kind !== "all" || wanted !== "";
   const broken = check ? !check.ok : status.data?.audit_ok === false;
+
+  // Under the list the detail may be out of sight, so choosing an entry brings it up.
+  useEffect(() => {
+    const el = detail.current;
+    if (picked !== null && el && el.getBoundingClientRect().top > window.innerHeight - 160) el.scrollIntoView({ block: "start" });
+  }, [picked]);
 
   const runCheck = async () => {
     const r = await verify.run({});
@@ -148,7 +161,7 @@ export function Audit() {
                 label="Kind of entry"
                 value={kind}
                 onChange={setKind}
-                options={[{ value: "all", label: "Every kind" }, ...(page?.kinds ?? (kind === "all" ? [] : [kind])).map((k) => ({ value: k, label: title(k) }))]}
+                options={[{ value: "all", label: "Every kind" }, ...[...new Set([...(page?.kinds ?? []), ...(kind === "all" ? [] : [kind])])].map((k) => ({ value: k, label: title(k) }))]}
               />
               <SearchInput label="Search the log" placeholder="Search" value={text} onChange={setText} />
             </div>
@@ -194,14 +207,16 @@ export function Audit() {
               : null)
           }
         >
-          <DataTable label="Audit entries, newest first" columns={columns(zone)} rows={events} rowKey={(e) => e.seq} selected={picked} onSelect={(e) => setPicked(e.seq)} maxHeight={560} />
+          <DataTable label="Audit entries, newest first" columns={phone ? narrowColumns(zone) : columns(zone)} rows={events} rowKey={(e) => e.seq} selected={picked} onSelect={(e) => setPicked(e.seq)} maxHeight={phone ? 420 : 560} />
         </Panel>
-        <Panel title={event ? `Entry ${event.seq}` : "Detail"}>
-          {event ? <Detail event={event} zone={zone} /> : <EmptyState title="Pick an entry" reason="Its full detail and its fingerprints appear here." />}
-        </Panel>
+        <div ref={detail} className={s.stretch}>
+          <Panel title={event ? `Entry ${event.seq}` : "Detail"}>
+            {event ? <Detail event={event} zone={zone} /> : <EmptyState title="Pick an entry" reason="Its full detail and its fingerprints appear here." />}
+          </Panel>
+        </div>
       </div>
       {file.text !== undefined && (
-        <ExportDialog open onClose={() => setFile({ busy: false })} title={`Export ${formatQuantity(file.count)} audit entries`} filename="traddy-audit.jsonl" mime="application/x-ndjson" text={file.text} />
+        <SaveDialog onClose={() => setFile({ busy: false })} title={`Export ${formatQuantity(file.count)} audit entries`} filename="traddy-audit.jsonl" mime="application/x-ndjson" text={file.text} />
       )}
     </>
   );

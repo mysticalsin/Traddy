@@ -5,13 +5,29 @@ use crate::{Impact, MINUTE, Ms, NewsContext, NewsRef};
 #[derive(Debug, Clone, Default)]
 pub struct NewsIndex {
     events: Vec<NewsRef>,
-    covers: Option<(Ms, Ms)>,
+    /// Stretches of time a calendar was loaded for, in order.
+    covers: Vec<(Ms, Ms)>,
 }
+
+/// Every normal week has several scheduled releases, so a longer hole between two of them means that no calendar was
+/// loaded for it. Unknown is not the same as quiet.
+const LONGEST_QUIET: Ms = 10 * 24 * 60 * MINUTE;
 
 impl NewsIndex {
     pub fn new(mut events: Vec<NewsRef>, covers: Option<(Ms, Ms)>) -> Self {
         events.sort_by_key(|e| e.at);
-        Self { events, covers }
+        let mut ranges = Vec::new();
+        if let Some((mut from, to)) = covers {
+            let inside: Vec<Ms> = events.iter().map(|e| e.at).filter(|t| (from..=to).contains(t)).collect();
+            for w in inside.windows(2) {
+                if w[1] - w[0] > LONGEST_QUIET {
+                    ranges.push((from, w[0]));
+                    from = w[1];
+                }
+            }
+            ranges.push((from, to));
+        }
+        Self { events, covers: ranges }
     }
 
     pub fn events(&self) -> &[NewsRef] {
@@ -19,7 +35,7 @@ impl NewsIndex {
     }
 
     pub fn covers(&self, t: Ms) -> bool {
-        self.covers.is_some_and(|(a, b)| (a..=b).contains(&t))
+        self.covers.iter().any(|(a, b)| (*a..=*b).contains(&t))
     }
 
     /// Events in `from..=to` with at least this impact.
@@ -58,6 +74,16 @@ impl NewsIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hole_between_two_calendars_is_not_covered() {
+        let day = 24 * 60 * MINUTE;
+        let at = |d: i64| NewsRef { event_id: format!("e{d}"), at: d * day, title: "Release".into(), impact: Impact::Medium, currency: "USD".into() };
+        let ix = NewsIndex::new([1, 4, 9, 160, 163].map(at).to_vec(), Some((0, 170 * day)));
+        assert!([0, 1, 9, 160, 170].iter().all(|d| ix.covers(d * day)));
+        assert!([10, 80, 159, 171].iter().all(|d| !ix.covers(d * day)));
+        assert!(ix.context(80 * day, 15).note.contains("unknown"));
+    }
 
     #[test]
     fn blackout_window_is_symmetric_and_inclusive() {

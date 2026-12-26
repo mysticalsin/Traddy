@@ -4,8 +4,6 @@ import type { AmbiguousBar, DatasetMeta, ExperimentConfig, Instrument, SplitConf
 export interface AxisDraft {
   path: string;
   label: string;
-  /** The value the strategy has now. */
-  now: number;
   from: number | null;
   to: number | null;
   step: number | null;
@@ -90,7 +88,7 @@ export function newAxis(axis: SweepAxis): AxisDraft {
   const size = Math.abs(now) || 1;
   const step = Number.isInteger(now) && size >= 5 ? Math.max(1, Math.round(size / 5)) : tidy(10 ** Math.floor(Math.log10(size)) * (size / 10 ** Math.floor(Math.log10(size)) >= 4 ? 1 : 0.5));
   const from = tidy(Math.max(step, now - 2 * step));
-  return { path: axis.path, label: axis.label, now, from: Math.min(from, now), to: tidy(now + 2 * step), step };
+  return { path: axis.path, label: axis.label, from: Math.min(from, now), to: tidy(now + 2 * step), step };
 }
 
 export const combinations = (sweep: readonly AxisDraft[]): number | null =>
@@ -99,7 +97,14 @@ export const combinations = (sweep: readonly AxisDraft[]): number | null =>
     return n === null || v === null ? null : n * v.length;
   }, 1);
 
-export const defaultName = (s: StrategySpec | undefined, i: Instrument | undefined) => (s ? `${s.name}${i ? ` on ${i.symbol}` : ""}` : "");
+/** Follows the strategy and market, with a number when that name is taken, so repeated tries can be told apart. */
+export function defaultName(s: StrategySpec | undefined, i: Instrument | undefined, taken: readonly string[]): string {
+  if (!s) return "";
+  const name = `${s.name}${i ? ` on ${i.symbol}` : ""}`;
+  let n = 1;
+  while (taken.includes(n === 1 ? name : `${name}, try ${n}`)) n++;
+  return n === 1 ? name : `${name}, try ${n}`;
+}
 
 export interface Picked {
   strategy: StrategySpec | undefined;
@@ -117,7 +122,7 @@ export function missing(d: Draft, p: Picked): string[] {
   if (!d.balance) out.push("Enter a starting balance.");
   if (d.slippage === null || d.latency === null || d.commission === null) out.push("Fill in every cost, or use 0.");
   if (d.folds && (d.foldCount === null || d.foldRatio === null)) out.push("Complete the walk-forward numbers.");
-  if (d.shuffle && (d.runs === null || d.block === null)) out.push("Complete the shuffle numbers.");
+  if (d.shuffle && (d.runs === null || d.block === null)) out.push("Complete the numbers for the random redraw.");
   const n = combinations(d.sweep);
   if (n === null) out.push("Complete the sweep ranges.");
   else if (n > MOST_COMBINATIONS) out.push(`Reduce the sweep to ${MOST_COMBINATIONS} combinations or fewer.`);

@@ -38,6 +38,9 @@
   position: relative;
   padding: 0 1px;
 }
+.short {
+  white-space: nowrap;
+}
 /* The native list lies over the words: a phone gets its own picker and a screen reader a real control. */
 .choice select {
   position: absolute;

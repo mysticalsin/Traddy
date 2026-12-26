@@ -68,6 +68,10 @@ export function answer(status: SystemStatus, session: SessionView | undefined, r
   if (live) return { kind: "market", ...decided(live.decision) };
   if (!required && !rows) return null;
   const step = nextStep(status.readiness);
-  if (step) return { kind: "step", word: STEPS[step.id] ?? `${step.label}.`, reason: step.detail, more: [], step };
+  if (step) {
+    // The engine names every missing limit. That list belongs in the small print, not in the headline.
+    const long = step.id === "limits" && step.detail.length > 90;
+    return { kind: "step", word: STEPS[step.id] ?? `${step.label}.`, reason: long ? "Until every risk limit is set, every order is rejected." : step.detail, more: long ? [`${step.detail.split(". ")[0]}.`] : [], step };
+  }
   return { kind: "market", word: WORDS.wait, reason: "No session is open.", more: [] };
 }

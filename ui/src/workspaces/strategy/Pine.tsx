@@ -3,12 +3,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@/api";
 import type { Instrument } from "@/api/types/Instrument";
 import type { StrategySpec } from "@/api/types/StrategySpec";
-import { Button, CodeBlock, EmptyState, ErrorState, errorText, ExportDialog, Field, Select, SkeletonLines, Tabs } from "@/kit";
+import { Button, CodeBlock, errorText, ExportDialog, Field, Select, SkeletonLines, Tabs } from "@/kit";
 import { cx } from "@/lib/cx";
 import { openWith } from "@/lib/handoff";
 import { useHeld, usePaced } from "./live";
 import s from "./Pine.module.css";
 import { TF_LABEL } from "./vocabulary";
+import { Empty, Failed } from "./States";
 
 type Script = "indicator" | "strategy" | "alert";
 const ABOUT: Record<Script, string> = {
@@ -30,8 +31,8 @@ export function Pine({ spec, blocked, instruments, instrumentId, dirty }: { spec
   const [exporting, setExporting] = useState(false);
   useEffect(() => setExporting(false), [tab]);
 
-  if (blocked) return <EmptyState title="Nothing to translate yet" reason="The rules have a problem that stops them from running. Fix it and the scripts appear here." />;
-  if (held.error) return <ErrorState title="The scripts could not be written" detail={errorText(held.error)} onRetry={held.refetch} />;
+  if (blocked) return <Empty title="Nothing to translate yet" reason="The rules have a problem that stops them from running. Fix it and the scripts appear here." />;
+  if (held.error) return <Failed title="The scripts could not be written" detail={errorText(held.error)} onRetry={held.refetch} />;
   const p = held.data;
   if (!p)
     return (
@@ -45,10 +46,10 @@ export function Pine({ spec, blocked, instruments, instrumentId, dirty }: { spec
   return (
     <div className={s.root} aria-busy={held.updating}>
       <section className={cx(s.lost, p.unsupported.length > 0 && s.some)}>
-        <h3>{p.unsupported.length === 0 ? "Every rule was translated" : p.unsupported.length === 1 ? "One rule could not be translated" : `${p.unsupported.length} rules could not be translated`}</h3>
+        <h2>{p.unsupported.length === 0 ? "Every rule was translated" : p.unsupported.length === 1 ? "One rule could not be translated" : `${p.unsupported.length} rules could not be translated`}</h2>
         {p.unsupported.length > 0 && (
           <>
-            <p>The scripts leave these out, so their signals are not this strategy's signals. Judge them as a different strategy.</p>
+            <p>The scripts leave {p.unsupported.length === 1 ? "it" : "them"} out, so their signals are not this strategy's signals. Judge them as a different strategy.</p>
             <ul>
               {p.unsupported.map((u) => (
                 <li key={u}>{u}</li>
@@ -84,7 +85,7 @@ export function Pine({ spec, blocked, instruments, instrumentId, dirty }: { spec
 
       {p.notes.length > 0 && (
         <section className={s.section}>
-          <h3>Differences to expect</h3>
+          <h2>Differences to expect</h2>
           <ul className={s.bullets}>
             {p.notes.map((n) => (
               <li key={n}>{n}</li>
@@ -94,7 +95,7 @@ export function Pine({ spec, blocked, instruments, instrumentId, dirty }: { spec
       )}
 
       <section className={s.section}>
-        <h3>Send its alerts to Traddy</h3>
+        <h2>Send its alerts to Traddy</h2>
         <ol className={s.steps}>
           <li>In TradingView, open the Pine editor, paste the indicator and choose “Add to chart”. Use a {TF_LABEL[spec.base_tf]} chart of the instrument above.</li>
           <li>Open the script's settings. Paste the secret from the forward test into “Alert secret”, and check that “Send alerts” is on.</li>
@@ -102,7 +103,7 @@ export function Pine({ spec, blocked, instruments, instrumentId, dirty }: { spec
           <li>Under notifications, enter the web address shown in the forward test. TradingView can only reach a public address. If yours is not public, copy each message into the forward test by hand.</li>
         </ol>
         {dirty && <p className={s.warn}>These scripts include unsaved edits. Save the strategy before you use them, so alerts match a version Traddy knows.</p>}
-        <Button size="sm" onClick={() => openWith("backtest", { tab: "forward", strategyId: spec.id })}>
+        <Button size="sm" onClick={() => openWith("backtest", { tab: "forward" })}>
           Open forward test
         </Button>
       </section>

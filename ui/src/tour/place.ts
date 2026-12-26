@@ -31,3 +31,10 @@ export function placeCard(target: Box | null, card: Size, screen: Size): { left:
   // The target fills the screen: sit in its lower right corner.
   return { left: maxLeft, top: maxTop };
 }
+
+/** A frame a little larger than its target that stays on the screen, so all four sides show. */
+export function ringAround(target: Box, width: number, height: number): { left: number; top: number; width: number; height: number } {
+  const left = Math.max(2, target.x - 5);
+  const top = Math.max(2, target.y - 5);
+  return { left, top, width: Math.min(width - 2, target.x + target.width + 5) - left, height: Math.min(height - 2, target.y + target.height + 5) - top };
+}

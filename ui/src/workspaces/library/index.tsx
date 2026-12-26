@@ -72,7 +72,16 @@ export default function Library() {
     { combo: "i", label: "Import text", group: "Library", run: () => openImport() },
   ]);
   useCommands("Library", [
-    ...(left.length > 0 ? [{ id: "library-review", label: `Review the ${left.length === 1 ? "last rule" : `${left.length} rules`} waiting for approval`, keywords: "approve sign wave definitions", run: review }] : []),
+    ...(left.length > 0
+      ? [
+          {
+            id: "library-review",
+            label: `Review the ${left.length === 1 ? "last rule" : `${left.length} rules`} waiting for approval`,
+            keywords: "approve sign wave definitions",
+            run: review,
+          },
+        ]
+      : []),
     { id: "library-search", label: "Search all passages", keywords: "find quote document library", combo: "/", run: find },
     { id: "library-import", label: "Import text into the library", keywords: "document transcript markdown csv notes", combo: "i", run: () => openImport() },
     { id: "library-pack", label: "Load a specification pack", keywords: "folder import sources", run: () => setPack(true) },
@@ -88,7 +97,10 @@ export default function Library() {
     const at = rule.at + 1;
     if (at < rule.ids.length) return setRule({ ...rule, at, done: seen });
     setRule({ kind: "list" });
-    toast(seen.size === 0 ? "The review is over. No rule was decided." : `The review is over. ${plural(seen.size, "rule")} decided, ${rule.ids.length - seen.size} skipped.`, "info");
+    toast(
+      seen.size === 0 ? "The review is over. No rule was decided." : `The review is over. ${plural(seen.size, "rule")} decided, ${rule.ids.length - seen.size} skipped.`,
+      "info",
+    );
   };
 
   const openId = rule.kind === "sheet" ? rule.id : rule.kind === "walk" ? rule.ids[rule.at] : undefined;
@@ -160,7 +172,17 @@ export default function Library() {
           onPack={() => setPack(true)}
         />
       )}
-      {tab === "sources" && <SourcesTab sources={sources} documents={documents.data ?? []} open={source} onOpen={setSource} onImport={openImport} onDocument={(id) => (setSource(null), openDoc(id))} onPack={() => setPack(true)} />}
+      {tab === "sources" && (
+        <SourcesTab
+          sources={sources}
+          documents={documents.data ?? []}
+          open={source}
+          onOpen={setSource}
+          onImport={openImport}
+          onDocument={(id) => (setSource(null), openDoc(id))}
+          onPack={() => setPack(true)}
+        />
+      )}
       {tab === "coverage" && (
         <CoverageTab
           cards={all}

@@ -115,6 +115,12 @@
 .topics .figure {
   text-align: right;
 }
+.topics td > span {
+  vertical-align: middle;
+}
+.authors {
+  border-top: 1px solid var(--line);
+}
 .gaps {
   border-left: 1px solid var(--line);
 }
@@ -207,4 +213,9 @@
   .fill {
     min-height: 420px;
   }
+}
+
+[role="alertdialog"] .failed,
+[role="dialog"] p + .failed {
+  margin-top: var(--sp-3);
 }

@@ -4,6 +4,7 @@ import { useAction, useQuery } from "@/api";
 import { SessionForm, Transport, useDesk } from "@/desk";
 import { Button, ConfirmDialog, ErrorState, errorText, Menu, Panel, Panels, ProvenanceTag, Select, SkeletonLines, Tag, Workspace } from "@/kit";
 import { openWith, useHandoff } from "@/lib/handoff";
+import { isHidden } from "@/lib/session";
 import { useCommands } from "@/shell/commands";
 import { Cockpit } from "./Cockpit";
 import { Sessions } from "./Sessions";
@@ -16,7 +17,7 @@ export default function Terminal() {
   const activate = useAction("session.activate");
   const [openId, setOpenId] = useState<string>();
   const [starting, setStarting] = useState(false);
-  const [finishing, setFinishing] = useState(false);
+  const [finishing, setFinish] = useState(false);
   const [wanted, setWanted] = useState<string>();
 
   // The active session is taken over once. After that this screen keeps what the trader opened, also when it ends.
@@ -28,6 +29,8 @@ export default function Terminal() {
   const open = (id: string) => {
     setOpenId(id);
     setStarting(false);
+    // The list keeps the keyboard otherwise, and the desk keys would do nothing.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (id !== active) void activate.run({ id });
   };
   useHandoff("terminal", (note) => {
@@ -37,6 +40,7 @@ export default function Terminal() {
 
   const desk = useDesk(starting ? undefined : openId);
   const { view, pick } = desk;
+  const setFinishing = (on: boolean) => (desk.clearError(), setFinish(on));
   useEffect(() => {
     if (!wanted || !view) return;
     if (view.trades.some((t) => t.id === wanted)) pick(wanted);
@@ -125,8 +129,8 @@ export default function Terminal() {
       subtitle={
         view && (
           <span className={s.what}>
-            <b>{view.meta.config.blind ? "Hidden market" : view.instrument.symbol}</b>
-            {!view.meta.config.blind && <span className={s.long}>{view.instrument.name}</span>}
+            <b>{isHidden(view.meta) ? "Hidden market" : view.instrument.symbol}</b>
+            {!isHidden(view.meta) && <span className={s.long}>{view.instrument.name}</span>}
             <ProvenanceTag kind={view.meta.provenance} />
             <Tag>{view.meta.kind === "live" ? "Live file session" : "Replay, future hidden"}</Tag>
             {view.meta.status !== "active" && <Tag tone={view.meta.status === "halted" ? "danger" : "strong"}>{view.meta.status === "halted" ? "Halted, read only" : "Finished, read only"}</Tag>}

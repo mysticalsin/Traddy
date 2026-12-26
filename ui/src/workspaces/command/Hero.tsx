@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import type { SessionView } from "@/api/types/SessionView";
 import type { SystemStatus } from "@/api/types/SystemStatus";
-import type { WaveState } from "@/api/types/WaveState";
 import { WaveRail } from "@/charts";
 import { Button, ErrorState, errorText, ProvenanceTag, toast } from "@/kit";
 import { type Action } from "@/api";
@@ -9,6 +8,8 @@ import { cx } from "@/lib/cx";
 import { formatDateTime, formatTime, zoneName } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
 import { useMedia } from "@/lib/hooks";
+import { isHidden } from "@/lib/session";
+import { reachedOf } from "../market/reached";
 import type { Answer } from "./answer";
 import s from "./command.module.css";
 import { openStep } from "./steps";
@@ -28,18 +29,17 @@ export function act(a: Answer, status: SystemStatus, load: Action<"system.load_s
   openWith("terminal", { sessionId });
 }
 
+const STEP_LABELS: Record<string, string> = { data: "Load sample markets", limits: "Set risk limits", rules: "Approve the wave rules", session: "Start a paper session" };
+
 export const actLabel = (a: Answer): string =>
-  a.kind === "step" && a.step ? a.step.action : a.kind === "proposal" ? "Review the proposal" : a.kind === "over" ? "Open the journal" : a.kind === "market" ? "Start a paper session" : "Open the terminal";
+  a.kind === "step" && a.step ? (STEP_LABELS[a.step.id] ?? a.step.action) : a.kind === "proposal" ? "Review the proposal" : a.kind === "over" ? "Open the journal" : a.kind === "market" ? "Start a paper session" : "Open the terminal";
 
 /** The answer, set very large, with its reason and the one thing to press. */
 export function Hero({ answer: a, status, session, zone, load }: { answer: Answer; status: SystemStatus; session?: SessionView; zone: string; load: Action<"system.load_sample"> }) {
   const roomy = useMedia("(min-width: 1360px)");
   const meta = status.active_session;
-  const blind = meta?.config.blind ?? false;
+  const blind = isHidden(meta);
   const wave = session?.market.wave;
-  const reached: Partial<Record<WaveState, number>> = {};
-  for (const t of wave?.transitions ?? []) reached[t.to] = t.at;
-  if (wave && wave.state !== "ABSTAIN") reached[wave.state] ??= wave.since;
 
   let about: ReactNode = null;
   if (meta && session)
@@ -93,7 +93,7 @@ export function Hero({ answer: a, status, session, zone, load }: { answer: Answe
             label="Wave state of the session market"
             state={wave.state}
             direction={wave.direction ?? null}
-            reached={reached}
+            reached={reachedOf(wave)}
             reason={wave.abstain_reasons.find((r) => !a.reason.includes(r))}
             timezone={zone}
           />

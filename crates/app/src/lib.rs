@@ -121,6 +121,7 @@ impl App {
     /// Runs `f` so that all its writes are saved together or not at all.
     pub(crate) fn transaction<T>(&mut self, _ctx: &Ctx, f: impl FnOnce(&mut App) -> ApiResult<T>) -> ApiResult<T> {
         self.store.begin()?;
+        self.desks.begin();
         let chain = self.chain.clone();
         let result = f(self);
         let saved = result.and_then(|v| match self.revisions.dirty() {
@@ -144,7 +145,7 @@ impl App {
 
     /// Called about once a second by the server: reads the live file and moves live sessions along.
     pub fn tick(&mut self, ctx: &Ctx) -> ApiResult<()> {
-        self.transaction(ctx, |app| desk::tick(app, ctx))
+        desk::tick(self, ctx)
     }
 
     /// One call from an agent tool. `f` uses the handlers and returns its answer with a sentence for the audit log;
@@ -237,6 +238,10 @@ impl App {
     }
 
     pub(crate) fn dataset(&mut self, id: &str) -> ApiResult<Arc<Dataset>> {
+        // The live file's dataset is ahead of what is saved.
+        if let Some(d) = feed::held(self, id)? {
+            return Ok(d);
+        }
         if let Some(d) = self.cache.datasets.get(id) {
             return Ok(d.clone());
         }
@@ -251,6 +256,7 @@ impl App {
         self.save("datasets", &id, &dataset.meta)?;
         let d = Arc::new(dataset);
         self.cache.datasets.insert(id, d.clone());
+        feed::replaced(self, &d);
         Ok(d)
     }
 

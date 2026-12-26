@@ -139,5 +139,6 @@ fn simulation_and_connections() {
     let p = filled(&mut empty);
     assert!(empty.no("accounts.simulate", json!({ "policy_id": p["id"], "runs": 10, "max_days": 10, "seed": 1 })).contains("journal has no trades"));
     let list = t.ok("accounts.adapters", json!({}));
-    assert!(list.as_array().unwrap().iter().all(|a| a["kind"] != "execution" || a["status"] != "working" || a["evidence"].to_string().to_lowercase().contains("simulat")), "{list}");
+    let orders: Vec<_> = list.as_array().unwrap().iter().filter(|a| a["status"] == "working" && a["capabilities"].to_string().contains("order")).collect();
+    assert!(orders.iter().all(|a| a.to_string().to_lowercase().contains("simulat")), "only the simulator takes orders: {orders:?}");
 }

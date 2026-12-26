@@ -179,7 +179,7 @@ function Result({ r }: { r: ImportSummary }) {
           <h3 className={s.loss}>
             {r.errors.length} {r.errors.length === 1 ? "row was" : "rows were"} not read
           </h3>
-          <p className={s.dim}>Fix them in the file and import it again. What is already here is not added twice.</p>
+          <p className={s.dim}>Fix {r.errors.length === 1 ? "it" : "them"} in the file and import it again. What is already here is not added twice.</p>
           <div className={s.errors} tabIndex={0} role="region" aria-label="Rows that were not read">
             <table>
               <thead>

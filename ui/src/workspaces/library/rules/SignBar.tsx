@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { type ReviewVerdict, type RuleCard, useAction, useQuery } from "@/api";
-import { Button, errorText, Field, Row, Segmented, TextInput, toast } from "@/kit";
+import { Button, errorText, Field, Row, Segmented, TextInput } from "@/kit";
 import { formatDate } from "@/lib/format";
 import { useDisplayZone } from "@/shell/status";
 import { isExact, plural } from "../model";
@@ -16,14 +16,29 @@ function Standing({ card }: { card: RuleCard }) {
   const against = card.reviews.filter((r) => r.verdict === "disagree").length;
   return (
     <span className="num">
-      {quotes === 0 ? "No exact quote" : plural(quotes, "exact quote")}, {agree === 0 ? "no reviewer agrees yet" : `${plural(agree, "reviewer")} ${agree === 1 ? "agrees" : "agree"}`}
+      {quotes === 0 ? "No exact quote" : plural(quotes, "exact quote")},{" "}
+      {agree === 0 ? "no reviewer agrees yet" : `${plural(agree, "reviewer")} ${agree === 1 ? "agrees" : "agree"}`}
       {against > 0 && `, ${plural(against, "reviewer")} ${against === 1 ? "disagrees" : "disagree"}`}.
     </span>
   );
 }
 
 /** The line at the foot of a proof sheet where a person signs. Opens into a short form in place. */
-export function SignBar({ card, act, onAct, onDecided, blocked, next }: { card: RuleCard; act: Act | null; onAct: (a: Act | null) => void; onDecided: (card: RuleCard) => void; blocked: boolean; next?: { label: string; run: () => void } }) {
+export function SignBar({
+  card,
+  act,
+  onAct,
+  onDecided,
+  blocked,
+  next,
+}: {
+  card: RuleCard;
+  act: Act | null;
+  onAct: (a: Act | null) => void;
+  onDecided: (card: RuleCard) => void;
+  blocked: boolean;
+  next?: { label: string; run: () => void };
+}) {
   const zone = useDisplayZone();
   const settings = useQuery("settings.get", {});
   const saveName = useAction("settings.set", { quiet: true });
@@ -57,13 +72,11 @@ export function SignBar({ card, act, onAct, onDecided, blocked, next }: { card: 
     if (act === "review") {
       const done = await review.run({ id: card.id, reviewer, verdict, note: note.trim() });
       if (!done) return;
-      toast(`${reviewer}'s review is recorded.`, "done");
       return onAct(null);
     }
     if (reviewer !== settings.data?.reviewer_name && !(await saveName.run({ reviewer_name: reviewer }))) return;
     const done = await decide.run({ id: card.id, approve: act === "approve", note: note.trim() });
     if (!done) return;
-    toast(`“${done.title}” is ${done.status === "approved" ? "approved" : "rejected"}.`, "done");
     onAct(null);
     onDecided(done);
   };
@@ -72,9 +85,19 @@ export function SignBar({ card, act, onAct, onDecided, blocked, next }: { card: 
   if (!act)
     return (
       <div className={s.sign}>
-        <div className={s.signWords}>
+        <div className={s.signWords} role="status">
           <StatusLabel status={card.status} large />
-          <span className={s.muted}>{card.status === "approved" && last ? `Version ${card.version}, decided ${formatDate(last.at, zone)}.` : card.status === "superseded" ? "It was replaced and is closed." : blocked ? "Save or put back the changed settings first." : <Standing card={card} />}</span>
+          <span className={s.muted}>
+            {card.status === "approved" && last ? (
+              `Version ${card.version}, decided ${formatDate(last.at, zone)}.`
+            ) : card.status === "superseded" ? (
+              "It was replaced and is closed."
+            ) : blocked ? (
+              "Save or put back the changed settings first."
+            ) : (
+              <Standing card={card} />
+            )}
+          </span>
         </div>
         {card.status !== "superseded" && (
           <Row gap={2} wrap>
@@ -114,7 +137,9 @@ export function SignBar({ card, act, onAct, onDecided, blocked, next }: { card: 
       }}
     >
       <p className={s.signTitle}>
-        <strong>{act === "review" ? "Review" : act === "approve" ? "Approve" : card.status === "approved" ? "Withdraw the approval of" : "Reject"} “{card.title}”, version {card.version}</strong>
+        <strong>
+          {act === "review" ? "Review" : act === "approve" ? "Approve" : card.status === "approved" ? "Withdraw the approval of" : "Reject"} “{card.title}”, version {card.version}
+        </strong>
         <span className={s.muted}>
           {act === "review" ? (
             "A review is an opinion. It does not approve anything."

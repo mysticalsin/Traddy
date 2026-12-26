@@ -1,4 +1,4 @@
-import type { Bucket, Estimate, PerfStats, VariantResult } from "@/api";
+import type { Bucket, Estimate, VariantResult } from "@/api";
 import { cx } from "@/lib/cx";
 import { formatMoney, formatR } from "@/lib/format";
 import { IntervalBar, scaleOf } from "./IntervalBar";
@@ -8,7 +8,7 @@ import t from "./Tables.module.css";
 const Loss = ({ v, children }: { v: number | null | undefined; children: string }) => <span className={cx(v !== null && v !== undefined && v < 0 && t.loss)}>{children}</span>;
 
 /** Other versions of the same run next to the one that was registered. `read` puts the difference into words. */
-export function Variants({ label, head, base, rows, read }: { label: string; head: string; base: PerfStats | null; rows: readonly VariantResult[]; read: (v: VariantResult) => { text: string; bad?: boolean } }) {
+export function Variants({ label, head, rows, read }: { label: string; head: string; rows: readonly VariantResult[]; read: (v: VariantResult) => { text: string; bad?: boolean } }) {
   const scale = scaleOf(rows.map((r) => r.delta_r));
   return (
     <div className={t.scroll} tabIndex={0} role="region" aria-label={label}>
@@ -21,7 +21,7 @@ export function Variants({ label, head, base, rows, read }: { label: string; hea
             <th scope="col" className={t.right}>
               Per trade
             </th>
-            <th scope="col" className={cx(t.right, t.optional)}>
+            <th scope="col" className={t.right}>
               n
             </th>
             <th scope="col" className={cx(t.right, t.optional)}>
@@ -34,34 +34,18 @@ export function Variants({ label, head, base, rows, read }: { label: string; hea
           </tr>
         </thead>
         <tbody>
-          {base && (
-            <tr className={t.baseRow}>
-              <th scope="row">The strategy as registered</th>
-              <td className={t.right}>
-                <Loss v={base.expectancy_r?.value}>{formatR(base.expectancy_r?.value)}</Loss>
-              </td>
-              <td className={cx(t.right, t.optional)}>{base.n.toLocaleString("en-US")}</td>
-              <td className={cx(t.right, t.optional)}>
-                <Loss v={base.net_micros}>{formatMoney(base.net_micros, { decimals: 0 })}</Loss>
-              </td>
-              <td>
-                <IntervalBar estimate={null} scale={scale} />
-              </td>
-              <td className={t.muted}>Training and validation together</td>
-            </tr>
-          )}
           {rows.map((r) => {
             const says = read(r);
             return (
               <tr key={r.name}>
                 <th scope="row">
-                  {r.name}
-                  <small>{r.detail}</small>
+                  {r.name.replace(/^Without: /, "")}
+                  {!r.name.startsWith("Without: ") && <small>{r.detail}</small>}
                 </th>
                 <td className={t.right}>
                   <Loss v={r.stats.expectancy_r?.value}>{formatR(r.stats.expectancy_r?.value)}</Loss>
                 </td>
-                <td className={cx(t.right, t.optional)}>{r.stats.n.toLocaleString("en-US")}</td>
+                <td className={t.right}>{r.stats.n.toLocaleString("en-US")}</td>
                 <td className={cx(t.right, t.optional)}>
                   <Loss v={r.stats.net_micros}>{formatMoney(r.stats.net_micros, { decimals: 0 })}</Loss>
                 </td>
@@ -86,10 +70,12 @@ export const readAblation = (v: VariantResult) => ({
   text: against(v.delta_r, { below: "Worse without it. The rule earns its place.", above: "Better without it. The rule costs money.", same: "No measurable difference" }),
   bad: Boolean(v.delta_r && v.delta_r.low > 0),
 });
-export const readBaseline = (v: VariantResult) => ({
-  text: v.stats.n === 0 ? (v.name === "No trades" ? "What doing nothing earns" : "It made no trades") : against(v.delta_r, { below: "The strategy beats it", above: "It beats the strategy", same: "Cannot be told apart from the strategy" }),
-  bad: Boolean(v.stats.n && v.delta_r && v.delta_r.low > 0),
-});
+/** Alternatives without a stop have no R, so for them only the money can be compared. `net` is what the strategy made. */
+export const readBaseline = (net: number) => (v: VariantResult) => {
+  if (v.delta_r) return { text: against(v.delta_r, { below: "The strategy beats it", above: "It beats the strategy", same: "Cannot be told apart from the strategy" }), bad: v.delta_r.low > 0 };
+  const more = v.stats.net_micros > net;
+  return { text: v.stats.n === 0 ? (more ? "Doing nothing earned more" : "The strategy earned more") : more ? "It earned more. No stop, so no R." : "It earned less. No stop, so no R.", bad: more };
+};
 export const readStress = (v: VariantResult) => {
   const r = v.stats.expectancy_r?.value;
   if (r === undefined) return { text: "No trades left" };

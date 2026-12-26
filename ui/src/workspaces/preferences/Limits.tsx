@@ -2,7 +2,7 @@ import { type Instrument, type RiskLimits, type Settings, useAction, useQuery } 
 import { Button, Checkbox, NumberInput, Panel, panelState, toast } from "@/kit";
 import { formatPercent, formatRelative } from "@/lib/format";
 import { useDraft } from "./draft";
-import { fillFrom, limitChanges, LIMIT_COUNT, LIMITS, missingLimits, money, share, STARTING_POINTS, type StartingPoint, type Trader } from "./limits";
+import { exampleMarket, fillFrom, limitChanges, LIMIT_COUNT, LIMITS, missingLimits, money, share, STARTING_POINTS, type StartingPoint, type Trader } from "./limits";
 import { Lead, SaveBar, Setting } from "./parts";
 import s from "./preferences.module.css";
 
@@ -71,8 +71,8 @@ export function Limits({ settings }: { settings: Settings }) {
   const status = useQuery("system.status", {});
   const known = useQuery("instruments.list", {});
   const balance = settings.default_config.starting_balance_micros;
-  const market = known.data?.find((i) => value.allowed_instruments.includes(i.id)) ?? known.data?.[0];
-  const trader: Trader = { balance, market, limits: value };
+  const market = exampleMarket(known.data, value.allowed_instruments);
+  const trader: Trader = { balance, market, allowed: known.data?.filter((i) => value.allowed_instruments.includes(i.id)) ?? [], limits: value };
   // What an empty row is explained with. It is never filled in by itself.
   const scale = fillFrom(STARTING_POINTS[0]!, balance);
   const missing = missingLimits(settings.limits);

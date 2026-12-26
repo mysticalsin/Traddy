@@ -34,7 +34,7 @@ pub fn normal_cdf(x: f64) -> f64 {
     }
     let t = 1.0 / (1.0 + 0.231_641_9 * x);
     let poly = t * (0.319_381_530 + t * (-0.356_563_782 + t * (1.781_477_937 + t * (-1.821_255_978 + t * 1.330_274_429))));
-    1.0 - (-x * x / 2.0).exp() / std::f64::consts::TAU.sqrt() * poly
+    1.0 - math::exp(-x * x / 2.0) / std::f64::consts::TAU.sqrt() * poly
 }
 
 /// Inverse of `normal_cdf`, by bisection: slow, short and exact enough for the two calls it gets.
@@ -49,7 +49,7 @@ pub fn normal_quantile(p: f64) -> f64 {
 
 /// Sidak: chance that at least one of `trials` independent tries looks this good by luck.
 pub fn sidak(p: f64, trials: f64) -> f64 {
-    -(trials.max(1.0) * (-p.clamp(0.0, 1.0)).ln_1p()).exp_m1()
+    -math::exp_m1(trials.max(1.0) * math::ln_1p(-p.clamp(0.0, 1.0)))
 }
 
 /// p-value of a column's average against the BEST of all columns under no edge anywhere.
@@ -120,7 +120,7 @@ pub fn deflated_sharpe(rs: &[f64], all_sharpes: &[f64], trials: u32) -> Option<f
     let mean = rs.iter().sum::<f64>() / t;
     let moment = |k: i32| rs.iter().map(|x| (x - mean).powi(k)).sum::<f64>() / t;
     let m2 = moment(2);
-    let (skew, kurt) = (moment(3) / m2.powf(1.5), moment(4) / (m2 * m2));
+    let (skew, kurt) = (moment(3) / math::pow(m2, 1.5), moment(4) / (m2 * m2));
     let mut luck = 0.0;
     if trials > 1 && all_sharpes.len() > 1 {
         let k = all_sharpes.len() as f64;

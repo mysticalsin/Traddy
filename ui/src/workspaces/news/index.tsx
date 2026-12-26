@@ -21,6 +21,11 @@ export default function News() {
   const zone = useDisplayZone();
   const [tab, setTab] = useState<Tab>("calendar");
   const [asOf, setAsOf] = useState<number | null>(null);
+  /** Looking at another moment also turns the calendar to it. */
+  const moveTo = (at: number | null) => {
+    setAsOf(at);
+    setPlace((now) => ({ ...now, anchor: at ?? Date.now(), selected: null }));
+  };
   const [importing, setImporting] = useState(false);
   const [place, setPlace] = useState<Place>(START);
   const [study, setStudy] = useState<{ event: string | null; dataset: string | null }>({ event: null, dataset: null });
@@ -52,7 +57,7 @@ export default function News() {
     { id: "calendar", label: "Show the release calendar", run: () => setTab("calendar") },
     { id: "impact", label: "Measure what a release did to price", keywords: "impact study event", run: () => setTab("impact") },
     { id: "beliefs", label: "Compare beliefs with the data", keywords: "hypothesis", run: () => setTab("beliefs") },
-    ...(asOf === null ? [] : [{ id: "now", label: "Go back to what is known now", run: () => setAsOf(null) }]),
+    ...(asOf === null ? [] : [{ id: "now", label: "Go back to what is known now", run: () => moveTo(null) }]),
   ]);
 
   return (
@@ -76,13 +81,13 @@ export default function News() {
               { key: "beliefs", label: "Beliefs", count: beliefs.data?.length },
             ]}
           />
-          {tab !== "beliefs" && <AsOf value={asOf} onChange={setAsOf} zone={zone} />}
+          {tab !== "beliefs" && <AsOf value={asOf} onChange={moveTo} zone={zone} />}
         </Toolbar>
       }
     >
       <div ref={frame} className={s.frame}>
         {asOf !== null && tab !== "beliefs" && (
-          <Notice action={<Button size="sm" onClick={() => setAsOf(null)}>Back to now</Button>}>
+          <Notice action={<Button size="sm" onClick={() => moveTo(null)}>Back to now</Button>}>
             Only what was known on <b className="num">{formatDateTime(asOf, zone)}</b>. Later results and revisions are hidden.
           </Notice>
         )}

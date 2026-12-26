@@ -152,7 +152,7 @@ impl Memory {
                 continue;
             }
             let age_days = as_of.saturating_sub(item.known_at) as f64 / DAY as f64;
-            let freshness = 0.5f64.powf(age_days / HALF_LIFE_DAYS);
+            let freshness = math::pow(0.5, age_days / HALF_LIFE_DAYS);
             let (asked, matched) = context(params, item).iter().flatten().fold((0, 0), |(a, m), (hit, _)| (a + 1, m + i32::from(*hit)));
             let ctx = if asked > 0 { matched as f64 / asked as f64 } else { 0.0 };
             scored.push((0.45 * lexical + 0.30 * vector + 0.10 * freshness + 0.15 * ctx, lexical, vector, freshness, *i));

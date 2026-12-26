@@ -257,7 +257,10 @@ impl Core {
         if trip.tripped {
             self.event("risk", "Circuit breaker tripped".into(), trip.reason.unwrap_or_default(), Severity::Bad, None);
         }
-        w.trade(&self.setup, &t)?;
+        // The journal and memory name the market, so a blind session's trades arrive there when it is finished.
+        if !self.setup.config.blind {
+            w.trade(&self.setup, &t)?;
+        }
         self.trades.push(Arc::new(t));
         Ok(())
     }
@@ -445,7 +448,14 @@ impl Core {
                 self.absorb(happened, w)?;
                 self.block_pending("The session ended.");
                 self.status = SessionStatus::Finished;
-                self.event("system", "Session finished".into(), "Open positions were settled at the last known price.".into(), Severity::Info, None);
+                let mut detail = "Open positions were settled at the last known price.".to_string();
+                if self.setup.config.blind {
+                    for t in &self.trades {
+                        w.trade(&self.setup, t)?;
+                    }
+                    detail += " Its trades are now in the journal, with the real market and dates.";
+                }
+                self.event("system", "Session finished".into(), detail, Severity::Info, None);
             }
         }
         Ok(outcome)
@@ -466,7 +476,7 @@ impl Core {
         match self.broker.submit(order, self.clock) {
             Ok((o, duplicate)) => {
                 self.log(&o);
-                let ctx = self.context(self.now, sig, Vec::new());
+                let ctx = self.context(self.now, Vec::new());
                 let seen = Seen {
                     regime: sig.engine.volatility().regime,
                     wave: sig.engine.wave().state,

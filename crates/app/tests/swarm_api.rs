@@ -72,6 +72,63 @@ fn a_blind_session_stays_blind_in_its_review() {
     assert!(!r.to_string().contains(instrument), "{instrument} leaked: {r}");
 }
 
+/// A blind session standing at its first proposal, with every rule approved and limits set.
+fn blind_proposal() -> (T, String, Value) {
+    let mut t = start_with(Box::new(Models), |_| ());
+    t.ok("settings.set", json!({ "limits": { "max_position_qty": 50.0, "max_trade_loss_micros": 5_000_000_000i64, "max_daily_loss_micros": 50_000_000_000i64,
+        "max_drawdown_micros": 90_000_000_000i64, "max_leverage": 50.0, "max_open_positions": 5, "max_trades_per_day": 50, "max_spread_ticks": 200,
+        "max_slippage_ticks": 50, "max_quote_age_ms": 180_000, "news_blackout_min": 0, "allowed_instruments": ["XAUUSD"], "updated_at": null } }));
+    for c in t.ok("library.cards", json!({})).as_array().unwrap() {
+        t.ok("library.decide", json!({ "id": c["id"], "approve": true, "note": "Checked for this test." }));
+    }
+    let d = t.ok("data.generate", json!({ "instrument_id": "XAUUSD", "seed": 7, "days": 45, "start": null, "name": "Gold practice" }))["meta"]["id"].clone();
+    let mut config = t.ok("settings.get", json!({}))["default_config"].clone();
+    config["blind"] = json!(true);
+    let id = t.ok("session.create", json!({ "kind": "replay", "dataset_id": d, "config": config }))["meta"]["id"].as_str().unwrap().to_string();
+    let mut last = Value::Null;
+    for _ in 0..40 {
+        let v = t.ok("session.step", json!({ "id": id, "bars": 1500, "stop_on": "proposal" }));
+        if v["proposals"].as_array().unwrap().iter().any(|p| p["status"] == "pending") {
+            return (t, id, v);
+        }
+        last = v;
+    }
+    panic!("no proposal in 45 days: {}", last["proposals"]);
+}
+
+#[test]
+fn a_blind_proposal_is_reviewed_at_the_true_clock_and_shown_at_the_false_one() {
+    let (mut t, sid, view) = blind_proposal();
+    let stored: Value = serde_json::from_str(&t.app.store_mut().get("sessions", &sid).unwrap().unwrap()).unwrap();
+    let (real, moved) = (stored["clock"].as_i64().unwrap(), view["meta"]["clock"].as_i64().unwrap());
+    assert!(moved > real);
+    // One case from before the true clock and one from after it, but before the false one.
+    for at in [real - DAY, real + 1] {
+        t.ok("memory.retain", json!({ "bank": "wave_examples", "text": "Gold long wave short wave on XAUUSD", "known_at": at, "instrument_id": "XAUUSD" }));
+    }
+    let r = t.ok("swarm.review", json!({ "session_id": sid }));
+    let own = view["proposals"].as_array().unwrap().iter().find(|p| p["status"] == "pending").unwrap();
+    assert_eq!((&r["id"], &r["at"]), (&own["review"]["id"], &json!(moved)), "the desk's own review of this moment is used");
+    let facts: Value = serde_json::from_str(&t.app.store_mut().get("review_facts", r["id"].as_str().unwrap()).unwrap().unwrap()).unwrap();
+    assert_eq!(facts["precedents"].as_array().unwrap().len(), 1, "the later case is not used");
+    assert_eq!(facts["precedents"][0]["item"]["known_at"], json!(real - DAY + moved - real));
+
+    let c = t.ctx.clone();
+    t.ok("swarm.set_provider", json!({ "id": "alpha", "enabled": true }));
+    let ask = AskParams { provider: "alpha".into(), review_id: r["id"].as_str().unwrap().into() };
+    let prompt = t.app.advice_request(&c, &ask).unwrap();
+    let advised = t.app.advice_result(&c, &ask, Err("Too slow.".into()), 5).unwrap();
+    assert_eq!(advised.opinions.len(), 9);
+    let history = t.ok("swarm.history", json!({}));
+    assert_eq!(history.as_array().unwrap().iter().find(|x| x["id"] == r["id"]).unwrap()["opinions"].as_array().unwrap().len(), 9);
+    let advised = serde_json::to_string(&advised).unwrap();
+    for text in [r.to_string(), facts.to_string(), prompt, advised, history.to_string()] {
+        for secret in ["XAU", "Gold", "gold", &real.to_string(), &iso_minute(real)[..10]] {
+            assert!(!text.contains(secret), "{secret} leaked in {}", &text[..text.len().min(600)]);
+        }
+    }
+}
+
 #[test]
 fn a_model_is_off_until_switched_on_and_never_changes_the_verdict() {
     let (mut t, sid) = with_session(Box::new(Models), false);

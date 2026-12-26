@@ -7,7 +7,7 @@ import { formatDateTime, formatMoney, formatPercent, formatPrice, formatQuantity
 import { openWith } from "@/lib/handoff";
 import { useDisplayZone } from "@/shell/status";
 import { resultOf } from "../sessions/results";
-import { count } from "../words";
+import { count, isHidden } from "../words";
 import s from "./Room.module.css";
 
 const WEIGHT = { bad: 0, warn: 1, info: 2, good: 3 } as const;
@@ -33,6 +33,7 @@ export function Summary({ view }: { view: SessionView }) {
   const findings = [...(coach.data?.findings ?? [])]
     .filter((f) => f.severity === "bad" || f.severity === "warn")
     .sort((a, b) => WEIGHT[a.severity] - WEIGHT[b.severity] || Math.abs(b.cost_micros ?? 0) - Math.abs(a.cost_micros ?? 0));
+  const hidden = isHidden(meta);
   const line = useMemo(() => ({ t: equity.map((p) => p.t), v: equity.map((p) => p.equity_micros / 1_000_000) }), [equity]);
 
   const columns: Column<Trade>[] = [
@@ -55,8 +56,10 @@ export function Summary({ view }: { view: SessionView }) {
           </strong>
           <p className={s.endLine}>
             {trades.length === 0
-              ? `The replay ended at ${formatDateTime(meta.clock, zone)} without a closed trade. Standing aside is a result too.`
-              : `${count(trades.length, "trade")} on ${instrument.name}, ended at ${formatDateTime(meta.clock, zone)}.`}
+              ? "The replay ended without a closed trade. Standing aside is a result too."
+              : hidden
+                ? `${count(trades.length, "trade")} on a hidden market. Dates are moved by whole weeks; times of day are real.`
+                : `${count(trades.length, "trade")} on ${instrument.name}, ended at ${formatDateTime(meta.clock, zone)}.`}
           </p>
           {trades.length > 0 && (
             <div className={s.endButtons}>

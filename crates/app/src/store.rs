@@ -8,7 +8,7 @@ use traddy_domain::{ApiResult, AuditEvent};
 /// Collections in use: `settings`, `instruments`, `datasets` (metadata), `sessions`, `strategies`,
 /// `strategy_versions`, `experiments`, `news`, `beliefs`, `trades`, `playbooks`, `day_notes`, `drills`,
 /// `policies`, `accounts`, `sources`, `documents`, `cards`, `memory`, `reviews`, `evaluations`, `providers`,
-/// `forward`, `state`. Blobs in use: `bars/<dataset>`, `attachment/<id>`.
+/// `forward`, `review_facts`, `tool_calls` (answers to repeated agent submissions), `state`. Blobs in use: `bars/<dataset>`, `attachment/<id>`.
 pub trait Store: Send {
     fn get(&self, collection: &str, id: &str) -> ApiResult<Option<String>>;
     fn put(&mut self, collection: &str, id: &str, json: &str) -> ApiResult<()>;

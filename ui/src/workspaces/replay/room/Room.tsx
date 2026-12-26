@@ -61,7 +61,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
       title={meta.name}
       subtitle={
         <span className={s.what}>
-          {isHidden(meta) ? "Market and dates hidden" : `${view.instrument.symbol}, paper replay`}
+          {isHidden(meta) ? "Market and dates hidden" : `${view.instrument.symbol}, ${meta.kind === "live" ? "paper session on a live file" : "paper replay"}`}
           <ProvenanceTag kind={meta.provenance} />
         </span>
       }
@@ -124,10 +124,7 @@ export function Room({ id, onLeave }: { id: string; onLeave: () => void }) {
         confirmLabel="Finish replay"
         cancelLabel="Keep replaying"
       >
-        <p>
-          Open orders are cancelled, open positions close at the last price, and the clock stops for good.
-          {meta.config.blind && " The market and the dates are then shown."}
-        </p>
+        <p>Open orders are cancelled, open positions close at the last price, and the clock stops for good.</p>
         {desk.actionError && (
           <p className={s.bad} role="alert">
             {errorText(desk.actionError)}

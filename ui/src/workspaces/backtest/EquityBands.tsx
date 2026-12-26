@@ -49,7 +49,7 @@ export function EquityBands({ e, zone }: { e: Experiment; zone: string }) {
   const start = e.config.starting_balance_micros;
   const [lo, hi] = pad(extent([start, ...points.map((p) => p.equity)]));
   const worst = points.reduce((m, p, i) => (p.below < (points[m]?.below ?? 0) ? i : m), 0);
-  const floor = Math.min(-1, points[worst]?.below ?? 0) * 1.15;
+  const floor = Math.min(-1, points[worst]?.below ?? 0) * 1.35;
   const split = TOP + Math.round((HEIGHT - TOP - FOOT) * 0.7);
   const t0 = parts[0]?.from ?? e.holdout.from;
   const t1 = e.holdout.to;
@@ -163,7 +163,7 @@ export function EquityBands({ e, zone }: { e: Experiment; zone: string }) {
             <path d={`${linePath(xs, points.map((p) => D(p.below)))}L${last} ${D(0)}L${first} ${D(0)}Z`} fill="var(--danger)" opacity="0.18" />
             <path d={linePath(xs, points.map((p) => D(p.below)))} fill="none" stroke="var(--danger)" strokeWidth="1.25" />
             {low && low.below < 0 && (
-              <text className={frame.danger} x={lowX + (lowEnd ? -8 : 8)} y={D(low.below)} dy="0.2em" textAnchor={lowEnd ? "end" : "start"} stroke="var(--surface)" strokeWidth="3" paintOrder="stroke">
+              <text className={frame.danger} x={lowX + (lowEnd ? -8 : 8)} y={D(low.below)} dy="0.9em" textAnchor={lowEnd ? "end" : "start"} stroke="var(--surface)" strokeWidth="3" paintOrder="stroke">
                 {`${pc(low.below)} worst`}
               </text>
             )}

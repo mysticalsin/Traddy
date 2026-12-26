@@ -17,4 +17,9 @@ prior_trials?: number | null,
 /**
  * Quality verdict of the data when the experiment was planned. The promotion gate needs it.
  */
-data_verdict?: QualityVerdict | null, };
+data_verdict?: QualityVerdict | null, 
+/**
+ * Hash of the instrument's specification, the rule cards' numbers and approvals, and the news calendar.
+ * They shape results but live outside the configuration.
+ */
+setup_hash?: string | null, };

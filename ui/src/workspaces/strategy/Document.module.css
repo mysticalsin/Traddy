@@ -8,8 +8,12 @@
   padding-bottom: var(--sp-4);
 }
 .name {
-  width: 100%;
+  display: block;
+  width: calc(100% + 12px);
   margin-left: -6px;
+  field-sizing: content;
+  resize: none;
+  line-height: 1.2;
   padding: 2px 6px;
   border: 0;
   border-radius: var(--radius);
@@ -50,7 +54,13 @@
   border-top: 1px solid var(--line);
   scroll-margin-top: var(--sp-7);
 }
-.margin h3 {
+.part:focus {
+  outline: none;
+}
+.together {
+  white-space: nowrap;
+}
+.margin h2 {
   font-size: var(--fs-13);
   font-stretch: var(--stretch-title);
   font-weight: 600;
@@ -117,7 +127,7 @@
   font-size: var(--fs-12);
 }
 .note::before {
-  content: "· ";
+  content: " · ";
 }
 .issue {
   display: flex;

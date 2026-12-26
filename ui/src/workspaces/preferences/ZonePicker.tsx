@@ -72,8 +72,8 @@ export function ZonePicker({ value, onChange }: { value: string; onChange: (zone
           const real = z || own;
           return (
             <li key={z || "own"} id={`${id}-${i}`} data-at={i} role="option" aria-selected={z === value} className={cx(s.zone, i === at && s.zoneAt)} onClick={() => pick(z)}>
-              <span className={s.zoneName}>{z ? cityOf(z) : `This computer's zone, ${cityOf(own)}`}</span>
-              <span className={s.quiet}>{regionOf(z)}</span>
+              <span className={s.zoneName}>{z ? cityOf(z) : "This computer"}</span>
+              <span className={s.quiet}>{z ? regionOf(z) : cityOf(own)}</span>
               <span className={cx(s.quiet, "num")}>{utcOffset(real, now)}</span>
               <span className="num">{formatTime(now, real)}</span>
             </li>

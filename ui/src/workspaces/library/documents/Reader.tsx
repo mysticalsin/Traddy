@@ -29,18 +29,18 @@ const Row = memo(function Row({ passage, flagged, open, query, onPick }: { passa
       <div className={s.locator}>
         <span className="num">{passage.locator}</span>
         {flagged && <Tag tone="warn">Speaks to software</Tag>}
-        <span className={s.passageActions}>
-          <Button size="sm" variant="quiet" aria-label={`Create a rule from ${passage.locator}`} onClick={() => onPick(passage, "new")}>
-            Create a rule
-          </Button>
-          <Button size="sm" variant="quiet" aria-label={`Add ${passage.locator} to a rule`} onClick={() => onPick(passage, "add")}>
-            Add to a rule
-          </Button>
-        </span>
       </div>
       <p className={s.text}>
         <PassageText text={passage.text} query={open ? query : undefined} />
       </p>
+      <span className={s.passageActions}>
+        <Button size="sm" aria-label={`Create a rule: ${passage.locator}`} onClick={() => onPick(passage, "new")}>
+          Create a rule
+        </Button>
+        <Button size="sm" aria-label={`Add to a rule: ${passage.locator}`} onClick={() => onPick(passage, "add")}>
+          Add to a rule
+        </Button>
+      </span>
     </li>
   );
 });
@@ -108,7 +108,25 @@ function AddToRule({ cite, cards, onClose, onSaved }: { cite: Citation | null; c
 }
 
 /** A document as it was stored, passage by passage, each with its address. */
-export function Reader({ id, passageId, query, cards, sourceTitle, onBack, onDeleted, onRule }: { id: string; passageId: string | null; query: string; cards: readonly RuleCard[]; sourceTitle: (id: string) => string | undefined; onBack: () => void; onDeleted: () => void; onRule: (id: string) => void }) {
+export function Reader({
+  id,
+  passageId,
+  query,
+  cards,
+  sourceTitle,
+  onBack,
+  onDeleted,
+  onRule,
+}: {
+  id: string;
+  passageId: string | null;
+  query: string;
+  cards: readonly RuleCard[];
+  sourceTitle: (id: string) => string | undefined;
+  onBack: () => void;
+  onDeleted: () => void;
+  onRule: (id: string) => void;
+}) {
   const zone = useDisplayZone();
   const doc = useQuery("library.document", { id });
   const remove = useAction("library.delete_document");
@@ -159,7 +177,9 @@ export function Reader({ id, passageId, query, cards, sourceTitle, onBack, onDel
     return (
       <div>
         {back}
-        <ErrorState title="This document could not be read" detail={errorText(doc.error)} onRetry={doc.refetch} />
+        <div className={s.pad}>
+          <ErrorState title="This document could not be read" detail={errorText(doc.error)} onRetry={doc.refetch} />
+        </div>
       </div>
     );
   if (!doc.data)
@@ -188,7 +208,11 @@ export function Reader({ id, passageId, query, cards, sourceTitle, onBack, onDel
             </span>
           </p>
         </div>
-        <Menu label="Document actions" trigger={<IconButton label="More" icon={<DotsThree weight="light" size={18} />} />} items={[{ label: "Delete this document", danger: true, onSelect: () => setDeleting(true) }]} />
+        <Menu
+          label="Document actions"
+          trigger={<IconButton label="More" icon={<DotsThree weight="light" size={18} />} />}
+          items={[{ label: "Delete this document", danger: true, onSelect: () => setDeleting(true) }]}
+        />
       </header>
       {d.warnings.length > 0 && (
         <section className={s.warnings} aria-label="What was found in this text">

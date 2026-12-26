@@ -472,7 +472,7 @@ pub fn simulate(policy: &FirmPolicy, trades: &[Trade], params: &AccountSimParams
     let days: Vec<&[&Trade]> = sorted.chunk_by(|a, b| day_of(policy, a.exit_at) == day_of(policy, b.exit_at)).collect();
     // Streaks survive inside a block. The cube root of the sample is the usual compromise for its length.
     let units = if per_day.is_some() { sorted.len() } else { days.len() };
-    let block = (units as f64).cbrt().round().max(1.0) as usize;
+    let block = math::cbrt(units as f64).round().max(1.0) as usize;
 
     let mut rng = Rng::new(params.seed);
     let (mut pass, mut daily, mut total) = (0u32, 0u32, 0u32);
@@ -878,6 +878,7 @@ mod tests {
         assert_eq!(run(&[300], 9).unfinished_pct, 100.0);
         assert_eq!(run(&[-1000], 60).fail_daily_pct, 100.0);
         assert_eq!(run(&[-999], 60).fail_total_pct, 100.0);
+        assert_eq!((run(&[-500], 4).fail_total_pct, run(&[-500], 3).fail_total_pct), (100.0, 0.0), "exactly at the floor");
         assert_eq!(run(&[0], 60).unfinished_pct, 100.0);
         assert_eq!(run(&[0], 60).median_days_to_pass, None);
         let mixed = run(&[600, -400, 300, -700, 500], 40);

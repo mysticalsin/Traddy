@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { RuleCard } from "@/api";
+import { ProvenanceTag } from "@/kit";
 import { cx } from "@/lib/cx";
 import { isApproved, numbers, plural } from "../model";
 import { Candles, frame, range, Scale, useWidth } from "./Plate";
@@ -48,6 +49,9 @@ export function WavePlate({ rules, active, height }: { rules: readonly RuleCard[
 
   return (
     <div ref={ref} className={s.canvas} style={{ height }}>
+      <span className={s.from}>
+        <ProvenanceTag kind="synthetic" />
+      </span>
       {width > 0 && (
         <svg className={plate.svg} width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={says}>
           <g className={part("icc.invalidation")}>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type Bank, type Instrument, useAction } from "@/api";
 import { Button, DateTimeInput, Dialog, errorText, Field, Select, Stack, TagInput, TextArea, toast } from "@/kit";
 import { BANKS, bankName, FILLED_FOR_YOU } from "./labels";
@@ -17,8 +17,13 @@ export function AddItem({ open, onClose, bank, zone, instruments, onAdded }: { o
   const [instrument, setInstrument] = useState(NONE);
   const [tags, setTags] = useState<string[]>([]);
   const [short, setShort] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
   const save = async () => {
-    if (!text.trim()) return setShort(true);
+    if (!text.trim()) {
+      setShort(true);
+      box.current?.querySelector("textarea")?.focus();
+      return;
+    }
     const item = await retain.run({ bank: into, text: text.trim(), known_at: known, instrument_id: instrument === NONE ? null : instrument, tags });
     if (!item) return;
     toast(`Added to ${bankName(item.bank)}`, "done");
@@ -42,7 +47,9 @@ export function AddItem({ open, onClose, bank, zone, instruments, onAdded }: { o
     >
       <Stack gap={3}>
         <Field label="What did you see?" error={short && !text.trim() ? "Write at least a few words." : null} hint="Leave the result out of the text. Words cannot be hidden when you recall an earlier moment.">
-          <TextArea rows={4} value={text} onChange={setText} data-autofocus />
+          <div ref={box}>
+            <TextArea rows={4} value={text} onChange={setText} data-autofocus />
+          </div>
         </Field>
         <Field label="Bank" hint={BANKS.find((b) => b.id === into)?.holds}>
           <Select value={into} onChange={setInto} options={WRITABLE.map((b) => ({ value: b.id, label: b.name }))} />

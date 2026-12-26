@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type MemoryItem, useAction, useQuery } from "@/api";
 import { Button, Dialog, errorText, Field, Panel, panelState, Row, Stack, Tag, TextArea, toast } from "@/kit";
 import { cx } from "@/lib/cx";
@@ -70,9 +70,14 @@ export function Patterns({ zone, symbol, onGraph }: { zone: string; symbol: (id:
     decide.clear();
     setAsking({ item, approve });
   };
+  const box = useRef<HTMLDivElement>(null);
   const save = async () => {
     if (!asking) return;
-    if (!note.trim()) return setShort(true);
+    if (!note.trim()) {
+      setShort(true);
+      box.current?.querySelector("textarea")?.focus();
+      return;
+    }
     if (!(await decide.run({ id: asking.item.id, approve: asking.approve, note: note.trim() }))) return;
     toast(asking.approve ? "Idea approved. No rule has changed." : "Idea rejected", "done");
     setAsking(null);
@@ -91,7 +96,7 @@ export function Patterns({ zone, symbol, onGraph }: { zone: string; symbol: (id:
   return (
     <div className={s.patterns}>
       <div className={s.honest}>
-        <h2 className={s.big}>{ideas.data ? plural(groups[0]!.items.length, "open question") : "Open questions"}</h2>
+        <h2 className={s.big}>{groups[0]!.items.length > 0 ? plural(groups[0]!.items.length, "open question") : ideas.data ? "No open questions" : "Open questions"}</h2>
         <p>Traddy compares groups of past cases whose results are known, and writes down each group with its count and 95% interval. An idea stays an idea: approving one never changes a rule, a limit or a strategy by itself.</p>
         <Row gap={3} wrap>
           {button}
@@ -158,7 +163,9 @@ export function Patterns({ zone, symbol, onGraph }: { zone: string; symbol: (id:
             {asking?.approve ? "Approval marks the idea as worth keeping. No rule, limit or strategy changes. To trade on it, write it as a strategy and test it on data nobody has looked at." : "The idea stays in memory, marked as rejected, so it is not raised again as new."}
           </p>
           <Field label="Your reason" error={short && !note.trim() ? "Say why in a few words. It helps the next time you read this." : null}>
-            <TextArea rows={3} value={note} onChange={setNote} data-autofocus />
+            <div ref={box}>
+              <TextArea rows={3} value={note} onChange={setNote} data-autofocus />
+            </div>
           </Field>
           {decide.error && (
             <p className={s.problem} role="alert">

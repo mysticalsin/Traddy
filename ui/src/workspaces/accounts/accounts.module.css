@@ -49,6 +49,12 @@
   white-space: nowrap;
 }
 
+.pairWide {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--sp-4);
+}
+
 /* List and detail */
 .withList {
   display: grid;
@@ -162,8 +168,6 @@
 }
 .ended {
   margin-top: var(--sp-4);
-  padding-bottom: var(--sp-4);
-  border-bottom: 1px solid var(--line);
 }
 .rooms {
   display: grid;
@@ -263,6 +267,10 @@
   padding: var(--sp-2) var(--sp-4);
   border-top: 1px solid var(--line);
 }
+.allowed b {
+  display: block;
+  font-weight: 400;
+}
 .allowed p {
   margin: 0;
   color: var(--ink-2);
@@ -355,7 +363,7 @@
   border-top: 1px solid var(--line);
 }
 .article h3,
-.adapters h3 {
+.adapters h2 {
   margin: 0;
   font-size: var(--fs-14);
   font-weight: 600;
@@ -375,6 +383,12 @@
 }
 .wide {
   grid-column: 1 / -1;
+}
+.rest {
+  grid-column: 2 / -1;
+}
+.double {
+  grid-column: span 2;
 }
 .kinds {
   min-width: 0;
@@ -459,6 +473,9 @@
 .signature {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
+.signed > div:last-child {
+  max-width: 180px;
+}
 .signed p {
   margin: 0 0 var(--sp-3);
   max-width: 52ch;
@@ -508,14 +525,13 @@
   list-style: none;
 }
 .split li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
 }
 .split .goalBar,
 .split p {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
 }
 .split p {
   margin: var(--sp-1) 0 0;
@@ -551,7 +567,7 @@
   padding-top: var(--sp-3);
   border-top: 1px solid var(--line);
 }
-.adapters h4 {
+.adapters h3 {
   margin: 0;
   font-size: var(--fs-13);
   font-weight: 600;
@@ -598,6 +614,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+@container workspace (max-width: 1110px) {
+  .rest {
+    grid-column: 1 / -1;
+  }
+}
+@container workspace (max-width: 700px) {
+  .double {
+    grid-column: 1 / -1;
+  }
+}
 @container workspace (max-width: 560px) {
   .signature {
     grid-template-columns: minmax(0, 1fr);
@@ -608,4 +634,11 @@
   .allowed p {
     grid-column: 1 / -1;
   }
+}
+
+/* A focused field scrolls clear of the bar that sticks to the bottom. */
+.main input,
+.main select,
+.main textarea {
+  scroll-margin: var(--sp-7) 0 96px;
 }

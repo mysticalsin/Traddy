@@ -1,6 +1,5 @@
 import { ArrowDown } from "@phosphor-icons/react/ArrowDown";
 import { ArrowUp } from "@phosphor-icons/react/ArrowUp";
-import { X } from "@phosphor-icons/react/X";
 import type { ReactNode } from "react";
 import { useAction } from "@/api";
 import type { ImportSummary } from "@/api/types/ImportSummary";
@@ -132,4 +131,3 @@ export function StepRail({ steps, at }: { steps: readonly string[]; at: number }
   );
 }
 
-export const closeIcon = <X weight="light" size={14} />;

@@ -26,7 +26,7 @@ impl HostServices for Page {
     fn storage(&self) -> (bool, String) {
         match self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             Some(note) => (false, note.clone()),
-            None => (true, "Everything is kept in this browser, on this computer.".into()),
+            None => (true, String::new()),
         }
     }
 }

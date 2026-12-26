@@ -1,6 +1,7 @@
 use super::news::clip;
 use crate::params::*;
 use crate::{App, Ctx};
+use std::collections::HashSet;
 use traddy_domain::*;
 use traddy_knowledge::memory::{GraphInput, graph as draw};
 
@@ -11,7 +12,15 @@ pub fn recall(app: &mut App, ctx: &Ctx, mut p: RecallParams) -> ApiResult<Recall
     p.as_of = Some(p.as_of.map_or(ctx.now, |t| t.min(ctx.now)));
     // The same question gives the same id. Reading must not change what is stored.
     let id = format!("recall-{}", &hash_json(&(&p, ctx.now))[..16]);
-    Ok(app.memory()?.recall(&p, &id, ctx.now))
+    let veiled = super::journal::veiled(app)?;
+    let mut out = app.memory()?.recall(&p, &id, ctx.now);
+    out.hits.retain(|h| !from(&h.item, &veiled));
+    Ok(out)
+}
+
+/// Whether an item was written from one of these trades.
+fn from(i: &MemoryItem, trades: &HashSet<String>) -> bool {
+    i.source_ref.as_ref().is_some_and(|r| trades.contains(r))
 }
 
 /// `memory.retain`: Stores an observation or an idea. Never a rule.
@@ -88,7 +97,8 @@ fn bank_name(b: Bank) -> &'static str {
 
 /// `memory.list`: Items, newest first.
 pub fn list(app: &mut App, _ctx: &Ctx, p: MemoryListParams) -> ApiResult<Vec<MemoryItem>> {
-    let mut all: Vec<&MemoryItem> = app.memory()?.items().iter().filter(|i| p.bank.is_none_or(|b| b == i.bank)).collect();
+    let veiled = super::journal::veiled(app)?;
+    let mut all: Vec<&MemoryItem> = app.memory()?.items().iter().filter(|i| p.bank.is_none_or(|b| b == i.bank) && !from(i, &veiled)).collect();
     all.sort_by(|a, b| (b.known_at, b.created_at, &b.id).cmp(&(a.known_at, a.created_at, &a.id)));
     Ok(all.into_iter().take(p.limit.unwrap_or(200).min(5_000) as usize).cloned().collect())
 }

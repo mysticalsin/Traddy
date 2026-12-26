@@ -40,11 +40,31 @@ function swing(p: Numbers): Scene[] {
   const k = Math.max(4, 15 - left) + left;
   const end = k + right + Math.max(5, 16 - right);
   const top = 84;
-  const path = (after: number) => [[0, 40], [Math.round(k * 0.42), 22], [k - 1, 66], [k, 74], [k + right, after], [end - 3, 30], [end, 42]] as const;
+  const path = (after: number) =>
+    [
+      [0, 40],
+      [Math.round(k * 0.42), 22],
+      [k - 1, 66],
+      [k, 74],
+      [k + right, after],
+      [end - 3, 30],
+      [end, 42],
+    ] as const;
   const limits = (i: number) => (i === k ? ([0, top] as const) : ([4, i < k ? top - 5 : top - 3] as const));
   const holds = walk(path(56), 11, limits);
   place(holds, k, { h: top });
-  const broken = walk([[0, 40], [Math.round(k * 0.42), 22], [k - 1, 66], [k, 74], [k + Math.max(1, right - 1), 72], [end, 88]], 12, (i) => (i > k + right ? undefined : i < k + right ? limits(i) : [0, 100]));
+  const broken = walk(
+    [
+      [0, 40],
+      [Math.round(k * 0.42), 22],
+      [k - 1, 66],
+      [k, 74],
+      [k + Math.max(1, right - 1), 72],
+      [end, 88],
+    ],
+    12,
+    (i) => (i > k + right ? undefined : i < k + right ? limits(i) : [0, 100]),
+  );
   place(broken, k, { h: top });
   place(broken, k + right, { c: 86, h: 94 });
   const spans: Item[] = [
@@ -84,10 +104,19 @@ function swing(p: Numbers): Scene[] {
 function indication(): Scene[] {
   const base = (after: readonly (readonly [number, number])[]) =>
     walk([[0, 38], [9, 54], [10, 58], [14, 44], [22, 28], [30, 55], ...after], 21, (i) => (i <= 30 ? [24, i === 10 ? 64 : 61] : undefined));
-  const holds = base([[31, 72], [36, 82], [38, 78], [42, 88]]);
+  const holds = base([
+    [31, 72],
+    [36, 82],
+    [38, 78],
+    [42, 88],
+  ]);
   place(holds, 10, { h: 64 });
   place(holds, 31, { o: 55, c: 73, h: 76, l: 53 });
-  const fails = base([[31, 57], [37, 44], [42, 38]]);
+  const fails = base([
+    [31, 57],
+    [37, 44],
+    [42, 38],
+  ]);
   place(fails, 10, { h: 64 });
   place(fails, 31, { o: 55, c: 58, h: 76, l: 53 });
   const level: Item = { t: "level", y: 64, from: 10, to: 42, label: "Last unbroken swing high", short: "Swing high", at: "start" };
@@ -119,8 +148,19 @@ function correction(p: Numbers): Scene[] {
   const leg = top - origin;
   const at = (share: number) => top - leg * share;
   const scene = (key: string, name: string, depth: number, after: number, note: string, short: string, says: string, tone?: Tone): Scene => {
-    const bars = walk([[0, 30], [5, 17], [13, 48], [16, 44], [23, 82], [26, at(depth * 0.45)], [33, at(depth) + 3], [40, after]], 34, (i) =>
-      i > 23 ? [at(depth), i > 34 && after > top ? 98 : i > 34 ? 92 : top - 3] : [origin, i === 23 ? top : top - 4],
+    const bars = walk(
+      [
+        [0, 30],
+        [5, 17],
+        [13, 48],
+        [16, 44],
+        [23, 82],
+        [26, at(depth * 0.45)],
+        [33, at(depth) + 3],
+        [40, after],
+      ],
+      34,
+      (i) => (i > 23 ? [at(depth), i > 34 && after > top ? 98 : i > 34 ? 92 : top - 3] : [origin, i === 23 ? top : top - 4]),
     );
     place(bars, 5, { l: origin });
     place(bars, 23, { h: top });
@@ -136,7 +176,17 @@ function correction(p: Numbers): Scene[] {
         { t: "level", y: origin, from: 5, to: 40, dash: true, label: "Origin swing", at: "start", below: true },
         { t: "note", i: 23, place: "above", label: "Furthest price", ring: false },
         { t: "note", i: 33, place: "below", label: note, short, ring: true, tone },
-        { t: "ruler", top, bottom: origin, marks: [{ at: 0, label: "0%" }, { at: min, label: `${pct(min)} least` }, { at: max, label: `${pct(max)} most` }, { at: 1, label: "100%" }] },
+        {
+          t: "ruler",
+          top,
+          bottom: origin,
+          marks: [
+            { at: 0, label: "0%" },
+            { at: min, label: `${pct(min)} least` },
+            { at: max, label: `${pct(max)} most` },
+            { at: 1, label: "100%" },
+          ],
+        },
       ],
       says,
     };
@@ -145,9 +195,34 @@ function correction(p: Numbers): Scene[] {
   const shallow = min * 0.6;
   const deep = Math.min(1.06, max + 0.06);
   return [
-    scene("holds", "In range", good, at(good * 0.45), `Gives back ${pct(good)}`, pct(good), `The leg runs from the origin swing to the furthest price. This pullback gives back ${pct(good)} of it, inside the allowed ${pct(min)} to ${pct(max)}.`),
-    scene("shallow", "Too shallow", shallow, 96, `Only ${pct(shallow)}`, pct(shallow), `Price gives back ${pct(shallow)} of the leg and resumes at once. Less than ${pct(min)} is a pause, not a correction.`),
-    scene("deep", "Too deep", deep, at(deep * 0.86), `${pct(deep)}: the impulse is erased`, `${pct(deep)}: erased`, `Price gives back ${pct(deep)} of the leg, more than the ${pct(max)} allowed. The impulse is erased and the wave ends.`, "danger"),
+    scene(
+      "holds",
+      "In range",
+      good,
+      at(good * 0.45),
+      `Gives back ${pct(good)}`,
+      pct(good),
+      `The leg runs from the origin swing to the furthest price. This pullback gives back ${pct(good)} of it, inside the allowed ${pct(min)} to ${pct(max)}.`,
+    ),
+    scene(
+      "shallow",
+      "Too shallow",
+      shallow,
+      96,
+      `Only ${pct(shallow)}`,
+      pct(shallow),
+      `Price gives back ${pct(shallow)} of the leg and resumes at once. Less than ${pct(min)} is a pause, not a correction.`,
+    ),
+    scene(
+      "deep",
+      "Too deep",
+      deep,
+      at(deep * 0.86),
+      `${pct(deep)}: the impulse is erased`,
+      `${pct(deep)}: erased`,
+      `Price gives back ${pct(deep)} of the leg, more than the ${pct(max)} allowed. The impulse is erased and the wave ends.`,
+      "danger",
+    ),
   ];
 }
 
@@ -166,9 +241,34 @@ function continuation(): Scene[] {
     place(bars, 33, bar);
     return bars;
   };
-  const holds = fix(path([[33, 69], [37, 79], [39, 75], [43, 88]]), { o: 54, c: 70, h: 73, l: 52 });
-  const wick = fix(path([[33, 57], [36, 50], [40, 56], [43, 52]]), { o: 54, c: 58, h: 72, l: 52 });
-  const failed = fix(path([[33, 68], [35, 60], [38, 32], [39, 17], [43, 13]]), { o: 54, c: 69, h: 72, l: 52 });
+  const holds = fix(
+    path([
+      [33, 69],
+      [37, 79],
+      [39, 75],
+      [43, 88],
+    ]),
+    { o: 54, c: 70, h: 73, l: 52 },
+  );
+  const wick = fix(
+    path([
+      [33, 57],
+      [36, 50],
+      [40, 56],
+      [43, 52],
+    ]),
+    { o: 54, c: 58, h: 72, l: 52 },
+  );
+  const failed = fix(
+    path([
+      [33, 68],
+      [35, 60],
+      [38, 32],
+      [39, 17],
+      [43, 13],
+    ]),
+    { o: 54, c: 69, h: 72, l: 52 },
+  );
   place(failed, 39, { c: 15, l: 11 });
   return [
     {
@@ -176,7 +276,11 @@ function continuation(): Scene[] {
       name: "Counts",
       candle: "5-minute candles",
       bars: holds,
-      items: [...swingAndEnd, { t: "note", i: 33, place: "lower", label: "The body closes beyond", short: "Body beyond", ring: true }, { t: "hand", i: 33, label: "Wave confirmed", short: "Confirmed" }],
+      items: [
+        ...swingAndEnd,
+        { t: "note", i: 33, place: "lower", label: "The body closes beyond", short: "Body beyond", ring: true },
+        { t: "hand", i: 33, label: "Wave confirmed", short: "Confirmed" },
+      ],
       says: "The correction leaves a last lower high. A closed 5-minute body beyond it, in the direction of the indication, confirms the wave.",
     },
     {
@@ -192,7 +296,11 @@ function continuation(): Scene[] {
       name: "Fails later",
       candle: "5-minute candles",
       bars: failed,
-      items: [...swingAndEnd, { t: "note", i: 33, place: "above", label: "Confirmed", ring: true }, { t: "hand", i: 39, label: "Confirmation failed", short: "Failed", tone: "danger" }],
+      items: [
+        ...swingAndEnd,
+        { t: "note", i: 33, place: "above", label: "Confirmed", ring: true },
+        { t: "hand", i: 39, label: "Confirmation failed", short: "Failed", tone: "danger" },
+      ],
       says: "After the confirmation a 5-minute body closes beyond the end of the correction. The confirmation has failed.",
     },
   ];
@@ -202,10 +310,20 @@ function invalidation(): Scene[] {
   const path = (after: readonly (readonly [number, number])[]) =>
     walk([[0, 52], [6, 38], [13, 64], [16, 60], [20, 84], [25, 66], [28, 46], ...after], 57, (i) => (i <= 28 ? [i === 6 ? 32 : 35, 92] : undefined));
   const origin: Item = { t: "level", y: 32, from: 6, to: 41, dash: true, label: "Origin swing", at: "start", below: true };
-  const ends = path([[29, 24], [32, 27], [37, 18], [41, 22]]);
+  const ends = path([
+    [29, 24],
+    [32, 27],
+    [37, 18],
+    [41, 22],
+  ]);
   place(ends, 6, { l: 32 });
   place(ends, 29, { o: 46, c: 22, h: 47, l: 19 });
-  const stays = path([[29, 40], [33, 52], [37, 60], [41, 56]]);
+  const stays = path([
+    [29, 40],
+    [33, 52],
+    [37, 60],
+    [41, 56],
+  ]);
   place(stays, 6, { l: 32 });
   place(stays, 29, { o: 46, c: 40, h: 47, l: 21 });
   return [
@@ -242,19 +360,42 @@ function expiry(p: Numbers): Scene[] {
   const done = seen + Math.max(1, Math.round(second * 0.6));
   const end = Math.max(seen + second, b + first) + 3;
   const one: Item = { t: "span", from: b + 1, to: b + first, row: 0, label: `${count(first, "candle")} for the correction`, short: `${first} for the correction`, anchor: "start" };
-  const two: Item = { t: "span", from: seen + 1, to: seen + second, row: 1, label: `${count(second, "candle")} for the continuation`, short: `${second} for the continuation`, anchor: "start" };
-  const start = [[0, 34], [3, 20], [b - 1, 44]] as const;
+  const two: Item = {
+    t: "span",
+    from: seen + 1,
+    to: seen + second,
+    row: 1,
+    label: `${count(second, "candle")} for the continuation`,
+    short: `${second} for the continuation`,
+    anchor: "start",
+  };
+  const start = [
+    [0, 34],
+    [3, 20],
+    [b - 1, 44],
+  ] as const;
   const marked: Item = { t: "note", i: b, place: "above", label: "Indication", ring: true, anchor: "end" };
   const inTime = walk([...start, [b, 60], ...(top > b ? [[top, 84] as const] : []), [seen, 42], [done, 74], [end, 92]], 63, undefined, 6);
   const noCorrection = walk([...start, [b, 60], [b + Math.max(1, Math.round(first * 0.3)), 82], [b + first, 80], [end, 77]], 64, (i) => (i > b + 1 ? [66, 90] : undefined), 6);
-  const noContinuation = walk([...start, [b, 60], ...(top > b ? [[top, 84] as const] : []), [seen, 42], [seen + second, 47], [end, 41]], 65, (i) => (i > seen ? [32, 58] : undefined), 6);
+  const noContinuation = walk(
+    [...start, [b, 60], ...(top > b ? [[top, 84] as const] : []), [seen, 42], [seen + second, 47], [end, 41]],
+    65,
+    (i) => (i > seen ? [32, 58] : undefined),
+    6,
+  );
   return [
     {
       key: "holds",
       name: "In time",
       candle: "15-minute candles",
       bars: inTime,
-      items: [marked, one, two, { t: "note", i: seen, place: "below", label: "Correction seen", short: "Correction", ring: true }, { t: "hand", i: done, label: "Confirmed in time", short: "In time" }],
+      items: [
+        marked,
+        one,
+        two,
+        { t: "note", i: seen, place: "below", label: "Correction seen", short: "Correction", ring: true },
+        { t: "hand", i: done, label: "Confirmed in time", short: "In time" },
+      ],
       says: `The correction comes within ${count(first, "candle")} of the indication and the continuation within ${count(second, "candle")} after that.`,
     },
     {
@@ -270,7 +411,13 @@ function expiry(p: Numbers): Scene[] {
       name: "No continuation",
       candle: "15-minute candles",
       bars: noContinuation,
-      items: [marked, one, two, { t: "note", i: seen, place: "below", label: "Correction seen", short: "Correction", ring: true, anchor: "end" }, { t: "hand", i: seen + second, label: "Expired" }],
+      items: [
+        marked,
+        one,
+        two,
+        { t: "note", i: seen, place: "below", label: "Correction seen", short: "Correction", ring: true, anchor: "end" },
+        { t: "hand", i: seen + second, label: "Expired" },
+      ],
       says: `The correction comes, but ${count(second, "candle")} pass after it without a confirmed continuation. The setup has expired.`,
     },
   ];
@@ -288,8 +435,31 @@ export function wholeWave(p: Numbers) {
   const bottom = 20;
   const deep = top - (top - bottom) * depth;
   const lowerHigh = deep + (top - deep) * 0.5;
-  const bars = walk([[0, 30], [k, 47], [k + 4, 36], [origin, 26], [broken - 1, 44], [broken, 60], [extreme, 81], [lower - 2, deep + (top - deep) * 0.25], [lower, lowerHigh - 3], [low, deep + 4], [close - 1, lowerHigh - 4], [close, lowerHigh + 6], [end, 94]], 75, (i) =>
-    i < broken ? [i === origin ? bottom : bottom + 3, i === k ? 52 : 49.5] : i <= extreme ? [30, i === extreme ? top : top - 3] : i < close ? [i === low ? deep : deep + 1, i === lower ? lowerHigh : i > lower ? lowerHigh - 1.5 : top - 4] : undefined,
+  const bars = walk(
+    [
+      [0, 30],
+      [k, 47],
+      [k + 4, 36],
+      [origin, 26],
+      [broken - 1, 44],
+      [broken, 60],
+      [extreme, 81],
+      [lower - 2, deep + (top - deep) * 0.25],
+      [lower, lowerHigh - 3],
+      [low, deep + 4],
+      [close - 1, lowerHigh - 4],
+      [close, lowerHigh + 6],
+      [end, 94],
+    ],
+    75,
+    (i) =>
+      i < broken
+        ? [i === origin ? bottom : bottom + 3, i === k ? 52 : 49.5]
+        : i <= extreme
+          ? [30, i === extreme ? top : top - 3]
+          : i < close
+            ? [i === low ? deep : deep + 1, i === lower ? lowerHigh : i > lower ? lowerHigh - 1.5 : top - 4]
+            : undefined,
     8,
   );
   place(bars, k, { h: 52 });
@@ -297,7 +467,25 @@ export function wholeWave(p: Numbers) {
   place(bars, extreme, { h: top });
   place(bars, lower, { h: lowerHigh });
   place(bars, low, { l: deep });
-  return { bars, k, left, right, origin, broken, extreme, low, lower, close, end, top, bottom, deep, lowerHigh, swingTop: 52, zone: [top - (top - bottom) * min, top - (top - bottom) * max] as const };
+  return {
+    bars,
+    k,
+    left,
+    right,
+    origin,
+    broken,
+    extreme,
+    low,
+    lower,
+    close,
+    end,
+    top,
+    bottom,
+    deep,
+    lowerHigh,
+    swingTop: 52,
+    zone: [top - (top - bottom) * min, top - (top - bottom) * max] as const,
+  };
 }
 
 function mirror(p: Numbers): Scene[] {
@@ -331,7 +519,21 @@ function news(p: Numbers): Scene[] {
   const side = minutes / per;
   const mid = Math.ceil(side) + 14;
   const end = mid * 2;
-  const bars = walk([[0, 44], [Math.round(mid / 2), 52], [mid - 1, 47], [mid, 72], [mid + 1, 62], [mid + 3, 78], [mid + Math.round(mid / 2), 66], [end, 74]], 88, (i) => (i < mid ? [36, 60] : undefined), 6);
+  const bars = walk(
+    [
+      [0, 44],
+      [Math.round(mid / 2), 52],
+      [mid - 1, 47],
+      [mid, 72],
+      [mid + 1, 62],
+      [mid + 3, 78],
+      [mid + Math.round(mid / 2), 66],
+      [end, 74],
+    ],
+    88,
+    (i) => (i < mid ? [36, 60] : undefined),
+    6,
+  );
   place(bars, mid, { h: 90, l: 30 });
   const items: Item[] = [{ t: "hand", i: mid - 1, label: "Release" }];
   if (minutes > 0)
@@ -347,7 +549,10 @@ function news(p: Numbers): Scene[] {
       candle: `${per}-minute candles`,
       bars,
       items,
-      says: minutes > 0 ? `No new trade from ${count(Math.round(minutes), "minute")} before a high-impact release until ${count(Math.round(minutes), "minute")} after it.` : "At zero minutes there is no window: a trade could be opened right at the release.",
+      says:
+        minutes > 0
+          ? `No new trade from ${count(Math.round(minutes), "minute")} before a high-impact release until ${count(Math.round(minutes), "minute")} after it.`
+          : "At zero minutes there is no window: a trade could be opened right at the release.",
     },
   ];
 }

@@ -28,10 +28,10 @@ export function Score({ drill, onQuestion, onStarted, onLeave }: { drill: Drill;
   useHotkeys([{ combo: "n", label: `Start ${kind.title.toLowerCase()}`, group: "Practice", run: startNext }]);
 
   const columns: Column<Answered>[] = [
-    { key: "n", header: "No.", numeric: true, width: 48, cell: (i) => i.index + 1, value: (i) => i.index },
-    { key: "said", header: "You said", width: 76, grow: 0, cell: (i) => ANSWER_WORDS[i.answer], value: (i) => i.answer },
-    { key: "rules", header: "The rules said", width: 104, grow: 0, cell: (i) => ANSWER_WORDS[i.reveal.right_answer], value: (i) => i.reveal.right_answer },
-    { key: "match", header: "Match", width: 64, grow: 0, cell: (i) => (isRight(i) ? "Yes" : "No"), value: (i) => (isRight(i) ? 1 : 0) },
+    { key: "n", header: "No.", numeric: true, width: 60, cell: (i) => i.index + 1, value: (i) => i.index },
+    { key: "said", header: "You said", width: 88, grow: 0, cell: (i) => ANSWER_WORDS[i.answer], value: (i) => i.answer },
+    { key: "rules", header: "The rules said", width: 120, grow: 0, cell: (i) => ANSWER_WORDS[i.reveal.right_answer], value: (i) => i.reveal.right_answer },
+    { key: "match", header: "Match", width: 78, grow: 0, cell: (i) => (isRight(i) ? "Yes" : "No"), value: (i) => (isRight(i) ? 1 : 0) },
     { key: "wave", header: "Wave state", width: 140, cell: (i) => waveWord(i.reveal.wave_state), value: (i) => i.reveal.wave_state },
     { key: "market", header: "Market", width: 80, grow: 0, cell: (i) => names.market(i.reveal.instrument_id), value: (i) => i.reveal.instrument_id },
     { key: "after", header: "Then price", width: 164, cell: (i) => moveWords(i.reveal.outcome_atr), value: (i) => i.reveal.outcome_atr },

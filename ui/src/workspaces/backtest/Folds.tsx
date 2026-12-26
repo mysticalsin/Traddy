@@ -20,7 +20,7 @@ export function Folds({ report, zone }: { report: ExperimentReport; zone: string
   const at = (v: number) => `${((v - from) / (to - from || 1)) * 100}%`;
   const trained = rows.some(([, f]) => f.train);
   return (
-    <div className={t.scroll} tabIndex={0} role="region" aria-label="Walk-forward folds">
+    <div className={t.scroll} tabIndex={0} role="region" aria-label="Table of folds">
       <table className={t.table}>
         <thead>
           <tr>

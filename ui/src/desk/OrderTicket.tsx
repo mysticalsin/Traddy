@@ -10,7 +10,7 @@ import s from "./OrderTicket.module.css";
 import { useFollowClock, usePaced } from "./pace";
 import { RiskChecks } from "./RiskChecks";
 import type { Aim, Desk, Ticket } from "./types";
-import { LIMITED_BY } from "./words";
+import { LIMITED_BY, limits } from "./words";
 
 const SIDE: Record<Side, string> = { buy: "Buy", sell: "Sell" };
 
@@ -140,7 +140,7 @@ function Form({ desk, ticket, onSide }: { desk: Desk; ticket: Ticket; onSide: (s
   const at = market ? "at market" : `at ${formatPrice(ticket.price, i.price_decimals)} ${ticket.kind}`;
   const from = market ? view.market.price : ticket.price;
   const reward = from != null && ticket.stop !== null && ticket.target !== null && ticket.stop !== from ? Math.abs(ticket.target - from) / Math.abs(from - ticket.stop) : null;
-  const missing = !priced ? `Set the ${ticket.kind} price.` : ticket.qty === null ? (ticket.stop === null ? "Set a stop. The size follows from it." : null) : null;
+  const missing = !priced ? `Set the ${ticket.kind} price.` : ticket.qty === null ? (ticket.stop === null ? "Set a stop. The size follows from it." : null) : ticket.qty <= 0 ? "With no size there is nothing to send." : null;
   const allowed = draft !== null && settled && decision?.allowed === true;
 
   const priceField = (aim: Aim, label: string, value: number | null, change: (v: number | null) => void, optional?: boolean) => (
@@ -210,6 +210,14 @@ function Form({ desk, ticket, onSide }: { desk: Desk; ticket: Ticket; onSide: (s
                   : "No size fits."}
               </span>{" "}
               <span>{size.data.note}</span>
+              {size.data.qty <= 0 && (
+                <>
+                  {" "}
+                  <button type="button" className={s.link} onClick={limits.open}>
+                    {limits.label}
+                  </button>
+                </>
+              )}
             </>
           ) : (
             <span>Working out the size.</span>
@@ -284,7 +292,9 @@ function Form({ desk, ticket, onSide }: { desk: Desk; ticket: Ticket; onSide: (s
           </div>
         ) : (
           <Button variant="primary" size="lg" busy={desk.busy} disabled={!allowed} aria-keyshortcuts="Control+Enter Meta+Enter" onClick={send}>
-            {draft && decision && !decision.allowed && settled
+            {ticket.qty !== null && ticket.qty <= 0
+              ? `${word} refused: no size fits`
+              : draft && decision && !decision.allowed && settled
               ? `${word} refused: ${firstProblem(decision.checks)}`
               : `${word}${ticket.qty ? ` ${formatQuantity(ticket.qty, 4)}` : ""} ${at}${decision?.risk_micros != null ? `, risk ${money(decision.risk_micros)}` : ""}`}
           </Button>

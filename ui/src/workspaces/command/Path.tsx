@@ -26,8 +26,8 @@ export function Path({ items, current }: { items: readonly ReadinessItem[]; curr
             <li key={i.id} className={cx(s.step, i.done && s.stepDone, now && s.stepNow, helps && s.stepHelps)} aria-current={now ? "step" : undefined}>
               <span className={s.stepState}>{i.done ? "Done" : now ? "Next" : helps ? "Helps" : "Then"}</span>
               <span className={s.stepName}>{i.label}</span>
-              {/* The current step has its reason in large type above. */}
-              {!now && <p className={s.stepDetail}>{i.detail}</p>}
+              {/* The current step has its reason in large type above, and later steps can wait with theirs. */}
+              {(i.done || helps) && <p className={s.stepDetail}>{i.detail}</p>}
               {helps && !i.done && (
                 <Button size="sm" variant="quiet" onClick={() => openStep(i)}>
                   {i.action}

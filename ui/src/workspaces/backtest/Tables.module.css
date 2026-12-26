@@ -1,4 +1,5 @@
 .scroll {
+  position: relative;
   min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -67,7 +68,7 @@
   width: 34%;
   min-width: 180px;
 }
-.what {
+.table .what {
   width: 32%;
   min-width: 200px;
 }
@@ -77,10 +78,6 @@
 }
 .table .loss {
   color: var(--danger);
-}
-.baseRow > * {
-  background: var(--surface-2);
-  font-weight: 500;
 }
 .lane {
   position: relative;
@@ -109,7 +106,18 @@
   .table .optional {
     display: none;
   }
-  .what {
-    min-width: 160px;
+  .table .what {
+    min-width: 108px;
+  }
+  .table .glyph {
+    min-width: 76px;
+  }
+  .table small {
+    display: none;
+  }
+  .table th,
+  .table td {
+    padding-left: 6px;
+    padding-right: 6px;
   }
 }

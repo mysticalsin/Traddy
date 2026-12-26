@@ -2,7 +2,7 @@ import { type BrokerConfig, type SessionConfig, type Settings, useAction, useQue
 import { NumberInput, Panel, Row, Segmented, toast } from "@/kit";
 import { formatMoney, formatPercent, formatPrice, formatQuantity } from "@/lib/format";
 import { useDraft } from "./draft";
-import { money } from "./limits";
+import { exampleMarket, money } from "./limits";
 import { type Change, Lead, SaveBar, Setting } from "./parts";
 import s from "./preferences.module.css";
 
@@ -46,7 +46,7 @@ export function Paper({ settings }: { settings: Settings }) {
   const { value: v, edit, discard } = useDraft<Form>("paper", saved);
   const save = useAction("settings.set");
   const known = useQuery("instruments.list", {});
-  const market = known.data?.find((i) => settings.limits.allowed_instruments.includes(i.id)) ?? known.data?.[0];
+  const market = exampleMarket(known.data, settings.limits.allowed_instruments);
   const perTrade = (v.starting_balance_micros * v.risk_pct) / 100;
   const cap = settings.limits.max_trade_loss_micros;
   const inPrice = (ticks: number) => (market ? `On ${market.symbol} that is ${formatPrice(ticks * market.tick_size, market.price_decimals)} in price.` : "");
@@ -122,15 +122,15 @@ export function Paper({ settings }: { settings: Settings }) {
         <Panel title="How fills behave">
           <Setting
             label="Delay before a fill"
-            what="Bars between sending an order and the earliest fill."
-            result={v.latency_bars === 0 ? "Fills can happen in the same bar the order was sent." : `An order sent as one bar closes can fill ${v.latency_bars === 1 ? "in the next bar" : `from the ${v.latency_bars}th bar after it`} at the earliest.`}
+            what="How many bars after sending an order it can fill at the earliest."
+            result={`An order sent as one bar closes can fill ${v.latency_bars <= 1 ? "in the next bar at the earliest, never in the same one" : `${formatQuantity(v.latency_bars)} bars later at the earliest. Closing orders wait just as long`}.`}
           >
-            <NumberInput label="Delay before a fill, bars" value={v.latency_bars} onChange={(n) => n !== null && edit({ latency_bars: Math.round(n) })} min={0} max={1000} suffix="bars" />
+            <NumberInput label="Delay before a fill, bars" value={v.latency_bars} onChange={(n) => n !== null && edit({ latency_bars: Math.round(n) })} min={1} max={1000} suffix={v.latency_bars === 1 ? "bar" : "bars"} />
           </Setting>
           <Setting
             label="Share of a bar's volume"
             what="The most of one bar's traded volume a single order may take. The rest waits for the next bar."
-            result={v.volume_share == null ? "No limit: orders fill in one piece." : `If a bar traded 1,000, one order gets at most ${formatQuantity(1000 * v.volume_share)} of it.`}
+            result={v.volume_share == null ? "No limit: orders fill in one piece." : `If a bar traded 1,000, one order gets at most ${formatQuantity(1000 * v.volume_share)} of it. A bar without volume sets no limit.`}
           >
             <Segmented
               label="Partial fills"

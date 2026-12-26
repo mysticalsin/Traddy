@@ -9,6 +9,8 @@ export interface Trader {
   balance: number;
   /** A market the trader allows, used in the examples. */
   market: Instrument | undefined;
+  /** Every market the trader allows. */
+  allowed: readonly Instrument[];
   limits: RiskLimits;
 }
 
@@ -35,6 +37,23 @@ export const share = (v: number, of: number) => formatPercent(v / of, 2).replace
 const plural = (n: number, one: string, many = `${one}s`) => `${formatQuantity(n)} ${n === 1 ? one : many}`;
 const ticks = (v: number, m: Instrument | undefined) =>
   m ? `On ${m.symbol} ${plural(v, "tick")} ${v === 1 ? "is" : "are"} ${formatPrice(v * m.tick_size, m.price_decimals)} in price` : `${plural(v, "tick")}, counted in the market's smallest price step`;
+
+/** The market examples are written with: gold when it may be traded, since most people know its prices. */
+export function exampleMarket(known: readonly Instrument[] | undefined, allowed: readonly string[]): Instrument | undefined {
+  const own = known?.filter((i) => allowed.includes(i.id)) ?? [];
+  const from = own.length > 0 ? own : (known ?? []);
+  return from.find((i) => i.id === "XAUUSD") ?? from[0];
+}
+
+/** How a spread limit compares with what the allowed markets usually have. One number serves all of them. */
+function usualSpreads(limit: number, { allowed, market }: Trader): string {
+  const tight = allowed.filter((i) => i.typical_spread_ticks > limit).map((i) => i.symbol);
+  if (tight.length > 0) return `The usual spread of ${tight.join(", ")} is wider, so ${tight.length === 1 ? "it" : "they"} would rarely trade.`;
+  if (allowed.length < 2) return market ? `Its typical spread is ${plural(market.typical_spread_ticks, "tick")}.` : "";
+  const by = [...allowed].sort((a, b) => a.typical_spread_ticks - b.typical_spread_ticks);
+  const [low, high] = [by[0]!, by.at(-1)!];
+  return `Your markets usually have ${low.typical_spread_ticks} (${low.symbol}) to ${high.typical_spread_ticks} (${high.symbol}).`;
+}
 
 /** An 08:30 release in New York with a quiet window around it, as clock times. */
 function newsWindow(minutes: number): [string, string] {
@@ -161,7 +180,7 @@ export const LIMITS: ReadonlyArray<{ group: string; limits: readonly LimitSpec[]
         min: 1,
         max: 1e6,
         show: (v) => plural(v, "tick"),
-        example: (v, t) => `${ticks(v, t.market)}.${t.market ? ` Its typical spread is ${plural(t.market.typical_spread_ticks, "tick")}.` : ""}`,
+        example: (v, t) => `${ticks(v, t.market)}. ${usualSpreads(v, t)}`.trim(),
       },
       {
         key: "max_slippage_ticks",

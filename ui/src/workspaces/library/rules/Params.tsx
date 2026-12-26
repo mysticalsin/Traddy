@@ -27,7 +27,15 @@ export function Params({ card, draft, onDraft }: { card: RuleCard; draft: Record
           <span className={s.muted}>{p.hypothesis ? "An engineering choice. No source states it." : "Stated by a source."}</span>
         </div>
         <div className={s.paramControl}>
-          <Slider label={p.label} min={p.min} max={p.max} step={p.step || (p.max - p.min) / 100} value={value} onChange={(v) => onDraft({ ...draft, [p.key]: v })} format={(v) => formatParam(v, p.unit)} />
+          <Slider
+            label={p.label}
+            min={p.min}
+            max={p.max}
+            step={p.step || (p.max - p.min) / 100}
+            value={value}
+            onChange={(v) => onDraft({ ...draft, [p.key]: v })}
+            format={(v) => formatParam(v, p.unit)}
+          />
           <span className={`${s.paramLimits} num`}>
             <span>Least {formatParam(p.min, p.unit)}</span>
             <span>Most {formatParam(p.max, p.unit)}</span>
@@ -55,7 +63,8 @@ export function Params({ card, draft, onDraft }: { card: RuleCard; draft: Record
       {changed.length > 0 && (
         <div className={s.paramSave} role="status">
           <span>
-            {changed.map((p) => `${p.label}: ${formatParam(draft[p.key] ?? p.value, p.unit)} instead of ${formatParam(p.value, p.unit)}.`).join(" ")} The drawing shows it; the engine still uses the saved value.
+            {changed.map((p) => `${p.label}: ${formatParam(draft[p.key] ?? p.value, p.unit)} instead of ${formatParam(p.value, p.unit)}.`).join(" ")} The drawing shows it; the
+            engine still uses the saved value.
           </span>
           <Button size="sm" onClick={() => onDraft({})}>
             Put back
@@ -70,9 +79,18 @@ export function Params({ card, draft, onDraft }: { card: RuleCard; draft: Record
           The change was not saved. {errorText(save.error)}
         </p>
       )}
-      <ConfirmDialog open={asking} onClose={() => setAsking(false)} onConfirm={() => void store()} busy={save.busy} title="Send this rule back to review?" confirmLabel="Save and send to review" cancelLabel="Keep the approval">
+      <ConfirmDialog
+        open={asking}
+        onClose={() => setAsking(false)}
+        onConfirm={() => void store()}
+        busy={save.busy}
+        title="Send this rule back to review?"
+        confirmLabel="Save and send to review"
+        cancelLabel="Keep the approval"
+      >
         <p>
-          “{card.title}” is approved as it stands. A new version has to be read and approved again{card.gates_proposals ? ", and paper proposals stop until then" : ""}. Reviews of version {card.version} move into the history.
+          “{card.title}” is approved as it stands. A new version has to be read and approved again{card.gates_proposals ? ", and paper proposals stop until then" : ""}. Reviews of
+          version {card.version} move into the history.
         </p>
       </ConfirmDialog>
     </section>

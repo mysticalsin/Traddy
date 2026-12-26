@@ -43,6 +43,12 @@ export function useDesk(sessionId: string | undefined): Desk {
     setShown({ id: v.meta.id, view: next });
   }, []);
 
+  /** For an answer that only read the session: why the last step stopped is told once, so it is kept until the clock moves. */
+  const reread = useCallback((v: SessionView): SessionView => {
+    const old = now.current.view;
+    return old && old.meta.id === v.meta.id && old.meta.clock === v.meta.clock ? { ...v, paused_on: v.paused_on ?? old.paused_on } : v;
+  }, []);
+
   const tail = useRef<Promise<unknown>>(Promise.resolve());
   const inLine = useCallback(<T,>(job: () => Promise<T>): Promise<T> => {
     const run = tail.current.then(job, job);
@@ -58,9 +64,9 @@ export function useDesk(sessionId: string | undefined): Desk {
     if (!v || v.meta.id !== now.current.id) return;
     if (!now.current.view) return accept(v);
     // This answer may be older than a change made since it was asked for, so a difference is only a reason to look again.
-    if (share(now.current.view, structuredClone(v)) === now.current.view) return;
-    void inLine(() => rpc("session.get", { id: v.meta.id })).then(accept, () => undefined);
-  }, [query.data, accept, inLine]);
+    if (share(now.current.view, reread(structuredClone(v))) === now.current.view) return;
+    void inLine(() => rpc("session.get", { id: v.meta.id })).then((next) => accept(reread(next)), () => undefined);
+  }, [query.data, accept, reread, inLine]);
 
   // Playing. A run ends when its number is no longer the current one.
   const run = useRef(0);
@@ -163,6 +169,8 @@ export function useDesk(sessionId: string | undefined): Desk {
     const ok = async (p: Promise<boolean | undefined>) => (await p) === true;
     const setTicket = (t: Ticket | null) => {
       setTicketState(t);
+      // A refusal belongs to the order as it was. A lost answer stays until it is settled.
+      setActionError((e) => (e?.code === "offline" ? e : undefined));
       if (!t) setAim(null);
     };
     return {
@@ -193,7 +201,7 @@ export function useDesk(sessionId: string | undefined): Desk {
       },
       order: (order: Parameters<Desk["order"]>[0]) =>
         act("session.order", { id: session, order }, async (outcome) => {
-          accept(await rpc("session.get", { id: session }));
+          accept(reread(await rpc("session.get", { id: session })));
           return outcome;
         }),
       cancel: (target_id: string) => ok(act("session.cancel", { id: session, target_id }, done)),
@@ -209,10 +217,16 @@ export function useDesk(sessionId: string | undefined): Desk {
       },
       clearError: () => setActionError(undefined),
     };
-  }, [id, accept, act, inLine, pause, refreshSoon]);
+  }, [id, accept, reread, act, inLine, pause, refreshSoon]);
 
-  const datasets = useQuery("data.list", {});
-  const baseTf = datasets.data?.find((d) => d.id === view?.meta.dataset_id)?.base_tf;
+  // The data a session runs on never changes, so the list is only read again when a session needs one that is not on it.
+  const datasets = useQuery("data.list", {}, { live: false, enabled: view !== undefined });
+  const dataset = datasets.data?.find((d) => d.id === view?.meta.dataset_id);
+  const unknown = datasets.data && !dataset ? view?.meta.dataset_id : undefined;
+  useEffect(() => {
+    if (unknown) datasets.refetch();
+  }, [unknown]);
+  const baseTf = dataset?.base_tf;
 
   const focus = useMemo<Desk["focus"]>(() => {
     if (!view) return {};

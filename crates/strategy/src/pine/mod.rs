@@ -32,6 +32,7 @@ pub fn to_pine(spec: &StrategySpec, instrument: &Instrument) -> PineExport {
         "4-hour and daily bars start where the TradingView symbol's session starts. Traddy starts them at 17:00 New York.".into(),
         "RSI in a market that has not moved at all is 50 in Traddy and may differ in Pine.".into(),
         "Spread is not known to Pine. The strategy's slippage setting stands in for half of it on each side.".into(),
+        "The strategy switches TradingView's margin check off. Its default needs the full value of a position in cash and would silently skip most trades.".into(),
         "Management runs once per closed bar in the strategy script. The indicator marks every signal, also ones a daily limit would skip.".into(),
     ];
     if b.most_exports() > 127 {
@@ -50,7 +51,7 @@ pub fn to_pine(spec: &StrategySpec, instrument: &Instrument) -> PineExport {
     );
     let (commission, slippage) = costs(instrument);
     let strategy = format!(
-        "{}strategy({}, overlay=true, initial_capital=100000, currency=currency.USD, default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false, commission_type=strategy.commission.cash_per_contract, commission_value={commission}, slippage={slippage})\n{core}{}{}",
+        "{}strategy({}, overlay=true, initial_capital=100000, currency=currency.USD, default_qty_type=strategy.fixed, default_qty_value=1, pyramiding=0, margin_long=0, margin_short=0, calc_on_every_tick=false, process_orders_on_close=false, commission_type=strategy.commission.cash_per_contract, commission_value={commission}, slippage={slippage})\n{core}{}{}",
         header(&spec, instrument, &b.unsupported),
         quote(&kind("backtest")),
         orders(&spec),

@@ -89,7 +89,7 @@ export function NodeDetail({
         {item?.bank === "paper_trades" && item.source_ref && <Button onClick={() => openWith("journal", { tradeId: item.source_ref! })}>Open trade</Button>}
       </Row>
       <section>
-        <h3 className={s.subhead}>{links.length === 1 ? "1 link" : `${links.length} links`}</h3>
+        <h3 className={s.subhead}>{links.length === 0 ? "Nothing is linked to it" : links.length === 1 ? "1 link" : `${links.length} links`}</h3>
         <ul className={s.links}>
           {links.map((l, i) => (
             <li key={i}>

@@ -34,7 +34,7 @@ export function Cockpit({ desk }: { desk: Desk }) {
       onTf={setTf}
       syncId="terminal"
       actions={
-        <IconButton size="sm" label={two ? "Hide the second chart" : "Show a second chart"} aria-pressed={two} icon={<Columns weight="light" size={16} aria-hidden />} onClick={() => setSecond(!two)} />
+        width > ONE_COLUMN && <IconButton size="sm" label={two ? "Hide the second chart" : "Show a second chart"} aria-pressed={two} icon={<Columns weight="light" size={16} aria-hidden />} onClick={() => setSecond(!two)} />
       }
     />
   );

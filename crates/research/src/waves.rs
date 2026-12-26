@@ -50,7 +50,7 @@ impl Watcher {
         if !inside {
             return;
         }
-        let atr = engine.atr(config.structure_tf).map_or(0, |a| ticks(a));
+        let atr = engine.atr(config.structure_tf).map_or(0, ticks);
         for r in list[..fresh].iter().rev() {
             if let Some(direction) = r.direction.filter(|_| atr > 0) {
                 self.refused.push(Call { index, direction, risk: atr });

@@ -108,6 +108,13 @@
   color: var(--ink-inverse);
 }
 
+.pad {
+  padding: var(--sp-4) var(--sp-5);
+}
+.list .pad {
+  padding-inline: var(--sp-4);
+}
+
 /* reading */
 .reader {
   padding-bottom: var(--sp-7);
@@ -161,12 +168,12 @@
 }
 .passage {
   display: grid;
-  grid-template-columns: 176px minmax(0, 1fr);
-  gap: var(--sp-5);
+  grid-template-columns: 148px minmax(0, 1fr) auto;
+  gap: var(--sp-4);
   padding: var(--sp-3) var(--sp-5);
   border-bottom: 1px solid var(--line);
   content-visibility: auto;
-  contain-intrinsic-size: auto 96px;
+  contain-intrinsic-size: auto 56px;
 }
 .passage:focus-visible {
   outline-offset: -3px;
@@ -184,9 +191,8 @@
 }
 .passageActions {
   display: flex;
-  flex-direction: column;
+  gap: var(--sp-2);
   align-items: flex-start;
-  margin-left: calc(var(--sp-2) * -1);
   opacity: 0;
   transition: opacity var(--dur-1) var(--ease);
 }
@@ -242,6 +248,9 @@
 .form {
   display: grid;
   gap: var(--sp-3);
+}
+.wide {
+  grid-column: 1 / -1;
 }
 .pair {
   display: grid;
@@ -317,9 +326,17 @@
     padding: var(--sp-3) var(--sp-4);
   }
   .passageActions {
-    flex-direction: row;
+    opacity: 1;
+  }
+  .wide {
+    grid-column: 1 / -1;
   }
   .pair {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+[role="alertdialog"] .failed,
+[role="dialog"] p + .failed {
+  margin-top: var(--sp-3);
 }

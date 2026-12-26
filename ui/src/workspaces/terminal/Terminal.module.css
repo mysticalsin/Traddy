@@ -54,13 +54,14 @@
   border-top: 1px solid var(--line);
 }
 .ticket {
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   min-height: 0;
   border-top: 1px solid var(--line-strong);
 }
 .ticket[data-open] {
-  flex: 0 1 62%;
+  max-height: 66%;
 }
 .failed {
   display: flex;

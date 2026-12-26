@@ -15,10 +15,10 @@ function Row({ a }: { a: AdapterInfo }) {
   return (
     <li>
       <div>
-        <h4>{a.name}</h4>
+        <h3>{a.name}</h3>
         <span>{KIND[a.kind] ?? a.kind}</span>
       </div>
-      <p>{a.capabilities.length > 0 ? `Can ${a.capabilities.join(", ")}.` : "Can do nothing."}</p>
+      <p>{a.capabilities.length > 0 ? `Can ${a.capabilities.join(", ")}.` : "Does nothing."}</p>
       <p>
         <b>Evidence</b> {a.evidence}
       </p>
@@ -46,7 +46,7 @@ export function Connections() {
           return (
             <section key={g.status} className={s.adapters}>
               <header>
-                <h3>{g.title}</h3>
+                <h2>{g.title}</h2>
                 <p>{g.text}</p>
               </header>
               <ul>

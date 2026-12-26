@@ -11,6 +11,7 @@ export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: { port, strictPort: true, proxy: { "/api": api } },
   preview: { port },
-  worker: { format: "es" },
+  // Pages in a sandboxed frame refuse module workers made from text but accept classic ones.
+  worker: { format: process.env.VITE_EMBED_ENGINE === "1" ? "iife" : "es" },
   build: { target: "es2022", chunkSizeWarningLimit: 900 },
 });

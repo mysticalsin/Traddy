@@ -8,13 +8,13 @@
 //! * money is integer micros of the account currency (1 USD = 1_000_000), in fields ending `_micros`;
 //! * fields ending `_pct` hold percent (5.0 means 5%), fields ending `_frac` hold fractions (0.05).
 
-/// Derives everything a wire type needs and exports it to TypeScript.
+/// Derives everything a wire type needs. Test builds also export it to TypeScript; other builds skip that work.
 #[macro_export]
 macro_rules! dto {
     ($($item:item)*) => {
         $(
-            #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
-            #[ts(export, optional_fields = nullable)]
+            #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+            #[cfg_attr(any(test, feature = "typescript"), derive(ts_rs::TS), ts(export, optional_fields = nullable))]
             $item
         )*
     };
@@ -25,13 +25,14 @@ macro_rules! dto {
 macro_rules! dto_enum {
     ($($item:item)*) => {
         $(
-            #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize, ts_rs::TS)]
-            #[ts(export)]
+            #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+            #[cfg_attr(any(test, feature = "typescript"), derive(ts_rs::TS), ts(export))]
             $item
         )*
     };
 }
 
+pub mod math;
 mod accounts;
 mod bar;
 mod error;

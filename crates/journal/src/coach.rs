@@ -154,7 +154,7 @@ fn rs(trades: &[&Trade]) -> Vec<f64> {
 fn average_r(trades: &[&Trade]) -> Option<Estimate> {
     let v = rs(trades);
     // Blocks of about the cube root of the sample keep losing streaks together.
-    mean_ci(&v, (v.len() as f64).cbrt().round().max(1.0) as usize, SEED)
+    mean_ci(&v, math::cbrt(v.len() as f64).round().max(1.0) as usize, SEED)
 }
 
 fn mean_net(trades: &[&Trade]) -> Option<f64> {

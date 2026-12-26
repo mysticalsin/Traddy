@@ -1,6 +1,6 @@
 //! The plan a market follows: a path made of regimes, and the waves built into it.
 use super::Minute;
-use traddy_domain::Rng;
+use traddy_domain::{Rng, math};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -90,7 +90,7 @@ pub fn write(rng: &mut Rng, minutes: &[Minute]) -> Plan {
         let now = pen.at();
         let busy = minutes[now].pace > 0.9;
         // The further from the anchor, the likelier the next move is back towards it.
-        let long = rng.f64() < 0.5 - 0.42 * (pen.level / 260.0).tanh();
+        let long = rng.f64() < 0.5 - 0.42 * math::tanh(pen.level / 260.0);
         let d = if long { 1.0 } else { -1.0 };
         let pick = rng.f64();
         let (genuine, decoy) = if busy { (0.35, 0.78) } else { (0.18, 0.40) };

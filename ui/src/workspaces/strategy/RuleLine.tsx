@@ -12,9 +12,12 @@ import { editRule, placeOf, problemsOf, useStudio } from "./context";
 import s from "./Document.module.css";
 import { InlineChoice, InlineField } from "./Inline";
 import { RuleDetail } from "./RuleDetail";
-import { parts, valuesOf } from "./sentence";
+import { type Part, parts, valuesOf } from "./sentence";
 import { kidsOf, moveRule, opOf, withOp } from "./tree";
 import { kindOf, OP_CHOICES } from "./vocabulary";
+
+/** What clings to the value before it, as "-bar" does in "20-bar". It must not start a new line. */
+const tail = (p: Part | undefined) => (p && "text" in p && p.text.length < 40 ? (/^[^\s]+/.exec(p.text)?.[0] ?? "") : "");
 
 /** A condition in the engine's words, with every number and choice editable where it stands. */
 function Sentence({ rule }: { rule: Rule }) {
@@ -24,19 +27,25 @@ function Sentence({ rule }: { rule: Rule }) {
   const change = (key: string) => (v: unknown) => editRule(edit, rule.id, (r) => ({ ...r, when: { ...r.when, [key]: v } as Rule["when"] }), `${rule.id}.${key}`);
   const values = valuesOf(rule.when);
   // Until the engine has described a new rule, its name and parts stand in for the sentence.
-  const cut = told && told.when.type === rule.when.type ? parts(told.label, told.when) : { parts: [{ text: kind?.name ?? rule.when.type }], rest: kind?.fields ?? [] };
+  const cut = told && told.when.type === rule.when.type ? parts(told.label, told.when) : { parts: [{ text: kind?.name ?? rule.when.type }], rest: (kind?.fields ?? []).filter((f, i, all) => all.findIndex((g) => g.key === f.key) === i) };
   const was = told ? valuesOf(told.when) : {};
   const of = kind?.name ?? rule.id;
   return (
     <p className={s.sentence}>
-      {cut.parts.map((p, i) =>
-        "text" in p ? (
-          <span key={i}>{p.text}</span>
+      {cut.parts.map((p, i) => {
+        if ("text" in p) return <span key={i}>{cut.parts[i - 1] ? p.text.slice(tail(p).length) : p.text}</span>;
+        // The engine's phrase counts only while it still says the current value.
+        const field = <InlineField key={i} field={p.field} of={of} values={values} phrase={was[p.field.key] === values[p.field.key] ? p.phrase : undefined} onChange={change(p.field.key)} />;
+        const end = tail(cut.parts[i + 1]);
+        return end ? (
+          <span key={i} className={s.together}>
+            {field}
+            {end}
+          </span>
         ) : (
-          // The engine's phrase counts only while it still says the current value.
-          <InlineField key={i} field={p.field} of={of} values={values} phrase={was[p.field.key] === values[p.field.key] ? p.phrase : undefined} onChange={change(p.field.key)} />
-        ),
-      )}
+          field
+        );
+      })}
       {cut.rest.map((f) => (
         <span key={f.key} className={s.extra}>
           {" "}

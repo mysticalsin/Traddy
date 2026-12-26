@@ -255,7 +255,7 @@ pub(crate) fn users_of(app: &mut App, id: &str) -> ApiResult<Vec<String>> {
             out.push(format!("the drill \"{title}\""));
         }
     }
-    if app.load::<serde_json::Value>("state", "feed")?.is_some_and(|f| names_dataset(&f, id, false)) {
+    if crate::feed::dataset_id(app)?.as_deref() == Some(id) {
         out.push("the live file".into());
     }
     Ok(out)
@@ -292,7 +292,8 @@ pub fn quality(app: &mut App, _ctx: &Ctx, p: IdParams) -> ApiResult<QualityRepor
 const DEFAULT_BARS: u32 = 1_500;
 const MAX_BARS: u32 = 20_000;
 
-/// `data.bars`: Bars for a chart. While a replay runs on the data, nothing after its clock is shown.
+/// `data.bars`: Bars for a chart. Without `after` the newest come first in line, with it the ones that follow it.
+/// While a replay runs on the data, nothing after its clock is shown.
 pub fn bars(app: &mut App, _ctx: &Ctx, p: DataBarsParams) -> ApiResult<BarsCol> {
     let d = app.dataset(&p.dataset_id)?;
     let instrument = app.instrument(&d.meta.instrument_id)?;
@@ -300,7 +301,28 @@ pub fn bars(app: &mut App, _ctx: &Ctx, p: DataBarsParams) -> ApiResult<BarsCol> 
     let clock = market::end_of(&d).min(hidden_from);
     let known = d.bars.get(..d.known_until(clock)).unwrap_or_default();
     let limit = p.limit.unwrap_or(DEFAULT_BARS).clamp(1, MAX_BARS) as usize;
-    traddy_market::columns(known, d.meta.base_tf, p.tf, clock, &instrument, d.meta.provenance, p.after, p.before, limit)
+    let before = match p.after {
+        Some(after) if p.before.is_none() => page_end(known, p.tf, after, limit),
+        _ => p.before,
+    };
+    traddy_market::columns(known, d.meta.base_tf, p.tf, clock, &instrument, d.meta.provenance, p.after, before, limit)
+}
+
+/// Reading on from `after` must not skip anything, so a page holds the first `limit` bars and ends where the next
+/// one opens. Empty when the rest fits.
+fn page_end(known: &[Bar], tf: Tf, after: Ms, limit: usize) -> Option<Ms> {
+    let first = known.partition_point(|b| tf.open_of(b.t) < after);
+    let (mut found, mut last) = (0, None);
+    for b in known.get(first..)? {
+        let t = tf.open_of(b.t);
+        if last != Some(t) {
+            if found == limit {
+                return Some(t);
+            }
+            (found, last) = (found + 1, Some(t));
+        }
+    }
+    None
 }
 
 /// `market.watch`: One line per market: price, wave state and decision.

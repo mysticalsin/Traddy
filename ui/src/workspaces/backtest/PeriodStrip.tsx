@@ -22,7 +22,7 @@ export function partsOf(split: SplitConfig, data: Data) {
   return [
     { id: "train", name: "Training", job: "Find settings here", from: at(0), to: at(a), bars: bars(split.train_pct, split.embargo_bars), pct: split.train_pct },
     { id: "validation", name: "Validation", job: "Check them here", from: at(a), to: at(b), bars: bars(split.validation_pct, split.embargo_bars), pct: split.validation_pct },
-    { id: "holdout", name: "Sealed holdout", job: "One look, at the very end", from: at(b), to: at(100), bars: bars(split.holdout_pct, 0), pct: split.holdout_pct },
+    { id: "holdout", name: "Holdout", job: "One look only", from: at(b), to: at(100), bars: bars(split.holdout_pct, 0), pct: split.holdout_pct },
   ] as const;
 }
 

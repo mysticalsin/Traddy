@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useId, useState } from "react";
 import { defaultProfile } from "@/charts";
 import { cx } from "@/lib/cx";
 import { useTheme } from "@/lib/theme";
@@ -7,15 +7,15 @@ import type { Item, Scene } from "./scenes";
 import s from "./Plate.module.css";
 
 export function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
+  const [el, ref] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
+  // Kept as state, because the element may appear only after its data has.
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const o = new ResizeObserver(() => setWidth(el.clientWidth));
     o.observe(el);
     return () => o.disconnect();
-  }, []);
+  }, [el]);
   return [ref, width] as const;
 }
 
@@ -106,12 +106,7 @@ export function Hand({ x, top, bottom, label, danger, left, right }: { x: number
 /** One tick per bar, a longer one every fifth, like the edge of a dial. */
 export function Scale({ count, f, y }: { count: number; f: Frame; y: number }) {
   const step = f.slot < 3.4 ? 5 : 1;
-  return (
-    <path
-      className={s.scale}
-      d={Array.from({ length: count }, (_, i) => (i % step === 0 ? `M${Math.round(f.x(i)) + 0.5} ${y}v${i % 5 === 0 ? 6 : 3}` : "")).join("")}
-    />
-  );
+  return <path className={s.scale} d={Array.from({ length: count }, (_, i) => (i % step === 0 ? `M${Math.round(f.x(i)) + 0.5} ${y}v${i % 5 === 0 ? 6 : 3}` : "")).join("")} />;
 }
 
 export function Hatch({ id }: { id: string }) {
@@ -271,13 +266,32 @@ function Drawing({ scene, width, height, bare }: { scene: Scene; width: number; 
         );
       }
       case "hand":
-        return <Hand key={`hand${n}`} x={f.x(it.i) + edge} top={bare ? 0 : 6} bottom={bare ? height : scaleY} label={bare ? undefined : words(it)} danger={it.tone === "danger"} left={inside[0]} right={inside[1]} />;
+        return (
+          <Hand
+            key={`hand${n}`}
+            x={f.x(it.i) + edge}
+            top={bare ? 0 : 6}
+            bottom={bare ? height : scaleY}
+            label={bare ? undefined : words(it)}
+            danger={it.tone === "danger"}
+            left={inside[0]}
+            right={inside[1]}
+          />
+        );
     }
   };
   const under = items.filter((i) => i.t === "zone" || i.t === "hatch" || i.t === "level");
   const over = items.filter((i) => i.t !== "zone" && i.t !== "hatch" && i.t !== "level");
   return (
-    <svg className={cx(s.svg, bare && s.bare)} width={width} height={height} viewBox={`0 0 ${width} ${height}`} role={bare ? undefined : "img"} aria-label={bare ? undefined : `Drawing. ${scene.says}`} aria-hidden={bare}>
+    <svg
+      className={cx(s.svg, bare && s.bare)}
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      role={bare ? undefined : "img"}
+      aria-label={bare ? undefined : `Drawing. ${scene.says}`}
+      aria-hidden={bare}
+    >
       <defs>
         <Hatch id={hatch} />
       </defs>

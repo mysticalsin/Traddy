@@ -320,7 +320,7 @@ fn read(app: &mut App, ctx: &Ctx, name: &str, a: &Value) -> ApiResult<(Value, St
             let hours = |k: &str| a[k].as_i64().unwrap_or(24) * 3_600_000;
             let currencies = a["currencies"].as_array().map(|c| c.iter().filter_map(|v| v.as_str().map(str::to_uppercase)).collect());
             let min_impact = serde_json::from_value(a["min_impact"].clone()).ok();
-            let filter = NewsFilter { from: Some(as_of - hours("hours_before")), to: Some(as_of + hours("hours_after")), currencies, min_impact, text: None, limit: Some(200) };
+            let filter = NewsFilter { as_of: Some(as_of), from: Some(as_of - hours("hours_before")), to: Some(as_of + hours("hours_after")), currencies, min_impact, text: None, limit: Some(200) };
             let mut c = news::calendar(app, ctx, filter)?;
             for e in &mut c.events {
                 known_at(e, as_of);

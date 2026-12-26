@@ -1,8 +1,9 @@
-import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import type { Fill, Order, Position, SessionEvent, SessionView, Trade } from "@/api";
 import { Button, type Column, ConfirmDialog, DataTable, Dialog, EmptyState, errorText, Field, NumberInput, Tabs, Tag } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatDate, formatDuration, formatMoney, formatPrice, formatQuantity, formatR, formatTime } from "@/lib/format";
+import { isHidden } from "@/lib/session";
 import { useStored } from "@/lib/storage";
 import { useDisplayZone } from "@/shell/status";
 import s from "./Blotter.module.css";
@@ -21,8 +22,12 @@ export function Blotter({ desk }: { desk: Desk }) {
   const { view, readOnly, picked, pick } = desk;
   const zone = useDisplayZone();
   const [tab, setTab] = useStored<Tab>("desk:blotter", "positions");
-  const [editing, setEditing] = useState<Editing | null>(null);
-  const [flattening, setFlattening] = useState(false);
+  const [editing, setEdit] = useState<Editing | null>(null);
+  const [flattening, setFlat] = useState(false);
+  // A dialog starts and ends without the failure of an earlier action.
+  const { clearError } = desk;
+  const setEditing = useCallback((e: Editing | null) => (clearError(), setEdit(e)), [clearError]);
+  const setFlattening = (on: boolean) => (clearError(), setFlat(on));
 
   const ask = (position: Position | undefined) => position && setEditing({ kind: "close", position });
   useDeskKeys(readOnly ? [] : [{ combo: "x", label: "Close the selected position", group: "Desk", run: () => ask(desk.focus.position) }]);
@@ -35,11 +40,11 @@ export function Blotter({ desk }: { desk: Desk }) {
 
   const decimals = view?.instrument.price_decimals ?? 2;
   const currency = view?.account.currency ?? "USD";
-  const blind = view?.meta.config.blind ?? false;
+  const blind = isHidden(view?.meta);
   const { cancel } = desk;
   const columns = useMemo(
     () => makeColumns({ decimals, currency, zone, blind, readOnly, cancel: (id) => void cancel(id), edit: setEditing }),
-    [decimals, currency, zone, blind, readOnly, cancel],
+    [decimals, currency, zone, blind, readOnly, cancel, setEditing],
   );
 
   if (!view) return null;

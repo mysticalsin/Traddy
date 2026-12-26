@@ -16,12 +16,14 @@ const KEEP: usize = 16;
 const SPARK: usize = 48;
 
 struct Warm {
-    content_hash: String,
+    dataset_id: String,
     instrument: Instrument,
     config: SignalConfig,
     start: usize,
     /// Bars fed, counted from the start of the dataset.
     fed: usize,
+    /// The last bar fed. A dataset only ever grows at its end, so this tells that the ones before are the same too.
+    tail: Option<Bar>,
     engine: SignalEngine,
 }
 
@@ -80,24 +82,27 @@ fn warm(app: &mut App, d: &Dataset, instrument: &Instrument, clock: Ms) -> ApiRe
     let found = all
         .iter()
         .enumerate()
-        .filter(|(_, w)| w.start == start && w.fed <= known && w.content_hash == d.meta.content_hash && w.config == config && w.instrument == *instrument)
+        .filter(|(_, w)| w.start == start && w.fed <= known && w.dataset_id == d.meta.id && w.config == config && w.instrument == *instrument)
+        .filter(|(_, w)| w.tail.is_none() || w.tail.as_ref() == w.fed.checked_sub(1).and_then(|i| d.bars.get(i)))
         .max_by_key(|(_, w)| w.fed)
         .map(|(i, _)| i);
     let mut w = match found {
         Some(i) => all.remove(i),
         None => Warm {
-            content_hash: d.meta.content_hash.clone(),
+            dataset_id: d.meta.id.clone(),
             instrument: instrument.clone(),
             engine: SignalEngine::new(instrument, d.meta.base_tf, config.clone()),
             config,
             start,
             fed: start,
+            tail: None,
         },
     };
     for b in d.bars.get(w.fed..known).unwrap_or_default() {
         w.engine.on_bar(b);
     }
     w.fed = known;
+    w.tail = Some(*last);
     if all.len() >= KEEP {
         all.remove(0);
     }
@@ -216,7 +221,7 @@ fn quarter_closes(d: &Dataset, clock: Ms) -> HashMap<Ms, f64> {
 }
 
 fn returns(closes: &HashMap<Ms, f64>) -> HashMap<Ms, f64> {
-    closes.iter().filter_map(|(k, c)| closes.get(&(k - 1)).filter(|p| **p > 0.0 && *c > 0.0).map(|p| (*k, (c / p).ln()))).collect()
+    closes.iter().filter_map(|(k, c)| closes.get(&(k - 1)).filter(|p| **p > 0.0 && *c > 0.0).map(|p| (*k, math::ln(c / p)))).collect()
 }
 
 /// How closely other stored markets moved with this one in the last week, using nothing later than `clock`.

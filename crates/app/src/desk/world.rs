@@ -49,8 +49,9 @@ impl World<'_> {
         Ok(inputs)
     }
 
-    pub fn review(&mut self, r: &SwarmReview) -> ApiResult<()> {
-        if !self.first_time {
+    /// The review stays readable after its proposal is gone. A blind session's would show the market and its dates.
+    pub fn review(&mut self, setup: &Setup, r: &SwarmReview) -> ApiResult<()> {
+        if !self.first_time || setup.config.blind {
             return Ok(());
         }
         self.app.save("reviews", &r.id, &SwarmReview { created_at: self.now, ..r.clone() })
@@ -65,7 +66,7 @@ impl World<'_> {
         let side = if t.direction == Direction::Long { "long" } else { "short" };
         let what = t.setup.clone().unwrap_or_else(|| "manual".into());
         self.app.remember(MemoryItem {
-            id: memory_id(&t.id),
+            id: format!("mem-{}", t.id),
             bank: Bank::PaperTrades,
             text: format!("Paper trade: {side} {}, {what} setup, {} session, {} volatility.", setup.instrument.symbol, words(&t.market_session), words(&t.regime)),
             known_at: t.entry_at,
@@ -80,7 +81,7 @@ impl World<'_> {
             confidence: 1.0,
             outcome_r: t.r,
             outcome_known_at: Some(t.exit_at),
-            tags: vec!["paper".into(), what],
+            tags: vec!["paper".into(), format!("setup:{what}")],
             status: None,
         })
     }
@@ -95,10 +96,6 @@ impl World<'_> {
     pub fn account(&self, hash: Option<&str>) -> ApiResult<Option<Arc<AccountFacts>>> {
         hash.map(|h| self.app.need("session_facts", "saved funded account", h).map(Arc::new)).transpose()
     }
-}
-
-pub(crate) fn memory_id(trade_id: &str) -> String {
-    format!("mem-{trade_id}")
 }
 
 pub(crate) fn review_id(proposal_id: &str) -> String {

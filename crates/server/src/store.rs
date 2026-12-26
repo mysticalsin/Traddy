@@ -1,6 +1,7 @@
 //! Everything Traddy keeps, in one SQLite file.
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use traddy_app::Store;
 use traddy_domain::{ApiError, ApiResult, AuditEvent};
 
@@ -23,7 +24,12 @@ CREATE TRIGGER audit_never_shrinks BEFORE DELETE ON audit WHEN NOT EXISTS (SELEC
 pub struct SqliteStore {
     db: Connection,
     erased: bool,
+    wrote: bool,
+    trouble: Trouble,
 }
+
+/// Why the last change could not be saved. Empty again as soon as one is.
+pub type Trouble = Arc<Mutex<Option<String>>>;
 
 /// Turns a storage failure into something a trader can act on.
 fn words(e: rusqlite::Error) -> ApiError {
@@ -58,7 +64,7 @@ impl SqliteStore {
     pub fn open(path: &Path, check: bool) -> ApiResult<SqliteStore> {
         private_file(path)?;
         let db = Connection::open(path).map_err(words)?;
-        let mut s = SqliteStore { db, erased: false };
+        let mut s = SqliteStore { db, erased: false, wrote: false, trouble: Trouble::default() };
         s.prepare(check)?;
         Ok(s)
     }
@@ -93,8 +99,29 @@ impl SqliteStore {
         Ok(())
     }
 
-    fn run(&self, sql: &str, p: impl rusqlite::Params) -> ApiResult<()> {
-        self.db.prepare_cached(sql).and_then(|mut s| s.execute(p)).map(drop).map_err(words)
+    pub fn trouble(&self) -> Trouble {
+        self.trouble.clone()
+    }
+
+    fn run(&mut self, sql: &str, p: impl rusqlite::Params) -> ApiResult<()> {
+        self.db.prepare_cached(sql).and_then(|mut s| s.execute(p)).map(drop).map_err(|e| self.failed(e))?;
+        self.wrote = true;
+        Ok(())
+    }
+
+    /// Remembers failures of the disk, so the interface can go on warning that nothing is being saved.
+    fn failed(&self, e: rusqlite::Error) -> ApiError {
+        use ErrorCode::{CannotOpen, DatabaseCorrupt, DiskFull, PermissionDenied, ReadOnly, SystemIoFailure};
+        let disk = matches!(e.sqlite_error_code(), Some(CannotOpen | DatabaseCorrupt | DiskFull | PermissionDenied | ReadOnly | SystemIoFailure));
+        let said = words(e);
+        if disk {
+            self.note(Some(said.to_string()));
+        }
+        said
+    }
+
+    fn note(&self, trouble: Option<String>) {
+        *self.trouble.lock().unwrap_or_else(|e| e.into_inner()) = trouble;
     }
 }
 
@@ -132,6 +159,10 @@ impl Store for SqliteStore {
         let mut s = self.db.prepare_cached("SELECT id, json FROM docs WHERE collection=?1 ORDER BY id").map_err(words)?;
         let rows = s.query_map([c], |r| Ok((r.get(0)?, r.get(1)?))).map_err(words)?;
         rows.collect::<Result<_, _>>().map_err(words)
+    }
+    fn count(&self, c: &str) -> ApiResult<u32> {
+        let mut s = self.db.prepare_cached("SELECT count(*) FROM docs WHERE collection=?1").map_err(words)?;
+        s.query_row([c], |r| r.get(0)).map_err(words)
     }
     fn collections(&self) -> ApiResult<Vec<String>> {
         let mut s = self.db.prepare_cached("SELECT DISTINCT collection FROM docs ORDER BY collection").map_err(words)?;
@@ -174,8 +205,12 @@ impl Store for SqliteStore {
     fn commit(&mut self) -> ApiResult<()> {
         if let Err(e) = self.db.execute_batch("COMMIT") {
             // A full disk leaves the changes waiting. Dropping them keeps what is on disk and in memory the same.
+            let said = self.failed(e);
             self.rollback()?;
-            return Err(words(e));
+            return Err(said);
+        }
+        if std::mem::take(&mut self.wrote) {
+            self.note(None);
         }
         if std::mem::take(&mut self.erased) {
             // Erased means gone: rewrite the file without the old pages. Failing here loses nothing.
@@ -184,7 +219,7 @@ impl Store for SqliteStore {
         Ok(())
     }
     fn rollback(&mut self) -> ApiResult<()> {
-        self.erased = false;
+        (self.erased, self.wrote) = (false, false);
         // After some errors SQLite has already rolled back by itself.
         if self.db.is_autocommit() { Ok(()) } else { self.db.execute_batch("ROLLBACK").map_err(words) }
     }
@@ -194,8 +229,8 @@ impl Store for SqliteStore {
                 "SAVEPOINT erase; INSERT INTO audit_unlocked VALUES(1);
                  DELETE FROM docs; DELETE FROM blobs; DELETE FROM audit; DELETE FROM audit_unlocked; RELEASE erase;",
             )
-            .map_err(words)?;
-        self.erased = true;
+            .map_err(|e| self.failed(e))?;
+        (self.erased, self.wrote) = (true, true);
         Ok(())
     }
 }
@@ -231,6 +266,7 @@ mod tests {
         s.put("a", "z", "new").unwrap();
         s.put("b", "z", "\u{0}\"other\"").unwrap();
         assert_eq!(s.list("a").unwrap(), [("Z", "1"), ("z", "new"), ("é", "2")].map(|(a, b)| (a.to_string(), b.to_string())));
+        assert_eq!((s.count("a").unwrap(), s.count("nothing").unwrap()), (3, 0));
         assert_eq!(s.get("b", "z").unwrap().as_deref(), Some("\u{0}\"other\""));
         assert_eq!(s.collections().unwrap(), ["a", "b"]);
         s.delete("b", "z").unwrap();
@@ -342,6 +378,14 @@ mod tests {
         assert_eq!(e.message, "The disk is full, so nothing was saved.");
         s.rollback().unwrap();
         assert_eq!(s.get("a", "1").unwrap().as_deref(), Some("before"));
+        // The warning stays until something is saved again.
+        s.begin().unwrap();
+        s.commit().unwrap();
+        assert!(s.trouble().lock().unwrap().as_ref().unwrap().contains("disk is full"));
+        s.begin().unwrap();
+        s.put("a", "1", "small").unwrap();
+        s.commit().unwrap();
+        assert_eq!(*s.trouble().lock().unwrap(), None);
     }
 
     #[test]
@@ -391,7 +435,7 @@ mod tests {
     fn writer_that_never_stops() {
         let Some(dir) = std::env::var_os("TRADDY_TEST_WRITER") else { return };
         let mut s = SqliteStore::open(&Path::new(&dir).join("traddy.db"), true).unwrap();
-        for n in s.audit().unwrap().len() as u32 + 1.. {
+        for n in s.audit().unwrap().len() as u32 + 1..=u32::MAX {
             s.begin().unwrap();
             s.append_audit(&event(n)).unwrap();
             s.put("n", "left", &n.to_string()).unwrap();

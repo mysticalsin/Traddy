@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { type BenchResult, rpc, RpcError, type StageLatency, useQuery } from "@/api";
 import { type BarColumns, PriceChart } from "@/charts";
 import { Button, type Column, DataTable, KeyValue, Panel, panelState, Stat } from "@/kit";
@@ -17,7 +17,7 @@ const STAGES: Record<string, [string, string]> = {
   risk: ["Risk", "Every limit, checked"],
   execution: ["Execution", "Simulated orders and fills"],
   storage: ["Storage", "Writing to disk"],
-  total: ["All together", "One new bar from start to end"],
+  total: ["Speed test", "One round of the test on this page"],
 };
 const ORDER = Object.keys(STAGES);
 
@@ -59,13 +59,13 @@ let last: Measured | null = null;
 /** Doubles the workload until it runs long enough to time well. */
 async function timeEngine(): Promise<Pick<Measured, "bench" | "tripMs">> {
   let best: Pick<Measured, "bench" | "tripMs"> | null = null;
-  for (let units = 1; units <= 256; units *= 2) {
+  for (let units = 1; units <= 128; units *= 2) {
     try {
       const t0 = performance.now();
       const bench = await rpc("system.bench", { units });
       best = { bench, tripMs: performance.now() - t0 };
     } catch (e) {
-      // The engine may cap the workload. What was measured below the cap still counts.
+      // What was measured with fewer units still counts.
       if (best) break;
       throw e;
     }
@@ -73,6 +73,27 @@ async function timeEngine(): Promise<Pick<Measured, "bench" | "tripMs">> {
   }
   if (!best) throw new Error("The engine returned no measurement.");
   return best;
+}
+
+interface Mover {
+  /** Starts the pattern again and returns what adds one candle to it. */
+  start: () => () => void;
+}
+
+/** Keeps its bars to itself, so that measuring redraws the chart and nothing around it. */
+function MovingChart({ ref }: { ref: Ref<Mover> }) {
+  const [bars, setBars] = useState<BarColumns>(() => testPattern(600));
+  useImperativeHandle(ref, () => ({
+    start: () => {
+      const pattern = testPattern(600);
+      const grow = grower(pattern, 11);
+      return () => {
+        grow();
+        setBars({ ...pattern });
+      };
+    },
+  }));
+  return <PriceChart label="Test pattern" bars={bars} decimals={2} height={300} initialBars={110} />;
 }
 
 type Step = "engine" | "display" | "chart";
@@ -84,11 +105,9 @@ export function Performance() {
   const [result, setResult] = useState(last);
   const [step, setStep] = useState<Step | null>(null);
   const [error, setError] = useState("");
-  const pattern = useRef(testPattern(600));
-  const [bars, setBars] = useState<BarColumns>(() => ({ ...pattern.current }));
+  const chart = useRef<Mover>(null);
   const rows = useMemo(() => [...(latency.data ?? [])].sort((a, b) => (ORDER.indexOf(a.stage) + 99) % 99 - ((ORDER.indexOf(b.stage) + 99) % 99)), [latency.data]);
   const table = useMemo(() => columns(Math.max(1, ...rows.map((r) => r.p99_us))), [rows]);
-  const total = rows.find((r) => r.stage === "total");
 
   const measure = async () => {
     setError("");
@@ -99,15 +118,10 @@ export function Performance() {
       await new Promise((r) => setTimeout(r, 150)); // lets the page settle after the state change
       const still = summarise(await collectFrames(1000));
       setStep("chart");
-      pattern.current = testPattern(600);
-      const grow = grower(pattern.current, 11);
-      const gaps = await collectFrames(3000, () => {
-        grow();
-        setBars({ ...pattern.current });
-      });
+      const gaps = await collectFrames(3000, chart.current?.start());
       const moving = summarise(gaps);
       if (!still || !moving) throw new Error("The browser drew too few frames to measure. Close other heavy pages and try again.");
-      last = { at: Date.now(), ...engine, still, moving, late: lateFrames(gaps, still.typical) };
+      last = { at: Date.now(), ...engine, still, moving, late: lateFrames(gaps, still.refresh) };
       setResult(last);
       latency.refetch();
     } catch (e) {
@@ -118,17 +132,17 @@ export function Performance() {
   };
 
   const engineMs = result ? (result.bench.elapsed_ms ?? result.tripMs) : 0;
-  const hz = result ? 1000 / result.still.typical : 0;
+  const hz = result ? 1000 / result.still.refresh : 0;
 
   return (
     <>
       <Lead
         section="Performance"
-        word={total ? `${formatMicros(total.p50_us)} per bar` : "Not measured yet"}
+        word={result ? `${formatMicros((engineMs * 1000) / result.bench.bars)} per bar` : "Not measured yet"}
         reason={
-          total
-            ? `Typical time from a new bar to a decision, over ${formatQuantity(total.samples)} bars since Traddy started. One bar in twenty takes longer than ${formatMicros(total.p95_us)}.`
-            : "Traddy times every stage of the engine while it works. Nothing has run since it started, so there is nothing to show."
+          result
+            ? `What the engine needed for one bar on this computer, over ${formatQuantity(result.bench.bars)} made-up bars. ${refreshNote(hz)}`
+            : "Measuring shows how fast this computer runs the engine and how smoothly this display draws a moving chart. No number appears here that was not measured."
         }
       >
         <Button variant="primary" busy={step !== null} onClick={() => void measure()}>
@@ -182,8 +196,8 @@ export function Performance() {
             {result && (
               <>
                 <div className={s.stats}>
-                  <Stat label="Engine speed" value={`${formatQuantity(Math.round((result.bench.bars / engineMs) * 1000))} bars a second`} note={`${formatQuantity(result.bench.bars)} bars in ${formatQuantity(engineMs, 1)} ms`} />
-                  <Stat label="Moving chart" value={`${formatQuantity(result.moving.rate, 1)} frames a second`} note={refreshNote(hz)} />
+                  <Stat label="Engine, bars a second" value={formatQuantity(Math.round((result.bench.bars / engineMs) * 1000))} note={`${formatQuantity(result.bench.bars)} bars in ${formatQuantity(engineMs, 1)} ms`} />
+                  <Stat label="Moving chart, frames a second" value={formatQuantity(result.moving.rate, 1)} note={refreshNote(hz)} />
                 </div>
                 <KeyValue
                   items={[
@@ -198,7 +212,7 @@ export function Performance() {
             )}
           </Panel>
           <Panel title="Drawing test">
-            <PriceChart label="Test pattern" bars={bars} decimals={2} height={300} initialBars={110} />
+            <MovingChart ref={chart} />
             <p className={s.fine}>Made-up candles that move only while measuring. Not a market.</p>
           </Panel>
         </div>

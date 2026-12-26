@@ -137,7 +137,7 @@ function Row({ label, e, from, to }: { label: string; e: Estimate; from: number;
         {label} <span className={s.dim}>n = {e.n}</span>
       </span>
       <Interval {...e} from={from} to={to} />
-      <span className={cx(e.value < 0 && s.loss)}>{formatR(e.value)}</span>
+      <span className={cx(Math.round(e.value * 100) < 0 && s.loss)}>{formatR(e.value)}</span>
     </div>
   );
 }

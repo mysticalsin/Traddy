@@ -160,7 +160,10 @@ export function PackDialog({ open, onClose, onSources, onDocuments }: { open: bo
         </div>
       ) : (
         <div className={s.pack}>
-          <p>A pack is a folder of your own notes in Markdown: lists of sources, lesson notes, news observations and firm rules. Traddy reads the text and stores it on this machine. Nothing in it is run, and nothing in it is approved.</p>
+          <p>
+            A pack is a folder of your own notes in Markdown: lists of sources, lesson notes, news observations and firm rules. Traddy reads the text and stores it on this machine.
+            Nothing in it is run, and nothing in it is approved.
+          </p>
           <div
             className={cx(s.drop, over && s.over)}
             onDragOver={(e) => {

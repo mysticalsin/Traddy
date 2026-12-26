@@ -1,9 +1,9 @@
 import { X } from "@phosphor-icons/react/X";
 import { useEffect, useRef, useState } from "react";
-import { type DocumentSummary, refreshAll, rpc, type Source, useAction, useQuery } from "@/api";
+import { type DocumentSummary, refreshAll, rpc, useAction, useQuery } from "@/api";
 import { Button, errorText, Field, FileDrop, IconButton, Row, Segmented, Select, TextArea, TextInput, toast } from "@/kit";
 import { formatBytes } from "@/lib/format";
-import { newId, plural, SOURCE_KINDS } from "../model";
+import { pageId, plural, SOURCE_KINDS } from "../model";
 import s from "./documents.module.css";
 
 const KINDS: Record<string, string> = { md: "Markdown", markdown: "Markdown", txt: "Text", text: "Text", csv: "Table", tsv: "Table", srt: "Transcript", vtt: "Transcript" };
@@ -20,6 +20,8 @@ interface Item {
   content: string;
   title: string;
   done?: DocumentSummary;
+  /** The same text by the same author was imported before, so nothing was added. */
+  before?: boolean;
   failed?: string;
 }
 const ext = (name: string) => name.split(".").pop()?.toLowerCase() ?? "";
@@ -39,13 +41,14 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
   const [source, setSource] = useState<string>(sourceId ?? "new");
   const [kind, setKind] = useState("notes");
   const [licence, setLicence] = useState("");
+  const [sourceTitle, setSourceTitle] = useState("");
   const [missing, setMissing] = useState(false);
   const [running, setRunning] = useState(false);
-  const made = useRef<Source | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   useEffect(() => setSource(sourceId ?? "new"), [sourceId]);
 
+  const documents = useQuery("library.documents", {});
   const known = sources.data?.find((x) => x.id === source);
   // A document always belongs to the author of its source.
   const author = known ? known.namespace : namespace;
@@ -53,49 +56,63 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
   const patch = (id: string, p: Partial<Item>) => setItems((all) => all.map((i) => (i.id === id ? { ...i, ...p } : i)));
 
   const submit = async () => {
-    const list: Item[] = way === "paste" ? (pasted.trim() ? [{ id: newId("paste"), name: `pasted.${format}`, content: pasted, title: pasteTitle.trim() || "Pasted text" }] : []) : items.filter((i) => !i.done);
+    const list: Item[] =
+      way === "paste"
+        ? pasted.trim()
+          ? [{ id: pageId(), name: `pasted.${format}`, content: pasted, title: pasteTitle.trim() || "Pasted text" }]
+          : []
+        : items.filter((i) => !i.done);
     if (!author.trim() || list.length === 0) return setMissing(true);
     setMissing(false);
     setRunning(true);
     if (way === "paste") setItems((all) => [...all.filter((i) => i.done), ...list]);
+    const here = new Set(documents.data?.map((d) => d.id));
     let sourceRef = known?.id ?? null;
     if (source === "new") {
-      made.current ??=
-        (await saveSource.run({
-          id: newId("src"),
-          namespace: author.trim(),
-          title: list[0]?.title || "Untitled source",
-          kind,
-          status: "located",
-          location: null,
-          document_ids: [],
-          note: licence.trim() ? `Licence: ${licence.trim()}` : "",
-          updated_at: 0,
-        })) ?? null;
-      if (!made.current) return setRunning(false);
-      sourceRef = made.current.id;
+      const made = await saveSource.run({
+        id: "",
+        namespace: author.trim(),
+        title: sourceTitle.trim() || list[0]?.title || "Untitled source",
+        kind,
+        status: "located",
+        location: null,
+        document_ids: [],
+        note: licence.trim() ? `Licence: ${licence.trim()}` : "",
+        updated_at: 0,
+      });
+      if (!made) return setRunning(false);
+      sourceRef = made.id;
     }
     const good: DocumentSummary[] = [];
+    let added = 0;
     for (const i of list) {
       patch(i.id, { failed: undefined });
       // Called directly and not through useAction, because each file needs an answer of its own.
       try {
         const done = await rpc("library.import", { file_name: i.name, content: i.content, namespace: author.trim(), title: i.title.trim() || null, source_id: sourceRef });
+        const before = here.has(done.id);
         good.push(done);
-        patch(i.id, { done });
+        here.add(done.id);
+        if (!before) added++;
+        patch(i.id, { done, before });
       } catch (e) {
         patch(i.id, { failed: errorText(e) });
       }
     }
+    if (source === "new" && sourceRef) {
+      // A source that received nothing would only stand in the way of the next try.
+      if (good.some((d) => d.source_id === sourceRef)) setSource(sourceRef);
+      else await rpc("library.delete_source", { id: sourceRef }).catch(() => undefined);
+    }
     refreshAll();
     setRunning(false);
-    made.current = null;
     if (way === "paste" && good.length > 0) {
       setPasted("");
       setPasteTitle("");
       setWay("files");
     }
-    if (good.length === list.length) toast(`${plural(good.length, "document")} imported.`, "done");
+    if (good.length === list.length)
+      toast(added > 0 ? `${plural(added, "document")} imported.` : "Nothing new. This text was already in the library.", added > 0 ? "done" : "info");
     if (good.length === 1 && list.length === 1 && good[0]) onOpen(good[0].id);
   };
 
@@ -105,7 +122,9 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
         <h2 ref={heading} tabIndex={-1}>
           Import text
         </h2>
-        <p>Notes, manuals, tables and transcripts, cut into passages that a rule can quote. Everything stays on this machine. Recordings and PDFs have to be turned into text first.</p>
+        <p>
+          Notes, manuals, tables and transcripts, cut into passages that a rule can quote. Everything stays on this machine. Recordings and PDFs have to be turned into text first.
+        </p>
       </header>
 
       <Segmented
@@ -124,11 +143,15 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
           accept={ACCEPT}
           maxBytes={20_000_000}
           multiple
-          onFiles={(files) => setItems((all) => [...all, ...files.map((f) => ({ id: newId("file"), name: f.name, content: f.content, title: stem(f.name) }))])}
+          onFiles={(files) => setItems((all) => [...all, ...files.map((f) => ({ id: pageId(), name: f.name, content: f.content, title: stem(f.name) }))])}
         />
       ) : (
         <div className={s.paste}>
-          <Field label="Text" hint="Lines that begin with a time, such as 00:12:31, are read as a transcript." error={missing && !pasted.trim() ? "Paste the text to import." : null}>
+          <Field
+            label="Text"
+            hint="Lines that begin with a time, such as 00:12:31, are read as a transcript."
+            error={missing && !pasted.trim() ? "Paste the text to import." : null}
+          >
             <TextArea rows={9} value={pasted} onChange={setPasted} />
           </Field>
           <div className={s.pair}>
@@ -160,6 +183,7 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
               {i.done ? (
                 <span className={s.queueState}>
                   <span className="num">
+                    {i.before && "Already here, "}
                     {plural(i.done.passages, "passage")}
                     {i.done.redactions > 0 && `, ${plural(i.done.redactions, "credential")} blanked`}
                   </span>
@@ -168,7 +192,13 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
                   </Button>
                 </span>
               ) : (
-                <IconButton size="sm" label={`Remove ${i.name}`} icon={<X weight="light" size={14} />} disabled={running} onClick={() => setItems((all) => all.filter((x) => x.id !== i.id))} />
+                <IconButton
+                  size="sm"
+                  label={`Remove ${i.name}`}
+                  icon={<X weight="light" size={14} />}
+                  disabled={running}
+                  onClick={() => setItems((all) => all.filter((x) => x.id !== i.id))}
+                />
               )}
               {i.failed && (
                 <p className={s.failed} role="alert">
@@ -182,7 +212,15 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
 
       <div className={s.pair}>
         <Field label="Source" hint={known?.note || (source === "none" ? "Without a source, coverage cannot count it." : undefined)}>
-          <Select value={source} onChange={setSource} options={[{ value: "new", label: "A new source" }, { value: "none", label: "No source" }, ...(sources.data ?? []).map((x) => ({ value: x.id, label: `${x.title} (${x.namespace})` }))]} />
+          <Select
+            value={source}
+            onChange={setSource}
+            options={[
+              { value: "new", label: "A new source" },
+              { value: "none", label: "No source" },
+              ...(sources.data ?? []).map((x) => ({ value: x.id, label: `${x.title} (${x.namespace})` })),
+            ]}
+          />
         </Field>
         <Field
           label="Author or school"
@@ -199,12 +237,17 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
       </datalist>
       {source === "new" && (
         <div className={s.pair}>
+          <Field label="Name of the source" optional hint="The course, book or channel. Left empty, it takes the title of the first document.">
+            <TextInput value={sourceTitle} onChange={setSourceTitle} />
+          </Field>
           <Field label="Kind of source">
             <Select value={kind} onChange={setKind} options={SOURCE_KINDS} />
           </Field>
-          <Field label="Licence" optional hint="What you may do with it, for example “bought course, private use only”.">
-            <TextInput value={licence} onChange={setLicence} />
-          </Field>
+          <div className={s.wide}>
+            <Field label="Licence" optional hint="What you may do with it, for example “bought course, private use only”.">
+              <TextInput value={licence} onChange={setLicence} />
+            </Field>
+          </div>
         </div>
       )}
       {saveSource.error && (

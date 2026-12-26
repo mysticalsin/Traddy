@@ -149,7 +149,7 @@ export function Calendar({
             }
           />
         ) : (
-          <StatusWord size="lg" word="…" reason="Looking for the next high-impact release" />
+          <StatusWord size="lg" word="Reading" reason="Looking for the next high-impact release" />
         )}
       </header>
 

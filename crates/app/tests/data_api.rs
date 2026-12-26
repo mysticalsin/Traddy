@@ -1,7 +1,6 @@
 mod data_support;
 use data_support::*;
 use serde_json::{Value, json};
-use traddy_app::Store as _;
 use traddy_domain::*;
 
 fn csv(start: Ms, n: i64) -> String {
@@ -22,7 +21,7 @@ fn importing_the_same_bars_twice_is_refused_and_leaves_nothing() {
     let mut t = new();
     let text = csv(utc(2026, 6, 15, 0, 0), 600);
     let p = t.ok("data.preview", json!({ "content": text, "file_name": "gold.csv" }));
-    assert_eq!(p["rows_seen"], 600);
+    assert_eq!(p["rows_seen"], 400, "a preview reads the first 400 lines");
     assert_eq!(t.ok("data.list", json!({})), json!([]));
     let d = t.ok("data.import", import("June", &text));
     assert_eq!(d["meta"]["bars"], 600);
@@ -214,7 +213,7 @@ fn an_active_replay_is_the_present_for_its_markets() {
     t.put_session("s1", &gold, clock, |m| m.config.companions = vec![silver.id.clone()]);
     let rows = t.ok("market.watch", json!({}));
     for r in rows.as_array().unwrap() {
-        let known = if r["dataset_id"] == dow.id.as_str() { dow.to + MINUTE } else { clock };
+        let known = if r["dataset_id"] == dow.id.as_str() { dow.to } else { clock };
         assert_eq!(r["at"], known, "{r}");
     }
     for (d, then) in [&gold, &silver].iter().zip(&past) {

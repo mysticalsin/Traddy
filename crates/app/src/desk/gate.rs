@@ -17,10 +17,9 @@ impl Core {
         if self.setup.live { now.max(self.clock) } else { self.clock }
     }
 
-    pub fn context(&self, now: Ms, sig: &Signals, blockers: Vec<String>) -> StateContext {
+    pub fn context(&self, now: Ms, blockers: Vec<String>) -> StateContext {
         // The trader's own limit wins over the number on the rule card.
         let window = self.facts.limits.news_blackout_min.unwrap_or(self.facts.rules.config.news_blackout_min);
-        let _ = sig;
         StateContext {
             dataset_id: self.setup.dataset_id.clone(),
             provenance: self.setup.provenance,
@@ -59,7 +58,7 @@ impl Core {
     /// Runs every check. `skip` leaves out the waiting order or the position that the request would replace.
     pub fn gate(&self, order: &OrderRequest, skip: Option<&str>, sig: &Signals, now: Ms) -> RiskDecision {
         let i = &self.facts.instrument;
-        let quality = sig.engine.market_state(&self.context(now, sig, Vec::new())).quality;
+        let quality = sig.engine.market_state(&self.context(now, Vec::new())).quality;
         let mut account = self.broker.account().clone();
         let mut positions = self.broker.positions().to_vec();
         if let Some(p) = positions.iter().find(|p| Some(p.id.as_str()) == skip) {

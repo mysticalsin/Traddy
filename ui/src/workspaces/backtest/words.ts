@@ -1,4 +1,4 @@
-import type { Estimate, Experiment, ExperimentSummary, GateCheck, PerfStats } from "@/api";
+import type { Estimate, Experiment, ExperimentSummary, GateCheck, PerfStats, Reproduction } from "@/api";
 import { formatDuration, formatR, MISSING } from "@/lib/format";
 
 /* The sentences of the lab. They put the engine's own numbers and checks into words and decide nothing themselves. */
@@ -74,9 +74,6 @@ export function rowVerdict(x: ExperimentSummary): Verdict {
 /** Runs of the same strategy on the same data belong to one family: each one is another try. */
 export const familyOf = (x: Pick<ExperimentSummary, "strategy_name" | "dataset_id">) => `${x.strategy_name}|${x.dataset_id}`;
 
-/** Total number of tries behind a run. A newer engine sends it with the row; until then only the full report knows. */
-export const rowTrials = (x: ExperimentSummary): number | null => (x as { trials?: number | null }).trials ?? null;
-
 /** Every try charged against this experiment: earlier ones on the same data, plus its own. */
 export const trialsOf = (e: Experiment): number => e.report?.sweep?.trials ?? (e.prior_trials ?? 0) + e.config.sweep.reduce((n, a) => n * a.values.length, 1);
 
@@ -86,6 +83,12 @@ export const luck = (n: number) => 1 - 0.95 ** n;
 export const pct = (v: number | null | undefined, decimals = 0) => (v === null || v === undefined || !Number.isFinite(v) ? MISSING : `${v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(decimals)}%`);
 
 export const barsAsTime = (bars: number, tf: keyof typeof TF_MS) => formatDuration(bars * TF_MS[tf]);
+
+/** What repeating a run showed. The engine also hashes the stored report again, so equal hashes alone are not a match. */
+export function reproductionOf(r: Reproduction): string {
+  if (r.equal) return "Reproduced: the second run gave the same hash";
+  return r.first_hash === r.second_hash ? "The second run gave the same hash, but the stored report no longer matches it" : "Not reproduced: the second run gave a different hash";
+}
 
 export const shortHash = (h: string | null | undefined) => (h ? h.slice(0, 12) : MISSING);
 

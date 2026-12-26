@@ -6,6 +6,7 @@ import { type Bank, type TextFile, useAction, useQuery } from "@/api";
 import { Button, errorText, ExportDialog, IconButton, Menu, Tabs, toast, Workspace } from "@/kit";
 import { useHandoff } from "@/lib/handoff";
 import { useHotkeys } from "@/lib/hotkeys";
+import { isHidden } from "@/lib/session";
 import { useCommands } from "@/shell/commands";
 import { useDisplayZone } from "@/shell/status";
 import { AddItem } from "./AddItem";
@@ -38,7 +39,7 @@ export default function Memory() {
   const symbol = (id: string) => markets.find((i) => i.id === id)?.symbol ?? id;
   const active = status.data?.active_session;
   // A blind session hides its dates, so its clock is not offered.
-  const clock = active && active.kind === "replay" && !active.config.blind ? active.clock : null;
+  const clock = active && active.kind === "replay" && !isHidden(active) ? active.clock : null;
 
   const openItem = (id: string) => {
     setBank(null);

@@ -51,7 +51,8 @@ export const settles = (c: RuleCard) => SETTLES[c.id] ?? "";
 export function unlocks(c: RuleCard, g: Groups): string {
   const done = g.required.filter(isApproved).length;
   const all = g.required.length;
-  if (c.id === MIRROR) return `Paper proposals for falling waves, once the ${all} definitions before it are approved as well. Until then falling waves are tracked and never proposed.`;
+  if (c.id === MIRROR)
+    return `Paper proposals for falling waves, once the ${all} definitions before it are approved as well. Until then falling waves are tracked and never proposed.`;
   if (g.required.includes(c))
     return done === all
       ? `All ${all} definitions are approved, so a confirmed rising wave may lead to a paper proposal. Withdraw this one and proposals stop.`
@@ -99,9 +100,17 @@ export function sourceIsHere(s: Source, documents: ReadonlyArray<{ id: string; s
 
 export function absent(s: Source, here: boolean): string {
   if (here) return "Its text is here.";
-  if (s.status === "missing") return s.kind === "recording" ? "The recording was never found. Ask its author for a copy and a transcript." : "The original was never found. Ask its author, or look for your own copy.";
-  if (s.status === "located") return s.kind === "recording" ? "The place is known. Make a transcript with timestamps and import it." : "The place is known. Export it as text, Markdown or CSV and import it.";
+  if (s.status === "missing")
+    return s.kind === "recording"
+      ? "The recording was never found. Ask its author for a copy and a transcript."
+      : "The original was never found. Ask its author, or look for your own copy.";
+  if (s.status === "located")
+    return s.kind === "recording"
+      ? "The place is known. Make a transcript with timestamps and import it."
+      : "The place is known. Export it as text, Markdown or CSV and import it.";
   return "It is marked as imported, but no document names it. Import it again.";
 }
 
-export const newId = (prefix: string) => `${prefix}-${Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+let counter = 0;
+/** A key for something that exists only on this page. The engine names everything it stores. */
+export const pageId = () => `page-${++counter}`;

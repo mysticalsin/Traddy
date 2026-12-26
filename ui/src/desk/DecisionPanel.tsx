@@ -4,6 +4,7 @@ import { WaveRail, type WaveState } from "@/charts";
 import { SkeletonLines } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatDuration, formatRelative, formatTime, zoneName } from "@/lib/format";
+import { isHidden } from "@/lib/session";
 import { go, type Place } from "@/shell/router";
 import { useDisplayZone } from "@/shell/status";
 import s from "./DecisionPanel.module.css";
@@ -29,9 +30,9 @@ export function DecisionPanel({ desk, part }: { desk: Desk; part?: "head" | "res
       )}
       {part !== "head" && (
         <>
-          <Wave market={view.market} zone={zone} name={view.meta.config.blind ? "Hidden market" : view.instrument.symbol} />
+          <Wave market={view.market} zone={zone} name={isHidden(view.meta) ? "Hidden market" : view.instrument.symbol} />
           <Evidence evidence={view.market.evidence} />
-          <Fresh market={view.market} zone={zone} blind={view.meta.config.blind} />
+          <Fresh market={view.market} zone={zone} blind={isHidden(view.meta)} />
         </>
       )}
     </div>
@@ -54,8 +55,8 @@ const Decision = memo(function Decision({
   const { decision, wave } = market;
   const sentence = afterWord(decision);
   const said = `${decision.headline} ${sentence}`;
-  const change = [wave.next, ...decision.reasons].filter((r, i, all) => r && !said.includes(r) && all.indexOf(r) === i).slice(0, 3);
-  const stops = [...blockers, ...reconciliation.issues, ...(breaker.tripped && breaker.reason && blockers.length === 0 ? [breaker.reason] : [])];
+  const change = [wave.next, ...decision.reasons].filter((r, i, all) => r && !said.includes(r) && !blockers.includes(r) && all.indexOf(r) === i).slice(0, 3);
+  const stops = [...blockers.filter((b) => !said.includes(b)), ...reconciliation.issues, ...(breaker.tripped && breaker.reason && blockers.length === 0 ? [breaker.reason] : [])];
   return (
     <section className={s.decision} aria-label="Decision">
       {over && <p className={s.over}>{over === "halted" ? "Halted session, read only. This is where it stopped." : "Finished session, read only. This is where it ended."}</p>}
@@ -75,18 +76,31 @@ const Decision = memo(function Decision({
   );
 });
 
+/** So many stops are read at once; the rest are one press away. */
+const FEW = 3;
+
 /** Why no order would be accepted, with a way to each thing that is not set up yet. */
 function Blockers({ stops }: { stops: string[] }) {
   const status = useQuery("system.status", {});
   const todo = (status.data?.readiness ?? []).filter((r) => r.required && !r.done);
   return (
     <div className={s.blockers}>
-      <h3>No order would be accepted now</h3>
+      <h2>No order would be accepted now</h2>
       <ul>
-        {stops.map((b) => (
+        {stops.slice(0, FEW).map((b) => (
           <li key={b}>{b}</li>
         ))}
       </ul>
+      {stops.length > FEW && (
+        <details className={s.details}>
+          <summary>{stops.length - FEW} more</summary>
+          <ul>
+            {stops.slice(FEW).map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {todo.length > 0 && (
         <p>
           {todo.map((r) => (
@@ -118,7 +132,7 @@ const Wave = memo(function Wave({ market, zone, name }: { market: MarketState; z
         <WaveRail label={`${name}, every wave state`} size="full" {...rail} />
         {wave.rejected.length > 0 && (
           <>
-            <h3 className={s.small}>Turned down before</h3>
+            <h2 className={s.small}>Turned down before</h2>
             <ul className={s.plain}>
               {wave.rejected.slice(0, 3).map((r) => (
                 <li key={`${r.at}${r.kind}`}>
@@ -138,7 +152,7 @@ const Evidence = memo(function Evidence({ evidence }: { evidence: MarketState["e
   return (
     <section className={s.block} aria-label="Evidence">
       <EvidenceLedger evidence={evidence} />
-      <h3 className={s.small}>Best arguments against</h3>
+      <h2 className={s.small}>Best arguments against</h2>
       {against.length === 0 ? (
         <p className={s.quiet}>{evidence.direction ? "None found. That is worth doubting." : "No direction is being argued, so there is nothing to argue against."}</p>
       ) : (
@@ -168,9 +182,9 @@ const Fresh = memo(function Fresh({ market, zone, blind }: { market: MarketState
   ];
   return (
     <section className={s.block} aria-label="Freshness">
-      <h3 className={s.small}>
+      <h2 className={s.small}>
         As of <span className="num">{formatTime(event_time, zone)}</span> {blind ? "" : zoneName(zone, event_time)}
-      </h3>
+      </h2>
       <dl className={s.facts}>
         {facts.map(([k, v, warn]) => (
           <div key={k}>

@@ -100,7 +100,7 @@ impl Builder {
             let locals: Vec<String> = b.exports.iter().flat_map(|(x, _)| [x.clone(), format!("{x}[1]")]).collect();
             let names: Vec<String> = b.exports.iter().flat_map(|(_, v)| [format!("{v}_now"), format!("{v}_before")]).collect();
             out += &format!(
-                "// {}: a bar still forming on this length is never used. Until it closes, the one before it counts.\nf_bars_{m}() =>\n    {}\n    [{}, time_close]\n",
+                "// {}: a bar still forming on this length is never used. Until it closes, the one before it counts.\nf_bars_{m}() =>\n    {}\n    int bar_end = time_close\n    [{}, bar_end]\n",
                 tf.label(),
                 b.lines.join("\n    "),
                 locals.join(", ")

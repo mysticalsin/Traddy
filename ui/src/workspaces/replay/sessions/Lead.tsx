@@ -49,7 +49,7 @@ export function Lead({ meta, result, names, onOpen }: { meta: SessionMeta; resul
         </div>
         <p className={cx(s.sentence, "num")}>
           {hidden
-            ? `${bars} replayed. The market, the dates and how much is left stay hidden until you finish.`
+            ? `${bars} replayed. The market${active ? ", the dates and how much is left" : " and the dates"} are hidden.`
             : active
               ? `The clock stands at ${formatDateTime(meta.clock, zone)}. ${bars} ${live ? "read" : "replayed"}.`
               : `${meta.status === "halted" ? "Halted" : "Finished"} at ${formatDateTime(meta.clock, zone)}. ${bars} ${live ? "read" : "replayed"}.`}
@@ -113,7 +113,7 @@ export function Lead({ meta, result, names, onOpen }: { meta: SessionMeta; resul
             ? result?.trades
               ? `Its ${count(result.trades, "trade")} will also leave the journal. This cannot be undone.`
               : "It has no closed trades. This cannot be undone."
-            : `Open orders are cancelled, open positions close at the last price, and the clock stops for good.${meta.config.blind ? " The market and the dates are then shown." : ""}`}
+            : "Open orders are cancelled, open positions close at the last price, and the clock stops for good."}
         </p>
       </ConfirmDialog>
     </section>

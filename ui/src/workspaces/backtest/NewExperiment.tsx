@@ -47,7 +47,7 @@ export function NewExperiment({ draft: d, setDraft, onBack, onCreated }: { draft
   const strategy = (d.version === null ? undefined : versions.data?.find((x) => x.version === d.version)) ?? newest;
   const dataset = datasets.data?.find((x) => x.id === d.datasetId);
   const instrument = instruments.data?.find((x) => x.id === dataset?.instrument_id);
-  const name = d.name.trim() || defaultName(strategy, instrument);
+  const name = d.name.trim() || defaultName(strategy, instrument, (past.data ?? []).map((x) => x.name));
   const gaps = missing(d, { strategy, dataset, instrument });
   const cells = combinations(d.sweep) ?? 1;
   const family = strategy && dataset ? (past.data ?? []).filter((x) => familyOf(x) === familyOf({ strategy_name: strategy.name, dataset_id: dataset.id })).length : 0;
@@ -281,12 +281,12 @@ export function NewExperiment({ draft: d, setDraft, onBack, onCreated }: { draft
                 <Checkbox label="Leave out one rule at a time" hint="Shows which rules earn their place." checked={d.ablation} onChange={(ablation) => set({ ablation })} />
                 <Checkbox label="Raise the costs" hint="Double spread, triple slippage, later fills. Needed for promotion." checked={d.stress} onChange={(stress) => set({ stress })} />
                 <Checkbox label="Compare with simple alternatives" hint="No trades, buy and hold, trend, random entries. Needed for promotion." checked={d.baselines} onChange={(baselines) => set({ baselines })} />
-                <Checkbox label="Shuffle the trades" hint="How bad the same trades could have looked in another order." checked={d.shuffle} onChange={(shuffle) => set({ shuffle })} />
+                <Checkbox label="Redraw the trades at random" hint="How differently the same trades could have turned out (Monte Carlo)." checked={d.shuffle} onChange={(shuffle) => set({ shuffle })} />
               </Stack>
               <div className={s.numbers}>
                 {d.shuffle && (
                   <>
-                    <Field label="Shuffles" hint="100 to 5,000">
+                    <Field label="Histories" hint="100 to 5,000">
                       <NumberInput value={d.runs} min={100} max={5000} step={100} onChange={(v) => set({ runs: v === null ? null : Math.round(v) })} />
                     </Field>
                     <Field label="Trades drawn together" hint="Keeps winning and losing streaks intact">

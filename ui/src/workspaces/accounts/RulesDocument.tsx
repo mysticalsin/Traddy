@@ -50,6 +50,7 @@ function News({ value, set }: { value: number | null | undefined; set: Patch }) 
   const mode = value == null ? (asked ? "window" : "unknown") : value === 0 ? "none" : "window";
   return (
     <>
+      <div className={s.double}>
       <Field label="Trading around news" hint={mode === "window" && value == null ? "Enter the minutes, or this counts as not known." : undefined}>
         <Segmented
           value={mode}
@@ -64,6 +65,7 @@ function News({ value, set }: { value: number | null | undefined; set: Patch }) 
           ]}
         />
       </Field>
+      </div>
       {mode === "window" && (
         <Field label="Minutes before and after" hint="Around a high-impact release.">
           <NumberInput value={value || null} onChange={(v) => { setAsked(true); set({ news_window_min: v === null || v === 0 ? null : v }); }} min={1} max={1440} suffix="min" />
@@ -104,7 +106,7 @@ export function RulesDocument({
   const trailing = p.drawdown_kind === "trailing_end_of_day" || p.drawdown_kind === "trailing_intraday";
   const page = /^https?:\/\//.test(p.policy_url.trim()) ? p.policy_url.trim() : null;
   const times = [...new Set([...Array.from({ length: 48 }, (_, i) => i * 30), p.reset_min])].sort((a, b) => a - b);
-  const next = (saved?.version ?? 0) + 1;
+  const next = (saved?.version ?? 1) + 1;
 
   return (
     <>
@@ -147,7 +149,7 @@ export function RulesDocument({
           <Field label="Platform" hint="Where the account is traded.">
             <TextInput value={p.terminal} onChange={(terminal) => set({ terminal })} autoComplete="off" />
           </Field>
-          <div className={s.wide}>
+          <div className={s.rest}>
             <Field label="Official page" hint="The page the numbers come from. A direct link to the rules is best.">
               <TextInput value={p.policy_url} onChange={(policy_url) => set({ policy_url })} inputMode="url" autoComplete="off" />
             </Field>
@@ -220,34 +222,6 @@ export function RulesDocument({
         </Article>
 
         <Signature policy={p} dirty={dirty} zone={zone} onStale={(stale_after_days) => set({ stale_after_days })} />
-
-        {dirty && (
-          <div className={s.saveBar} role="region" aria-label="Unsaved changes">
-            <div>
-              <p>
-                {saved ? <>Unsaved changes. Saving makes version <span className="num">{next}</span>{saved.verified_at != null && <b> and removes the signature</b>}.</> : "These rules are not saved yet."}
-                {!p.firm.trim() && " Enter the firm's name first."}
-              </p>
-              <Failure error={save.error} />
-            </div>
-            <div className={s.actions}>
-              <Button onClick={() => { save.clear(); onDiscard(); }}>Discard</Button>
-              <Button
-                variant="primary"
-                busy={save.busy}
-                disabled={!p.firm.trim()}
-                onClick={async () => {
-                  const done = await save.run({ ...p, restrictions: p.restrictions.map((r) => r.trim()).filter(Boolean) });
-                  if (!done) return;
-                  toast(`The rules for ${policyName(done)} were saved`, "done");
-                  onSaved(done);
-                }}
-              >
-                Save rules
-              </Button>
-            </div>
-          </div>
-        )}
       </Panel>
 
       {saved && (
@@ -267,6 +241,34 @@ export function RulesDocument({
           <p className={s.quiet}>{users.length === 0 ? "No account follows these rules." : `Followed by ${users.map((a) => a.alias).join(", ")}.`}</p>
           <Versions policyId={saved.id} zone={zone} />
         </Panel>
+      )}
+
+      {dirty && (
+        <div className={s.saveBar} role="region" aria-label="Unsaved changes">
+          <div>
+            <p>
+              {saved ? <>Unsaved changes. Saving makes version <span className="num">{next}</span>{saved.verified_at != null && <b> and removes the signature</b>}.</> : "These rules are not saved yet."}
+              {!p.firm.trim() && " Enter the firm's name first."}
+            </p>
+            <Failure error={save.error} />
+          </div>
+          <div className={s.actions}>
+            <Button onClick={() => { save.clear(); onDiscard(); }}>Discard</Button>
+            <Button
+              variant="primary"
+              busy={save.busy}
+              disabled={!p.firm.trim()}
+              onClick={async () => {
+                const done = await save.run({ ...p, restrictions: p.restrictions.map((r) => r.trim()).filter(Boolean) });
+                if (!done) return;
+                toast(`The rules for ${policyName(done)} were saved`, "done");
+                onSaved(done);
+              }}
+            >
+              Save rules
+            </Button>
+          </div>
+        </div>
       )}
 
       <ConfirmDialog

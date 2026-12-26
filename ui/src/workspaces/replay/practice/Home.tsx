@@ -42,7 +42,7 @@ export function Home({ kind, onKind, onOpen }: { kind: KindId; onKind: (k: KindI
 
   return (
     <>
-      {all.length > 0 && (
+      {drills.data && (
         <div className={s.lead}>
           {waits.of > 0 ? <WaitLine right={waits.right} of={waits.of} span={`across ${count(all.length, "set")}`} /> : <WaitIntro />}
           {unfinished && (

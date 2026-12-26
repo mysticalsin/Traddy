@@ -340,6 +340,7 @@
   font-weight: 600;
 }
 .paramLimits {
+  margin-top: 3px;
   display: flex;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -448,8 +449,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2) var(--sp-4);
+  /* buttons stay beside the words, clear of the corner where messages appear */
+  gap: var(--sp-2) var(--sp-5);
   min-height: 56px;
   padding: var(--sp-2) var(--sp-4);
 }
@@ -588,4 +589,13 @@
   .unlocked {
     padding: var(--sp-5) var(--sp-3);
   }
+}
+
+[role="alertdialog"] .failed,
+[role="dialog"] p + .failed {
+  margin-top: var(--sp-3);
+}
+
+.pad {
+  padding: var(--sp-4);
 }

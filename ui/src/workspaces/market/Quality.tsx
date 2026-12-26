@@ -15,7 +15,7 @@ const SAYS = {
 
 function gapColumns(zone: string): ReadonlyArray<Column<BarGap>> {
   return [
-    { key: "from", header: "Last bar before", width: 148, cell: (g) => formatDateTime(g.from, zone), value: (g) => g.from },
+    { key: "from", header: "Starts", width: 148, cell: (g) => formatDateTime(g.from, zone), value: (g) => g.from },
     { key: "long", header: "Hole", numeric: true, width: 76, cell: (g) => formatDuration(g.to - g.from), value: (g) => g.to - g.from },
     { key: "missing", header: "Missing", numeric: true, width: 76, cell: (g) => g.missing.toLocaleString("en-US"), value: (g) => g.missing },
   ];

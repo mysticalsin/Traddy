@@ -4,10 +4,11 @@ import { type Overlays as Known, type Tf, useQuery } from "@/api";
 import { type LayerId, type OrderLineKind, type Overlays, PriceChart, type PriceChartHandle } from "@/charts";
 import { Button, Checkbox, EmptyState, ErrorState, Popover, ProvenanceTag, Segmented, Select, SkeletonLines, toast } from "@/kit";
 import { formatTime, zoneName } from "@/lib/format";
+import { isHidden } from "@/lib/session";
 import { useStored } from "@/lib/storage";
 import { useDisplayZone } from "@/shell/status";
 import s from "./DeskChart.module.css";
-import { layersOf, type Lines, linesOf, tradeMarks } from "./marks";
+import { layersOf, type Lines, linesOf, nearest, tradeMarks } from "./marks";
 import { useFollowClock } from "./pace";
 import { share } from "./share";
 import type { Desk } from "./types";
@@ -15,7 +16,7 @@ import { useBars } from "./useBars";
 import { snap, TF_LONG, TF_MIN, TF_ORDER, TF_SHORT } from "./words";
 
 const LAYERS: { id: LayerId; label: string }[] = [
-  { id: "levels", label: "Levels" },
+  { id: "levels", label: "Levels, the 3 nearest on each side" },
   { id: "swings", label: "Swings" },
   { id: "waves", label: "Waves" },
   { id: "sessions", label: "Sessions" },
@@ -53,21 +54,24 @@ export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: wh
   const clock = view?.meta.clock;
   const main = !datasetId || datasetId === view?.meta.dataset_id;
   const data = useBars(id, tf, main ? undefined : datasetId, clock);
-  const datasets = useQuery("data.list", {});
-  const instruments = useQuery("instruments.list", {}, { enabled: !main });
+  const datasets = useQuery("data.list", {}, { enabled: !main, live: false });
+  const instruments = useQuery("instruments.list", {}, { enabled: !main, live: false });
   const other = datasets.data?.find((d) => d.id === datasetId);
   const instrument = main ? view?.instrument : instruments.data?.find((i) => i.id === other?.instrument_id);
 
-  const [layers, setLayers] = useStored<Partial<Record<LayerId, boolean>>>(compact ? "desk:layers-small" : "desk:layers", compact ? { swings: false, news: false, volume: false } : {});
+  const [layers, setLayers] = useStored<Partial<Record<LayerId, boolean>>>(compact ? "desk:layers-small" : "desk:layers", compact ? { levels: false, swings: false, news: false, volume: false } : {});
   const chart = useRef<PriceChartHandle>(null);
 
   // Layers belong to the main market; the engine draws none for companions.
   const from = data.bars?.t[0] ?? 0;
   const known = useQuery("session.overlays", { id: id ?? "", tf, from }, { enabled: main && data.bars !== undefined, live: false });
-  useFollowClock(known.refetch, clock, LAYERS_EVERY);
+  useFollowClock(known.refetch, clock, compact ? 1000 : LAYERS_EVERY);
   const kept = useRef<Known>(undefined);
   if (known.data) kept.current = share(kept.current, known.data);
-  const drawn = useMemo(() => (known.data ? layersOf(known.data) : undefined), [kept.current, known.data === undefined]);
+  const price = view?.market.price ?? null;
+  // Which levels are nearest changes slowly, so the layers are not built again for every tick.
+  const near = useMemo(() => nearest(kept.current?.levels ?? [], price).map((l) => l.id).join(), [kept.current, price]);
+  const drawn = useMemo(() => (known.data ? layersOf(known.data, price) : undefined), [kept.current, known.data === undefined, near]);
 
   const marks = useMemo(
     () => (main && view ? tradeMarks(view.trades, view.positions, view.fills, view.account.currency) : undefined),
@@ -125,7 +129,7 @@ export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: wh
 
   const base = TF_ORDER.indexOf(other?.base_tf ?? desk.baseTf ?? "M1");
   const choices = TF_ORDER.filter((_, i) => i >= base).map((t) => ({ value: t, label: TF_SHORT[t] }));
-  const name = view.meta.config.blind ? "Hidden market" : instrument.symbol;
+  const name = isHidden(view.meta) ? "Hidden market" : instrument.symbol;
   const aiming = main && ticket && desk.aim;
 
   return (
@@ -144,17 +148,17 @@ export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: wh
           <span className={s.tf}>{TF_LONG[tf]}</span>
         )}
         {!compact && data.provenance && <ProvenanceTag kind={data.provenance} />}
-        {aiming && (
+        {aiming && !compact && (
           <span className={s.aim} role="status">
-            Click the chart to set the {desk.aim}
+            Click to set the {desk.aim}
           </span>
         )}
         <span className={s.spacer} />
         <Popover
           label="Chart layers"
           trigger={
-            <Button size="sm" variant="quiet" icon={<StackIcon weight="light" size={16} aria-hidden />} aria-label={compact ? `Layers of ${which}` : undefined}>
-              {compact ? null : "Layers"}
+            <Button size="sm" variant="quiet" icon={<StackIcon weight="light" size={16} aria-hidden />} aria-label={compact ? `Layers of ${which}` : "Layers"}>
+              {compact ? null : <span className={s.word}>Layers</span>}
             </Button>
           }
         >

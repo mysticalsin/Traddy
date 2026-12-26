@@ -107,7 +107,7 @@ export function toFilter(v: View, today: string): TradeFilter {
     account_id: v.account ?? undefined,
     unreviewed: v.review ? v.review === "open" : undefined,
     text: v.text.trim() || undefined,
-  } as TradeFilter;
+  };
 }
 
 export const isFiltered = (v: View) => JSON.stringify({ ...EVERYTHING, ...v }) !== JSON.stringify(EVERYTHING);

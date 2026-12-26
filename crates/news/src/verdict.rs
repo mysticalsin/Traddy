@@ -30,7 +30,7 @@ pub fn judge(belief: &NewsHypothesis, event: &str, used: &[(Surprise, Option<f64
     let n = signed.len();
     if n < MIN_EVENTS {
         let why = if title::higher_is_better(event).is_none() {
-            " Whether a high number is good news is not settled for this event, so better and worse are not assigned."
+            " Whether a high number is good news is not settled for this event, so better and worse are not assigned. Import a calendar with a green and red column to test this one."
         } else {
             ""
         };

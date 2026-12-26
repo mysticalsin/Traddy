@@ -62,6 +62,9 @@ pub struct Lane {
     pub too_small: u32,
     /// Signals whose stop or target was on the wrong side of the entry.
     pub malformed: u32,
+    /// Orders the broker would not take, typically because the spread already covered the stop, and one reason.
+    pub refused: u32,
+    pub refusal: String,
     /// Strategy-bar closes in range at which an entry was possible.
     pub flat_closes: u32,
     pub shapes: Vec<Shape>,
@@ -112,6 +115,8 @@ impl Lane {
             out,
             too_small: 0,
             malformed: 0,
+            refused: 0,
+            refusal: String::new(),
             flat_closes: 0,
             shapes: Vec::new(),
             faults: Vec::new(),
@@ -317,9 +322,14 @@ impl Lane {
                     }
                 }
             }
-            Ok((order, _)) => self.fault(order.reject_reason.unwrap_or_else(|| "An order was refused.".into())),
-            Err(e) => self.fault(e.message),
+            Ok((order, _)) => self.refuse(order.reject_reason.unwrap_or_default()),
+            Err(e) => self.refuse(e.message),
         }
+    }
+
+    fn refuse(&mut self, why: String) {
+        self.refused += 1;
+        self.refusal = why;
     }
 
     fn see(&self, direction: Direction, now: Ms, engine: &SignalEngine, ctx: &RunContext) -> Seen {

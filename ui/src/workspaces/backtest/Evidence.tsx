@@ -6,11 +6,10 @@ import { useDisplayZone } from "@/shell/status";
 import { cx } from "@/lib/cx";
 import { toCsv } from "@/lib/exportText";
 import { formatDateTime, formatDuration, formatMoney, formatPrice, formatQuantity, formatR } from "@/lib/format";
-import { EquityBands } from "./EquityBands";
 import { Folds } from "./Folds";
 import { Part } from "./Part";
 import { SweepMap } from "./SweepMap";
-import { count, exitWord, partOf, partWord, pct } from "./words";
+import { count, exitWord, partOf, partWord, pct, reproductionOf } from "./words";
 import { Buckets, readAblation, readBaseline, readStress, Variants } from "./Variants";
 import s from "./Report.module.css";
 
@@ -25,7 +24,7 @@ export function sectionsOf(e: Experiment): { id: string; label: string }[] {
     [r.baselines.length > 0, "baselines", "Baselines"],
     [r.cost_stress.length > 0, "stress", "Costs"],
     [r.ablation.length > 0, "rules", "Rules"],
-    [Boolean(r.monte_carlo), "shuffle", "Shuffle"],
+    [Boolean(r.monte_carlo), "range", "Range"],
     [true, "breakdown", "Breakdown"],
     [Boolean(r.false_wave_rate) || r.rejected_setups > 0, "setups", "Setups"],
     [true, "trades", "Trades"],
@@ -38,15 +37,12 @@ export function sectionsOf(e: Experiment): { id: string; label: string }[] {
 export function Evidence({ e, symbol, decimals }: { e: Experiment; symbol: string | undefined; decimals: number }) {
   const zone = useDisplayZone();
   const r = e.report!;
+  // The alternatives ran on training and validation, so they are compared with the strategy's money from the same two.
+  const net = r.segments.reduce((n, x) => (x.name === "holdout" ? n : n + x.stats.net_micros), 0);
   const has = new Set(sectionsOf(e).map((x) => x.id));
-  const base = useMemo(() => {
-    // The variants are compared with training and validation joined; "No trades" differs from it by exactly its average.
-    return null;
-  }, []);
   return (
     <div className={s.evidence}>
-      <Part id="result" title="Result after costs" about="Equity as the strategy earned it, bar by bar. The hatched part stays unread until the holdout is opened.">
-        <EquityBands e={e} zone={zone} />
+      <Part id="result" title="Result after costs" about="Each part of the period on its own. A strategy that only worked in training has learned the past by heart.">
         <Segments e={e} />
         {r.warnings.length > 0 && (
           <ul className={s.warnings} aria-label="Read this first">
@@ -67,22 +63,22 @@ export function Evidence({ e, symbol, decimals }: { e: Experiment; symbol: strin
         </Part>
       )}
       {has.has("baselines") && (
-        <Part id="baselines" flush title="Against simple alternatives" about="A strategy worth having beats these. An interval that lies left of the line means the strategy did better.">
-          <Variants label="Baselines" head="Alternative" base={base} rows={r.baselines} read={readBaseline} />
+        <Part id="baselines" flush title="Against simple alternatives" about="A strategy worth having beats these. Left of the line means the strategy did better.">
+          <Variants label="Baselines" head="Alternative" rows={r.baselines} read={readBaseline(net)} />
         </Part>
       )}
       {has.has("stress") && (
         <Part id="stress" flush title="With higher costs" about="The same strategy when the broker is worse than you hope.">
-          <Variants label="Cost stress" head="What changes" base={base} rows={r.cost_stress} read={readStress} />
+          <Variants label="Cost stress" head="What changes" rows={r.cost_stress} read={readStress} />
         </Part>
       )}
       {has.has("rules") && (
         <Part id="rules" flush title="What each rule contributes" about="The strategy with one rule left out. An interval that lies left of the line means the rule earns its place.">
-          <Variants label="Rules left out one at a time" head="Rule left out" base={base} rows={r.ablation} read={readAblation} />
+          <Variants label="Rules left out one at a time" head="Rule left out" rows={r.ablation} read={readAblation} />
         </Part>
       )}
       {r.monte_carlo && (
-        <Part id="shuffle" title="The same trades in another order" about={`${count(r.monte_carlo.runs, "shuffle")}, drawn in blocks of ${r.monte_carlo.block}. The order you got is only one of many.`}>
+        <Part id="range" title="How differently it could have gone" about={`${count(r.monte_carlo.runs, "made-up history", "made-up histories")}, each drawn at random from these trades in blocks of ${r.monte_carlo.block}. What you got is only one of them.`}>
           <Shuffle e={e} />
         </Part>
       )}
@@ -159,7 +155,7 @@ function Shuffle({ e }: { e: Experiment }) {
   return (
     <div className={s.shuffle}>
       <LineChart
-        label="Range of equity over the shuffled orders"
+        label="Range of equity over the made-up histories"
         height={260}
         x={x}
         series={[
@@ -173,14 +169,14 @@ function Shuffle({ e }: { e: Experiment }) {
       />
       <div className={s.shuffleSide}>
         <Stat size="sm" label="Chance of ending below the start" value={pct(m.loss_probability_pct, 1)} sampleSize={trades} />
-        <Stat size="sm" label="Usual drawdown" value={pct(m.drawdown_p50_pct, 1)} note="Half of the orders fell deeper" />
-        <Stat size="sm" label="Bad-luck drawdown" value={pct(m.drawdown_p95_pct, 1)} note="One order in twenty fell deeper" />
+        <Stat size="sm" label="Usual drawdown" value={pct(m.drawdown_p50_pct, 1)} note="Half of them fell deeper" />
+        <Stat size="sm" label="Bad-luck drawdown" value={pct(m.drawdown_p95_pct, 1)} note="One in twenty fell deeper" />
       </div>
     </div>
   );
 }
 
-const bin = (b: HistBin) => `${formatQuantity(b.from)}`;
+const bin = (b: HistBin) => `${formatQuantity(b.from)}R`;
 
 function Breakdown({ e }: { e: Experiment }) {
   const r = e.report!;
@@ -205,13 +201,16 @@ function Breakdown({ e }: { e: Experiment }) {
       </div>
       <div>
         <h3 className={s.sub}>
-          Size of each result, R <span className="num">n = {total.toLocaleString("en-US")}</span>
+          Trades by result in steps of half an R, named by where each step starts. <span className="num">n = {total.toLocaleString("en-US")}</span>
         </h3>
         {total > 0 ? <BarChart label="Number of trades by result in R, half an R per bar" height={250} data={r.r_histogram.map((b) => ({ label: bin(b), value: b.n }))} format={(v) => String(v)} /> : <p className={s.note}>No trades with a planned risk.</p>}
       </div>
     </div>
   );
 }
+
+/** The engine gives the furthest move against a trade as a positive distance. */
+const against = (t: Trade) => (t.mae_r === null || t.mae_r === undefined ? null : -t.mae_r);
 
 function Trades({ e, decimals, zone }: { e: Experiment; decimals: number; zone: string }) {
   const [saving, setSaving] = useState(false);
@@ -226,7 +225,7 @@ function Trades({ e, decimals, zone }: { e: Experiment; decimals: number; zone: 
       { key: "why", header: "Closed by", width: 104, grow: 1, cell: (t) => exitWord(t.exit_reason), value: (t) => t.exit_reason },
       { key: "hold", header: "Held", numeric: true, cell: (t) => formatDuration(t.exit_at - t.entry_at), value: (t) => t.exit_at - t.entry_at },
       { key: "best", header: "Best", numeric: true, width: 72, cell: (t) => formatR(t.mfe_r), value: (t) => t.mfe_r ?? null },
-      { key: "worst", header: "Worst", numeric: true, width: 72, cell: (t) => formatR(t.mae_r), value: (t) => t.mae_r ?? null },
+      { key: "worst", header: "Worst", numeric: true, width: 72, cell: (t) => formatR(against(t)), value: against },
       { key: "r", header: "R", numeric: true, width: 76, cell: (t) => <span className={cx((t.r ?? 0) < 0 && s.loss)}>{formatR(t.r)}</span>, value: (t) => t.r ?? null },
       { key: "net", header: "Net", numeric: true, width: 96, cell: (t) => <span className={cx(t.net_micros < 0 && s.loss)}>{formatMoney(t.net_micros)}</span>, value: (t) => t.net_micros },
     ],
@@ -296,7 +295,7 @@ function Record({ e, symbol, zone }: { e: Experiment; symbol: string | undefined
                 ? [
                     { label: "First run", value: hash(e.reproduction.first_hash) },
                     { label: "Second run", value: hash(e.reproduction.second_hash) },
-                    { label: "Do they match?", value: e.reproduction.equal ? <b>Yes, every byte of the result</b> : <b className={s.loss}>No, the results differ</b> },
+                    { label: "Do they match?", value: e.reproduction.equal ? <b>Yes, every byte of the result</b> : <b className={s.loss}>{reproductionOf(e.reproduction)}</b> },
                   ]
                 : [{ label: "Reproduced", value: "Not yet. Use Reproduce at the top." }]),
             ]}

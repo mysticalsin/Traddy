@@ -58,6 +58,7 @@ export function OnTheTable({ session, zone }: { session: SessionMeta | undefined
 
 /** Earlier hearings, newest first. */
 export function PastHearings({
+  limit,
   reviews,
   current,
   onPick,
@@ -65,6 +66,7 @@ export function PastHearings({
   instruments,
   zone,
 }: {
+  limit: number;
   reviews: readonly SwarmReview[];
   current: string | null;
   onPick: (id: string) => void;
@@ -73,7 +75,7 @@ export function PastHearings({
   zone: string;
 }) {
   return (
-    <Panel title="Past reviews" count={reviews.length} flush>
+    <Panel title={reviews.length < limit ? "Past reviews" : "Newest reviews"} count={reviews.length} flush>
       <ol className={s.docket}>
         {reviews.map((r) => {
           const blind = isBlind(sessions.find((x) => x.id === r.session_id));

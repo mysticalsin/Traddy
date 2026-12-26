@@ -150,7 +150,7 @@ struct Row {
 
 /// One row as written, or what is wrong with it.
 fn read_row(l: &Layout, cells: &[&str]) -> Result<Row, String> {
-    let get = |i: usize| cells.get(i).copied().map(str::trim).filter(|s| !s.is_empty());
+    let get = |i: usize| cells.get(i).copied().filter(|s| !s.is_empty());
     let date = get(l.date).ok_or("the time is missing.")?;
     let time = match l.time {
         Some(i) => Some(get(i).ok_or("the time of day is missing.")?),

@@ -25,11 +25,12 @@ export function SweepBuilder({ strategy, sweep, onChange }: { strategy: Strategy
       {sweep.map((a) => {
         const values = axisValues(a);
         const step = a.step ?? 1;
+        const now = numbers.data?.find((n) => n.path === a.path)?.values[0];
         return (
           <div key={a.path} className={s.axis} role="group" aria-label={a.label}>
             <div className={s.axisHead}>
               <b>{a.label}</b>
-              <span className="num">now {formatQuantity(a.now, 4)}</span>
+              <span className="num">now {formatQuantity(now, 4)}</span>
               <IconButton size="sm" label={`Stop sweeping ${a.label}`} icon={<X weight="light" size={14} />} onClick={() => onChange(sweep.filter((x) => x.path !== a.path))} />
             </div>
             <div className={s.range}>
@@ -49,7 +50,7 @@ export function SweepBuilder({ strategy, sweep, onChange }: { strategy: Strategy
             {values ? (
               <ul className={cx(s.values, "num")} aria-label={`${values.length} values to try`}>
                 {values.slice(0, 24).map((v) => (
-                  <li key={v} className={v === a.now ? s.asWritten : undefined}>
+                  <li key={v} className={v === now ? s.asWritten : undefined}>
                     {formatQuantity(v, 6)}
                   </li>
                 ))}

@@ -81,7 +81,7 @@ pub fn lint(script: &str) {
         }
         assert!(open.is_empty(), "unbalanced: {line}");
         let indent = code.len() - code.trim_start().len();
-        assert!(indent % 4 == 0, "indentation: {line}");
+        assert!(indent.is_multiple_of(4), "indentation: {line}");
         assert!(indent <= previous.0 + if previous.1 { 4 } else { 0 }, "unexpected indent: {line}");
         assert!(!previous.1 || indent == previous.0 + 4, "missing block: {line}");
         let t = code.trim();
@@ -119,7 +119,7 @@ fn templates_and_random_strategies_pass_the_checks() {
         let p = to_pine(&s, &gold());
         lint(&p.indicator);
         lint(&p.strategy);
-        assert!(p.strategy.contains("process_orders_on_close=false") && p.indicator.contains("barstate.isconfirmed"));
+        assert!(p.strategy.contains("process_orders_on_close=false") && p.strategy.contains("margin_long=0, margin_short=0") && p.indicator.contains("barstate.isconfirmed"));
         assert!(!p.indicator.contains("lookahead_on"));
         assert!(p.unsupported.is_empty() || p.indicator.contains("INCOMPLETE") && p.indicator.contains("label.new") && p.indicator.contains("send_alerts = input.bool(false"));
     }
@@ -130,8 +130,8 @@ fn what_pine_cannot_do_is_listed() {
     let t = templates(0);
     let list = |i: usize| to_pine(&t[i], &gold()).unsupported;
     assert!(list(0).iter().any(|u| u.starts_with("Wave up")) && list(0).iter().any(|u| u.starts_with("Stop beyond the wave")));
-    for i in 1..4 {
-        assert_eq!(list(i), Vec::<String>::new(), "{}", t[i].name);
+    for x in &t[1..4] {
+        assert_eq!(to_pine(x, &gold()).unsupported, Vec::<String>::new(), "{}", x.name);
     }
     assert!(list(4).iter().any(|u| u.contains("levels and their reactions")) && list(4).iter().any(|u| u.starts_with("Target at the next level")));
     let short_bars = spec(Tf::H1, Condition::Channel { tf: Tf::M5, length: 5 });
@@ -145,12 +145,9 @@ fn names_typed_by_people_cannot_break_out_of_the_script() {
     s.name = "x\", overlay=false)\nalert(\"boo\") // \\".into();
     s.id = "a'\"\\b\n".into();
     let p = to_pine(&seal(s, 0), &gold());
-    lint_ascii(&p.indicator);
+    lint(&p.indicator);
     assert!(!p.indicator.lines().any(|l| l.starts_with("alert(\"boo")));
     assert!(serde_json::from_str::<serde_json::Value>(&p.alert_template).is_ok());
-}
-fn lint_ascii(s: &str) {
-    lint(s);
 }
 
 #[test]
@@ -197,6 +194,8 @@ fn write_parity_files() {
             ],
         },
     ));
+    all.push(c("retrace-h1", Retrace { tf: Tf::H1, min_frac: 0.3, max_frac: 0.7 }));
+    all.push(c("channel-h1", Channel { tf: Tf::H1, length: 12 }));
     all.push(c("bos-h1", BreakOfStructure { tf: Tf::H1, within_bars: 1 }));
     let bars = random_market(21, tf, 5_000);
     std::fs::write(format!("{dir}/bars.json"), serde_json::to_string(&bars).unwrap()).unwrap();

@@ -89,6 +89,10 @@ pub fn lane_warnings(ctx: &RunContext, lanes: &[&Lane]) -> Vec<String> {
     if malformed > 0 {
         out.push(format!("{malformed} signals were skipped because their stop or target was on the wrong side of the entry."));
     }
+    let refused: u32 = lanes.iter().map(|l| l.refused).sum();
+    if let Some(last) = lanes.iter().rev().find(|l| l.refused > 0) {
+        out.push(format!("The paper broker refused {refused} orders, for example: {}", last.refusal));
+    }
     for f in lanes.iter().flat_map(|l| &l.faults) {
         let line = format!("The paper broker reported: {f}");
         if !out.contains(&line) {

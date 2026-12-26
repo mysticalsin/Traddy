@@ -134,15 +134,15 @@ fn bench_unit(instrument: &Instrument, bars: &[Bar]) -> usize {
         broker.on_bar(bar, Tf::M1);
         let Some(atr) = engine.atr(Tf::M15).filter(|_| i % 60 == 59) else { continue };
         let (side, sign) = if i % 120 == 59 { (Side::Buy, 1.0) } else { (Side::Sell, -1.0) };
-        let price = instrument.to_price(bar.c);
+        let away = |dir: f64| Some(instrument.to_price(bar.c + instrument.to_ticks(dir * sign * 2.0 * atr)));
         let order = OrderRequest {
             client_key: format!("bench-{i}"),
             side,
             kind: OrderType::Market,
             qty: instrument.min_qty,
             price: None,
-            stop_loss: Some(price - sign * 2.0 * atr),
-            take_profit: Some(price + sign * 2.0 * atr),
+            stop_loss: away(-1.0),
+            take_profit: away(1.0),
             expires_bars: None,
             setup: None,
             note: None,

@@ -5,6 +5,7 @@ import { cx } from "@/lib/cx";
 import { openWith } from "@/lib/handoff";
 import { useNow } from "@/lib/hooks";
 import { useHotkeys } from "@/lib/hotkeys";
+import { isHidden } from "@/lib/session";
 import { useCommands } from "@/shell/commands";
 import { useDisplayZone } from "@/shell/status";
 import { answer } from "./answer";
@@ -28,7 +29,8 @@ export default function CommandCenter() {
   const st = status.data;
   const meta = st?.active_session;
   const session = useQuery("session.get", { id: meta?.id ?? "" }, { enabled: Boolean(meta), every: meta?.kind === "live" ? 5000 : undefined });
-  const watch = useQuery("market.watch", {}, { every: 15_000 });
+  // Reading every market takes longest after a start, so the answer goes first.
+  const watch = useQuery("market.watch", {}, { every: 15_000, enabled: st !== undefined && (!meta || session.data !== undefined || session.error !== undefined) });
   const load = useAction("system.load_sample");
 
   // Market time: the session clock, else a live file, else the end of the newest stored prices, else the wall clock.
@@ -38,7 +40,7 @@ export default function CommandCenter() {
   const from = live ?? newest;
   const now = meta ? meta.clock : (from?.at ?? wall);
   const source = meta ? (meta.kind === "live" ? "newest bar of the live session" : "clock of the replay") : live ? "newest bar of the live file" : from ? "end of the stored prices" : "time on this computer";
-  const blind = meta?.config.blind ?? false;
+  const blind = isHidden(meta);
 
   // Six hours back for the dial, two weeks ahead for the list. Rounded, so a moving clock does not ask each time.
   const hour = Math.floor(now / 3_600_000) * 3_600_000;
@@ -83,12 +85,13 @@ export default function CommandCenter() {
               <SkeletonLines lines={4} />
             </section>
           )}
-          <Clock now={now} source={source} zone={zone} datasetId={meta?.dataset_id ?? from?.dataset_id} events={events} blind={blind} />
+          {/* Until the engine answers nobody knows which clock counts, so none is shown. */}
+          {st || status.error ? <Clock now={now} source={source} zone={zone} datasetId={meta?.dataset_id ?? from?.dataset_id} events={events} blind={blind} /> : <div className={s.dial} />}
         </div>
         {setup && <Path items={st.readiness} current={a.step} />}
         {st && !bare && (
           <Panels columns="minmax(0, 1fr) var(--side)">
-            {blind ? null : <Watch query={watch} open={meta ?? undefined} session={session.data} zone={zone} />}
+            {blind ? null : <Watch query={watch} replayed={meta?.kind === "replay" && meta.status === "active" ? meta.dataset_id : undefined} zone={zone} />}
             {blind ? null : <Releases query={calendar} events={events} now={now} zone={zone} />}
             <Desk query={session} active={Boolean(meta)} />
             <Results now={now} zone={zone} blind={blind} />

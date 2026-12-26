@@ -10,6 +10,7 @@ import { useNow } from "@/lib/hooks";
 import { readable } from "./changes";
 import s from "./Versions.module.css";
 import { STATUS } from "./vocabulary";
+import { Empty, Failed } from "./States";
 
 const EDITS = "edits";
 
@@ -38,8 +39,8 @@ export function Versions({
   const [restoring, setRestoring] = useState<StrategySpec | null>(null);
   const list = q.data;
 
-  if (!saved) return <EmptyState title="No saved version yet" reason="Versions are kept from the first save on. Until then your work stays on this device." />;
-  if (q.error) return <ErrorState title="The versions could not be read" detail={errorText(q.error)} onRetry={q.refetch} />;
+  if (!saved) return <Empty title="No saved version yet" reason="Versions are kept from the first save on. Until then your work stays on this device." />;
+  if (q.error) return <Failed title="The versions could not be read" detail={errorText(q.error)} onRetry={q.refetch} />;
   if (!list)
     return (
       <div className={s.wait}>
@@ -66,7 +67,7 @@ export function Versions({
                   <span className={s.quiet}>. {STATUS[v.status].about}.</span>
                 </p>
                 <p className={s.quiet} title={formatDateTime(v.updated_at, zone)}>
-                  Changed {formatRelative(v.updated_at, now)}
+                  Changed {formatRelative(v.updated_at, Math.max(now, v.updated_at))}
                   {experiments && <>. {tests.length === 0 ? "Not tested" : `Tested by ${tests.length === 1 ? "1 experiment" : `${tests.length} experiments`}`}</>}
                 </p>
               </div>
@@ -182,7 +183,7 @@ function Restore({ version, latest, dirty, onClose, onDone }: { version: Strateg
       }
     >
       <div className={s.dialog}>
-        <p>Its rules are saved again as the newest version. Nothing older is lost.</p>
+        <p>Its rules are saved again as the newest version.{(!draft || keep) && " Nothing older is lost."}</p>
         {draft && <Checkbox checked={keep} onChange={setKeep} label={`Freeze version ${latest.version} first, so it is kept`} hint={`Version ${latest.version} is still a draft. Without this, the restored rules replace it.`} />}
         {dirty && <p className={s.warn}>Your unsaved edits are dropped.</p>}
         {error && <p className={s.fail} role="alert">{errorText(error)}</p>}

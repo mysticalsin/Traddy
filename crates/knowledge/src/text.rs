@@ -70,7 +70,7 @@ pub fn query_terms(query: &str) -> Vec<String> {
 }
 
 pub fn idf(docs: usize, containing: usize) -> f64 {
-    (1.0 + (docs as f64 - containing as f64 + 0.5) / (containing as f64 + 0.5)).ln()
+    traddy_domain::math::ln(1.0 + (docs as f64 - containing as f64 + 0.5) / (containing as f64 + 0.5))
 }
 
 pub fn bm25(tf: f64, idf: f64, len: f64, avg_len: f64) -> f64 {

@@ -5,6 +5,7 @@ import type { SessionView } from "@/api/types/SessionView";
 import { Button, type Column, DataTable, Panel, panelState, Progress, ProvenanceTag, Stat } from "@/kit";
 import { formatDuration, formatMoney, formatPrice, formatQuantity, formatR } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
+import { isHidden } from "@/lib/session";
 import s from "./command.module.css";
 
 const side = (d: Position["direction"]) => (d === "long" ? "Long" : "Short");
@@ -46,7 +47,7 @@ export function Desk({ query, active, onStart }: { query: Query<SessionView>; ac
       />
     );
   const money = (n: number, plus = false) => formatMoney(n, { currency: v?.account.currency, plus });
-  const blind = v?.meta.config.blind ?? false;
+  const blind = isHidden(v?.meta);
   const columns: ReadonlyArray<Column<Position>> = [
     { key: "side", header: "Position", width: 128, cell: (p) => `${side(p.direction)} ${formatQuantity(p.qty, 4)} ${v?.instrument.qty_label ?? ""}` },
     { key: "entry", header: "Entry", numeric: true, cell: (p) => formatPrice(p.avg_price, v?.instrument.price_decimals) },
@@ -80,7 +81,7 @@ export function Desk({ query, active, onStart }: { query: Query<SessionView>; ac
           {v.meta.bars_total != null && !blind && <Progress label="Replay progress" value={v.meta.bars_done / Math.max(1, v.meta.bars_total)} />}
           <div className={s.stats}>
             <Stat size="sm" label="Equity" value={money(v.account.equity_micros)} />
-            <Stat size="sm" label="Today" value={money(v.account.day_pnl_micros, true)} loss={v.account.day_pnl_micros < 0} note={`${v.account.trades_today} ${v.account.trades_today === 1 ? "trade" : "trades"}`} />
+            <Stat size="sm" label="Today" value={money(v.account.day_pnl_micros, true)} loss={v.account.day_pnl_micros < 0} note={`${v.account.trades_today} ${v.account.trades_today === 1 ? "trade" : "trades"}${v.positions.length > 0 ? ", open result counted" : ""}`} />
             <Stat size="sm" label="Open risk" value={money(v.account.open_risk_micros)} note="if every stop is hit" />
             <Stat size="sm" label="Below the peak" value={money(-v.account.drawdown_micros)} loss={v.account.drawdown_micros > 0} note={`${v.account.drawdown_pct.toFixed(1)}%`} />
           </div>

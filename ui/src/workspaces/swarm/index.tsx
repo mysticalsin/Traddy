@@ -12,7 +12,7 @@ import { Scorecard } from "./Scorecard";
 import s from "./swarm.module.css";
 
 /** How many past reviews to list. */
-const HISTORY = 200;
+const HISTORY = 100;
 
 export default function Swarm() {
   const zone = useDisplayZone();
@@ -171,7 +171,7 @@ export default function Swarm() {
             ) : (
               <OnTheTable session={session} zone={zone} />
             )}
-            {list.length > 0 && <PastHearings reviews={list} current={current?.id ?? null} onPick={pick} sessions={all} instruments={instruments.data ?? []} zone={zone} />}
+            {list.length > 0 && <PastHearings limit={HISTORY} reviews={list} current={current?.id ?? null} onPick={pick} sessions={all} instruments={instruments.data ?? []} zone={zone} />}
           </div>
         </Panels>
       )}

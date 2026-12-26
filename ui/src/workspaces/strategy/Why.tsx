@@ -10,6 +10,7 @@ import { cx } from "@/lib/cx";
 import { formatDateTime, formatPrice } from "@/lib/format";
 import type { Held } from "./live";
 import s from "./Why.module.css";
+import { Empty } from "./States";
 
 /** Every rule at one bar: whether it held and the numbers behind the answer, long beside short. */
 export function Why({
@@ -35,7 +36,7 @@ export function Why({
 }) {
   if (at === null)
     return (
-      <EmptyState
+      <Empty
         title="Pick a bar"
         reason="Click any bar on the chart, or move along it with the arrow keys and press Enter. Each rule then says whether it held, and why."
         action={<Button onClick={() => onAsk(dataset.to)}>Ask about the last bar</Button>}
@@ -47,7 +48,7 @@ export function Why({
   return (
     <div className={s.root}>
       <div className={s.head}>
-        <div className={s.verdict} role="status">
+        <div className={cx(s.verdict, held.updating && s.old)} role="status">
           {reports && (
             <StatusWord
               size="sm"
@@ -74,7 +75,7 @@ export function Why({
         <SkeletonLines lines={5} />
       ) : (
         <>
-          <table className={s.table} aria-busy={held.updating}>
+          <table className={cx(s.table, held.updating && s.old)} aria-busy={held.updating}>
             <caption className="visually-hidden">Rules at the close of {formatDateTime(seen, zone)}</caption>
             <thead>
               <tr>
@@ -95,7 +96,7 @@ export function Why({
               ))}
             </tbody>
           </table>
-          {seen !== at && <p className={s.note}>The last bar closed by then ended at {formatDateTime(seen, zone)}.</p>}
+          {seen !== at && !held.updating && <p className={s.note}>The last bar closed by then ended at {formatDateTime(seen, zone)}.</p>}
         </>
       )}
     </div>

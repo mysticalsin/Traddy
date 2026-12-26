@@ -54,7 +54,19 @@ function Opening({ g, onReview, onOpen }: { g: Groups; onReview: () => void; onO
   );
 }
 
-function RuleRow({ card, n, all, onOpen, onActive }: { card: RuleCard; n?: number; all: readonly RuleCard[]; onOpen: (id: string) => void; onActive: (id: string | null) => void }) {
+function RuleRow({
+  card,
+  n,
+  all,
+  onOpen,
+  onActive,
+}: {
+  card: RuleCard;
+  n?: number;
+  all: readonly RuleCard[];
+  onOpen: (id: string) => void;
+  onActive: (id: string | null) => void;
+}) {
   const scene = useMemo(() => scenesFor(card.id, numbers([...all.filter((c) => c.id !== card.id), card]))[0], [all, card]);
   const cited = card.evidence.filter(isExact).length;
   return (
@@ -80,7 +92,13 @@ function RuleRow({ card, n, all, onOpen, onActive }: { card: RuleCard; n?: numbe
       <span className={s.rowState}>
         <StatusLabel status={card.status} />
         <span className={s.rowNote}>
-          {card.contradicts.length > 0 ? <span className={s.warn}>{plural(card.contradicts.length, "contradiction")}</span> : cited > 0 ? plural(cited, "exact quote") : "No source quoted"}
+          {card.contradicts.length > 0 ? (
+            <span className={s.warn}>{plural(card.contradicts.length, "contradiction")}</span>
+          ) : cited > 0 ? (
+            plural(cited, "exact quote")
+          ) : (
+            "No source quoted"
+          )}
         </span>
       </span>
     </li>
@@ -103,7 +121,12 @@ function Section({ title, note, children }: { title: string; note: ReactNode; ch
 export function RulesTab({ cards, onOpen, onReview, onRead }: { cards: Query<RuleCard[]>; onOpen: (id: string) => void; onReview: () => void; onRead: () => void }) {
   const [active, setActive] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  if (cards.error && !cards.data) return <ErrorState title="The rule cards could not be read" detail={errorText(cards.error)} onRetry={cards.refetch} />;
+  if (cards.error && !cards.data)
+    return (
+      <div className={s.pad}>
+        <ErrorState title="The rule cards could not be read" detail={errorText(cards.error)} onRetry={cards.refetch} />
+      </div>
+    );
   if (!cards.data)
     return (
       <div className={s.loading} aria-busy="true">
@@ -142,9 +165,7 @@ export function RulesTab({ cards, onOpen, onReview, onRead }: { cards: Query<Rul
       )}
       <Section
         title="Other rules"
-        note={
-          g.others.length > 8 ? <SearchInput label="Filter other rules" placeholder="Filter" value={query} onChange={setQuery} /> : "Nothing in the engine waits for these"
-        }
+        note={g.others.length > 8 ? <SearchInput label="Filter other rules" placeholder="Filter" value={query} onChange={setQuery} /> : "Nothing in the engine waits for these"}
       >
         <ul className={s.rows}>{others.map((c) => row(c))}</ul>
         <p className={s.sectionFoot}>

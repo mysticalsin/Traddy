@@ -2,7 +2,7 @@
 //! through `rpc::respond`, which is what users reach.
 #![allow(dead_code)]
 use serde_json::{Value, json};
-use traddy_app::{App, Ctx, HostServices, MemStore, NoServices, Store, rpc};
+use traddy_app::{App, Ctx, HostServices, MemStore, NoServices, rpc};
 use traddy_domain::*;
 
 /// Friday 25 December 2026, noon UTC.

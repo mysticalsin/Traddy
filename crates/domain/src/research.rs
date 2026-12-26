@@ -130,6 +130,9 @@ dto! {
         pub profit_factor: Option<f64>,
         pub max_drawdown_pct: f64,
         pub validation_r: Option<f64>,
+        /// Trades behind `validation_r`.
+        #[serde(default)]
+        pub validation_n: Option<u32>,
     }
 
     pub struct SweepResult {

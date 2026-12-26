@@ -24,11 +24,14 @@ const NEEDS_SETTINGS: ReadonlySet<SectionId> = new Set(["limits", "paper", "disp
 
 export default function Preferences() {
   const [section, setSection] = useState<SectionId>(() => sectionFrom(readStored("preferences:section", "limits")) ?? "limits");
+  /** The kind of entry another section asked to see. */
+  const [auditKind, setAuditKind] = useState<string>();
   const settings = useQuery("settings.get", {});
   const status = useQuery("system.status", {});
   const drafts = useDraftKeys();
 
-  const open = (id: SectionId) => {
+  const open = (id: SectionId, kind?: string) => {
+    setAuditKind(kind);
     setSection(id);
     writeStored("preferences:section", id);
   };
@@ -65,7 +68,7 @@ export default function Preferences() {
       <div className={s.layout}>
         <nav className={s.nav} aria-label="Preference sections">
           <div className={s.pick}>
-            <Select label="Section" value={section} onChange={open} options={SECTIONS.map((x) => ({ value: x.id, label: `${x.label}${note(x.id) ? ` (${note(x.id)?.text.toLowerCase()})` : ""}` }))} />
+            <Select label="Section" value={section} onChange={(id) => open(id)} options={SECTIONS.map((x) => ({ value: x.id, label: `${x.label}${note(x.id) ? ` (${note(x.id)?.text.toLowerCase()})` : ""}` }))} />
           </div>
           <ul className={s.list}>
             {SECTIONS.map((x) => {
@@ -81,7 +84,7 @@ export default function Preferences() {
             })}
           </ul>
         </nav>
-        <div className={s.pane} key={section}>
+        <div className={s.pane} key={`${section} ${auditKind ?? ""}`}>
           {NEEDS_SETTINGS.has(section) && !settings.data ? (
             <div className={s.waiting}>
               {settings.error ? <ErrorState title="Your preferences could not be read" detail={errorText(settings.error)} onRetry={settings.refetch} /> : <SkeletonLines lines={8} />}
@@ -92,8 +95,8 @@ export default function Preferences() {
               {section === "paper" && settings.data && <Paper settings={settings.data} />}
               {section === "display" && settings.data && <Display settings={settings.data} />}
               {section === "models" && <Models host={host} />}
-              {section === "tools" && <Tools host={host} />}
-              {section === "audit" && <Audit />}
+              {section === "tools" && <Tools host={host} onAudit={(kind) => open("audit", kind)} />}
+              {section === "audit" && <Audit startKind={auditKind} />}
               {section === "data" && <DataBackup />}
               {section === "performance" && <Performance />}
               {section === "about" && <About status={status.data} />}

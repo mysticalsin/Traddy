@@ -1,4 +1,4 @@
-import type { JudgeOutcome, ReviewerRole, SessionMeta, Vote } from "@/api";
+import type { JudgeOutcome, ReviewerRole, Vote } from "@/api";
 
 /** Seats keep this order everywhere, so a glance at the bench always reads the same way. */
 export const ROLES: readonly ReviewerRole[] = ["bull", "bear", "wave", "fundamental", "confluence", "statistician", "skeptic", "risk"];
@@ -18,6 +18,6 @@ export const VOTE: Record<Vote, string> = { support: "For", oppose: "Against", a
 export const OUTCOME: Record<JudgeOutcome, string> = { proceed: "Proceed", wait: "Wait", reject: "Reject" };
 
 /** A blind practice session hides its market and dates until it ends, so nothing here may name them. */
-export const isBlind = (s: SessionMeta | undefined): boolean => Boolean(s?.config.blind && s.status !== "finished");
+export { isHidden as isBlind } from "@/lib/session";
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;

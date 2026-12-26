@@ -13,6 +13,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--side);
   gap: 1px;
+  /* The dial with its note. Holding the height keeps the page still while it loads. */
+  min-height: 449px;
   /* The gap shows this line, as between panels. */
   background: var(--line);
 }
@@ -422,7 +424,8 @@
     padding: var(--sp-4);
   }
   .word {
-    font-size: calc(var(--fs-64) * 1.25);
+    /* The longest answer, "Stopped.", has to fit the width of a phone. */
+    font-size: min(calc(var(--fs-64) * 1.25), 18.5cqi);
   }
   .phrase {
     font-size: calc(var(--fs-40) * 1.1);

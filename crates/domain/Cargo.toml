@@ -8,9 +8,17 @@ publish.workspace = true
 description = "Types shared by the Traddy engine, server and interface"
 
 [dependencies]
+libm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
 ts-rs.workspace = true
+
+[features]
+# Turns on the TypeScript definitions, for tests of crates that generate more of them.
+typescript = ["dep:ts-rs"]
 
 [lints]
 workspace = true

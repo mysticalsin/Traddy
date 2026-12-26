@@ -26,12 +26,16 @@ export function useRuns(spec: StrategySpec, datasetId: string | null, blocked: b
 
   const signals = useQuery("strategy.signals", params, { enabled, live: false });
   const quick = useQuery("strategy.quick", params, { enabled: enabled && !signals.loading, live: false });
-  const trace = useQuery("strategy.trace", { ...params, at }, { enabled: enabled && at !== null, live: false });
+  // Moving from bar to bar asks about the bar one stops at, not about every bar on the way.
+  const [tracing, setTracing] = useState(false);
+  const bar = usePaced(at, 80, tracing);
+  const trace = useQuery("strategy.trace", { ...params, at: bar }, { enabled: enabled && bar !== null, live: false });
+  useEffect(() => setTracing(trace.fetching), [trace.fetching]);
   const running = enabled && (signals.fetching || quick.fetching);
   useEffect(() => setBusy(running), [running]);
 
   const waiting = text !== paced || running;
-  const held = useHeld(trace, text !== paced, `${scope}:${at}`);
+  const held = useHeld(trace, text !== paced || bar !== at, scope);
   const reports = at === null ? undefined : held.data;
   const marks = useMemo(() => {
     if (!reports) return null;

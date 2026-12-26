@@ -55,7 +55,7 @@ function Form({
           options={policies.map((p) => ({ value: p.id, label: policyName(p) }))}
         />
       </Field>
-      <div className={s.pair}>
+      <div className={s.pairWide}>
         <Field label="Starting balance" hint={size && size !== draft.starting_balance_micros ? `The rules say ${money(size)}.` : undefined}>
           <NumberInput
             value={draft.starting_balance_micros > 0 ? draft.starting_balance_micros / MICROS : null}

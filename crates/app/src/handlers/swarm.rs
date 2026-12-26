@@ -1,5 +1,6 @@
 use crate::params::*;
 use crate::{App, Ctx};
+use std::collections::HashSet;
 use traddy_domain::*;
 use traddy_swarm::Case;
 
@@ -41,37 +42,40 @@ impl Facts {
 }
 
 /// The facts at the session's clock, and the proposal they are about when one is waiting.
-fn gather(app: &mut App, ctx: &Ctx, session_id: &str) -> ApiResult<(Facts, Option<String>)> {
+fn gather(app: &mut App, ctx: &Ctx, session_id: &str) -> ApiResult<(Facts, Option<Proposal>)> {
     let view = super::desk::get(app, ctx, IdParams { id: session_id.into() })?;
-    let clock = view.meta.clock;
     let proposal = view.proposals.iter().filter(|p| p.status == ProposalStatus::Pending).max_by_key(|p| p.created_at).cloned();
     let direction = proposal.as_ref().map(|p| p.direction).or(view.market.wave.direction);
-    // A blind session shows a disguised market. Its real name is used for looking things up and never passed on.
+    // A blind session shows a disguised market and moved dates. The real ones are used for looking things up and
+    // never passed on.
     let stored: SessionMeta = app.need("sessions", "session", session_id)?;
-    let blind = stored.config.blind;
+    let blind = stored.veiled();
     let ask = RecallParams {
         query: direction.map_or("wave", |d| if d == Direction::Long { "long wave" } else { "short wave" }).into(),
         banks: Some(vec![Bank::WaveExamples, Bank::Counterexamples, Bank::PaperTrades, Bank::RejectedSetups]),
-        as_of: Some(clock),
+        as_of: Some(stored.clock),
         instrument_id: Some(stored.instrument_id.clone()),
         market_session: Some(view.market.session.name),
         regime: Some(view.market.volatility.regime),
         direction,
         limit: Some(40),
     };
-    let mut precedents = app.memory()?.recall(&ask, "precedents", clock).hits;
+    let mut precedents = app.memory()?.recall(&ask, "precedents", stored.clock).hits;
     let mut beliefs: Vec<NewsHypothesis> = app.all("beliefs")?;
     beliefs.retain(|b| b.instrument_id == stored.instrument_id && !blind);
     if blind {
+        let shift = view.meta.clock - stored.clock;
         for h in &mut precedents {
             h.item.instrument_id = None;
             h.item.text = "A past case.".into();
             h.item.source_ref = None;
             h.item.tags.clear();
+            h.item.known_at += shift;
+            h.item.outcome_known_at = h.item.outcome_known_at.map(|t| t + shift);
         }
     }
     let facts = Facts {
-        at: clock,
+        at: view.meta.clock,
         instrument: view.instrument,
         market: view.market,
         direction,
@@ -82,22 +86,55 @@ fn gather(app: &mut App, ctx: &Ctx, session_id: &str) -> ApiResult<(Facts, Optio
         precedents,
         beliefs,
     };
-    Ok((facts, proposal.map(|p| p.id)))
+    Ok((facts, proposal))
 }
 
-/// The facts behind a stored review. Reviews made elsewhere have none stored, but their session may still stand at
+/// The review as it may be shown. The desk stores the reviews of its own proposals with real names and dates, so
+/// for a blind session its disguised copy is used. `None` when there is no such copy any more.
+pub(crate) fn shown(app: &mut App, ctx: &Ctx, r: SwarmReview) -> ApiResult<Option<SwarmReview>> {
+    let (Some(session), Some(_)) = (&r.session_id, &r.proposal_id) else { return Ok(Some(r)) };
+    let blind = app.load::<SessionMeta>("sessions", session)?.is_some_and(|s| s.veiled());
+    if !blind || !r.id.contains("-proposal-") {
+        return Ok(Some(r));
+    }
+    let view = super::desk::get(app, ctx, IdParams { id: session.clone() })?;
+    let copy = view.proposals.into_iter().filter_map(|p| p.review).find(|c| c.id == r.id);
+    Ok(copy.map(|mut c| {
+        c.created_at = r.created_at;
+        c.opinions.extend(r.opinions.into_iter().filter(|o| o.advisory));
+        c
+    }))
+}
+
+/// The facts behind a stored review. The desk's own reviews have none stored, but their session may still stand at
 /// the same instant.
-pub(crate) fn facts_of(app: &mut App, ctx: &Ctx, review: &SwarmReview) -> ApiResult<Facts> {
+pub(crate) fn facts_of(app: &mut App, ctx: &Ctx, review: SwarmReview) -> ApiResult<Facts> {
     if let Some(f) = app.load::<Facts>("review_facts", &review.id)? {
         return Ok(f);
     }
-    if let Some(session) = &review.session_id {
+    if let Some(review) = shown(app, ctx, review)?
+        && let Some(session) = &review.session_id
+    {
         let (facts, _) = gather(app, ctx, session)?;
-        if facts.at == review.at {
+        if facts.at == review.at && facts.direction == review.direction {
             return Ok(facts);
         }
     }
     Err(ApiError::unavailable("The market has moved on since this review, and its facts are not kept any more.").hint("Run a new review, then ask."))
+}
+
+/// Facts are large, so only those of the newest reviews stay.
+fn keep_facts(app: &mut App, id: &str, facts: &Facts) -> ApiResult<()> {
+    app.save("review_facts", id, facts)?;
+    let mut reviews: Vec<SwarmReview> = app.all("reviews")?;
+    reviews.sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
+    let keep: HashSet<String> = reviews.into_iter().take(KEEP_FACTS).map(|r| r.id).collect();
+    for (old, _) in app.store.list("review_facts")? {
+        if old != id && !keep.contains(&old) {
+            app.remove("review_facts", &old)?;
+        }
+    }
+    Ok(())
 }
 
 /// The same judgement of the same facts, leaving out names, save time and advice.
@@ -110,19 +147,23 @@ fn same(a: &SwarmReview, b: &SwarmReview) -> bool {
 pub fn review(app: &mut App, ctx: &Ctx, p: SwarmReviewParams) -> ApiResult<SwarmReview> {
     let (facts, proposal) = gather(app, ctx, &p.session_id)?;
     let mut review = app.measure("review", |_| traddy_swarm::review(&facts.case(), "", ctx.now));
+    // The desk already had a new proposal judged at this very moment.
+    if let Some(id) = proposal.as_ref().filter(|p| p.created_at == facts.at).and_then(|p| p.review.as_ref()).map(|r| r.id.clone())
+        && let Some(own) = app.load::<SwarmReview>("reviews", &id)?
+        && let Some(own) = shown(app, ctx, own)?
+    {
+        keep_facts(app, &id, &facts)?;
+        return Ok(own);
+    }
     review.session_id = Some(p.session_id);
-    review.proposal_id = proposal;
+    review.proposal_id = proposal.map(|p| p.id);
     // Asking twice about the same moment gives the same review, with any advice it has collected.
     if let Some(old) = app.all::<SwarmReview>("reviews")?.into_iter().find(|r| same(r, &review)) {
         return Ok(old);
     }
     review.id = app.new_id("review")?;
     app.save("reviews", &review.id, &review)?;
-    app.save("review_facts", &review.id, &facts)?;
-    let kept = app.store.list("review_facts")?;
-    for (id, _) in kept.iter().take(kept.len().saturating_sub(KEEP_FACTS)) {
-        app.remove("review_facts", id)?;
-    }
+    keep_facts(app, &review.id, &facts)?;
     let word = match review.verdict.outcome {
         JudgeOutcome::Proceed => "to proceed",
         JudgeOutcome::Wait => "to wait",
@@ -139,11 +180,15 @@ pub fn review(app: &mut App, ctx: &Ctx, p: SwarmReviewParams) -> ApiResult<Swarm
 }
 
 /// `swarm.history`: Past reviews, newest first.
-pub fn history(app: &mut App, _ctx: &Ctx, p: LimitParams) -> ApiResult<Vec<SwarmReview>> {
+pub fn history(app: &mut App, ctx: &Ctx, p: LimitParams) -> ApiResult<Vec<SwarmReview>> {
     let mut all: Vec<SwarmReview> = app.all("reviews")?;
     all.sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
     all.truncate(p.limit.unwrap_or(50).min(500) as usize);
-    Ok(all)
+    let mut out = Vec::new();
+    for r in all {
+        out.extend(shown(app, ctx, r)?);
+    }
+    Ok(out)
 }
 
 /// `swarm.evaluate`: Scores the reviewers on held-back data.

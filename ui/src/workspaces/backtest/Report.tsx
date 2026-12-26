@@ -8,12 +8,13 @@ import { cx } from "@/lib/cx";
 import { formatDateTime, formatMoney, formatR } from "@/lib/format";
 import { useHotkeys } from "@/lib/hotkeys";
 import { Checks } from "./Checks";
+import { EquityBands } from "./EquityBands";
 import { Evidence, sectionsOf } from "./Evidence";
 import { Holdout } from "./Holdout";
 import { Manifest } from "./Manifest";
 import { isOver, useRun, watch } from "./runner";
 import { Running } from "./Running";
-import { count, outOfSample, pct, span, tally, verdictOf } from "./words";
+import { count, outOfSample, pct, reproductionOf, span, tally, verdictOf } from "./words";
 import s from "./Report.module.css";
 
 /** One experiment, whatever state it is in: waiting, running, stopped or finished. */
@@ -36,7 +37,7 @@ export function Report({ id, onBack, onCompare, onRepeat }: { id: string; onBack
   const again = async () => {
     if (!done || reproduce.busy) return;
     const r = await reproduce.run({ id });
-    if (r?.reproduction) toast(r.reproduction.equal ? "Reproduced. Both runs gave the same hash." : "The second run gave a different result. See the record.", r.reproduction.equal ? "done" : "error");
+    if (r?.reproduction?.equal) toast("Reproduced. Both runs gave the same hash.", "done");
   };
   const keys = [
     { combo: "escape", label: "Back to all experiments", group: "Report", run: onBack },
@@ -123,10 +124,10 @@ function Opening({ e, reproduceError, asking, setAsking }: { e: Experiment; repr
   const t = tally(e.gate.checks);
   const facts: { label: string; value: ReactNode; note: ReactNode; loss?: boolean }[] = oos
     ? [
-        { label: "Per trade", value: formatR(r?.value), note: r ? `95% sure: ${span(r)}` : "No planned risk, so no R", loss: (r?.value ?? 0) < 0 },
-        { label: "Trades", value: oos.stats.n.toLocaleString("en-US"), note: `${pct(oos.stats.win_rate_pct)} won` },
+        { label: "Per trade", value: formatR(r?.value), note: r ? `95% interval ${span(r)}` : oos.stats.n ? "No planned risk, so no R" : "Nothing to average", loss: (r?.value ?? 0) < 0 },
+        { label: "Trades", value: oos.stats.n.toLocaleString("en-US"), note: oos.stats.n ? `${pct(oos.stats.win_rate_pct)} won` : "The rules never fired" },
         { label: "Net after costs", value: formatMoney(oos.stats.net_micros, { decimals: 0 }), note: `Costs ${formatMoney(oos.stats.costs_micros, { decimals: 0 })}`, loss: oos.stats.net_micros < 0 },
-        { label: "Deepest drawdown", value: pct(oos.stats.max_drawdown_pct, 1), note: `${count(oos.stats.max_consecutive_losses, "loss", "losses")} in a row` },
+        { label: "Deepest drawdown", value: pct(oos.stats.max_drawdown_pct, 1), note: oos.stats.max_consecutive_losses ? `Longest losing run: ${oos.stats.max_consecutive_losses}` : "No losing run" },
       ]
     : [];
   return (
@@ -159,14 +160,20 @@ function Opening({ e, reproduceError, asking, setAsking }: { e: Experiment; repr
           <figcaption className="num">Hypothesis, locked {formatDateTime(e.created_at, zone)}, before the run</figcaption>
         </figure>
         {e.status === "done" && <Holdout e={e} zone={zone} asking={asking} setAsking={setAsking} />}
+        {e.report && (
+          <div className={s.curve}>
+            <h3 className={s.sub}>Equity after costs{e.holdout.sealed && ". The hatched part stays unread until the holdout is opened"}</h3>
+            <EquityBands e={e} zone={zone} />
+          </div>
+        )}
         {reproduceError && (
           <p className={s.loss} role="alert">
             It could not be run again. {reproduceError}
           </p>
         )}
         {e.reproduction && (
-          <p className={cx(s.note, !e.reproduction.equal && s.loss)}>
-            {e.reproduction.equal ? "Reproduced" : "Not reproduced: the second run gave a different hash"}, {formatDateTime(e.reproduction.at, zone)}. The hashes are in the record below.
+          <p className={e.reproduction.equal ? s.note : s.loss} role="status">
+            {reproductionOf(e.reproduction)}. {formatDateTime(e.reproduction.at, zone)}. The hashes are in the record below.
           </p>
         )}
         {e.gate.status === "promoted" && (
@@ -222,7 +229,9 @@ function Contents({ sections }: { sections: ReadonlyArray<{ id: string; label: s
           aria-current={x.id === at ? "true" : undefined}
           onClick={() => {
             const target = document.getElementById(x.id);
-            target?.scrollIntoView({ block: "start" });
+            const body = document.getElementById("verdict")?.parentElement;
+            // Only the report scrolls. scrollIntoView would move the whole workstation along with it.
+            if (target && body) body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top;
             target?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
           }}
         >

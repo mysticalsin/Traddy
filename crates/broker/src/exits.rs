@@ -110,6 +110,7 @@ impl PaperBroker {
             }
         }
         let net = b.gross.saturating_sub(b.commission);
+        let asked = &self.orders[b.entry_order];
         let in_r = |x: i64| b.risk.filter(|r| *r > 0).map(|r| tidy(x as f64 / r as f64));
         events.push(BrokerEvent::Closed(Box::new(Trade {
             id: b.id.clone(),
@@ -143,7 +144,8 @@ impl PaperBroker {
             evidence_score: None,
             news_minutes: None,
             proposal_id: p.proposal_id,
-            plan: None,
+            // What was asked for before the entry, whatever was changed later.
+            plan: Some(TradePlan { entry: asked.price, stop: asked.stop_loss, target: asked.take_profit, qty: Some(asked.qty), reason: asked.note.clone().unwrap_or_default() }),
             tags: Vec::new(),
             mistakes: Vec::new(),
             note: String::new(),

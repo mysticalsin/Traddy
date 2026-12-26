@@ -68,7 +68,7 @@
   font-size: var(--fs-12);
 }
 .lower {
-  flex: 0 0 292px;
+  flex: 0 0 280px;
   overflow: auto;
 }
 @container workspace (max-width: 860px) {

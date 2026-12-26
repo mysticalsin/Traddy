@@ -36,15 +36,17 @@ fn a_new_trader_is_told_what_to_do_in_order() {
     for (n, id) in ["icc.swing", "icc.indication", "icc.correction", "icc.continuation", "icc.invalidation", "icc.expiry"].into_iter().enumerate() {
         let s = t.ok("system.status", json!({}));
         assert!(item(&s, "rules")["detail"].as_str().unwrap().contains(&format!("{} of 6", 6 - n)), "{}", item(&s, "rules"));
-        let card = t.app.store_mut().get("cards", id).unwrap().unwrap().replace("\"draft\"", "\"approved\"");
-        t.app.store_mut().put("cards", id, &card).unwrap();
-        t.ok("library.cards", json!({}));
+        for reviewer in ["A", "B"] {
+            t.ok("library.review", json!({ "id": id, "reviewer": reviewer, "verdict": "agree", "note": "Checked against the charts." }));
+        }
+        t.ok("library.decide", json!({ "id": id, "approve": true, "note": "Good." }));
     }
     t.put_session("s1", &d, d.to, |_| {});
     let s = t.ok("system.status", json!({}));
-    for id in ["data", "instrument", "limits", "session"] {
+    for id in ["data", "instrument", "limits", "rules", "session"] {
         assert_eq!(item(&s, id)["done"], true, "{id}");
     }
+    assert_eq!(s["ready"], true, "the calendar only helps");
     assert_eq!(s["datasets"], 1);
     assert_eq!(s["audit_events"].as_u64().unwrap() as usize, t.log().len());
 }

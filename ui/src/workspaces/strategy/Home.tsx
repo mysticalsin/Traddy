@@ -23,7 +23,7 @@ const COLUMNS: Column<Row>[] = [
   { key: "version", header: "Version", numeric: true, width: 74, value: (r) => r.spec.version, cell: (r) => r.spec.version },
   { key: "tf", header: "Bars", width: 74, grow: 0, value: (r) => r.spec.base_tf, cell: (r) => TF_LABEL[r.spec.base_tf] },
   { key: "tested", header: "Tested", width: 132, grow: 1, value: (r) => r.tests?.length ?? null, cell: (r) => (r.tests === null ? "–" : r.tests.length === 0 ? <span className={s.quiet}>Not yet</span> : r.tests.length === 1 ? "1 experiment" : `${r.tests.length} experiments`) },
-  { key: "changed", header: "Last change", width: 112, grow: 0, value: (r) => r.spec.updated_at, cell: (r) => formatRelative(r.spec.updated_at, r.now) },
+  { key: "changed", header: "Last change", width: 112, grow: 0, value: (r) => r.spec.updated_at, cell: (r) => formatRelative(r.spec.updated_at, Math.max(r.now, r.spec.updated_at)) },
 ];
 
 /** Every strategy, and four ways to begin one. */
@@ -89,7 +89,7 @@ export function Home({ onOpen, onDescribe }: { onOpen: (saved: StrategySpec | nu
               <ul>
                 {templates.data.map((t) => (
                   <li key={t.id}>
-                    <button type="button" className={s.template} onClick={() => start(asNew(t))}>
+                    <button type="button" className={s.template} onClick={() => start(asNew(t, list.data?.some((x) => x.name === t.name) ? `${t.name}, copy` : t.name))}>
                       <span className={s.templateName}>
                         {t.name}
                         <span className="num">{TF_LABEL[t.base_tf]}</span>

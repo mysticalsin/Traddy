@@ -79,7 +79,7 @@ export function SaveBar({ changes, what, busy, error, onSave, onDiscard }: { cha
       <Failure title={`The ${what} were not saved`} error={error} />
       <ul className={s.changes} tabIndex={0} aria-label="What will change">
         {changes.map((c) => (
-          <li key={c.label}>
+          <li key={c.label} className={c.from.length + c.to.length > 48 ? s.changeLong : undefined}>
             <span className={s.quiet}>{c.label}</span>
             <span className={cx(s.changeValues, "num")}>
               <span className={s.quiet}>{c.from}</span>

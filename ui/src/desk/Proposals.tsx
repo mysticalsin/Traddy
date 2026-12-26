@@ -55,14 +55,14 @@ function Card({ p, desk, instrument: i, currency, meta }: { p: Proposal; desk: D
   return (
     <article className={s.card} aria-label={`Paper proposal, ${long ? "buy" : "sell"} ${i.symbol}`}>
       <header className={s.head}>
-        <h3>
+        <h2>
           {long ? "Buy" : "Sell"} {formatQuantity(p.qty, 4)} {i.qty_label}
-        </h3>
+        </h2>
         <Tag tone={p.status === "blocked" ? "danger" : "strong"}>{PROPOSAL[p.status]}</Tag>
       </header>
       {p.status === "pending" && (
         <p className={cx(s.expiry, "num")}>
-          Expires {formatTime(p.expires_at, zone)} {zoneName(zone, p.expires_at)}, in {formatDuration(Math.max(0, p.expires_at - meta.clock))} on the session clock
+          Expires {formatTime(p.expires_at, zone)} {zoneName(zone, p.expires_at)}, in {formatDuration(Math.max(0, p.expires_at - meta.clock)).replace(" 00s", "")} on the session clock
         </p>
       )}
       <Ladder p={p} price={price} />
@@ -149,15 +149,17 @@ function Ladder({ p, price }: { p: Proposal; price: (v: number) => string }) {
   ].sort((a, b) => b.v - a.v);
   const top = rows[0]!.v;
   const span = top - rows[2]!.v || 1;
-  const middle = ((top - rows[1]!.v) / span) * 100;
+  // Drawn to scale, except that the entry keeps enough room for its label.
+  const middle = Math.min(77, Math.max(23, ((top - rows[1]!.v) / span) * 100));
+  const at = [0, middle, 100];
   return (
     <div className={cx(s.ladder, "num")}>
       <svg viewBox="0 0 9 100" preserveAspectRatio="none" aria-hidden>
         <path d={`M4.5 0V100M0 0H9M0 ${middle}H9M0 100H9`} vectorEffect="non-scaling-stroke" />
       </svg>
       <dl>
-        {rows.map((r) => (
-          <div key={r.k}>
+        {rows.map((r, n) => (
+          <div key={r.k} style={{ top: `${at[n]}%` }}>
             <dt>{r.k}</dt>
             <dd>{price(r.v)}</dd>
           </div>

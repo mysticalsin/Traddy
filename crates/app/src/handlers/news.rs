@@ -13,7 +13,8 @@ fn as_of(app: &App, ctx: &Ctx) -> ApiResult<Ms> {
         None => None,
     };
     let replay = active.filter(|s| s.kind == SessionKind::Replay && s.status == SessionStatus::Active);
-    Ok(replay.map_or(ctx.now, |s| s.clock.min(ctx.now)))
+    // In a blind replay the last release with a result would give the hidden date away, so no results are shown.
+    Ok(replay.map_or(ctx.now, |s| if s.config.blind { 0 } else { s.clock.min(ctx.now) }))
 }
 
 /// `news.calendar`: Releases with first-published values.

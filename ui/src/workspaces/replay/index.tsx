@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { useAction } from "@/api";
 import { Tabs, Workspace } from "@/kit";
 import { useHandoff } from "@/lib/handoff";
 import { useStored } from "@/lib/storage";
@@ -28,12 +29,15 @@ export default function Replay() {
   const [kind, setKind] = useState<KindId>("mixed");
   const [creating, setCreating] = useState<{ datasetId?: string } | null>(null);
 
+  const { run: activate } = useAction("session.activate");
   const openSession = useCallback(
     (sessionId: string) => {
       setCreating(null);
       setPlace({ tab: "sessions", sessionId });
+      // The top bar shows the session on screen.
+      void activate({ id: sessionId });
     },
-    [setPlace],
+    [setPlace, activate],
   );
   const toSessions = useCallback(() => setPlace({ tab: "sessions" }), [setPlace]);
   const openDrill = useCallback((drillId: string) => setPlace({ tab: "practice", drillId }), [setPlace]);

@@ -43,7 +43,7 @@ impl Rng {
     pub fn normal(&mut self) -> f64 {
         let u = 1.0 - self.f64();
         let v = self.f64();
-        (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
+        (-2.0 * crate::math::ln(u)).sqrt() * crate::math::cos(std::f64::consts::TAU * v)
     }
 
     /// An independent stream for a named sub-task.

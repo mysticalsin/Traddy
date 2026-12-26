@@ -1,5 +1,6 @@
 //! What a computer can do that a browser cannot: read a live file, find programs, tell the time precisely.
 use crate::programs::Programs;
+use crate::store::Trouble;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -15,6 +16,9 @@ pub struct Services {
     /// The port alerts arrive on. Empty when no server is running.
     pub port: Option<u16>,
     pub start: Instant,
+    /// Where the data is, in a sentence.
+    pub place: String,
+    pub trouble: Trouble,
 }
 
 impl HostServices for Services {
@@ -29,6 +33,12 @@ impl HostServices for Services {
     }
     fn micros(&self) -> Option<u64> {
         Some(self.start.elapsed().as_micros() as u64)
+    }
+    fn storage(&self) -> (bool, String) {
+        match &*self.trouble.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some(why) => (false, why.clone()),
+            None => (true, self.place.clone()),
+        }
     }
 }
 
@@ -69,9 +79,8 @@ fn read_feed(path: &Path, offset: u64) -> ApiResult<(String, u64)> {
         bytes.truncate(e.valid_up_to());
     }
     let next = start + bytes.len() as u64;
-    let text = String::from_utf8(bytes).map_err(|_| not_text())?;
-    let text = if start == 0 { text.trim_start_matches('\u{feff}').to_string() } else { text };
-    Ok((text, next))
+    // Exactly the bytes from `start` to `next`: a shorter text tells the application that the file began again.
+    Ok((String::from_utf8(bytes).map_err(|_| not_text())?, next))
 }
 
 #[cfg(test)]
@@ -86,7 +95,7 @@ mod tests {
         let p = d.path().join("live.csv");
         std::fs::write(&p, "\u{feff}a,1\n").unwrap();
         let (text, at) = read_feed(&p, 0).unwrap();
-        assert_eq!((text.as_str(), at), ("a,1\n", 7));
+        assert_eq!((text.as_str(), at), ("\u{feff}a,1\n", 7));
         assert_eq!(read_feed(&p, at).unwrap(), (String::new(), 7));
         let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
         f.write_all(b"b,2\nc,\xc3").unwrap(); // half of an é

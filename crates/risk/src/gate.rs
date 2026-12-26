@@ -28,7 +28,7 @@ fn count(n: u32, one: &str, many: &str) -> String {
 /// `value` against a limit in micros. `what` starts the sentence.
 fn money_check(what: &str, value: Option<i64>, limit: Option<i64>, unknown: &str) -> Found {
     let mut f = match (value, limit) {
-        (_, None) => say(Missing, format!("No limit is set for: {}. Set one before trading.", what.to_lowercase())),
+        (_, None) => say(Missing, format!("No limit is set for: {}. Set one before trading.", what.to_lowercase().trim_end_matches(','))),
         (None, _) => say(Fail, unknown),
         (Some(v), Some(l)) if v > l => say(Fail, format!("{what} would be {}, above the limit of {}.", dollars(v), dollars(l))),
         (Some(v), Some(l)) => say(Pass, format!("{what} would be {}, within the limit of {}.", dollars(v), dollars(l))),

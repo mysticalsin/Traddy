@@ -1,4 +1,5 @@
 .canvas {
+  position: relative;
   overflow: hidden;
   min-width: 0;
 }
@@ -54,4 +55,9 @@
 }
 .markerOn .name {
   fill: var(--ink);
+}
+.from {
+  position: absolute;
+  top: var(--sp-3);
+  left: var(--sp-3);
 }

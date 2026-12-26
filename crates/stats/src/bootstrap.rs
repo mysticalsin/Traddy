@@ -8,7 +8,7 @@ const DRAW_BUDGET: usize = 4_000_000;
 
 /// Customary block length, the cube root of the sample size: long enough to keep short streaks together.
 pub fn block_length(n: usize) -> usize {
-    ((n as f64).cbrt().ceil() as usize).max(1)
+    (math::cbrt(n as f64).ceil() as usize).max(1)
 }
 
 /// Means of resampled series, in draw order. Blocks start anywhere and wrap around, so every value is equally

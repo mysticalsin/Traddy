@@ -45,11 +45,23 @@ function Quote({ cite, doc, onOpen }: { cite: Citation; doc: DocumentSummary | u
   );
 }
 
-export function Evidence({ evidence, documents, onOpen, onRead }: { evidence: Citation[]; documents: DocumentSummary[] | undefined; onOpen: (documentId: string, passageId: string | null) => void; onRead: () => void }) {
+export function Evidence({
+  evidence,
+  documents,
+  onOpen,
+  onRead,
+}: {
+  evidence: Citation[];
+  documents: DocumentSummary[] | undefined;
+  onOpen: (documentId: string, passageId: string | null) => void;
+  onRead: () => void;
+}) {
   if (evidence.length === 0)
     return (
       <>
-        <p className={s.muted}>No source is quoted, so this is an engineering rule and not something you were taught. To add a quote, open a document and choose “Add to a rule” beside the passage.</p>
+        <p className={s.muted}>
+          No source is quoted, so this is an engineering rule and not something you were taught. To add a quote, open a document and choose “Add to a rule” beside the passage.
+        </p>
         <div className={s.citeActions}>
           <Button size="sm" variant="quiet" onClick={onRead}>
             Open documents

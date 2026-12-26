@@ -285,3 +285,10 @@ impl Default for SessionConfig {
         }
     }
 }
+
+impl SessionMeta {
+    /// Whether the market and the dates are still a secret. Finishing a blind session reveals them.
+    pub fn veiled(&self) -> bool {
+        self.config.blind && self.status != SessionStatus::Finished
+    }
+}

@@ -16,8 +16,7 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use traddy_app::rpc;
-use traddy_domain::{Actor, ApiError, ApiResult};
+use traddy_domain::{ApiError, ApiResult};
 
 const MAX_BODY: usize = 96 << 20;
 const MAX_ALERT: usize = 32 << 10;
@@ -53,7 +52,7 @@ pub fn listen(port: u16) -> ApiResult<TcpListener> {
     })
 }
 
-/// Serves until Ctrl-C or a stop signal, then lets running work finish.
+/// Serves until it is asked to stop, then lets running work finish.
 pub fn serve(listener: TcpListener, web: Web, data: &DataDir) -> ApiResult<()> {
     let failed = |e: std::io::Error| ApiError::internal(format!("The web server stopped: {e}."));
     let host = web.host.clone();
@@ -107,11 +106,15 @@ async fn tick(host: Arc<Host>) {
     }
 }
 
+/// Ctrl-C, a stop signal, or the terminal window being closed.
 async fn asked_to_stop() {
     #[cfg(unix)]
-    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-        tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
-        return;
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let (Ok(mut term), Ok(mut hangup)) = (signal(SignalKind::terminate()), signal(SignalKind::hangup())) {
+            tokio::select! { _ = term.recv() => {}, _ = hangup.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+            return;
+        }
     }
     let _ = tokio::signal::ctrl_c().await;
 }

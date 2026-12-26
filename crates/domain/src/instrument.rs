@@ -82,7 +82,7 @@ impl Instrument {
         (qty / self.qty_step + 1e-6).floor() as i64
     }
     pub fn to_qty(&self, steps: i64) -> f64 {
-        let decimals = (-self.qty_step.log10()).ceil().max(0.0) as i32;
+        let decimals = (-crate::math::log10(self.qty_step)).ceil().max(0.0) as i32;
         let k = 10f64.powi(decimals);
         (steps as f64 * self.qty_step * k).round() / k
     }

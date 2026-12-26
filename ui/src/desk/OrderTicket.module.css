@@ -26,7 +26,6 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-height: 100%;
 }
 .head {
   flex: none;
@@ -119,6 +118,22 @@
   display: flex;
   gap: var(--sp-2);
 }
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 .bad {
   color: var(--danger);
+}
+/* A phone has no keys to press. */
+@container workspace (max-width: 560px) {
+  .idle kbd {
+    display: none;
+  }
 }

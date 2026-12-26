@@ -58,6 +58,7 @@ export function Impact({
     return (names.data ?? []).filter((n) => !t || n.title.toLowerCase().includes(t) || n.currency.toLowerCase() === t).sort((a, b) => IMPACT_LEVEL[b.impact] - IMPACT_LEVEL[a.impact] || b.n - a.n);
   }, [names.data, query]);
 
+  if (names.error) return <Panel state={panelState(names, { failed: "The releases could not be read" })} />;
   if (names.data?.length === 0 || data.data?.length === 0) {
     const noNews = names.data?.length === 0;
     return (

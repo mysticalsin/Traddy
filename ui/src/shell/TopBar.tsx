@@ -9,6 +9,7 @@ import { Button, Dialog, errorText, Field, IconButton, Kbd, ProvenanceTag, Tag, 
 import { cx } from "@/lib/cx";
 import { formatDateTime, formatDuration, formatRelative, formatTime, zoneName } from "@/lib/format";
 import { useMedia, useNow } from "@/lib/hooks";
+import { isHidden } from "@/lib/session";
 import { setTheme, useTheme } from "@/lib/theme";
 import { DialMark } from "./icons";
 import s from "./Shell.module.css";
@@ -31,7 +32,7 @@ function Session({ meta }: { meta: SessionMeta }) {
       </span>
       <span className={cx(s.clock, "num", stale && s.wide)} title={live ? "Newest bar known to the session" : "Replay clock. Everything after it is hidden."}>
         {/* A blind session hides which day it is. */}
-        {meta.config.blind ? `${formatTime(meta.clock, zone)} ${zoneName(zone, meta.clock)}, blind` : formatDateTime(meta.clock, zone)}
+        {isHidden(meta) ? `${formatTime(meta.clock, zone)} ${zoneName(zone, meta.clock)}, blind` : formatDateTime(meta.clock, zone)}
       </span>
       {meta.status !== "active" && <span className={cx(s.age, s.wide)}>{meta.status === "halted" ? "Halted" : "Finished"}</span>}
       <span className={cx(s.age, "num", stale ? s.ageStale : s.wide)}>{live ? `${stale ? "Stale, " : ""}data ${formatDuration(Math.max(0, age))} old` : "Replay, future hidden"}</span>
@@ -136,7 +137,6 @@ export function Alerts({ core, onRelease }: { core: ShellStatus; onRelease: () =
   const kill = status?.kill;
   const notes = [
     ...(error ? [`Nothing on screen is current. ${errorText(error)}`] : []),
-    ...(status && !status.storage_ok ? [`Changes cannot be saved. ${status.storage_note}`] : []),
     ...(status && !status.audit_ok ? ["The audit log failed its integrity check. Open Preferences to see where."] : []),
     ...(status?.warnings ?? []),
   ];

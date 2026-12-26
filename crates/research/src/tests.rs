@@ -571,7 +571,7 @@ fn the_gate_needs_every_check() {
     // A sweep that prefers other values is evidence for another strategy.
     let mut e = perfect();
     e.config.sweep = vec![axis("target.r", &[2.0, 3.0])];
-    let cell = |v: f64| SweepCell { values: vec![v], n: 50, net_micros: 1, expectancy_r: Some(0.1), profit_factor: None, max_drawdown_pct: 0.0, validation_r: None };
+    let cell = |v: f64| SweepCell { values: vec![v], n: 50, net_micros: 1, expectancy_r: Some(0.1), profit_factor: None, max_drawdown_pct: 0.0, validation_r: None, validation_n: None };
     let sweep = SweepResult { axes: e.config.sweep.clone(), cells: vec![cell(2.0), cell(3.0)], best: Some(0), trials: 2, adjusted_p: Some(0.01), deflated_sharpe: None, neighbour_support_pct: None, note: String::new() };
     e.report.as_mut().unwrap().sweep = Some(sweep);
     assert_eq!(gate(&e, 30).status, GateStatus::Eligible);
@@ -581,6 +581,40 @@ fn the_gate_needs_every_check() {
     let mut e = perfect();
     e.gate.status = GateStatus::Promoted;
     assert_eq!((gate(&e, 30).status, gate(&e, 0).status), (GateStatus::Promoted, GateStatus::NotEligible));
+}
+
+/// Built-in templates on a generated market: the parts fit together, waves are judged, and nothing passes.
+#[test]
+fn synthetic_markets_exercise_everything_and_never_pass() {
+    let gold = traddy_market::registry::built_in().into_iter().find(|i| i.id == "XAUUSD").unwrap();
+    let params = GenerateParams { instrument_id: gold.id.clone(), seed: 5, days: 25, start: None, name: None };
+    let bars = traddy_market::synth::generate(&params, &gold).unwrap().bars;
+    let mut data = dataset(bars, Provenance::Synthetic);
+    data.meta.instrument_id = gold.id.clone();
+    let mut signals = SignalConfig::draft();
+    signals.approved = signals.required.clone();
+    let ctx = RunContext { dataset: Arc::new(data), instrument: gold, signals, news: NewsIndex::default() };
+    let mut traded = 0;
+    for spec in traddy_strategy::templates(0) {
+        let q = quick(&ctx, &spec, &BrokerConfig::default(), BALANCE).unwrap();
+        assert!(!q.warnings.iter().any(|w| w.contains("paper broker reported")), "{}: {:?}", spec.name, q.warnings);
+        assert!(q.trades.iter().all(|t| t.r.is_none_or(|r| r > -3.0)), "{}", spec.name);
+        println!("{}: {} trades", spec.name, q.trades.len());
+        traded += u32::from(!q.trades.is_empty());
+    }
+    assert!(traded >= 3, "only {traded} templates traded");
+    let mut c = config();
+    c.strategy = traddy_strategy::templates(0).remove(0);
+    (c.costs, c.walk_forward) = (BrokerConfig::default(), None);
+    let mut e = finish(&ctx, c);
+    let r = e.report.as_ref().unwrap();
+    println!("false waves {:?}\nmissed {:?} of {}\nablation {:?}", r.false_wave_rate, r.rejected_that_would_have_won, r.rejected_setups, r.ablation.iter().map(|a| &a.name).collect::<Vec<_>>());
+    assert!(r.false_wave_rate.is_some());
+    assert!(r.warnings.iter().any(|w| w.contains("synthetic")));
+    open_holdout(&ctx, &mut e, 3).unwrap();
+    reproduce(&ctx, &mut e, 4).unwrap();
+    assert_eq!(gate(&e, 1_000).checks[0].pass, Some(false));
+    assert_eq!(gate(&e, 1_000).status, GateStatus::NotEligible);
 }
 
 #[test]

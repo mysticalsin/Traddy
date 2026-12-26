@@ -19,13 +19,21 @@ pub fn split<'a>(line: &'a str, delim: u8, out: &mut Vec<&'a str>) {
 }
 
 fn unquote(s: &str) -> &str {
+    // Most cells need no trimming at all, and the general version looks at characters one by one.
+    let edge = |b: Option<&u8>| b.is_none_or(|b| b.is_ascii_graphic() && *b != b'"');
+    if edge(s.as_bytes().first()) && edge(s.as_bytes().last()) {
+        return s;
+    }
     let t = s.trim();
-    t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(t)
+    t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(t).trim()
 }
 
 /// A finite number. A comma is a decimal mark unless the file is comma-separated; when both marks appear the
 /// last one is the decimal mark and the other separates thousands.
 pub fn parse_number(s: &str, delim: u8) -> Option<f64> {
+    if let Some(x) = plain_number(s.as_bytes(), delim) {
+        return Some(x);
+    }
     if !s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b',' | b'-' | b'+' | b'e' | b'E')) {
         return None;
     }
@@ -38,6 +46,29 @@ pub fn parse_number(s: &str, delim: u8) -> Option<f64> {
         (Some(_), None) => s.replace(',', ".").parse(),
     };
     value.ok().filter(|v| v.is_finite())
+}
+
+/// Fast path for the usual price: digits with at most one decimal mark. Up to 15 digits and the power of ten are
+/// both exact, so one division gives the same number as the full parser.
+fn plain_number(s: &[u8], delim: u8) -> Option<f64> {
+    if s.is_empty() || s.len() > 16 {
+        return None;
+    }
+    let (mut digits, mut value, mut mark) = (0, 0u64, None);
+    for (i, &b) in s.iter().enumerate() {
+        match b {
+            b'0'..=b'9' => {
+                value = value * 10 + u64::from(b - b'0');
+                digits += 1;
+            }
+            b'.' if mark.is_none() => mark = Some(i),
+            b',' if mark.is_none() && delim != b',' => mark = Some(i),
+            _ => return None,
+        }
+    }
+    const TENS: [f64; 16] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15];
+    let places = mark.map_or(0, |i| s.len() - i - 1);
+    (1..=15).contains(&digits).then(|| value as f64 / TENS[places])
 }
 
 /// Digits after the decimal mark.
@@ -216,5 +247,29 @@ impl LocalClock {
             self.shift = (a == b).then_some(a);
         }
         self.shift.map_or_else(|| self.zone.from_local(local), |s| local - s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_match_the_standard_parser_exactly() {
+        let mut rng = Rng::new(2);
+        for _ in 0..50_000 {
+            let places = rng.below(9) as usize;
+            let text = format!("{:.places$}", rng.f64() * 10f64.powi(rng.below(8) as i32));
+            let want: f64 = text.parse().unwrap();
+            assert_eq!(parse_number(&text, b',').map(f64::to_bits), Some(want.to_bits()), "{text}");
+            assert_eq!(parse_number(&text.replace('.', ","), b';').map(f64::to_bits), Some(want.to_bits()), "{text}");
+        }
+        for (s, delim, want) in [
+            ("1.234,5", b';', Some(1234.5)), ("1,234.5", b',', Some(1234.5)), ("1e3", b',', Some(1000.0)), ("-2.5", b',', Some(-2.5)),
+            ("4,000", b',', None), (".", b',', None), ("", b',', None), ("1.2.3", b',', None), ("inf", b',', None), ("1e999", b',', None),
+            ("99999999999999999999", b',', Some(1e20)),
+        ] {
+            assert_eq!(parse_number(s, delim), want, "{s}");
+        }
     }
 }

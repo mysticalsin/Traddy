@@ -9,6 +9,7 @@ import { Button, ConfirmDialog, IconButton, Segmented, Select } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatDate, formatDuration, formatTime, zonedParts, zoneName } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
+import { isHidden } from "@/lib/session";
 import { useDisplayZone } from "@/shell/status";
 import { useDeskKeys } from "./keys";
 import s from "./Transport.module.css";
@@ -62,12 +63,14 @@ export function Transport({ desk }: { desk: Desk }) {
   const icon = { weight: "light", size: 16, "aria-hidden": true } as const;
   const why = readOnly ? "This session is over. Its record can be read, not changed." : atEnd ? "The last bar is on the chart. Finish the session to settle it." : null;
 
+  const note = why ?? (playing ? "" : (view.paused_on ?? ""));
+
   if (!replay)
     return (
       <div className={s.root} role="group" aria-label="Session clock">
         <LiveNote clock={meta.clock} over={readOnly} />
         <span className={s.spacer} />
-        <Clock at={meta.clock} zone={zone} blind={meta.config.blind} />
+        <Clock at={meta.clock} zone={zone} blind={isHidden(meta)} />
       </div>
     );
 
@@ -102,11 +105,14 @@ export function Transport({ desk }: { desk: Desk }) {
           ]}
         />
       </span>
-      <Scrubber desk={desk} zone={zone} />
-      <Clock at={meta.clock} zone={zone} blind={meta.config.blind} />
-      <p className={cx(s.why, !(why || view.paused_on) && s.silent)} role="status">
-        {why ?? (playing ? "" : (view.paused_on ?? ""))}
-      </p>
+      <div className={s.track}>
+        <Scrubber desk={desk} zone={zone} />
+        {/* The line keeps its height when empty, so a pause never moves the charts. */}
+        <p className={s.why} role="status" title={note}>
+          {note}
+        </p>
+      </div>
+      <Clock at={meta.clock} zone={zone} blind={isHidden(meta)} />
     </div>
   );
 }

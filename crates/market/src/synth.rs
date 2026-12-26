@@ -118,7 +118,7 @@ fn timeline(rng: &mut Rng, start: Ms, days: u32) -> Vec<Minute> {
         }
         // Volatility comes in calm and busy spells that last several days.
         level = 0.75 * level + 0.2 * rng.normal();
-        let day_vol = level.clamp(-0.6, 0.6).exp();
+        let day_vol = math::exp(level.clamp(-0.6, 0.6));
         // Occasional surprises at the two usual US release times, on New York's clock.
         let release = |mins: i64| Zone::NewYork.from_local(date * DAY + mins * MINUTE);
         let mut events = Vec::new();
@@ -136,8 +136,8 @@ fn timeline(rng: &mut Rng, start: Ms, days: u32) -> Vec<Minute> {
             for &(at, usd, idx) in &events {
                 let after = (t - at) / MINUTE;
                 if (0..90).contains(&after) {
-                    burst += 2.2 * (-(after as f64) / 14.0).exp();
-                    news += 3.0 * (-(after as f64) / 4.0).exp();
+                    burst += 2.2 * math::exp(-(after as f64) / 14.0);
+                    news += 3.0 * math::exp(-(after as f64) / 4.0);
                     // Most of the surprise lands in the first minute, the rest in the next two.
                     let share = [0.6, 0.25, 0.15].get(after as usize).copied().unwrap_or(0.0);
                     shock = (shock.0 + usd * share, shock.1 + idx * share);
@@ -199,7 +199,7 @@ pub fn generate(params: &GenerateParams, instrument: &Instrument) -> ApiResult<G
     // Gold has a fatter dollar exposure than the indices, which answer to their own part of the surprise.
     let index = m.group == script::Group::Indices;
     let open_now: Vec<bool> = open_flags(&instrument.hours, &minutes);
-    let price = |x: f64| m.anchor * (m.sign * m.step * x).exp();
+    let price = |x: f64| m.anchor * math::exp(m.sign * m.step * x);
     let tick = instrument.tick_size;
     let mut bars: Vec<Bar> = Vec::with_capacity(minutes.len());
     let (mut away, mut drift) = (0.0f64, 0.0f64);
@@ -228,14 +228,14 @@ pub fn generate(params: &GenerateParams, instrument: &Instrument) -> ApiResult<G
         // Highest and lowest point of a random walk between two known ends, drawn from their exact distribution.
         let sigma2 = (0.75 * min.vol).powi(2);
         let (u1, u2) = (1.0 - venue.f64(), 1.0 - venue.f64());
-        let reach = |u: f64| ((close - last).powi(2) - 2.0 * sigma2 * u.ln()).sqrt();
+        let reach = |u: f64| ((close - last).powi(2) - 2.0 * sigma2 * math::ln(u)).sqrt();
         let (hi, lo) = ((last + close + reach(u1)) / 2.0, (last + close - reach(u2)) / 2.0);
         let (vz, sz) = (venue.normal(), venue.f64());
         if open_now[i] {
             let k = |x: f64| ((price(x) / tick).round() as i64).max(1);
             let (o, c, h, l) = (k(last), k(close), k(hi), k(lo));
             let moved = (close - last).abs() / (0.85 * min.pace);
-            let volume = m.volume * min.vol.powf(1.5) * (0.6 + 0.5 * moved.min(8.0)) * (0.35 * vz).exp();
+            let volume = m.volume * math::pow(min.vol, 1.5) * (0.6 + 0.5 * moved.min(8.0)) * math::exp(0.35 * vz);
             let thin = (0.9 / min.pace.max(0.3)).clamp(0.85, 2.2);
             let spread = instrument.typical_spread_ticks.max(1) as f64 * thin * min.news * (0.85 + 0.3 * sz);
             bars.push(Bar {

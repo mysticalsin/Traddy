@@ -4,7 +4,7 @@ import { ArrowUUpRight } from "@phosphor-icons/react/ArrowUUpRight";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAction, useQuery } from "@/api";
 import type { StrategySpec } from "@/api/types/StrategySpec";
-import { Button, ConfirmDialog, EmptyState, ErrorState, errorText, IconButton, Menu, type MenuItem, SkeletonLines, Split, Tabs, toast, Workspace } from "@/kit";
+import { Button, ConfirmDialog, errorText, IconButton, Menu, type MenuItem, SkeletonLines, Split, Tabs, toast, Workspace } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatRelative } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
@@ -22,9 +22,10 @@ import { useHeld, usePaced, useWords } from "./live";
 import { Pine } from "./Pine";
 import { useRuns } from "./runs";
 import s from "./Studio.module.css";
-import { each, parentOf } from "./tree";
+import { each, kidsOf, opOf, parentOf } from "./tree";
 import { STATUS } from "./vocabulary";
 import { StatusDialog, Versions } from "./Versions";
+import { Empty, Failed } from "./States";
 
 type Side = "fires" | "versions" | "pine";
 type Asking = { status: "frozen" | "retired"; of: StrategySpec } | "discard" | "delete" | null;
@@ -47,6 +48,7 @@ export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: {
   const issues = useHeld(check, liveText !== checked, spec.id);
   const problems = useMemo(() => (issues.data ?? []).filter((i) => i.level === "error"), [issues.data]);
   const warnings = useMemo(() => (issues.data ?? []).filter((i) => i.level === "warning"), [issues.data]);
+  const blank = kidsOf(spec.entry_when).length === 0 && opOf(spec.entry_when) !== null;
   const cards = useQuery("library.cards", {});
   const tests = useQuery("research.list", {});
 
@@ -91,7 +93,7 @@ export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: {
   const save = useAction("strategy.save");
   const remove = useAction("strategy.delete");
   const [asking, setAsking] = useState<Asking>(null);
-  const why = problems.length > 0 ? "Fix the problems in the rules first" : !spec.name.trim() ? "Give the strategy a name first" : null;
+  const why = blank ? "Add a condition first" : problems.length > 0 ? "Fix the problems in the rules first" : !spec.name.trim() ? "Give the strategy a name first" : null;
   const keep = async (): Promise<StrategySpec | undefined> => {
     if (why) {
       toast(why, "warn");
@@ -161,7 +163,7 @@ export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: {
             </Button>
             <span>
               {state}
-              {saved && (dirty ? <strong>, edited</strong> : `, saved ${formatRelative(saved.updated_at, now)}`)}
+              {saved && (dirty ? <>, <strong>edited</strong></> : `, saved ${formatRelative(saved.updated_at, Math.max(now, saved.updated_at))}`)}
               {saved && tested > 0 && !dirty && `, tested ${tested === 1 ? "once" : `${tested} times`}`}
             </span>
           </span>
@@ -187,8 +189,8 @@ export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: {
                 {errorText(save.error)}
               </p>
             )}
-            <Verdict checking={checking} error={check.error} retry={check.refetch} errors={problems} warnings={warnings} off={draft.off.filter((id) => parentOf(spec.entry_when, id)).length} uncited={uncited(live)} onGo={goToProblem} />
-            {wordsError && <ErrorState title="The rules could not be put into words" detail={errorText(wordsError)} onRetry={askWords} />}
+            <Verdict blank={blank} checking={checking} error={check.error} retry={check.refetch} errors={problems} warnings={warnings} off={draft.off.filter((id) => parentOf(spec.entry_when, id)).length} uncited={uncited(live)} onGo={goToProblem} />
+            {wordsError && <Failed title="The rules could not be put into words" detail={errorText(wordsError)} onRetry={askWords} />}
             <Document />
           </div>
           <div className={s.right}>
@@ -221,13 +223,13 @@ export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: {
               ) : side === "pine" ? (
                 <Pine spec={live} blocked={problems.length > 0} instruments={instruments.data} instrumentId={dataset?.instrument_id} dirty={dirty} />
               ) : datasets.error ? (
-                <ErrorState title="The price data could not be listed" detail={errorText(datasets.error)} onRetry={datasets.refetch} />
+                <Failed title="The price data could not be listed" detail={errorText(datasets.error)} onRetry={datasets.refetch} />
               ) : !datasets.data ? (
                 <div className={s.wait}>
                   <SkeletonLines lines={8} />
                 </div>
               ) : !dataset ? (
-                <EmptyState
+                <Empty
                   title="No price data to try it on"
                   reason="With a dataset loaded, every signal of this strategy appears on its chart, and each edit shows its effect at once. You can go on writing without it."
                   action={
@@ -243,6 +245,7 @@ export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: {
                   spec={live}
                   runs={runs}
                   errors={problems.length}
+                  blank={blank}
                   datasets={datasets.data}
                   instruments={instruments.data}
                   dataset={dataset}
@@ -329,6 +332,7 @@ function uncited(spec: StrategySpec): number {
 
 /** One line at the head of the text: whether it can run, and every problem as a way to its place. */
 function Verdict({
+  blank,
   checking,
   error,
   retry,
@@ -338,6 +342,7 @@ function Verdict({
   uncited,
   onGo,
 }: {
+  blank: boolean;
   checking: boolean;
   error: unknown;
   retry: () => void;
@@ -357,6 +362,13 @@ function Verdict({
       </p>
     );
   if (checking) return <p className={s.verdict}>Checking the rules</p>;
+  if (blank)
+    return (
+      <p className={s.verdict} role="status">
+        <strong>Nothing written yet</strong>
+        <span className={s.aside}>press A to add a condition</span>
+      </p>
+    );
   const lines = [...errors, ...warnings];
   return (
     <div className={cx(s.verdict, errors.length > 0 && s.bad)} role="status">

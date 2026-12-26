@@ -6,6 +6,7 @@ use crate::store::SqliteStore;
 use crate::tools;
 use serde_json::Value;
 use serde_json::value::RawValue;
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -43,11 +44,13 @@ impl Host {
     /// The application on a data folder this process has locked. The file is examined once, at the first opening.
     pub fn on(dir: &DataDir, port: Option<u16>, check: bool) -> ApiResult<Host> {
         let path = dir.db();
+        let place = format!("Your data is in {}, on this computer only.", dir.path().display());
         let programs = Arc::new(Programs::on_this_computer());
         let (found, start, check) = (programs.clone(), Instant::now(), AtomicBool::new(check));
         let open = move |ctx: &Ctx| {
             let store = SqliteStore::open(&path, check.swap(false, Ordering::Relaxed))?;
-            App::open(Box::new(store), Box::new(Services { programs: found.clone(), port, start }), ctx)
+            let services = Services { programs: found.clone(), port, start, place: place.clone(), trouble: store.trouble() };
+            App::open(Box::new(store), Box::new(services), ctx)
         };
         Host::new(Box::new(open), programs)
     }
@@ -191,8 +194,9 @@ pub fn now_ms() -> Ms {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as Ms)
 }
 
+/// Writes a remark for whoever watches the terminal. The terminal may be gone, which must not stop anything.
 pub fn log(message: &str) {
-    eprintln!("traddy: {message}");
+    let _ = writeln!(std::io::stderr(), "traddy: {message}");
 }
 
 #[cfg(test)]

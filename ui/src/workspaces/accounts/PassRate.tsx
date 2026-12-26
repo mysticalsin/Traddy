@@ -6,6 +6,7 @@ import { type IntervalRow, IntervalPlot } from "@/charts";
 import { Button, EmptyState, Field, NumberInput, Panel, Panels, panelState, Select, StatusWord } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatPercent } from "@/lib/format";
+import { openWith } from "@/lib/handoff";
 import s from "./accounts.module.css";
 import { missingFigures, policyName } from "./model";
 import { Failure } from "./parts";
@@ -111,7 +112,8 @@ export function PassRate({ policies, onRules }: { policies: Query<FirmPolicy[]>;
           </div>
           <Failure error={sim.error} />
           <div className={s.actions}>
-            {sim.error != null && policy && <Button onClick={() => onRules(policy.id)}>Open these rules</Button>}
+            {sim.error?.code === "unavailable" && <Button onClick={() => openWith("journal", { action: "import" })}>Import a statement</Button>}
+            {sim.error?.code === "refused" && policy && <Button onClick={() => onRules(policy.id)}>Open these rules</Button>}
             <Button type="submit" variant="primary" busy={sim.busy} disabled={!policy || !runs || !days}>
               Run the test
             </Button>
@@ -133,7 +135,7 @@ export function PassRate({ policies, onRules }: { policies: Query<FirmPolicy[]>;
         </Panel>
         {past.length > 1 && (
           <Panel title="Runs since you opened this page">
-            <IntervalPlot label="Share of runs that pass" rows={past} unit="of runs pass" format={(v) => share(v)} />
+            <IntervalPlot label="Share of runs that pass" rows={past} unit="share of runs that pass" format={(v) => share(v)} />
           </Panel>
         )}
       </div>

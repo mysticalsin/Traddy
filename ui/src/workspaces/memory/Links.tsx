@@ -8,8 +8,8 @@ import { KIND, SHAPES, shapeOf } from "./kinds";
 import s from "./memory.module.css";
 import { NodeDetail } from "./NodeDetail";
 
-/** More than this and a map is only a cloud. The best connected come first. */
-const LIMIT = 150;
+/** The best connected come first. A map with more things than this is only a cloud; a table can hold them. */
+const LIMIT = { map: 80, table: 1000 };
 
 export interface Step {
   id: string;
@@ -19,11 +19,11 @@ export interface Step {
 /** How sources, rules, strategies, experiments, trades and ideas connect: as a map to walk, or as a table. */
 export function Links({ trail, onTrail, selected, onSelect, onItem }: { trail: readonly Step[]; onTrail: (t: Step[]) => void; selected: string | null; onSelect: (id: string | null) => void; onItem: (id: string) => void }) {
   const focus = trail.at(-1) ?? null;
-  const graph = useQuery("memory.graph", { focus: focus?.id ?? null, limit: LIMIT });
   // Trades, ideas and notes in the graph are memory items, and only the item knows which trade it came from.
   const items = useQuery("memory.list", { limit: 5000 });
   const narrow = useMedia("(max-width: 700px)");
   const [as, setAs] = useState<"map" | "table">("map");
+  const graph = useQuery("memory.graph", { focus: focus?.id ?? null, limit: LIMIT[as] });
   const [find, setFind] = useState("");
   const g = graph.data;
 
@@ -70,7 +70,7 @@ export function Links({ trail, onTrail, selected, onSelect, onItem }: { trail: r
           g && g.nodes.length > 0 ? (
             <span>
               {missing > 0 ? `${missing} referred to but missing. ` : "Nothing is missing here. "}
-              {g.truncated && `Only the ${g.nodes.length} best connected are shown. Walk from one of them to see around it.`}
+              {g.truncated && `Only the ${g.nodes.length} best connected are shown. ${as === "map" ? "The table holds more. " : ""}Walk from one of them to see around it.`}
             </span>
           ) : undefined
         }
@@ -108,7 +108,7 @@ export function Links({ trail, onTrail, selected, onSelect, onItem }: { trail: r
                 />
               )
             ) : as === "map" ? (
-              <GraphView label="How things connect" hideTableButton height={narrow ? 360 : 600} nodes={drawn.nodes} links={drawn.links} kinds={SHAPES} selected={node?.id ?? null} onSelect={onSelect} />
+              <GraphView label="How things connect" hideTableButton height={narrow ? 360 : Math.max(420, Math.min(640, window.innerHeight - 330))} nodes={drawn.nodes} links={drawn.links} kinds={SHAPES} selected={node?.id ?? null} onSelect={onSelect} />
             ) : (
               <DataTable
                 label="Things and their links"
@@ -125,8 +125,8 @@ export function Links({ trail, onTrail, selected, onSelect, onItem }: { trail: r
           </div>
         )}
       </Panel>
-      <Panel title="Details" state={g ? null : { kind: "loading", lines: 4 }}>
-        {g && <NodeDetail node={node} graph={g} item={item} focused={node !== undefined && node.id === byId(focus?.id ?? null)?.id} onPick={onSelect} onItem={onItem} onWalk={(n) => onTrail([...trail, { id: n.id, label: n.label }])} />}
+      <Panel title="Details" state={graph.loading ? { kind: "loading", lines: 4 } : null}>
+        {g && g.nodes.length > 0 && <NodeDetail node={node} graph={g} item={item} focused={node !== undefined && node.id === byId(focus?.id ?? null)?.id} onPick={onSelect} onItem={onItem} onWalk={(n) => onTrail([...trail, { id: n.id, label: n.label }])} />}
       </Panel>
     </Panels>
   );

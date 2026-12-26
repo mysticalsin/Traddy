@@ -8,17 +8,17 @@ export interface TourStep {
 export const STEPS: readonly TourStep[] = [
   {
     title: "The decision comes first",
-    text: "This is what Traddy says about the market right now. Most of the time it says Wait, and that is the point: a trade needs reasons, waiting does not.",
+    text: "The large words say what to do right now. Most of the time that will be Wait, and that is the point: a trade needs reasons, waiting does not.",
     targets: ['[data-tour="decision"]', 'main section[aria-label="Is there anything to do right now?"]'],
   },
   {
     title: "The dial shows the day",
-    text: "One ring is 24 hours. The arcs are the Asia, London and New York sessions, the ticks are news releases, and the hand is now.",
+    text: "One ring is 24 hours and the hand is now. Once prices are loaded, arcs mark the Asia, London and New York sessions and ticks mark news releases.",
     targets: ['[data-tour="dial"]', '[aria-label="Market dial"]'],
   },
   {
     title: "What is still missing",
-    text: "Nothing can trade until every required line here is done. Each one says what is missing and takes you to the place that fixes it. Risk limits come first.",
+    text: "These are the steps to a first paper session. Nothing can trade until the required ones are done, and the large button always opens the next one.",
     targets: ['[data-tour="readiness"]', 'section[aria-labelledby="path-title"]', '[aria-label="Readiness"]'],
   },
   {

@@ -211,13 +211,10 @@ fn stale_policies(app: &mut App, now: Ms) -> ApiResult<Vec<String>> {
 
 fn active_session(app: &App) -> ApiResult<Option<SessionMeta>> {
     match app.active_session_id()? {
-        Some(id) => app.load("sessions", &id),
+        // A blind session keeps its market and dates to itself here as well.
+        Some(id) => app.load("sessions", &id)?.map(|m| crate::desk::public_meta(app, m)).transpose(),
         None => Ok(None),
     }
-}
-
-fn pending_proposals(_app: &mut App, _active: Option<&SessionMeta>) -> ApiResult<u32> {
-    Ok(0)
 }
 
 pub(crate) fn status(app: &mut App, ctx: &Ctx) -> ApiResult<SystemStatus> {
@@ -232,8 +229,18 @@ pub(crate) fn status(app: &mut App, ctx: &Ctx) -> ApiResult<SystemStatus> {
         .into();
     }
     let active_session = active_session(app)?;
-    let pending_proposals = pending_proposals(app, active_session.as_ref())?;
     let mut warnings = Vec::new();
+    let pending_proposals = match &active_session {
+        Some(m) if m.status != SessionStatus::Finished => match crate::desk::pending_proposals(app, ctx, &m.id) {
+            Ok(n) => n,
+            // The rest of the status must still arrive, or nobody could find out what is wrong.
+            Err(e) => {
+                warnings.push(format!("The active session cannot be opened. {}", e.message));
+                0
+            }
+        },
+        _ => 0,
+    };
     if kill.engaged {
         warnings.push("The kill switch is engaged. Nothing can be opened until you release it.".into());
     }

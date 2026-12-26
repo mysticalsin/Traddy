@@ -51,6 +51,7 @@ impl Tried {
                 profit_factor: stats.profit_factor,
                 max_drawdown_pct: stats.max_drawdown_pct,
                 validation_r: None,
+                validation_n: None,
             },
             rs: rs(&out.trades),
             days,
@@ -142,7 +143,7 @@ mod tests {
         SweepAxis { path: "p".into(), label: "p".into(), values: values.to_vec() }
     }
     fn tried(n: u32, e: f64, net: i64) -> Tried {
-        let cell = SweepCell { values: vec![], n, net_micros: net, expectancy_r: Some(e), profit_factor: None, max_drawdown_pct: 0.0, validation_r: None };
+        let cell = SweepCell { values: vec![], n, net_micros: net, expectancy_r: Some(e), profit_factor: None, max_drawdown_pct: 0.0, validation_r: None, validation_n: None };
         Tried { cell, rs: vec![], days: BTreeMap::new() }
     }
 

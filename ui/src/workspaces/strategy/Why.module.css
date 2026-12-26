@@ -22,6 +22,9 @@
 .when > button {
   margin-top: 3px;
 }
+.old {
+  opacity: 0.55;
+}
 .table {
   width: 100%;
   border-collapse: collapse;

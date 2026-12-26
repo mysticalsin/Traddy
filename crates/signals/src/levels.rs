@@ -105,7 +105,7 @@ fn round_step(ticks: i64) -> i64 {
     if target < 1.0 {
         return 1;
     }
-    let base = 10f64.powf(target.log10().floor());
+    let base = math::pow(10.0, math::log10(target).floor());
     let m = target / base;
     let nice = if m < 1.5 {
         1.0

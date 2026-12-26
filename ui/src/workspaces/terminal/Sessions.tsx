@@ -1,6 +1,7 @@
 import type { Query, SessionMeta } from "@/api";
 import { type Column, DataTable, EmptyState, ErrorState, errorText, SkeletonLines } from "@/kit";
 import { formatDateTime, formatTime } from "@/lib/format";
+import { isHidden } from "@/lib/session";
 import { useDisplayZone } from "@/shell/status";
 import s from "./Terminal.module.css";
 
@@ -13,7 +14,7 @@ export function Sessions({ query, onOpen }: { query: Query<SessionMeta[]>; onOpe
   if (!query.data) return <div className={s.pad}><SkeletonLines lines={5} /></div>;
   const columns: Column<SessionMeta>[] = [
     { key: "name", header: "Session", cell: (m) => m.name || "Unnamed session", value: (m) => m.name },
-    { key: "clock", header: "Clock", width: 180, grow: 0, cell: (m) => (m.config.blind ? formatTime(m.clock, zone) : formatDateTime(m.clock, zone)), value: (m) => m.clock },
+    { key: "clock", header: "Clock", width: 180, grow: 0, cell: (m) => (isHidden(m) ? formatTime(m.clock, zone) : formatDateTime(m.clock, zone)), value: (m) => m.clock },
     { key: "status", header: "State", width: 80, grow: 0, cell: (m) => STATE[m.status] },
   ];
   return (

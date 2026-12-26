@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { type Backup, type RestoreResult, type SampleLoaded, useAction, useQuery } from "@/api";
-import { Button, ConfirmDialog, CopyButton, Dialog, ExportDialog, Field, FileDrop, KeyValue, Panel, panelState, ProvenanceTag, TextInput, toast } from "@/kit";
+import { Button, ConfirmDialog, CopyButton, Dialog, Field, FileDrop, KeyValue, Panel, panelState, ProvenanceTag, TextInput, toast } from "@/kit";
 import { formatBytes, formatDate, formatDateTime, formatQuantity, MISSING, msToZonedInput } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
 import { useDisplayZone } from "@/shell/status";
@@ -8,13 +8,14 @@ import { type BackupSummary, readBackup } from "./backupFile";
 import { dropDrafts } from "./draft";
 import { Failure, Lead } from "./parts";
 import s from "./preferences.module.css";
+import { SaveDialog } from "./SaveDialog";
 
 const count = (n: number, one: string, many = `${one}s`) => `${formatQuantity(n)} ${n === 1 ? one : many}`;
 
 function BackUp() {
   const zone = useDisplayZone();
   const run = useAction("system.backup", { quiet: true });
-  const [made, setMade] = useState<Backup>();
+  const [made, setMade] = useState<Backup & { size: number }>();
   const [open, setOpen] = useState(false);
   return (
     <Panel title="Back up">
@@ -24,7 +25,7 @@ function BackUp() {
         onClick={async () => {
           const b = await run.run({});
           if (!b) return;
-          setMade(b);
+          setMade({ ...b, size: new Blob([b.json]).size });
           setOpen(true);
         }}
       >
@@ -36,25 +37,25 @@ function BackUp() {
           <KeyValue
             items={[
               { label: "Made", value: formatDateTime(made.created_at, zone, true) },
-              { label: "Holds", value: `${formatQuantity(made.items)} items, ${formatBytes(new Blob([made.json]).size)}` },
+              { label: "Holds", value: `${formatQuantity(made.items)} items, ${formatBytes(made.size)}` },
               {
-                label: "Fingerprint (SHA-256)",
+                label: "SHA-256",
                 value: (
                   <span className={s.hashRow}>
                     <span className={s.hash}>{made.sha256}</span>
-                    <CopyButton text={made.sha256} label="Copy the fingerprint" />
+                    <CopyButton text={made.sha256} label="Copy the SHA-256" />
                   </span>
                 ),
               },
             ]}
           />
-          <p className={s.quiet}>Traddy checks this fingerprint when you restore, so a damaged file is refused.</p>
+          <p className={s.quiet}>SHA-256 is the fingerprint of the content. Traddy checks it when you restore, so a damaged file is refused.</p>
           <Button size="sm" onClick={() => setOpen(true)}>
             Save the file again
           </Button>
         </div>
       )}
-      {made && <ExportDialog open={open} onClose={() => setOpen(false)} title={`Backup of ${formatQuantity(made.items)} items`} filename={`traddy-backup-${msToZonedInput(made.created_at, zone).slice(0, 10)}.json`} mime="application/json" text={made.json} />}
+      {made && open && <SaveDialog onClose={() => setOpen(false)} title={`Backup of ${formatQuantity(made.items)} items`} filename={`traddy-backup-${msToZonedInput(made.created_at, zone).slice(0, 10)}.json`} mime="application/json" text={made.json} />}
     </Panel>
   );
 }

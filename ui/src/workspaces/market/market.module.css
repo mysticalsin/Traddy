@@ -1,0 +1,388 @@
+.pane {
+  min-width: 0;
+}
+.pad {
+  padding: var(--sp-5);
+}
+.dim {
+  color: var(--ink-2);
+}
+.loss {
+  color: var(--danger);
+}
+.spacer {
+  flex: 1;
+}
+.lead {
+  max-width: 62ch;
+  font-size: var(--fs-14);
+}
+.small {
+  margin: var(--sp-3) 0 var(--sp-1);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+.plain {
+  display: grid;
+  gap: var(--sp-1);
+  max-width: 76ch;
+  color: var(--ink-2);
+}
+.note {
+  max-width: 68ch;
+  margin-top: var(--sp-3);
+  color: var(--ink-2);
+}
+
+/* The list of stored markets */
+.set {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px var(--sp-2);
+  width: 100%;
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+  transition: background var(--dur-1) var(--ease);
+}
+.set:hover {
+  background: var(--surface-2);
+}
+.set:focus-visible {
+  outline-offset: -2px;
+}
+.setOn {
+  background: var(--surface-3);
+}
+.set > :nth-child(even) {
+  justify-self: end;
+}
+.setName {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.setLines {
+  display: grid;
+}
+.setLine {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+
+/* One market or instrument opened. It answers to its own width, because the list beside it can be dragged. */
+.detail {
+  container: detail / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  background: var(--line);
+}
+.head {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-1);
+  padding: var(--sp-4);
+  background: var(--bg);
+}
+.head > p {
+  color: var(--ink-2);
+}
+.head > .lead {
+  margin-top: var(--sp-2);
+  color: var(--ink);
+}
+/* A quiet button has room around its words; this lines the words up with the title. */
+.head > button {
+  margin-left: -9px;
+}
+.headName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+}
+.headName h2 {
+  font-size: var(--fs-28);
+  font-stretch: var(--stretch-title);
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.headActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1px;
+}
+.wide {
+  grid-column: 1 / -1;
+}
+
+/* Chart */
+.chart {
+  display: flex;
+  flex-direction: column;
+  height: 460px;
+  background: var(--surface);
+}
+.chartBar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.chartNote {
+  padding: var(--sp-2) var(--sp-4);
+  color: var(--danger);
+}
+.stage {
+  flex: 1;
+  min-height: 0;
+}
+.layers {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+}
+
+/* The decision at the end of the data */
+.verdict {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  background: var(--bg);
+}
+.asOf {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.said {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-2);
+}
+.said h2 {
+  font-size: var(--fs-40);
+  font-stretch: var(--stretch-title);
+  font-weight: 640;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+.said p {
+  max-width: 60ch;
+  font-size: var(--fs-16);
+}
+.said .price {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  font-size: var(--fs-20);
+}
+.price span {
+  font-size: var(--fs-13);
+}
+.hash {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+/* Quality in words */
+.quality {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+/* Import and generate */
+.flow {
+  display: grid;
+  gap: var(--sp-4);
+  max-width: 880px;
+  padding: var(--sp-5);
+}
+.flowHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.flowHead h2,
+.flowDone h2 {
+  font-size: var(--fs-28);
+  font-stretch: var(--stretch-title);
+  font-weight: 640;
+  letter-spacing: -0.02em;
+}
+.flowHead > :last-child {
+  margin-left: auto;
+}
+.flowDone {
+  display: grid;
+  gap: var(--sp-1);
+}
+.flowDone > p {
+  color: var(--ink-2);
+}
+.flowDone strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.flowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+.check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  align-items: start;
+  gap: var(--sp-4);
+}
+.form {
+  display: grid;
+  gap: var(--sp-4);
+}
+.scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.sample {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.sample th,
+.sample td {
+  height: 26px;
+  padding: 0 var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.sample th {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.sample tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Instruments */
+.resolve {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+/* Two lines are kept free, so the table does not jump while typing. */
+.resolve [role="status"] {
+  min-height: 40px;
+}
+.twins {
+  margin-top: var(--sp-3);
+}
+.twins li {
+  display: grid;
+  grid-template-columns: 76px 56px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--line);
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.contract {
+  display: grid;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  background: var(--surface);
+}
+
+/* Live file */
+.feed {
+  margin-bottom: var(--sp-4);
+}
+.path {
+  overflow-wrap: anywhere;
+}
+.steps {
+  display: grid;
+  gap: var(--sp-2);
+  max-width: 62ch;
+  margin: 0 0 var(--sp-4) 18px;
+  list-style: decimal;
+}
+
+@container detail (max-width: 780px) {
+  .two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .said {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .said .price {
+    grid-column: 1 / -1;
+  }
+}
+@container workspace (max-width: 560px) {
+  .head,
+  .verdict,
+  .flow,
+  .contract {
+    padding-inline: var(--sp-4);
+  }
+  .headName h2,
+  .flowHead h2,
+  .flowDone h2 {
+    font-size: var(--fs-20);
+  }
+  .said {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-2);
+  }
+  .chart {
+    height: 440px;
+  }
+  .chartBar {
+    flex-wrap: wrap;
+  }
+  .twins li {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+  .twins p {
+    grid-column: 1 / -1;
+  }
+}

@@ -19,6 +19,15 @@ fn mean(xs: &[f64]) -> Option<f64> {
     (!xs.is_empty()).then(|| xs.iter().sum::<f64>() / xs.len() as f64)
 }
 
+/// Better or worse, from the title where that is plain and otherwise from the colour the calendar's own provider gave.
+fn side_of(e: &NewsEvent) -> Surprise {
+    match (e.surprise, e.provider_color.as_deref()) {
+        (Surprise::Unknown, Some("green")) if e.actual.is_some() => Surprise::Better,
+        (Surprise::Unknown, Some("red")) if e.actual.is_some() => Surprise::Worse,
+        (s, _) => s,
+    }
+}
+
 pub fn run(
     params: &ImpactParams,
     dataset: &Dataset,
@@ -91,7 +100,7 @@ pub fn run(
         samples.push(ImpactSample {
             event_id: e.id.clone(),
             at: e.at,
-            surprise: e.surprise,
+            surprise: side_of(e),
             surprise_z: e.surprise_z,
             move_60: anchor.as_ref().ok().and_then(|a| a.after(60)).map(|r| r.moved),
             wave_after_min: waves.get(from).filter(|t| **t <= e.at + LONGEST).map(|t| ((t - e.at) / MINUTE) as u32),
@@ -109,7 +118,7 @@ pub fn run(
     let windows = WINDOWS
         .iter()
         .map(|&minutes| {
-            let got: Vec<(Surprise, Reading)> = used.iter().filter_map(|(e, a)| Some((e.surprise, read(a, minutes)?))).collect();
+            let got: Vec<(Surprise, Reading)> = used.iter().filter_map(|(e, a)| Some((side_of(e), read(a, minutes)?))).collect();
             let base: Vec<f64> = matched.iter().filter_map(|a| read(a, minutes)).map(|r| r.moved).collect();
             let side = |want: Option<Surprise>| -> Vec<f64> {
                 got.iter().filter(|(s, _)| want.is_none_or(|w| w == *s)).map(|(_, r)| r.moved).collect()
@@ -131,7 +140,7 @@ pub fn run(
         })
         .collect();
 
-    let hour: Vec<(Surprise, Option<f64>)> = used.iter().map(|(e, a)| (e.surprise, a.after(60).map(|r| r.moved))).collect();
+    let hour: Vec<(Surprise, Option<f64>)> = used.iter().map(|(e, a)| (side_of(e), a.after(60).map(|r| r.moved))).collect();
     let hypotheses = beliefs
         .iter()
         .filter(|b| b.instrument_id.eq_ignore_ascii_case(&instrument.id) && titles.iter().any(|t| title::matches(&b.event, t)))
@@ -156,6 +165,9 @@ pub fn run(
     if !together.is_empty() {
         let list = together.into_iter().collect::<Vec<_>>().join(", ");
         caveats.push(format!("Published at the same moment, so included in the move: {list}."));
+    }
+    if used.iter().any(|(e, _)| side_of(e) != e.surprise) {
+        caveats.push("Whether a high number is good news is not settled for this release, so better and worse follow the colours in your calendar file.".into());
     }
     if titles.len() > 1 {
         caveats.push(format!("\"{}\" matches {} different releases. Pick one for a cleaner answer.", params.event.trim(), titles.len()));
@@ -270,6 +282,24 @@ mod tests {
 
     fn us30() -> Instrument {
         instrument("US30", "us30", "USD")
+    }
+
+    #[test]
+    fn a_colour_settles_what_the_title_leaves_open() {
+        let mut l = releases(13);
+        l.iter_mut().for_each(|e| e.title = "CPI m/m".into());
+        let d = dataset(13, &l, Provenance::Imported);
+        let mut b = belief(PriceMove::Up, PriceMove::Down);
+        b.event = "CPI m/m".into();
+        let ask = ImpactParams { event: "CPI m/m".into(), ..ask(None) };
+        let go = |l: &[NewsEvent]| run(&ask, &d, &us30(), l, std::slice::from_ref(&b), &[]).unwrap();
+        let plain = go(&l);
+        assert_eq!(plain.hypotheses[0].verdict, HypothesisVerdict::TooFewEvents);
+        assert!(!plain.caveats.iter().any(|c| c.contains("colours")));
+        l.iter_mut().for_each(|e| e.provider_color = Some(if e.actual > e.forecast { "green" } else { "red" }.into()));
+        let told = go(&l);
+        assert_eq!(told.hypotheses[0].verdict, HypothesisVerdict::Agrees);
+        assert!(told.caveats.iter().any(|c| c.contains("colours")));
     }
 
     #[test]

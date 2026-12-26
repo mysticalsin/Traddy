@@ -4,7 +4,7 @@ import { useAction, useQuery } from "@/api";
 import { Button } from "@/kit";
 import { useCommands } from "@/shell/commands";
 import { go, usePlace } from "@/shell/router";
-import { placeCard } from "./place";
+import { placeCard, ringAround } from "./place";
 import { STEPS } from "./steps";
 import s from "./tour.module.css";
 
@@ -85,7 +85,8 @@ function Card({ at, asked, onEnd }: State & { at: number; onEnd: () => void }) {
   // Take the keyboard when the trader asked for the tour, or when nothing else has it. Never pull it out of a field.
   useEffect(() => {
     const busy = document.activeElement;
-    if (asked || !busy || busy === document.body || box.current?.contains(busy)) box.current?.focus({ preventScroll: true });
+    const free = !busy || busy === document.body || busy.tagName === "MAIN" || box.current?.contains(busy);
+    if (asked || free) box.current?.focus({ preventScroll: true });
   }, [asked, at]);
 
   const move = (by: number) => set({ step: at + by, asked: true });
@@ -94,7 +95,7 @@ function Card({ at, asked, onEnd }: State & { at: number; onEnd: () => void }) {
 
   return createPortal(
     <>
-      {rect && <div className={s.ring} style={{ left: rect.x - 5, top: rect.y - 5, width: rect.width + 10, height: rect.height + 10 }} aria-hidden />}
+      {rect && <div className={s.ring} style={ringAround(rect, window.innerWidth, window.innerHeight)} aria-hidden />}
       <div
         ref={box}
         className={s.card}
@@ -147,7 +148,7 @@ function Card({ at, asked, onEnd }: State & { at: number; onEnd: () => void }) {
         <p className={s.keys}>Arrow keys move, Esc closes. The rest of the screen stays usable.</p>
       </div>
       <p className="visually-hidden" role="status">
-        {asked ? "" : "A short tour is open. Press Tab to reach it, or carry on without it."}
+        {asked ? "" : "A short tour is open at the end of the page. Carry on without it, or press Escape inside it to close it."}
       </p>
     </>,
     document.body,

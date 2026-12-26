@@ -11,6 +11,7 @@ const TFS = (["M5", "M15", "H1", "H4"] as const).map((value) => ({ value, label:
 
 /** The strongest levels only: a question is read at a glance. */
 const LEVELS = 8;
+const LAYERS = { swings: false };
 function layersFor(known: Overlays) {
   const all = layersOf(known);
   return { ...all, levels: [...(all.levels ?? [])].sort((a, b) => b.strength - a.strength).slice(0, LEVELS) };
@@ -62,7 +63,7 @@ export function DrillChart({ drillId, itemId, tf, onTf, lift, market, price, onR
             <ErrorState title="This chart could not be drawn" detail={errorText(query.error)} onRetry={query.refetch} />
           </div>
         ) : data ? (
-          <PriceChart fill label={`${open ? (market?.symbol ?? "Revealed") : "Hidden"}, ${TF_LONG[tf]}`} bars={data.bars} overlays={overlays} curtain={curtain} decimals={open ? (market?.price_decimals ?? 2) : 2} timezone={zone} initialBars={110} syncGroup={`drill-${drillId}`} />
+          <PriceChart fill label={`${open ? (market?.symbol ?? "Revealed") : "Hidden"}, ${TF_LONG[tf]}`} bars={data.bars} overlays={overlays} layers={LAYERS} curtain={curtain} decimals={open ? (market?.price_decimals ?? 2) : 2} timezone={zone} initialBars={110} syncGroup={`drill-${drillId}`} />
         ) : (
           <div className={s.pad}>
             <SkeletonLines lines={6} />

@@ -4,11 +4,24 @@ import { formatMoney, formatR } from "@/lib/format";
 import type { Ticket } from "./types";
 import { LEVEL, SESSION } from "./words";
 
-/** Turns the engine's layers into the chart's. */
-export function layersOf(k: Known): Overlays {
-  const levels: LevelMark[] = k.levels
-    .filter((l) => l.status !== "broken" && l.invalidated_at == null)
-    .map((l) => ({ id: l.id, price: l.price, kind: LEVEL[l.kind], label: l.label, strength: l.strength, from: l.created_at, touched: l.touches.length }));
+/** Standing levels closest to the price. More than a few labels on top of each other cannot be read. */
+export function nearest(levels: Known["levels"], price: number | null, each = 3): Known["levels"] {
+  const standing = levels.filter((l) => l.status !== "broken" && l.invalidated_at == null);
+  if (price === null) return standing;
+  const by = (a: (typeof levels)[number], b: (typeof levels)[number]) => Math.abs(a.price - price) - Math.abs(b.price - price);
+  return [...standing.filter((l) => l.price >= price).sort(by).slice(0, each), ...standing.filter((l) => l.price < price).sort(by).slice(0, each)];
+}
+
+/** Levels at one price carry all their names. The chart has room for the first and a count of the others. */
+function shortLevel(label: string): string {
+  const names = label.split(" + ");
+  return names.length > 1 ? `${names[0]} +${names.length - 1}` : label;
+}
+
+/** Turns the engine's layers into the chart's. With a price, only the levels nearest to it are kept. */
+export function layersOf(k: Known, price: number | null = null): Overlays {
+  const levels: LevelMark[] = nearest(k.levels, price)
+    .map((l) => ({ id: l.id, price: l.price, kind: LEVEL[l.kind], label: shortLevel(l.label), strength: l.strength, from: l.created_at, touched: l.touches.length }));
   const swings: SwingMark[] = k.swings.map((x) => ({ time: x.t, price: x.price, type: x.kind, confirmedAt: x.confirmed_at }));
   const waves: WaveZone[] = k.waves.map((w) => {
     const zone: WaveZone = {

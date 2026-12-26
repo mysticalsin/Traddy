@@ -127,7 +127,7 @@ export interface Fix {
   open: () => void;
 }
 
-const limits: Fix = { label: "Open limits", open: () => openWith("preferences", { section: "limits" }) };
+export const limits: Fix = { label: "Open limits", open: () => openWith("preferences", { section: "limits" }) };
 
 /** Where a failed or missing risk check is put right. None when the order itself has to change. */
 export function fixFor(check: RiskCheck): Fix | null {

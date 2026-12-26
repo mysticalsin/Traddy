@@ -15,8 +15,22 @@ const AUTHORS: Column<CoverageRow>[] = [
   { key: "documents", header: "Documents", numeric: true, width: 96, cell: (r) => r.documents, value: (r) => r.documents },
   { key: "cards", header: "Rules", numeric: true, cell: (r) => r.cards, value: (r) => r.cards },
   { key: "approved", header: "Approved", numeric: true, cell: (r) => r.approved, value: (r) => r.approved },
-  { key: "cited", header: "Approved with a quote", numeric: true, width: 160, cell: (r) => (r.cited_pct == null ? MISSING : `${Math.round(r.cited_pct)}%`), value: (r) => r.cited_pct ?? null },
-  { key: "contradictions", header: "Contradictions", numeric: true, width: 116, cell: (r) => <span className={r.contradictions > 0 ? s.warn : undefined}>{r.contradictions}</span>, value: (r) => r.contradictions },
+  {
+    key: "cited",
+    header: "Approved with a quote",
+    numeric: true,
+    width: 160,
+    cell: (r) => (r.cited_pct == null ? MISSING : `${Math.round(r.cited_pct)}%`),
+    value: (r) => r.cited_pct ?? null,
+  },
+  {
+    key: "contradictions",
+    header: "Contradictions",
+    numeric: true,
+    width: 116,
+    cell: (r) => <span className={r.contradictions > 0 ? s.warn : undefined}>{r.contradictions}</span>,
+    value: (r) => r.contradictions,
+  },
 ];
 
 /** Which rule has words behind it, and whose. A column per author, so agreement between authors is visible. */
@@ -68,7 +82,15 @@ function Topics({ cards, documents, onRule }: { cards: readonly RuleCard[]; docu
                   </td>
                 ))}
                 <td className={s.muted}>
-                  {c.contradicts.length > 0 ? <span className={s.warn}>Contradicted by {plural(c.contradicts.length, "rule")}</span> : by.size === 0 ? "No source says this yet" : by.size === 1 ? "One author only" : `${by.size} authors`}
+                  {c.contradicts.length > 0 ? (
+                    <span className={s.warn}>Contradicted by {plural(c.contradicts.length, "rule")}</span>
+                  ) : by.size === 0 ? (
+                    "No source says this yet"
+                  ) : by.size === 1 ? (
+                    "One author only"
+                  ) : (
+                    `${by.size} authors`
+                  )}
                 </td>
               </tr>
             );
@@ -79,9 +101,28 @@ function Topics({ cards, documents, onRule }: { cards: readonly RuleCard[]; docu
   );
 }
 
-export function CoverageTab({ cards, sources, documents, onRule, onSource, onPack }: { cards: readonly RuleCard[]; sources: readonly Source[]; documents: readonly DocumentSummary[]; onRule: (id: string) => void; onSource: (id: string) => void; onPack: () => void }) {
+export function CoverageTab({
+  cards,
+  sources,
+  documents,
+  onRule,
+  onSource,
+  onPack,
+}: {
+  cards: readonly RuleCard[];
+  sources: readonly Source[];
+  documents: readonly DocumentSummary[];
+  onRule: (id: string) => void;
+  onSource: (id: string) => void;
+  onPack: () => void;
+}) {
   const cover = useQuery("library.coverage", {});
-  if (cover.error && !cover.data) return <ErrorState title="Coverage could not be worked out" detail={errorText(cover.error)} onRetry={cover.refetch} />;
+  if (cover.error && !cover.data)
+    return (
+      <div className={s.pad}>
+        <ErrorState title="Coverage could not be worked out" detail={errorText(cover.error)} onRetry={cover.refetch} />
+      </div>
+    );
   if (!cover.data)
     return (
       <div className={s.pad} aria-busy="true">
@@ -89,7 +130,16 @@ export function CoverageTab({ cards, sources, documents, onRule, onSource, onPac
       </div>
     );
   const { rows, gaps, complete } = cover.data;
-  if (rows.length === 0) return <EmptyState title="Nothing to cover yet" reason="Coverage compares the sources you know of with what has been imported and turned into rules. List your sources first." action={<Button onClick={onPack}>Load a specification pack</Button>} />;
+  if (rows.length === 0)
+    return (
+      <div className={s.pad}>
+        <EmptyState
+          title="Nothing to cover yet"
+          reason="Coverage compares the sources you know of with what has been imported and turned into rules. List your sources first."
+          action={<Button onClick={onPack}>Load a specification pack</Button>}
+        />
+      </div>
+    );
   // The engine writes each gap as a sentence with the name in quotes, which is enough to offer the way to it.
   const target = (gap: string) => {
     const source = sources.find((x) => gap.includes(`"${x.title}"`) && gap.startsWith(`${x.namespace}: `));
@@ -100,14 +150,20 @@ export function CoverageTab({ cards, sources, documents, onRule, onSource, onPac
   return (
     <div className={s.coverage}>
       <div className={s.head}>
-        <StatusWord size="md" word={complete ? "Complete" : "Not complete"} reason={complete ? "Every listed source is here, every approved rule has a quote that was found in its document, and no two rules contradict each other." : `${plural(gaps.length, "gap")} left. Nothing should be called covered while a source, a quote or an approval is missing.`} />
+        <StatusWord
+          size="md"
+          word={complete ? "Complete" : "Not complete"}
+          reason={
+            complete
+              ? "Every listed source is here, every approved rule has a quote that was found in its document, and no two rules contradict each other."
+              : `${plural(gaps.length, "gap")} left. Nothing should be called covered while a source, a quote or an approval is missing.`
+          }
+        />
       </div>
       <div className={s.columns}>
         <section aria-label="By topic">
           <h2 className={s.title}>By topic</h2>
           <Topics cards={cards} documents={documents} onRule={onRule} />
-          <h2 className={s.title}>By author</h2>
-          <DataTable label="Coverage by author" columns={AUTHORS} rows={rows} rowKey={(r) => r.namespace} />
         </section>
         <section aria-label="Gaps" className={s.gaps}>
           <h2 className={s.title}>
@@ -134,6 +190,10 @@ export function CoverageTab({ cards, sources, documents, onRule, onSource, onPac
           )}
         </section>
       </div>
+      <section aria-label="By author" className={s.authors}>
+        <h2 className={s.title}>By author</h2>
+        <DataTable label="Coverage by author" columns={AUTHORS} rows={rows} rowKey={(r) => r.namespace} />
+      </section>
     </div>
   );
 }

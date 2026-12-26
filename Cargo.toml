@@ -10,8 +10,10 @@ license = "LicenseRef-All-Rights-Reserved"
 publish = false
 
 [workspace.dependencies]
+libm = "0.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+# Without float_roundtrip a stored number may come back one bit different, and hashes would not match after a restart.
+serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
 ts-rs = { version = "12", default-features = false, features = ["serde-compat", "no-serde-warnings"] }
 traddy-domain = { path = "crates/domain" }
 traddy-market = { path = "crates/market" }

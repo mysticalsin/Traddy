@@ -83,6 +83,7 @@ export function ProofSheet({
     setEditing(null);
     root.current?.scrollIntoView({ block: "start" });
     title.current?.focus({ preventScroll: true });
+    // A new rule starts at its top, with nothing left over from the one before.
   }, [card.id]);
 
   const scenes = useMemo(() => {
@@ -107,6 +108,18 @@ export function ProofSheet({
     { combo: "escape", label: "Back to all rules", group: "Library", run: onBack },
   ]);
 
+  const support = (
+    <>
+      {card.interpretation && (
+        <Note title="How it is read">
+          <p>{card.interpretation}</p>
+        </Note>
+      )}
+      <Note title="Quotes">
+        <Evidence evidence={card.evidence} documents={documents} onOpen={onDocument} onRead={onRead} />
+      </Note>
+    </>
+  );
   const rivals = card.contradicts.map((id) => cards.find((c) => c.id === id) ?? id);
   return (
     <div className={s.sheet} ref={root}>
@@ -129,14 +142,32 @@ export function ProofSheet({
         ) : (
           <span className={cx(s.sheetPlace, "num")}>
             {at + 1} of {g.all.length}
-            <IconButton size="sm" label={before ? `Previous: ${before.title}` : "This is the first rule"} shortcut="[" disabled={!before} icon={<CaretLeft weight="light" size={16} />} onClick={() => before && onOpen(before.id)} />
-            <IconButton size="sm" label={after ? `Next: ${after.title}` : "This is the last rule"} shortcut="]" disabled={!after} icon={<CaretRight weight="light" size={16} />} onClick={() => after && onOpen(after.id)} />
+            <IconButton
+              size="sm"
+              label={before ? `Previous: ${before.title}` : "This is the first rule"}
+              shortcut="["
+              disabled={!before}
+              icon={<CaretLeft weight="light" size={16} />}
+              onClick={() => before && onOpen(before.id)}
+            />
+            <IconButton
+              size="sm"
+              label={after ? `Next: ${after.title}` : "This is the last rule"}
+              shortcut="]"
+              disabled={!after}
+              icon={<CaretRight weight="light" size={16} />}
+              onClick={() => after && onOpen(after.id)}
+            />
           </span>
         )}
         <span className={s.sheetActions}>
           {!closed && <Button onClick={() => setEditing(card)}>Edit the wording</Button>}
           {!card.gates_proposals && (
-            <Menu label="More about this rule" trigger={<IconButton label="More" icon={<DotsThree weight="light" size={18} />} />} items={[{ label: "Delete this rule", danger: true, onSelect: () => setDeleting(true) }]} />
+            <Menu
+              label="More about this rule"
+              trigger={<IconButton label="More" icon={<DotsThree weight="light" size={18} />} />}
+              items={[{ label: "Delete this rule", danger: true, onSelect: () => setDeleting(true) }]}
+            />
           )}
         </span>
       </div>
@@ -149,10 +180,15 @@ export function ProofSheet({
             </h2>
             <p>{card.statement}</p>
           </header>
+          {!scene && support}
           {scene && (
             <section className={s.plate} aria-label="The rule on candles">
               <div className={s.plateBar}>
-                {scenes.length > 1 ? <Segmented size="sm" label="Case" value={scene.key} onChange={setChosen} options={scenes.map((x) => ({ value: x.key, label: x.name }))} /> : <span className={s.muted}>{scene.name}</span>}
+                {scenes.length > 1 ? (
+                  <Segmented size="sm" label="Case" value={scene.key} onChange={setChosen} options={scenes.map((x) => ({ value: x.key, label: x.name }))} />
+                ) : (
+                  <span className={s.muted}>{scene.name}</span>
+                )}
                 <span className={s.plateFrom}>
                   <span className={s.muted}>{scene.candle}, drawn from the settings</span>
                   <ProvenanceTag kind="synthetic" />
@@ -168,14 +204,7 @@ export function ProofSheet({
           <Note title="What it unlocks">
             <p>{unlocks(card, g)}</p>
           </Note>
-          {card.interpretation && (
-            <Note title="How it is read">
-              <p>{card.interpretation}</p>
-            </Note>
-          )}
-          <Note title="Quotes">
-            <Evidence evidence={card.evidence} documents={documents} onOpen={onDocument} onRead={onRead} />
-          </Note>
+          {scene && support}
           {rivals.length > 0 && (
             <Note title="Contradicted by">
               <ul className={s.points}>
@@ -218,7 +247,12 @@ export function ProofSheet({
             )}
           </Note>
           <Note title="History">
-            <Timeline label="Versions of this rule" entries={[...card.history].reverse().map((h, i) => ({ id: `${h.version}.${h.at}.${i}`, time: formatDateTime(h.at, zone), title: `Version ${h.version}`, detail: h.change, current: i === 0 }))} />
+            <Timeline
+              label="Versions of this rule"
+              entries={[...card.history]
+                .reverse()
+                .map((h, i) => ({ id: `${h.version}.${h.at}.${i}`, time: formatDateTime(h.at, zone), title: `Version ${h.version}`, detail: h.change, current: i === 0 }))}
+            />
           </Note>
           {card.tests.length > 0 && (
             <Note title="Automated tests">
@@ -228,7 +262,14 @@ export function ProofSheet({
         </div>
       </div>
 
-      <SignBar card={card} act={act} onAct={setAct} onDecided={onDecided} blocked={changed} next={walk ? { label: walk.at + 1 < walk.ids.length ? "Skip for now" : "Skip and finish", run: onSkip } : undefined} />
+      <SignBar
+        card={card}
+        act={act}
+        onAct={setAct}
+        onDecided={onDecided}
+        blocked={changed}
+        next={walk ? { label: walk.at + 1 < walk.ids.length ? "Skip for now" : "Skip and finish", run: onSkip } : undefined}
+      />
 
       <EditCard card={editing} cards={cards} onClose={() => setEditing(null)} onSaved={() => setEditing(null)} />
       <ConfirmDialog

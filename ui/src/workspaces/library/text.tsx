@@ -47,21 +47,29 @@ export function PassageText({ text, quote, query }: { text: string; quote?: stri
         p
       ),
     );
-  if (hit)
-    return (
-      <>
-        {plain(text.slice(0, hit[0]), "a")}
-        <mark>{text.slice(...hit)}</mark>
-        {plain(text.slice(hit[1]), "b")}
-      </>
-    );
-  return text.split("\n").map((line, i, all) => {
-    const h = HEADING.exec(line);
-    return (
-      <span key={i}>
-        {h ? <strong>{plain(h[2] ?? "", "h")}</strong> : plain(line, "l")}
-        {i < all.length - 1 && "\n"}
-      </span>
-    );
-  });
+  const lines = (part: string, key: string) =>
+    // A heading stands close to its text, so the empty line after it is dropped.
+    part
+      .replace(/^(#{1,6}\s+.*)\n\s*\n/gm, "$1\n")
+      .split("\n")
+      .map((line, i, all) => {
+        const h = HEADING.exec(line);
+        return (
+          <span key={`${key}${i}`}>
+            {h ? <strong>{plain(h[2] ?? "", "h")}</strong> : plain(line, "l")}
+            {i < all.length - 1 && "\n"}
+          </span>
+        );
+      });
+  if (!hit) return lines(text, "t");
+  return (
+    <>
+      {lines(text.slice(0, hit[0]), "a")}
+      <mark>{text.slice(...hit)}</mark>
+      {lines(text.slice(hit[1]), "b")}
+    </>
+  );
 }
+
+/** A snippet reads as one line, so the marks of headings and blanked credentials are put in words. */
+export const snippetText = (t: string) => t.replace(/(^|\s)#{1,6}\s+/g, "$1").replaceAll("[removed]", "(blanked)");

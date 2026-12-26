@@ -88,7 +88,7 @@ methods! {
     "data.edit" Person DatasetEditParams => DatasetMeta, data::edit, "Renames a dataset or notes its licence.";
     "data.delete" Person IdParams => Empty, data::delete, "Deletes a dataset that nothing depends on.";
     "data.quality" Read IdParams => QualityReport, data::quality, "Gaps, spikes and coverage of a dataset.";
-    "data.bars" Read DataBarsParams => BarsCol, data::bars, "Bars for a chart.";
+    "data.bars" Read DataBarsParams => BarsCol, data::bars, "Bars for a chart: the newest, or those from `after` on. At most 20,000.";
 
     "market.watch" Read Empty => Vec<WatchRow>, data::watch, "One line per market: price, wave state and decision.";
     "market.state" Read MarketAtParams => MarketState, data::market_state, "The full picture of one market at one instant.";
@@ -134,7 +134,7 @@ methods! {
     "strategy.from_text" Read TextParams => TextStrategy, strategy::from_text, "Turns a sentence into a strategy to review.";
     "strategy.pine" Read SpecPineParams => PineExport, strategy::pine, "Pine v6 scripts for TradingView.";
     "strategy.trace" Read SpecTraceParams => Vec<TraceReport>, strategy::trace, "Why each rule did or did not hold, long and short.";
-    "strategy.signals" Read SpecRunParams => Vec<StrategySignal>, strategy::signals, "Every signal on a dataset.";
+    "strategy.signals" Read SpecRunParams => Vec<StrategySignal>, strategy::signals, "Every signal on a dataset, oldest first. Only the newest 5,000 when there are more.";
     "strategy.quick" Read SpecRunParams => QuickResult, strategy::quick, "A fast single run while editing.";
 
     "research.list" Read Empty => Vec<ExperimentSummary>, research::list, "Every experiment ever started, including failures.";

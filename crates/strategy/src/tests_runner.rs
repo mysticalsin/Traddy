@@ -523,7 +523,7 @@ fn random_valid_strategies_never_panic() {
         }
         for d in [Long, Short] {
             let t = runner.trace(d, &engine, &NewsIndex::default());
-            assert_eq!(serde_json::to_string(&t).unwrap().contains("NaN"), false);
+            assert!(t.rules.iter().all(|r| !r.observed.contains("NaN") && !r.observed.contains("inf")), "{t:?}");
         }
         crate::to_pine(&s, &g);
         crate::numbers(&s);

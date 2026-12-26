@@ -283,6 +283,9 @@
   gap: var(--sp-3);
   padding: 3px 0;
 }
+.changes .changeLong {
+  grid-column: 1 / -1;
+}
 .changeValues {
   display: flex;
   flex-wrap: wrap;
@@ -303,7 +306,7 @@
 }
 .zone {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 84px 44px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 76px 40px;
   align-items: center;
   gap: var(--sp-3);
   min-height: var(--row);
@@ -460,6 +463,10 @@
   grid-template-columns: 148px 200px;
   gap: var(--sp-2);
 }
+.stretch {
+  display: grid;
+  min-width: 0;
+}
 .auditDetail {
   display: grid;
   gap: var(--sp-3);
@@ -479,6 +486,19 @@
   gap: var(--sp-1);
 }
 
+.sample {
+  max-height: 220px;
+  margin-top: var(--sp-2);
+  padding: var(--sp-3);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .samples li {
   display: flex;
   flex-wrap: wrap;

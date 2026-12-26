@@ -73,9 +73,11 @@ export function InlineNumber({
 
 /** One of several, in running text. The words shown are the sentence's; the list is the browser's own. */
 export function InlineChoice<K extends string>({ value, onChange, options, name, shown }: { value: K; onChange: (v: K) => void; options: readonly Choice<K>[]; name: string; shown?: ReactNode }) {
+  const words = shown ?? options.find((o) => o.value === value)?.label ?? value;
+  const short = typeof words === "string" && words.length < 24;
   return (
-    <span className={s.choice}>
-      {shown ?? options.find((o) => o.value === value)?.label ?? value}
+    <span className={cx(s.choice, short && s.short)}>
+      {words}
       <select aria-label={name} value={value} onChange={(e) => onChange(e.target.value as K)}>
         {!options.some((o) => o.value === value) && (
           <option value={value} disabled>

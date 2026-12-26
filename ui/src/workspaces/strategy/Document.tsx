@@ -51,12 +51,13 @@ function Part({ id, title, note, children }: { id: string; title: string; note?:
   return (
     <section className={s.part} id={`part-${id}`} aria-labelledby={`part-${id}-title`} tabIndex={-1}>
       <div className={s.margin}>
-        <h3 id={`part-${id}-title`}>{title}</h3>
+        <h2 id={`part-${id}-title`}>{title}</h2>
         {note && <p>{note}</p>}
       </div>
       <div className={s.body}>
         {children}
-        <Issues list={mine} />
+        {/* An empty page is a beginning, not a mistake. */}
+        {!(id === "entry_when" && opOf(spec.entry_when) && kidsOf(spec.entry_when).length === 0) && <Issues list={mine} />}
       </div>
     </section>
   );
@@ -77,12 +78,15 @@ export function Document() {
   return (
     <article className={s.page} aria-label="Strategy text">
       <header className={s.top}>
-        <input
+        <textarea
           className={s.name}
           aria-label="Strategy name"
           placeholder="Name this strategy"
+          rows={1}
+          maxLength={120}
           value={spec.name}
-          onChange={(e) => edit((x) => ({ ...x, name: e.target.value }), "name")}
+          onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+          onChange={(e) => edit((x) => ({ ...x, name: e.target.value.replace(/\s+/g, " ") }), "name")}
         />
         <textarea
           className={s.prose}

@@ -50,7 +50,7 @@ export function Money({ micros, plus = true, decimals }: { micros: number | null
   return <span className={cx("num", (micros ?? 0) < 0 && s.loss)}>{formatMoney(micros, { plus, decimals })}</span>;
 }
 export function R({ value, decimals }: { value: number | null | undefined; decimals?: number }) {
-  return <span className={cx("num", (value ?? 0) < 0 && s.loss)}>{formatR(value, decimals)}</span>;
+  return <span className={cx("num", Math.round((value ?? 0) * 100) < 0 && s.loss)}>{formatR(value, decimals)}</span>;
 }
 
 /** An estimate as a hand on a scale: the line is its 95 percent interval, the long tick is zero. */

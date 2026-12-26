@@ -5,6 +5,7 @@
   min-height: 0;
   min-width: 0;
   background: var(--surface);
+  container: desk-chart / inline-size;
 }
 .bar {
   flex: none;
@@ -19,10 +20,11 @@
   padding-left: var(--sp-2);
 }
 .pickTf {
-  flex: 0 1 132px;
+  flex: 0 1 148px;
   min-width: 0;
 }
 .pickTf button {
+  white-space: nowrap;
   min-height: 28px;
 }
 .tf {
@@ -32,6 +34,7 @@
   flex: 1;
 }
 .aim {
+  white-space: nowrap;
   font-size: var(--fs-12);
   color: var(--ink);
 }
@@ -65,4 +68,9 @@
   margin-top: var(--sp-1);
   color: var(--ink-2);
   font-size: var(--fs-12);
+}
+@container desk-chart (max-width: 460px) {
+  .word {
+    display: none;
+  }
 }

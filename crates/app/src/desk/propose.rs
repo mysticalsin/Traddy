@@ -139,6 +139,7 @@ impl Core {
         let qty = if suggested.qty > 0.0 { suggested.qty } else { i.min_qty };
         let distance = (idea.entry - idea.stop).abs();
         let id = self.next_proposal();
+        let evidence = w.app.measure("evidence", |_| sig.engine.evidence(Some(idea.direction), &self.context(self.now, Vec::new())));
         let mut p = Proposal {
             id: id.clone(),
             session_id: self.setup.id.clone(),
@@ -157,21 +158,21 @@ impl Core {
             decided_at: None,
             decided_by: None,
             reason: None,
-            evidence: sig.engine.evidence(Some(idea.direction), &self.context(self.now, sig, Vec::new())),
+            evidence,
             leg: idea.leg,
             review: None,
             risk: RiskDecision { allowed: false, at: self.clock, checks: vec![], reasons: vec![], risk_micros: None, est_cost_micros: None, limits_hash: String::new() },
             rules: idea.cards.iter().map(|c| self.versioned(c)).collect(),
             order_id: None,
         };
-        let (risk, mut why) = self.against(&p, &idea.cards, sig);
+        let (risk, mut why) = w.app.measure("risk", |_| self.against(&p, &idea.cards, sig));
         if suggested.qty <= 0.0 {
             why.push(suggested.note);
         }
         p.risk_micros = risk.risk_micros.unwrap_or(0);
         p.risk = risk;
 
-        let market = sig.engine.market_state(&self.context(self.now, sig, why.clone()));
+        let market = sig.engine.market_state(&self.context(self.now, why.clone()));
         let inputs = w.inputs(&self.setup, &id, self.clock, &market, idea.direction)?;
         let case = Case {
             at: self.clock,
@@ -185,10 +186,10 @@ impl Core {
             precedents: &inputs.precedents,
             beliefs: &inputs.beliefs,
         };
-        let mut review = traddy_swarm::review(&case, &review_id(&id), self.clock);
+        let mut review = w.app.measure("review", |_| traddy_swarm::review(&case, &review_id(&id), self.clock));
         review.session_id = Some(self.setup.id.clone());
         review.proposal_id = Some(id.clone());
-        w.review(&review)?;
+        w.review(&self.setup, &review)?;
         let vetoed = review.verdict.outcome == JudgeOutcome::Reject;
         p.review = Some(review);
 

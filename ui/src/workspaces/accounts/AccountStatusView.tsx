@@ -5,9 +5,10 @@ import { X } from "@phosphor-icons/react/X";
 import { useState } from "react";
 import { type Query, useAction, useQuery } from "@/api";
 import type { AccountStatus } from "@/api/types/AccountStatus";
+import type { Capability } from "@/api/types/Capability";
 import type { Headroom } from "@/api/types/Headroom";
 import { LineChart } from "@/charts";
-import { Button, ConfirmDialog, KeyValue, Panel, Panels, panelState, StatusWord, toast } from "@/kit";
+import { Button, ConfirmDialog, KeyValue, Panel, Panels, panelState, ProvenanceTag, StatusWord, toast } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatDate, formatDateTime, formatPercent } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
@@ -44,6 +45,17 @@ function Room({ room, when, missing, onRules }: { room: Headroom; when: string; 
   );
 }
 
+/** Uses that share one answer and one reason read as one line. */
+function byReason(all: readonly Capability[]) {
+  const out: { allowed: boolean; reason: string; names: string[] }[] = [];
+  for (const c of all) {
+    const same = out.find((x) => x.allowed === c.allowed && x.reason === c.reason);
+    if (same) same.names.push(capabilityWord(c));
+    else out.push({ allowed: c.allowed, reason: c.reason, names: [capabilityWord(c)] });
+  }
+  return out;
+}
+
 function Goal({ label, value, share, note }: { label: string; value: string; share: number | null; note: string }) {
   return (
     <div className={s.goal}>
@@ -64,6 +76,7 @@ function Goal({ label, value, share, note }: { label: string; value: string; sha
 function Trades({ id, count }: { id: string; count: number }) {
   const list = useQuery("journal.list", { account_id: id }, { enabled: count > 0 });
   const last = list.data?.trades[0];
+  const kinds = [...new Set(list.data?.trades.map((t) => t.provenance))];
   if (count === 0)
     return (
       <>
@@ -74,7 +87,10 @@ function Trades({ id, count }: { id: string; count: number }) {
   return (
     <>
       <p className={s.quiet}>
-        <span className="num">{count.toLocaleString("en-US")}</span> {count === 1 ? "trade counts" : "trades count"} toward this account.
+        <span className="num">{count.toLocaleString("en-US")}</span> {count === 1 ? "trade counts" : "trades count"} toward this account.{" "}
+        {kinds.map((k) => (
+          <ProvenanceTag key={k} kind={k} />
+        ))}
       </p>
       {list.error && <Failure error={list.error} />}
       <Button onClick={() => openWith("journal", { tab: "trades", ...(last && { tradeId: last.id }) })}>{last ? "Open the latest in the journal" : "Open the journal"}</Button>
@@ -106,6 +122,7 @@ export function AccountStatusView({
   const series = st.series.length > 1 ? st.series : [];
   const hasFloor = series.some((x) => x.floor_micros != null);
   const share = st.best_day_share_pct;
+  const answers = byReason(st.capabilities);
 
   return (
     <>
@@ -135,16 +152,28 @@ export function AccountStatusView({
             </Button>
           </div>
         )}
-        {ended && (
+        {ended ? (
           <div className={s.ended}>
-            <StatusWord tone="danger" word={`${RULE_WORD[ended.rule] ?? ended.rule} limit broken`} reason={`${formatDateTime(ended.at, zone)}. ${ended.detail}`} />
+            <StatusWord
+              tone="danger"
+              word={`${RULE_WORD[ended.rule] ?? ended.rule} limit broken`}
+              reason={
+                <>
+                  {formatDateTime(ended.at, zone)}. {ended.detail}
+                  <span className={s.spent}>Traddy counts this account as over, so it shows no headroom. Add a new account if the firm kept it open.</span>
+                </>
+              }
+            />
           </div>
+        ) : (
+          <>
+            <div className={s.rooms}>
+              <Room room={st.daily} when="today" missing="No daily loss limit is on file, so today has no safe amount." onRules={onRules} />
+              <Room room={st.total} when="before the account ends" missing="The overall loss limit or the kind of drawdown is not on file." onRules={onRules} />
+            </div>
+            <HeadroomScale status={st} />
+          </>
         )}
-        <div className={s.rooms}>
-          <Room room={st.daily} when="today" missing="No daily loss limit is on file, so today has no safe amount." onRules={onRules} />
-          <Room room={st.total} when="before the account ends" missing="The overall loss limit or the kind of drawdown is not on file." onRules={onRules} />
-        </div>
-        <HeadroomScale status={st} />
       </Panel>
 
       <Panels columns="minmax(0, 3fr) minmax(0, 2fr)">
@@ -153,9 +182,8 @@ export function AccountStatusView({
             <LineChart
               label={`${st.account.alias}: balance${hasFloor ? " and the floor below it" : ""}`}
               height={230}
-              xKind="time"
-              timezone={zone}
-              x={series.map((x) => x.t)}
+              x={series.map((_, i) => i)}
+              formatX={(i) => formatDate(series[Math.round(i)]?.t, zone)}
               format={(v) => money(Math.round(v))}
               series={[{ name: "Balance", values: series.map((x) => x.equity_micros) }, ...(hasFloor ? [{ name: "Floor", values: series.map((x) => x.floor_micros ?? null) }] : [])]}
             />
@@ -196,14 +224,18 @@ export function AccountStatusView({
       <Panels columns="minmax(0, 3fr) minmax(0, 2fr)">
         <Panel title="What is allowed" flush>
           <ul className={s.allowed}>
-            {st.capabilities.map((c) => (
-              <li key={c.name}>
-                <span>{capabilityWord(c)}</span>
-                <span className={cx(s.answer, !c.allowed && s.no)}>
-                  {c.allowed ? <Check weight="light" size={14} aria-hidden /> : <X weight="light" size={14} aria-hidden />}
-                  {c.allowed ? "Yes" : "No"}
+            {answers.map(({ allowed, reason, names }) => (
+              <li key={reason}>
+                <span>
+                  {names.map((name) => (
+                    <b key={name}>{name}</b>
+                  ))}
                 </span>
-                <p>{c.reason}</p>
+                <span className={cx(s.answer, !allowed && s.no)}>
+                  {allowed ? <Check weight="light" size={14} aria-hidden /> : <X weight="light" size={14} aria-hidden />}
+                  {allowed ? "Yes" : "No"}
+                </span>
+                <p>{reason}</p>
               </li>
             ))}
           </ul>

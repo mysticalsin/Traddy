@@ -5,7 +5,7 @@
 //! approvals, the kill switch, contract numbers, the news calendar, a funded account) is copied into the log
 //! when it changes. The same log therefore always gives the same desk, which `prove` checks by doing it again.
 use crate::{App, Ctx, feed, market};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use traddy_domain::*;
 use traddy_market::Dataset;
@@ -24,7 +24,7 @@ use self::core::{Core, Setup, Signals};
 pub(crate) use record::Action;
 use record::*;
 pub(crate) use veil::Veil;
-use world::{World, memory_id, review_id};
+use world::{World, review_id};
 
 /// Bars between two saved states. Moving back starts from the nearest one.
 const CHECKPOINT: usize = 2_000;
@@ -92,7 +92,7 @@ pub(crate) struct Session {
 pub(crate) fn with<T>(app: &mut App, ctx: &Ctx, id: &str, f: impl FnOnce(&mut App, &mut Session) -> ApiResult<T>) -> ApiResult<T> {
     let mut s = open(app, ctx, id)?;
     let r = s.sync(app, ctx).and_then(|()| f(app, &mut s)).and_then(|v| s.save(app).map(|()| v));
-    let r = r.map_err(|e| if s.meta.config.blind { Veil::of(app, &s).error(e) } else { e });
+    let r = r.map_err(|e| if s.meta.veiled() { Veil::of(app, &s).error(e) } else { e });
     app.desks.put(s);
     r
 }
@@ -187,7 +187,7 @@ impl Session {
         let fresh = match action {
             Action::Rules { rules } if rules.config != f.rules.config => Some(self.refeed(&self.core, &f.instrument, &rules.config, &self.core.news)?),
             Action::Instrument { instrument } => Some(self.refeed(&self.core, instrument, &f.rules.config, &self.core.news)?),
-            Action::News { hash } if self.signals.runner.is_some() => Some(self.refeed(&self.core, &f.instrument, &f.rules.config, &w.news(hash)?)?),
+            Action::News { hash } if self.signals.runner.is_some() => Some(self.refeed(&self.core, &f.instrument, &f.rules.config, w.news(hash)?.as_ref())?),
             _ => None,
         };
         let mut core = self.core.clone();
@@ -329,20 +329,15 @@ impl Session {
         let actions = self.record.entries.iter().filter(|e| e.bar > target && e.action.by_trader()).count();
         self.record.entries.retain(|e| e.bar <= target);
         self.checkpoints.retain(|c| c.done <= target);
-        let core = match self.checkpoints.last() {
-            Some(c) => c.clone(),
-            None => Core::new(self.core.setup.clone(), self.record.facts.clone(), World { app, now: ctx.now, first_time: false }.news(&self.record.facts.news)?, World { app, now: ctx.now, first_time: false }.account(self.record.facts.account.as_deref())?),
-        };
+        // There is always one from the moment trading began.
+        let core = self.checkpoints.last().cloned().ok_or_else(|| ApiError::internal("The session has no saved state to go back to."))?;
         self.signals = self.refeed(&core, &core.facts.instrument, &core.facts.rules.config, &core.news)?;
         self.core = core;
         self.run(&mut World { app, now: ctx.now, first_time: false }, target)?;
         self.revisions = None;
         let kept: BTreeSet<&str> = self.core.trades.iter().map(|t| t.id.as_str()).collect();
-        let gone: Vec<&Arc<Trade>> = trades.iter().filter(|t| !kept.contains(t.id.as_str())).collect();
-        for t in &gone {
-            app.remove("trades", &t.id)?;
-            forget(app, &memory_id(&t.id))?;
-        }
+        let gone: Vec<String> = trades.iter().filter(|t| !kept.contains(t.id.as_str())).map(|t| t.id.clone()).collect();
+        drop_trades(app, ctx, &gone)?;
         for n in self.core.made() + 1..=last_proposal {
             forget_proposal(app, &format!("{}-proposal-{n}", self.meta.id))?;
         }
@@ -354,10 +349,10 @@ impl Session {
         self.sync(app, ctx)
     }
 
-    fn view(&mut self, app: &mut App, ctx: &Ctx, paused_on: Option<String>) -> ApiResult<SessionView> {
+    pub fn view(&mut self, app: &mut App, ctx: &Ctx, paused_on: Option<String>) -> ApiResult<SessionView> {
         let slot = self.core.clock.div_euclid(15 * MINUTE);
         // Which markets move together would give a hidden market away.
-        if self.meta.config.blind {
+        if self.meta.veiled() {
             self.related = Some((slot, Vec::new()));
         }
         if self.related.as_ref().is_none_or(|(s, _)| *s != slot) {
@@ -365,7 +360,7 @@ impl Session {
         }
         let related = self.related.as_ref().map(|r| r.1.clone()).unwrap_or_default();
         let v = view::view(self, ctx.now, related, paused_on);
-        if self.meta.config.blind { Veil::of(app, self).show(v) } else { Ok(v) }
+        if self.meta.veiled() { Veil::of(app, self).show(v) } else { Ok(v) }
     }
 }
 
@@ -373,11 +368,19 @@ pub(crate) fn plural(n: usize, one: &str) -> String {
     crate::status::plural(n, one)
 }
 
-/// Removes an item from memory, in the store and in the index.
-fn forget(app: &mut App, id: &str) -> ApiResult<()> {
-    app.remove("memory", id)?;
-    app.memory()?.remove(id);
-    Ok(())
+/// Takes trades out of the journal, with their pictures and what was remembered from them.
+fn drop_trades(app: &mut App, ctx: &Ctx, ids: &[String]) -> ApiResult<()> {
+    let mut there = Vec::new();
+    for id in ids {
+        // The trader may have deleted some already.
+        if app.store.get("trades", id)?.is_some() {
+            there.push(id.clone());
+        }
+    }
+    if there.is_empty() {
+        return Ok(());
+    }
+    crate::handlers::journal::delete(app, ctx, crate::params::IdsParams { ids: there }).map(|_| ())
 }
 
 fn forget_proposal(app: &mut App, id: &str) -> ApiResult<()> {
@@ -550,6 +553,10 @@ pub(crate) fn create(app: &mut App, ctx: &Ctx, p: SessionCreate) -> ApiResult<Se
     s.log_changed = true;
     app.desks.touched.insert(id.clone());
     s.refresh();
+    if s.meta.config.blind {
+        // Lists show the name without opening the session, so it must not say what is hidden.
+        s.meta.name = Veil::of(app, &s).text(&s.meta.name);
+    }
     app.save("state", "active_session", &id)?;
     let what = if live { "live" } else if s.meta.config.blind { "blind replay" } else { "replay" };
     let on = if s.meta.config.blind { "a hidden market".to_string() } else { instrument.id };
@@ -562,10 +569,6 @@ pub(crate) fn create(app: &mut App, ctx: &Ctx, p: SessionCreate) -> ApiResult<Se
 
 pub(crate) fn get(app: &mut App, ctx: &Ctx, id: &str) -> ApiResult<SessionView> {
     with(app, ctx, id, |app, s| s.view(app, ctx, None))
-}
-
-pub(crate) fn view_of(s: &mut Session, app: &mut App, ctx: &Ctx, paused_on: Option<String>) -> ApiResult<SessionView> {
-    s.view(app, ctx, paused_on)
 }
 
 impl Session {
@@ -622,18 +625,33 @@ impl Session {
         self.core.gate(order, None, &self.signals, now)
     }
 
+    /// The answer to an order whose key was used before, or nothing for a new key.
+    pub fn first_order(&self, ctx: &Ctx, order: &OrderRequest) -> Option<OrderOutcome> {
+        let known = self.core.broker.orders().iter().find(|o| o.client_key == order.client_key)?;
+        let risk = self.core.gate(order, Some(&known.id), &self.signals, ctx.now);
+        // On a copy: a known key changes nothing, and the note says when the two orders differ.
+        let (o, _) = self.core.broker.clone().submit(order, self.core.clock).ok()?;
+        let message = "This order had already been sent. This is the first one; nothing new was created.".into();
+        Some(OrderOutcome { accepted: o.state != OrderState::Rejected, order: Some(o), risk, duplicate: true, message })
+    }
+
     pub fn signals(&self) -> &Signals {
         &self.signals
     }
 
+    /// How far the times shown lie from the real ones. Nothing once the session is no longer a secret.
+    fn shift(&self) -> Ms {
+        if self.meta.veiled() { self.record.shift } else { 0 }
+    }
+
     pub fn overlays(&self, tf: Tf, from: Ms) -> Overlays {
-        self.signals.engine.overlays(tf, from.saturating_sub(self.record.shift), &self.core.news)
+        self.signals.engine.overlays(tf, from.saturating_sub(self.shift()), &self.core.news)
     }
 
     pub fn bars(&self, app: &mut App, p: &SessionBarsParams) -> ApiResult<BarsCol> {
         let id = p.dataset_id.as_deref().unwrap_or(&self.meta.dataset_id);
-        let companion = self.meta.config.companions.iter().enumerate().find(|(n, c)| c.as_str() == id || (self.meta.config.blind && veil::companion(*n) == id)).map(|(_, c)| c.clone());
-        let real = |t: Option<Ms>| t.map(|t| t.saturating_sub(self.record.shift));
+        let companion = self.meta.config.companions.iter().enumerate().find(|(n, c)| c.as_str() == id || (self.meta.veiled() && veil::companion(*n) == id)).map(|(_, c)| c.clone());
+        let real = |t: Option<Ms>| t.map(|t| t.saturating_sub(self.shift()));
         let limit = p.limit.unwrap_or(1_000).clamp(1, 10_000) as usize;
         let (data, instrument) = match companion {
             Some(c) => {
@@ -641,7 +659,7 @@ impl Session {
                 let i = app.instrument(&d.meta.instrument_id)?;
                 (d, i)
             }
-            None if id == self.meta.dataset_id || (self.meta.config.blind && id == veil::HIDDEN) => (self.data.clone(), self.core.setup.instrument.clone()),
+            None if id == self.meta.dataset_id || (self.meta.veiled() && id == veil::HIDDEN) => (self.data.clone(), self.core.setup.instrument.clone()),
             None => return Err(ApiError::invalid("That dataset is not part of this session.").hint("Add it as a companion when you start a session.")),
         };
         traddy_market::columns(&data.bars, data.meta.base_tf, p.tf, self.core.clock, &instrument, data.meta.provenance, real(p.after), real(p.before), limit)
@@ -650,7 +668,7 @@ impl Session {
 
 /// `session.list` and everything else that shows a summary without opening the session.
 pub(crate) fn public_meta(app: &App, meta: SessionMeta) -> ApiResult<SessionMeta> {
-    if !meta.config.blind {
+    if !meta.veiled() {
         return Ok(meta);
     }
     let record: Record = app.need("session_logs", "action log for the session", &meta.id)?;
@@ -669,12 +687,8 @@ pub(crate) fn delete(app: &mut App, ctx: &Ctx, id: &str) -> ApiResult<()> {
     app.need::<SessionMeta>("sessions", "session", id)?;
     app.desks.take(id);
     let trades: Vec<Trade> = app.all("trades")?;
-    let mut n = 0;
-    for t in trades.iter().filter(|t| t.session_id.as_deref() == Some(id)) {
-        app.remove("trades", &t.id)?;
-        forget(app, &memory_id(&t.id))?;
-        n += 1;
-    }
+    let mine: Vec<String> = trades.into_iter().filter(|t| t.session_id.as_deref() == Some(id)).map(|t| t.id).collect();
+    drop_trades(app, ctx, &mine)?;
     let prefix = format!("{id}-proposal-");
     for (p, _) in app.store.list("session_inputs")?.into_iter().filter(|(p, _)| p.starts_with(&prefix)) {
         forget_proposal(app, &p)?;
@@ -685,7 +699,7 @@ pub(crate) fn delete(app: &mut App, ctx: &Ctx, id: &str) -> ApiResult<()> {
         app.remove("state", "active_session")?;
     }
     drop_unused_facts(app)?;
-    app.audit(ctx, "order", id, format!("Deleted a paper session with {}.", plural(n, "trade")), None)
+    app.audit(ctx, "order", id, format!("Deleted a paper session with {}.", plural(mine.len(), "trade")), None)
 }
 
 fn drop_unused_facts(app: &mut App) -> ApiResult<()> {

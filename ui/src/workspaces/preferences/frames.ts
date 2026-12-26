@@ -7,18 +7,27 @@ export interface Frames {
   typical: number;
   slow: number;
   longest: number;
+  /** The shortest step the display takes, whatever kept the page from using every one. */
+  refresh: number;
   count: number;
   seconds: number;
 }
 
 const at = (sorted: readonly number[], share: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0;
 
+/** The display's own rhythm: the middle of the shortest group of gaps. A busy computer skips frames, which makes some
+ *  gaps two or three times as long, but it never makes one shorter. */
+function refreshOf(sorted: readonly number[]): number {
+  const quick = at(sorted, 0.1);
+  return at(sorted.filter((g) => g >= quick * 0.8 && g <= quick * 1.3), 0.5);
+}
+
 /** Times between frames, in milliseconds, turned into a rate. Null when there were too few to say anything. */
 export function summarise(gaps: readonly number[]): Frames | null {
   if (gaps.length < 10) return null;
   const sorted = [...gaps].sort((a, b) => a - b);
   const total = gaps.reduce((a, b) => a + b, 0);
-  return { rate: (gaps.length / total) * 1000, typical: at(sorted, 0.5), slow: at(sorted, 0.95), longest: at(sorted, 1), count: gaps.length, seconds: total / 1000 };
+  return { rate: (gaps.length / total) * 1000, typical: at(sorted, 0.5), slow: at(sorted, 0.95), longest: at(sorted, 1), refresh: refreshOf(sorted), count: gaps.length, seconds: total / 1000 };
 }
 
 /** Frames that came more than half a refresh late. */

@@ -121,7 +121,8 @@ mod tests {
         assert_eq!(e.code, "in_use");
         assert!(e.message.contains("already using") && e.message.contains("process 7"), "{e}");
         drop(first);
-        d.lock(Duration::ZERO).unwrap();
+        // Not at once: a program another test is starting shares the lock for an instant.
+        d.lock(Duration::from_secs(2)).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

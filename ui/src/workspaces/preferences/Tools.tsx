@@ -1,5 +1,4 @@
 import { Button, CodeBlock, Panel, Tag } from "@/kit";
-import { openWith } from "@/lib/handoff";
 import { Lead } from "./parts";
 import s from "./preferences.module.css";
 import { TOOLS } from "./toolList";
@@ -13,7 +12,7 @@ const CONFIG = `{
   }
 }`;
 
-export function Tools({ host }: { host: "server" | "browser" | undefined }) {
+export function Tools({ host, onAudit }: { host: "server" | "browser" | undefined; onAudit: (kind: string) => void }) {
   const browser = host === "browser";
   return (
     <>
@@ -22,7 +21,7 @@ export function Tools({ host }: { host: "server" | "browser" | undefined }) {
         word="Read and suggest"
         reason="Another program on this computer, such as a coding assistant, can look at Traddy and hand in ideas. It can never decide: every decision stays with you."
       >
-        <Button onClick={() => openWith("preferences", { section: "audit" })}>See what tools did in the audit log</Button>
+        <Button onClick={() => onAudit("model")}>See what tools did in the audit log</Button>
       </Lead>
       <div className={s.panels}>
         {browser && (
@@ -36,6 +35,7 @@ export function Tools({ host }: { host: "server" | "browser" | undefined }) {
               <li>Close nothing: the tool server works beside the Traddy you have open.</li>
               <li>Add the entry on the right to your program's list of MCP servers. MCP is the common way for assistants to reach local tools.</li>
               <li>Restart that program. It starts "traddy mcp" by itself and stops it again.</li>
+              <li>Only if you start Traddy with your own data folder: add "--data" and that folder to the args.</li>
             </ol>
             <CodeBlock title="MCP server entry" code={CONFIG} />
           </div>

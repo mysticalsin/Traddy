@@ -17,6 +17,7 @@ const envelope = <M extends Method>(method: M, params: RpcMap[M]["params"]) => J
 type Answer<M extends Method> = { ok: true; result: RpcMap[M]["result"] } | { ok: false; error: ApiError };
 const quiet = () => vi.spyOn(console, "error").mockImplementation(() => undefined);
 
+vi.setConfig({ testTimeout: 120_000 });
 afterEach(() => vi.restoreAllMocks());
 
 /** The smallest module with the engine's exports, where every call aborts. */
@@ -144,7 +145,7 @@ describe.skipIf(!existsSync(FILE))("the built engine", () => {
     run(1_600);
     // The audit log grows by one short entry for each change; anything beyond that would be a leak.
     expect(e.memory - settled).toBeLessThan(4 * 1024 * 1024);
-  }, 60_000);
+  });
 
   // `scripts/build-engine.sh --check` builds the native program and names it here.
   it.skipIf(!process.env.TRADDY_NATIVE)("gives the same bytes as the native build", async () => {
@@ -167,7 +168,7 @@ describe.skipIf(!existsSync(FILE))("the built engine", () => {
       return [firstDifference(ours[2 * i] ?? "", theirs[2 * i] ?? ""), firstDifference(ours[2 * i + 1] ?? "", drained)].flatMap((d) => (d ? [`${r.slice(0, 90)}: ${d}`] : []));
     });
     expect(differences).toEqual([]);
-  }, 120_000);
+  });
 });
 
 function firstDifference(a: string, b: string): string | null {
@@ -197,5 +198,27 @@ function workday(ask: Ask): void {
   const { id } = session.meta;
   for (let i = 0; i < 5; i++) ask("session.step", { id, bars: 60 });
   ask("session.prove", { id });
+  // Statistics print all their digits, so they show a difference that prices, rounded to ticks, would hide.
+  let experiment = ask("research.create", {
+    name: "Parity",
+    hypothesis: "Both builds count alike.",
+    strategy: spec,
+    dataset_id: data.id,
+    starting_balance_micros: 100_000_000_000,
+    costs: ask("settings.get", {}).default_config.broker,
+    split: { train_pct: 60, validation_pct: 20, holdout_pct: 20, embargo_bars: 10 },
+    sweep: [],
+    ablation: true,
+    cost_stress: true,
+    baselines: true,
+    monte_carlo: { runs: 200, block: 5 },
+    seed: 7,
+  });
+  for (let i = 0; i < 200 && (experiment.status === "queued" || experiment.status === "running"); i++) experiment = ask("research.advance", { id: experiment.id, units: 5 });
+  if (experiment.status !== "done") throw new Error(`The experiment is ${experiment.status}.`);
+  for (let i = 0; i < 12; i++) ask("memory.retain", { bank: "wave_examples", text: `London sweep number ${i} ${i % 3 ? "held above" : "failed below"} the range`, known_at: NOW - i * 86_400_000 });
+  ask("memory.recall", { query: "london sweep held" });
+  ask("swarm.evaluate", { dataset_id: data.id });
+  ask("journal.report", {});
   ask("system.backup", {});
 }

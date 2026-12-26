@@ -11,8 +11,21 @@ const MAX_ATTACHMENTS: usize = 10;
 /// How long before the entry a replay of a trade starts.
 const REPLAY_LEAD: Ms = 2 * HOUR;
 
+/// Trades of a blind session that is still running. The journal and memory would name its market, so they wait
+/// until the session is finished.
+pub(crate) fn veiled(app: &App) -> ApiResult<HashSet<String>> {
+    let blind: HashSet<String> = app.session_metas()?.into_iter().filter(|s| s.config.blind && s.status != SessionStatus::Finished).map(|s| s.id).collect();
+    if blind.is_empty() {
+        return Ok(blind);
+    }
+    let all: Vec<Trade> = app.all("trades")?;
+    Ok(all.into_iter().filter(|t| t.session_id.as_ref().is_some_and(|s| blind.contains(s))).map(|t| t.id).collect())
+}
+
 fn trades(app: &App) -> ApiResult<Vec<Trade>> {
-    app.all("trades")
+    let (mut all, veiled): (Vec<Trade>, _) = (app.all("trades")?, veiled(app)?);
+    all.retain(|t| !veiled.contains(&t.id));
+    Ok(all)
 }
 
 /// `journal.list`: Trades that match a filter.
@@ -22,15 +35,15 @@ pub fn list(app: &mut App, _ctx: &Ctx, p: TradeFilter) -> ApiResult<TradeList> {
 
 /// The balance the equity curve starts from: the account's, the session's, or the usual one.
 fn starting_balance(app: &mut App, p: &TradeFilter) -> ApiResult<i64> {
-    if let Some(id) = p.session_id.as_deref().filter(|s| !s.is_empty()) {
-        if let Some(s) = app.load::<SessionMeta>("sessions", id)? {
-            return Ok(s.config.starting_balance_micros);
-        }
+    if let Some(id) = p.session_id.as_deref().filter(|s| !s.is_empty())
+        && let Some(s) = app.load::<SessionMeta>("sessions", id)?
+    {
+        return Ok(s.config.starting_balance_micros);
     }
-    if let Some(id) = p.account_id.as_deref().filter(|s| !s.is_empty()) {
-        if let Some(a) = app.load::<FundedAccount>("accounts", id)? {
-            return Ok(a.starting_balance_micros);
-        }
+    if let Some(id) = p.account_id.as_deref().filter(|s| !s.is_empty())
+        && let Some(a) = app.load::<FundedAccount>("accounts", id)?
+    {
+        return Ok(a.starting_balance_micros);
     }
     Ok(app.settings()?.default_config.starting_balance_micros)
 }
@@ -43,7 +56,11 @@ pub fn report(app: &mut App, _ctx: &Ctx, p: TradeFilter) -> ApiResult<JournalRep
 }
 
 fn trade(app: &App, id: &str) -> ApiResult<Trade> {
-    app.need("trades", "trade", id)
+    let t: Trade = app.need("trades", "trade", id)?;
+    if veiled(app)?.contains(id) {
+        return Err(ApiError::refused("This trade belongs to a blind session that is still running, so its market stays hidden.").hint("Finish the session first."));
+    }
+    Ok(t)
 }
 
 /// `journal.get`: One trade.
@@ -159,7 +176,8 @@ pub fn delete(app: &mut App, ctx: &Ctx, p: IdsParams) -> ApiResult<Empty> {
     }
     let ids: HashSet<String> = p.ids.into_iter().collect();
     for id in &ids {
-        let t = trade(app, id)?;
+        // The desk takes back trades of its own sessions through here, blind ones too.
+        let t: Trade = app.need("trades", "trade", id)?;
         for a in &t.screenshots {
             app.store.delete_blob(&blob(&a.id))?;
         }
