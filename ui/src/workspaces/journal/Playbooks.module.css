@@ -1,0 +1,129 @@
+.dim {
+  color: var(--ink-2);
+}
+.loss {
+  color: var(--danger);
+}
+.book {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  align-items: center;
+  gap: 2px var(--sp-4);
+  width: 100%;
+  min-height: 54px;
+  padding: var(--sp-2) var(--sp-4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+}
+.book:hover {
+  background: var(--surface-2);
+}
+.book[aria-current] {
+  background: var(--surface-3);
+}
+.book:focus-visible {
+  outline-offset: -3px;
+}
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+.right {
+  text-align: right;
+  font-weight: 500;
+}
+.page {
+  display: grid;
+  gap: var(--sp-5);
+  max-width: 72ch;
+}
+.page h3,
+.ruleset legend {
+  margin-bottom: 6px;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+.title {
+  font-size: var(--fs-28);
+  font-stretch: var(--stretch-title);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.rules {
+  counter-reset: rule;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-14);
+}
+.rules li {
+  counter-increment: rule;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rules li::before {
+  content: counter(rule);
+  color: var(--ink-2);
+  font-stretch: var(--stretch-data);
+}
+.when {
+  font-size: var(--fs-14);
+  white-space: pre-wrap;
+}
+.figures {
+  display: flex;
+  gap: var(--sp-6);
+  margin-bottom: 4px;
+}
+.figures dt {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.figures dd {
+  font-size: var(--fs-20);
+  font-weight: 500;
+}
+.form {
+  display: grid;
+  gap: var(--sp-4);
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+}
+.ruleset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ruleset ol {
+  display: grid;
+  gap: 6px;
+  margin-bottom: var(--sp-2);
+}
+.ruleset li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 2px;
+}
+.number {
+  color: var(--ink-2);
+}
+.buttons {
+  display: flex;
+  gap: var(--sp-2);
+}
+@container workspace (max-width: 560px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

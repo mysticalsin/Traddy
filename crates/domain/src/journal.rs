@@ -94,6 +94,9 @@ dto! {
         pub to: Option<Ms>,
         pub text: Option<String>,
         pub unreviewed: Option<bool>,
+        /// Playbook ids. "none" finds trades without one.
+        #[serde(default)]
+        pub playbooks: Option<Vec<String>>,
     }
 
     pub struct TradePatch {

@@ -1,0 +1,57 @@
+.canvas {
+  overflow: hidden;
+  min-width: 0;
+}
+.part {
+  transition: opacity var(--dur-2) var(--ease);
+}
+.dim {
+  opacity: 0.22;
+}
+.line {
+  stroke: var(--ink-2);
+}
+.ghostLine {
+  stroke: var(--line-control);
+  stroke-dasharray: 3 4;
+}
+.zone {
+  fill: var(--surface-3);
+  stroke: none;
+}
+.ghostZone {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-dasharray: 3 4;
+}
+.count {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5px;
+}
+.ghostCount {
+  stroke: var(--line-control);
+}
+.marker circle {
+  fill: var(--surface);
+  stroke: var(--line-control);
+}
+.marker .numeral {
+  fill: var(--ink);
+  stroke: none;
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+.marker .name {
+  fill: var(--ink-2);
+}
+.markerOn circle {
+  fill: var(--fill);
+  stroke: var(--fill);
+}
+.markerOn .numeral {
+  fill: var(--ink-inverse);
+}
+.markerOn .name {
+  fill: var(--ink);
+}

@@ -1,0 +1,65 @@
+.frame {
+  height: 100%;
+  min-height: 0;
+}
+.tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+.tabs > :first-child {
+  min-width: 0;
+}
+.count {
+  flex: none;
+  padding-right: var(--sp-4);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.count b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.body {
+  height: 100%;
+}
+.start {
+  padding: var(--sp-4);
+}
+.focus {
+  display: inline-flex;
+  align-items: center;
+  max-width: 360px;
+  height: var(--control-sm);
+  margin: 0 3px;
+  padding-left: 8px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-weight: 500;
+}
+.focus span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+}
+.focus button:hover {
+  color: var(--ink);
+}
+@container workspace (max-width: 560px) {
+  .count {
+    padding-right: var(--sp-3);
+  }
+}

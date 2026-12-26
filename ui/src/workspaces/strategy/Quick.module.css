@@ -1,0 +1,47 @@
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: var(--sp-4) var(--sp-5);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  container: quick / inline-size;
+  transition: opacity var(--dur-2) var(--ease);
+}
+/* The figures belong to the rules before the last edit until the new run is in. */
+.old {
+  opacity: 0.55;
+}
+.figures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.curve {
+  min-width: 0;
+}
+.wait {
+  padding: var(--sp-4);
+}
+.warning {
+  margin-top: var(--sp-2);
+  color: var(--warn);
+  font-size: var(--fs-12);
+}
+.assumed {
+  margin-top: var(--sp-2);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.assumed summary {
+  width: fit-content;
+}
+.assumed ul {
+  margin-top: var(--sp-1);
+  padding-left: var(--sp-4);
+  list-style: disc;
+}
+@container workspace (max-width: 1080px) {
+  .root {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

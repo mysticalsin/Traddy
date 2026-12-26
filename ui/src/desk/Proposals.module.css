@@ -1,0 +1,142 @@
+.root {
+  display: flex;
+  flex-direction: column;
+}
+.root > * + * {
+  border-top: 1px solid var(--line);
+}
+.none {
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--ink-2);
+}
+.card {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.head h3 {
+  font-size: var(--fs-20);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  line-height: 1.2;
+}
+.expiry {
+  margin-top: calc(var(--sp-2) * -1);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.ladder {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr);
+  gap: var(--sp-2);
+}
+.ladder svg {
+  width: 9px;
+  height: calc(100% - 18px);
+  margin-top: 9px;
+  overflow: visible;
+}
+.ladder path {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+.ladder dl {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+}
+.ladder dl div {
+  display: flex;
+  justify-content: space-between;
+}
+.ladder dt,
+.facts dt {
+  color: var(--ink-2);
+}
+.ladder dd,
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+.facts {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  margin: 0;
+}
+.facts dt {
+  font-size: var(--fs-12);
+}
+.facts small {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+.swarm b {
+  font-weight: 600;
+}
+.dissent {
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.checks summary,
+.earlier summary {
+  width: fit-content;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.checks[open] summary {
+  margin-bottom: var(--sp-2);
+}
+.rules {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-12);
+}
+.acts {
+  display: flex;
+  gap: var(--sp-2);
+}
+.acts > :first-child {
+  flex: 1;
+}
+.bad {
+  color: var(--danger);
+}
+.earlier {
+  padding: var(--sp-3) var(--sp-4);
+  font-size: var(--fs-12);
+}
+.earlier ul {
+  display: grid;
+  gap: var(--sp-1);
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.earlier li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+.earlier li > :first-child {
+  color: var(--ink-2);
+}

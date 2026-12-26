@@ -1,0 +1,291 @@
+/* A page, not a form: section names in the margin, sentences at reading size beside them. */
+.page {
+  max-width: 760px;
+  padding: var(--sp-4) var(--sp-4) var(--sp-7) var(--sp-5);
+  container: page / inline-size;
+}
+.top {
+  padding-bottom: var(--sp-4);
+}
+.name {
+  width: 100%;
+  margin-left: -6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  font-size: var(--fs-20);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+.prose {
+  display: block;
+  width: calc(100% + 12px);
+  margin-left: -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ink-2);
+  line-height: 1.5;
+  resize: none;
+  field-sizing: content;
+}
+.name:hover,
+.prose:hover {
+  background: var(--surface-2);
+}
+.name:focus-visible,
+.prose:focus-visible {
+  outline-offset: 0;
+  color: var(--ink);
+}
+
+.part {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-5);
+  padding: var(--sp-4) 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: var(--sp-7);
+}
+.margin h3 {
+  font-size: var(--fs-13);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  line-height: 1.6;
+}
+.margin p {
+  margin-top: var(--sp-1);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.body {
+  min-width: 0;
+}
+.body > button:last-child,
+.body > span:last-child,
+.group > span:last-child {
+  margin-left: -10px;
+}
+.lead,
+.sentence {
+  font-size: var(--fs-14);
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+.lead {
+  margin-bottom: var(--sp-2);
+}
+.extra {
+  color: var(--ink-2);
+}
+.quiet {
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+}
+
+/* rules */
+.rule {
+  border-radius: var(--radius);
+}
+.rules > .rule + .rule {
+  border-top: 1px solid var(--line);
+}
+.line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+}
+.line > label {
+  margin-top: 3px;
+}
+.said {
+  flex: 1;
+  min-width: 0;
+}
+.off .sentence {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
+}
+.meta {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.note::before {
+  content: "· ";
+}
+.issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: var(--fs-12);
+}
+.issue svg {
+  margin-top: 1px;
+}
+.error {
+  color: var(--danger);
+}
+.warning {
+  color: var(--warn);
+}
+.group {
+  margin: 0 0 var(--sp-2) 8px;
+  padding-left: var(--sp-4);
+  border-left: 1px solid var(--line);
+}
+
+/* why it fired, beside each rule */
+.marks,
+.marksHead {
+  flex: none;
+  display: flex;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+}
+.marks {
+  margin-top: 4px;
+}
+.marksHead {
+  justify-content: flex-end;
+  padding-right: calc(var(--control-sm) + var(--sp-2));
+  color: var(--ink-2);
+}
+.marksHead span,
+.mark {
+  width: 36px;
+  text-align: center;
+}
+.mark {
+  border: 1px dashed var(--line-control);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  line-height: 17px;
+}
+.held {
+  border: 1px solid var(--fill);
+  background: var(--fill);
+  color: var(--ink-inverse);
+  font-weight: 600;
+}
+
+/* details, opened in place */
+.expanded {
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1px var(--line);
+  margin: 0 calc(-1 * var(--sp-2));
+  padding: 0 var(--sp-2);
+}
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-1) 0 var(--sp-3) 26px;
+}
+.about {
+  color: var(--ink-2);
+}
+.source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.source .quiet {
+  flex: 1 1 240px;
+}
+.detailFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--sp-3);
+}
+.detailActions,
+.adds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.adds {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.managed {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+/* rule cards to cite */
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.cardList {
+  max-height: 340px;
+  margin: 0 calc(-1 * var(--sp-2));
+  overflow: auto;
+}
+.card {
+  display: block;
+  width: 100%;
+  padding: var(--sp-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  text-align: left;
+}
+.card:hover,
+.card:focus-visible {
+  background: var(--surface-3);
+}
+.card:focus-visible {
+  outline-offset: -2px;
+}
+.cardTitle {
+  display: block;
+  font-weight: 600;
+}
+.cardText {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* A rule that was just added or jumped to is marked for a moment. */
+.found {
+  animation: found 1.4s var(--ease);
+}
+@keyframes found {
+  from {
+    background: var(--surface-3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .found {
+    animation: none;
+  }
+}
+
+@container page (max-width: 460px) {
+  .part {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .margin p {
+    margin-top: 0;
+  }
+  .detail {
+    padding-left: 0;
+  }
+}

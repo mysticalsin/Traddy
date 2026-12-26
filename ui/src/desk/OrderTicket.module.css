@@ -1,0 +1,124 @@
+.idle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+}
+.quote {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.quote b {
+  font-size: var(--fs-20);
+  font-weight: 600;
+}
+.quote span {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.over {
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--ink-2);
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+}
+.head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-3) var(--sp-2) var(--sp-4);
+}
+.push {
+  flex: 1;
+}
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--sp-4) var(--sp-3);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2) var(--sp-3);
+}
+.wide {
+  grid-column: 1 / -1;
+}
+.price {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 2px;
+}
+.sizing {
+  min-height: 34px;
+  margin-top: var(--sp-2);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+.more {
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-12);
+}
+.more summary {
+  width: fit-content;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.more[open] summary {
+  margin-bottom: var(--sp-2);
+}
+.checks {
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+  transition: opacity var(--dur-2) var(--ease);
+}
+.checks[aria-busy="true"] {
+  opacity: 0.6;
+}
+.hint {
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.foot {
+  flex: none;
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+.facts {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  margin: 0;
+}
+.facts dt {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+.facts small {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+.again {
+  display: flex;
+  gap: var(--sp-2);
+}
+.bad {
+  color: var(--danger);
+}

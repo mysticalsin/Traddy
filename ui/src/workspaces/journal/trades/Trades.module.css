@@ -1,0 +1,85 @@
+.dim {
+  color: var(--ink-2);
+}
+.words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface);
+}
+.table {
+  flex: 1;
+  min-height: 0;
+}
+.pick {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+.pick input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.move {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.tools,
+.bulk {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--sp-2);
+  min-height: 40px;
+  padding: 6px var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.tools > :first-child {
+  margin-right: auto;
+  font-size: var(--fs-12);
+}
+.bulk {
+  background: var(--surface-2);
+}
+.bulk > b {
+  margin-right: var(--sp-1);
+}
+.bulkSelect {
+  width: 140px;
+}
+.bulkSelect select {
+  height: var(--control-sm);
+}
+.bulkEnd {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.failed {
+  flex-basis: 100%;
+  color: var(--danger);
+}
+.labels {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-3);
+}
+.labels > :first-child {
+  width: 100%;
+}
+.columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 var(--sp-3);
+  margin-bottom: var(--sp-3);
+}

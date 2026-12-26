@@ -1,0 +1,96 @@
+.crumbs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-2);
+}
+.crumbs strong {
+  color: var(--ink);
+}
+.text {
+  background: var(--surface);
+  overflow: auto;
+}
+.right {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+}
+.tabs {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  min-height: 40px;
+  padding: 0 var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.wait {
+  padding: var(--sp-4);
+}
+
+/* stays in view, so the state of the text is never a scroll away */
+.verdict {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-height: 40px;
+  padding: 10px var(--sp-4) 10px var(--sp-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.verdict strong {
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.bad strong {
+  color: var(--danger);
+}
+.aside::before {
+  content: " · ";
+}
+.verdict ul {
+  max-height: 96px;
+  margin-top: var(--sp-1);
+  overflow: auto;
+}
+.jump {
+  padding: 1px 0;
+  border: 0;
+  background: none;
+  color: var(--danger);
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+.jump:hover {
+  text-decoration-color: currentColor;
+}
+.soft {
+  color: var(--warn);
+}
+.failed,
+.refused {
+  color: var(--danger);
+}
+.failed {
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--danger-bg);
+}
+.refused {
+  margin-top: var(--sp-3);
+}
+@container workspace (max-width: 860px) {
+  .text {
+    overflow: visible;
+  }
+}

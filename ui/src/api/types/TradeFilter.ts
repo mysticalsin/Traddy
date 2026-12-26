@@ -7,4 +7,8 @@ import type { TradeSource } from "./TradeSource";
 /**
  * Every field narrows the result. Empty means no restriction.
  */
-export type TradeFilter = { instruments?: Array<string> | null, sources?: Array<TradeSource> | null, market_sessions?: Array<SessionName> | null, setups?: Array<string> | null, tags?: Array<string> | null, mistakes?: Array<string> | null, account_id?: string | null, session_id?: string | null, direction?: Direction | null, outcome?: Outcome | null, from?: number | null, to?: number | null, text?: string | null, unreviewed?: boolean | null, };
+export type TradeFilter = { instruments?: Array<string> | null, sources?: Array<TradeSource> | null, market_sessions?: Array<SessionName> | null, setups?: Array<string> | null, tags?: Array<string> | null, mistakes?: Array<string> | null, account_id?: string | null, session_id?: string | null, direction?: Direction | null, outcome?: Outcome | null, from?: number | null, to?: number | null, text?: string | null, unreviewed?: boolean | null, 
+/**
+ * Playbook ids. "none" finds trades without one.
+ */
+playbooks?: Array<string> | null, };

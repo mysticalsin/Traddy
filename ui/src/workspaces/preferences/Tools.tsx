@@ -1,0 +1,65 @@
+import { Button, CodeBlock, Panel, Tag } from "@/kit";
+import { openWith } from "@/lib/handoff";
+import { Lead } from "./parts";
+import s from "./preferences.module.css";
+import { TOOLS } from "./toolList";
+
+const CONFIG = `{
+  "mcpServers": {
+    "traddy": {
+      "command": "traddy",
+      "args": ["mcp"]
+    }
+  }
+}`;
+
+export function Tools({ host }: { host: "server" | "browser" | undefined }) {
+  const browser = host === "browser";
+  return (
+    <>
+      <Lead
+        section="Agent tools"
+        word="Read and suggest"
+        reason="Another program on this computer, such as a coding assistant, can look at Traddy and hand in ideas. It can never decide: every decision stays with you."
+      >
+        <Button onClick={() => openWith("preferences", { section: "audit" })}>See what tools did in the audit log</Button>
+      </Lead>
+      <div className={s.panels}>
+        {browser && (
+          <Panel title="Not in the browser version">
+            <p className={s.prose}>A page cannot offer tools to other programs. Install the Traddy program to use them. What follows shows how it works there.</p>
+          </Panel>
+        )}
+        <Panel title="Connect a program">
+          <div className={s.connect}>
+            <ol className={s.steps}>
+              <li>Close nothing: the tool server works beside the Traddy you have open.</li>
+              <li>Add the entry on the right to your program's list of MCP servers. MCP is the common way for assistants to reach local tools.</li>
+              <li>Restart that program. It starts "traddy mcp" by itself and stops it again.</li>
+            </ol>
+            <CodeBlock title="MCP server entry" code={CONFIG} />
+          </div>
+        </Panel>
+        <Panel title="What it can use" count={TOOLS.length}>
+          <ul className={s.tools}>
+            {TOOLS.map((t) => (
+              <li key={t.name}>
+                <code>{t.name}</code>
+                <span className={s.quiet}>{t.what}</span>
+                {t.writes && <Tag>Suggests</Tag>}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+        <Panel title="What it can never do">
+          <ul className={s.points}>
+            <li>Place, approve, change or cancel an order, not even a paper one.</li>
+            <li>Change a limit, a setting or the kill switch.</li>
+            <li>Approve a rule, a strategy or a proposal, or open a sealed holdout.</li>
+            <li>Delete, restore or erase anything.</li>
+          </ul>
+        </Panel>
+      </div>
+    </>
+  );
+}

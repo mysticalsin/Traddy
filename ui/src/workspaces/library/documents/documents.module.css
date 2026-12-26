@@ -1,0 +1,325 @@
+.muted {
+  color: var(--ink-2);
+}
+.failed {
+  color: var(--danger);
+}
+.notice {
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-control);
+}
+.link:hover {
+  text-decoration-color: currentColor;
+}
+.loading {
+  padding: var(--sp-5) var(--sp-4);
+}
+
+.root {
+  display: grid;
+  grid-template-columns: 332px minmax(0, 1fr);
+  height: 100%;
+  background: var(--surface);
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+}
+.main {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.find {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.listNote {
+  padding: var(--sp-4);
+}
+.doc,
+.hit {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  padding: var(--sp-2) var(--sp-4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+  transition: background var(--dur-1) var(--ease);
+}
+.doc:hover,
+.hit:hover {
+  background: var(--surface-2);
+}
+.doc[aria-current],
+.hit[aria-current] {
+  background: var(--surface-3);
+}
+.doc:focus-visible,
+.hit:focus-visible {
+  outline-offset: -3px;
+}
+.doc strong,
+.hit strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.docFigures {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.hitFrom {
+  overflow-wrap: anywhere;
+}
+.hitFrom :global(.num) {
+  color: var(--ink-2);
+}
+.snippet {
+  overflow-wrap: anywhere;
+}
+.snippet mark,
+.text mark {
+  padding: 0 1px;
+  border-radius: 1px;
+  background: var(--fill);
+  color: var(--ink-inverse);
+}
+
+/* reading */
+.reader {
+  padding-bottom: var(--sp-7);
+}
+.back {
+  display: none;
+  padding: var(--sp-2) var(--sp-2) 0;
+}
+.readerHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+}
+.readerHead h2 {
+  margin-bottom: var(--sp-1);
+  font-size: var(--fs-28);
+  font-stretch: var(--stretch-title);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.readerHead h2:focus-visible,
+.importHead h2:focus-visible {
+  outline: none;
+}
+.warnings {
+  margin: 0 var(--sp-5) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+.warnings li + li {
+  margin-top: var(--sp-1);
+}
+.cited {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  padding: 0 var(--sp-5) var(--sp-2);
+}
+.hint {
+  padding: 0 var(--sp-5) var(--sp-3);
+  color: var(--ink-2);
+}
+.passages {
+  border-top: 1px solid var(--line);
+}
+.passage {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: var(--sp-5);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+.passage:focus-visible {
+  outline-offset: -3px;
+}
+.passageOpen {
+  background: var(--surface-2);
+}
+.locator {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.passageActions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-left: calc(var(--sp-2) * -1);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease);
+}
+.passage:hover .passageActions,
+.passage:focus-within .passageActions,
+.passage:first-child .passageActions,
+.passageOpen .passageActions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .passageActions {
+    opacity: 1;
+  }
+}
+.text {
+  max-width: 72ch;
+  font-size: var(--fs-14);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.text strong {
+  font-weight: 650;
+}
+.text del {
+  padding: 0 5px;
+  border: 1px dashed var(--line-control);
+  border-radius: 2px;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  text-decoration: none;
+}
+
+/* importing */
+.import {
+  display: grid;
+  gap: var(--sp-4);
+  align-content: start;
+  max-width: 760px;
+  padding: var(--sp-4) var(--sp-5) var(--sp-6);
+}
+.importHead h2 {
+  font-size: var(--fs-28);
+  font-stretch: var(--stretch-title);
+  letter-spacing: -0.02em;
+}
+.importHead p {
+  max-width: 66ch;
+  margin-top: var(--sp-1);
+  color: var(--ink-2);
+}
+.paste,
+.form {
+  display: grid;
+  gap: var(--sp-3);
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3) var(--sp-4);
+  align-items: start;
+}
+.queue {
+  border-top: 1px solid var(--line);
+}
+.queue li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.queue li > p {
+  grid-column: 1 / -1;
+}
+.queueName {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.queueState {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+@container workspace (max-width: 860px) {
+  .root {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 100%;
+  }
+  .list {
+    border-right: 0;
+    overflow: visible;
+  }
+  .main {
+    overflow: visible;
+  }
+  /* One thing at a time: the list, or what was opened from it. */
+  .opened .list {
+    display: none;
+  }
+  .listOnly .main {
+    display: none;
+  }
+  .root:not(.opened) .main {
+    border-top: 1px solid var(--line);
+  }
+  .back {
+    display: block;
+  }
+  .readerHead,
+  .hint,
+  .cited,
+  .import {
+    padding-inline: var(--sp-4);
+  }
+  .warnings {
+    margin-inline: var(--sp-4);
+  }
+}
+@container workspace (max-width: 560px) {
+  .passage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-1);
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .passageActions {
+    flex-direction: row;
+  }
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

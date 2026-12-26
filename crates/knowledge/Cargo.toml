@@ -1,0 +1,16 @@
+[package]
+name = "traddy-knowledge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Library, rule cards, memory with as-of recall and the knowledge graph"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+traddy-domain.workspace = true
+
+[lints]
+workspace = true

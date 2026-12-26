@@ -1,0 +1,48 @@
+.notice {
+  width: min(440px, calc(100vw - 32px));
+  margin: auto;
+  padding: var(--sp-5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.notice::backdrop {
+  background: var(--scrim);
+}
+.title {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-20);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.text {
+  margin: 0 0 var(--sp-5);
+  color: var(--ink-2);
+}
+.act {
+  min-height: var(--control);
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--fill);
+  border-radius: var(--radius);
+  background: var(--fill);
+  color: var(--ink-inverse);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.act:hover {
+  background: var(--fill-hover);
+}
+.act:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.act:disabled {
+  border-color: var(--line-control);
+  background: none;
+  color: var(--ink-2);
+  cursor: default;
+}

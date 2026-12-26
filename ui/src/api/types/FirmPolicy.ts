@@ -27,4 +27,8 @@ news_window_min?: number | null, overnight: Permission, weekend: Permission, aut
 /**
  * Minutes after midnight on that clock when the trading day resets.
  */
-reset_min: number, restrictions: Array<string>, notes: string, updated_at: number, };
+reset_min: number, restrictions: Array<string>, notes: string, updated_at: number, 
+/**
+ * Goes up by one on every change. Set by the core.
+ */
+version?: number | null, };

@@ -1,0 +1,437 @@
+.page {
+  --side: 400px;
+  display: grid;
+  gap: 1px;
+  align-content: start;
+}
+/* A new installation has little to show, so the answer takes the whole screen. */
+.bare {
+  min-height: 100%;
+  grid-template-rows: minmax(min-content, 1fr) auto;
+}
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--side);
+  gap: 1px;
+  /* The gap shows this line, as between panels. */
+  background: var(--line);
+}
+
+/* The answer */
+.hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: var(--sp-5) var(--sp-6);
+  background: var(--bg);
+}
+.about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  margin-bottom: auto;
+  padding-bottom: var(--sp-4);
+  color: var(--ink-2);
+}
+.about strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.answer {
+  display: grid;
+  gap: var(--sp-3);
+}
+.word {
+  margin-left: -0.05em;
+  font-size: calc(var(--fs-64) * 1.75);
+  font-stretch: var(--stretch-title);
+  font-weight: 640;
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  animation: settle var(--dur-3) var(--ease);
+}
+.phrase {
+  font-size: calc(var(--fs-64) * 1.125);
+}
+.wordDanger {
+  color: var(--danger);
+}
+@keyframes settle {
+  from {
+    opacity: 0.35;
+  }
+}
+.reason {
+  max-width: 46ch;
+  font-size: var(--fs-20);
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+.more {
+  display: grid;
+  gap: 2px;
+  max-width: 72ch;
+  margin-top: var(--sp-2);
+  color: var(--ink-2);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-5);
+}
+.rail {
+  margin-top: auto;
+  padding-top: var(--sp-5);
+}
+
+/* The dial */
+.dial {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-4) var(--sp-4);
+  background: var(--bg);
+}
+.dialNote {
+  margin-top: var(--sp-2);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  text-align: center;
+}
+
+/* From installation to the first session: a scale with one hand */
+.path {
+  padding: var(--sp-4) var(--sp-6) var(--sp-5);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.pathHead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  color: var(--ink-2);
+}
+.pathHead h2 {
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.scale {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin-top: var(--sp-4);
+}
+.step {
+  --tick: 10px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 30px var(--sp-4) 0 0;
+  color: var(--ink-2);
+}
+/* The baseline, with a short tick every fifth of a step and a tall one where a step stands. */
+.step::before {
+  content: "";
+  position: absolute;
+  inset: 12px 0 auto;
+  height: 6px;
+  border-top: 1px solid var(--line-strong);
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px 20%);
+}
+.step::after {
+  content: "";
+  position: absolute;
+  top: calc(23px - var(--tick));
+  left: 0;
+  width: 1px;
+  height: var(--tick);
+  background: var(--line-control);
+}
+.stepDone::before {
+  border-top: 2px solid var(--ink);
+}
+.stepDone::after {
+  width: 2px;
+  background: var(--ink);
+}
+.stepHelps::before {
+  border-top: 1px solid var(--line-strong);
+}
+.stepNow::after {
+  --tick: 22px;
+  width: 4px;
+  background: var(--ink);
+}
+.stepState {
+  font-size: var(--fs-12);
+}
+.stepName {
+  font-weight: 600;
+}
+.stepDone .stepName,
+.stepNow .stepName,
+.stepNow .stepState {
+  color: var(--ink);
+}
+.stepNow .stepName {
+  font-size: var(--fs-16);
+  font-stretch: var(--stretch-title);
+}
+.stepDetail {
+  max-width: 30ch;
+  margin: var(--sp-1) 0;
+  font-size: var(--fs-12);
+}
+.step button {
+  margin: auto 0 0 -9px;
+}
+
+/* Watch list */
+/* A table row is one line high, so the rail keeps its words on one line too. */
+.wave {
+  flex: 1;
+  min-width: 0;
+}
+.wave > [role="group"] {
+  gap: var(--sp-2);
+}
+.wave.wave > [role="group"] > [data-upright] {
+  flex: 0 0 104px;
+  min-width: 0;
+}
+.wave > [role="group"] > :last-child {
+  flex: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.market {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.market strong {
+  min-width: 58px;
+  font-weight: 600;
+}
+.dim {
+  color: var(--ink-2);
+}
+.calm {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.loss {
+  color: var(--danger);
+}
+
+/* Releases */
+.releases {
+  margin: calc(var(--sp-1) * -1) calc(var(--sp-4) * -1) calc(var(--sp-2) * -1);
+}
+.release {
+  display: grid;
+  grid-template-columns: 12px 70px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: 5px var(--sp-4);
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.release svg {
+  align-self: start;
+  margin-top: 4px;
+}
+.release:hover {
+  background: var(--surface-2);
+}
+.release:focus-visible {
+  outline-offset: -2px;
+}
+.releaseWhat,
+.releaseWhen {
+  display: grid;
+  min-width: 0;
+}
+.releaseTitle {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.releaseWhat .dim,
+.releaseWhen .dim,
+.releaseIn span + span {
+  font-size: var(--fs-12);
+}
+.releaseIn {
+  display: grid;
+  text-align: right;
+  color: var(--ink-2);
+}
+
+/* Session and result */
+.desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+.deskName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--sp-3);
+}
+.deskName strong {
+  font-weight: 600;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+  gap: var(--sp-3) var(--sp-4);
+}
+.bleed {
+  margin: 0 calc(var(--sp-4) * -1) calc(var(--sp-4) * -1);
+  border-top: 1px solid var(--line);
+}
+.proposal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-3) 0;
+  border-block: 1px solid var(--line-control);
+}
+.proposal p {
+  display: grid;
+  gap: 2px;
+}
+.proposal strong {
+  font-size: var(--fs-16);
+}
+.days {
+  margin-top: var(--sp-3);
+}
+.days li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 24px;
+  border-top: 1px solid var(--line);
+}
+.days li > :last-child {
+  text-align: right;
+}
+.dayScale {
+  position: relative;
+  height: 9px;
+  background: linear-gradient(var(--line-control) 0 0) 50% / 1px 100% no-repeat;
+}
+.dayScale i {
+  position: absolute;
+  inset: 3px 0 3px 50%;
+  background: var(--ink);
+  transform-origin: left;
+}
+.dayScale .dayLoss {
+  background: var(--danger);
+}
+
+@container workspace (max-width: 1080px) {
+  .page {
+    --side: 348px;
+  }
+  .hero {
+    padding: var(--sp-4) var(--sp-5);
+  }
+  .word {
+    font-size: calc(var(--fs-64) * 1.5);
+  }
+  .phrase {
+    font-size: var(--fs-64);
+  }
+}
+@container workspace (max-width: 860px) {
+  .top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bare {
+    grid-template-rows: none;
+  }
+  .about {
+    margin-bottom: var(--sp-5);
+  }
+  .rail {
+    margin-top: var(--sp-2);
+  }
+  .path {
+    padding-inline: var(--sp-5);
+  }
+  /* Upright, as the wave rail does. */
+  .scale {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+  }
+  .step {
+    padding: 0 0 var(--sp-4) 34px;
+  }
+  .step::before {
+    inset: 8px auto 0 0;
+    width: 6px;
+    height: auto;
+    border-top: 0;
+    border-left: 1px solid var(--line-strong);
+    background: repeating-linear-gradient(var(--line-strong) 0 1px, transparent 1px 20%);
+  }
+  .step:last-child::before {
+    display: none;
+  }
+  .stepDone::before {
+    border-top: 0;
+    border-left: 2px solid var(--ink);
+  }
+  .step::after,
+  .stepNow::after {
+    top: 8px;
+    width: 14px;
+    height: 1px;
+  }
+  .stepDone::after {
+    height: 2px;
+  }
+  .stepNow::after {
+    width: 24px;
+    height: 4px;
+  }
+  .stepDetail {
+    max-width: 52ch;
+  }
+}
+@container workspace (max-width: 560px) {
+  .hero,
+  .path {
+    padding: var(--sp-4);
+  }
+  .word {
+    font-size: calc(var(--fs-64) * 1.25);
+  }
+  .phrase {
+    font-size: calc(var(--fs-40) * 1.1);
+  }
+  .reason {
+    font-size: var(--fs-16);
+  }
+  .proposal {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

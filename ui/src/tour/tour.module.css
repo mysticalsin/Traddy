@@ -1,0 +1,78 @@
+/* Sits above drawers and below dialogs, which must stay in charge. */
+.ring {
+  position: fixed;
+  z-index: var(--z-drawer);
+  border: 2px solid var(--focus);
+  border-radius: var(--radius);
+  pointer-events: none;
+}
+.card {
+  position: fixed;
+  z-index: var(--z-drawer);
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: var(--sp-4);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  box-shadow: var(--shadow);
+}
+.card:focus-visible {
+  outline-offset: 0;
+}
+.count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.ticks {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  height: 10px;
+}
+.ticks i {
+  width: 1px;
+  height: 5px;
+  background: var(--line-control);
+}
+.ticks i[data-on] {
+  height: 10px;
+  background: var(--ink);
+}
+.title {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-20);
+  font-stretch: var(--stretch-title);
+  letter-spacing: -0.012em;
+  line-height: 1.2;
+}
+.text {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-14);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+.actions > button:first-child {
+  margin-left: calc(var(--sp-2) * -1);
+}
+.gap {
+  flex: 1;
+}
+.keys {
+  margin-top: var(--sp-3);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+@media (pointer: coarse) {
+  .keys {
+    display: none;
+  }
+}

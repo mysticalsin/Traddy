@@ -1,0 +1,119 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  min-height: 100%;
+}
+.first {
+  grid-template-columns: minmax(0, 720px);
+}
+.begin {
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+.begin h2 {
+  margin-bottom: var(--sp-1);
+  font-size: var(--fs-16);
+  font-stretch: var(--stretch-title);
+  letter-spacing: -0.01em;
+}
+.describe,
+.templates,
+.blank {
+  padding: var(--sp-5) var(--sp-4);
+}
+.describe {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.describe h2 {
+  margin-bottom: calc(-1 * var(--sp-2));
+  font-size: var(--fs-28);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.describe textarea {
+  font-size: var(--fs-14);
+}
+.templates {
+  padding-top: var(--sp-2);
+  padding-bottom: 0;
+}
+.template {
+  display: block;
+  width: calc(100% + 2 * var(--sp-2));
+  margin: 0 calc(-1 * var(--sp-2));
+  padding: 10px var(--sp-2);
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  text-align: left;
+}
+.template:hover {
+  background: var(--surface-2);
+}
+.templateName {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  font-weight: 600;
+}
+.templateName span {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.about {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.quiet {
+  color: var(--ink-2);
+}
+.fail {
+  color: var(--danger);
+}
+.saved {
+  min-width: 0;
+}
+.unsaved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.nothing {
+  padding: var(--sp-5) var(--sp-4);
+  color: var(--ink-2);
+}
+@container workspace (max-width: 860px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .saved {
+    order: -1;
+  }
+  .begin {
+    border-right: 0;
+  }
+}

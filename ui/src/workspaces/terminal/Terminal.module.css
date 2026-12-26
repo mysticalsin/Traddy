@@ -1,0 +1,98 @@
+.what {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+}
+.what b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.pick {
+  width: 230px;
+}
+.pad {
+  padding: var(--sp-4);
+}
+.bad {
+  margin-top: var(--sp-3);
+  color: var(--danger);
+}
+.root {
+  height: 100%;
+}
+.desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 364px;
+  height: 100%;
+}
+.record {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.record > :last-child {
+  flex: 1;
+  height: auto;
+  border-top: 1px solid var(--line);
+}
+.side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+}
+.reasons {
+  flex: 1 1 0;
+  min-height: 180px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.reasons > * + * {
+  border-top: 1px solid var(--line);
+}
+.ticket {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--line-strong);
+}
+.ticket[data-open] {
+  flex: 0 1 62%;
+}
+.failed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.stack {
+  background: var(--surface);
+}
+.stack > * + * {
+  border-top: 1px solid var(--line);
+}
+.phoneChart {
+  height: 400px;
+}
+.phoneRecord {
+  height: 300px;
+}
+@container workspace (max-width: 1040px) {
+  .desk {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+  .long {
+    display: none;
+  }
+}
+@container workspace (max-width: 560px) {
+  .pick {
+    width: 180px;
+  }
+}

@@ -1,0 +1,591 @@
+/* shared words */
+.muted {
+  color: var(--ink-2);
+}
+.warn {
+  color: var(--warn);
+}
+.failed {
+  color: var(--danger);
+}
+.subhead {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-control);
+}
+.link:hover {
+  text-decoration-color: currentColor;
+}
+.notice {
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.loading {
+  padding: var(--sp-5) var(--sp-4);
+}
+
+/* status */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.statusOn {
+  color: var(--ink);
+}
+.statusOff {
+  color: var(--danger);
+}
+.statusLarge {
+  font-size: var(--fs-16);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+}
+.mark {
+  overflow: visible;
+}
+.markRing {
+  fill: none;
+  stroke: currentColor;
+}
+.markFull {
+  fill: currentColor;
+}
+.markTick {
+  fill: none;
+  stroke: var(--surface);
+  stroke-width: 1.6;
+}
+.markCross {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+/* overview */
+.overview {
+  background: var(--surface);
+  min-height: 100%;
+}
+.lead {
+  display: grid;
+  grid-template-columns: minmax(300px, 5fr) 9fr;
+  border-bottom: 1px solid var(--line);
+}
+.opening {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-4);
+  border-right: 1px solid var(--line);
+}
+.openingActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 40px;
+  padding: var(--sp-1) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.sectionHead h2 {
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.sectionFoot {
+  padding: var(--sp-3) var(--sp-4) var(--sp-5);
+  color: var(--ink-2);
+}
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px 128px minmax(0, 1fr) minmax(0, 216px) minmax(0, 236px) 132px;
+  align-items: center;
+  column-gap: var(--sp-4);
+  min-height: 64px;
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  transition: background var(--dur-1) var(--ease);
+}
+.row:hover,
+.row:focus-within {
+  background: var(--surface-2);
+}
+.rowNumber {
+  color: var(--ink-2);
+  text-align: right;
+}
+.rowQuote {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--ink-2);
+  font-size: var(--fs-11);
+  line-height: 1.35;
+}
+.rowMain {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.rowTitle {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  text-align: left;
+}
+/* The whole row opens the rule; the title is its one button. */
+.rowTitle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.rowTitle:focus-visible {
+  outline: none;
+}
+.rowTitle:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+.rowStatement {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ink-2);
+}
+.rowSettles {
+  color: var(--ink-2);
+}
+.rowFigures {
+  display: flex;
+  flex-direction: column;
+}
+.rowFigures > span > span {
+  color: var(--ink-2);
+}
+.rowState {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.rowNote {
+  padding-left: 21px;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+
+/* proof sheet */
+.sheet {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: var(--surface);
+}
+.sheetBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-height: 44px;
+  padding: var(--sp-1) var(--sp-4) var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line);
+}
+.sheetPlace {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--ink-2);
+}
+.sheetActions {
+  display: flex;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+.walk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  min-width: 0;
+}
+.walkStep {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+}
+.walkNow {
+  color: var(--ink);
+  font-weight: 600;
+}
+.sheetGrid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr);
+}
+.sheetMain {
+  min-width: 0;
+  border-right: 1px solid var(--line);
+}
+.sheetHead {
+  padding: var(--sp-4) var(--sp-4) var(--sp-4);
+}
+.sheetHead h2 {
+  font-size: var(--fs-28);
+  font-stretch: var(--stretch-title);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.sheetHead h2:focus-visible {
+  outline: none;
+}
+.sheetHead p {
+  max-width: 66ch;
+  margin-top: var(--sp-2);
+  font-size: var(--fs-16);
+  line-height: 1.45;
+}
+.plate {
+  border-block: 1px solid var(--line);
+}
+.plateBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4) 0;
+}
+.plateFrom {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.sheetSide {
+  min-width: 0;
+}
+.note {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.note:last-child {
+  border-bottom: 0;
+}
+.points {
+  display: grid;
+  gap: var(--sp-1);
+}
+.points li {
+  position: relative;
+  padding-left: 16px;
+}
+.points li::before {
+  content: "";
+  position: absolute;
+  top: 0.68em;
+  left: 0;
+  width: 8px;
+  height: 1px;
+  background: var(--line-control);
+}
+
+/* settings */
+.params {
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+.param {
+  display: grid;
+  grid-template-columns: minmax(0, 200px) minmax(180px, 1fr) minmax(0, 1.1fr);
+  gap: var(--sp-1) var(--sp-5);
+  padding: var(--sp-3) 0;
+}
+.param + .param {
+  border-top: 1px solid var(--line);
+}
+.paramName {
+  display: flex;
+  flex-direction: column;
+}
+.paramLabel {
+  font-weight: 600;
+}
+.paramLimits {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.paramDoes {
+  display: grid;
+  gap: 2px;
+}
+.paramDoes div {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+}
+.paramDoes dt {
+  color: var(--ink-2);
+}
+.paramSave {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.paramSave > span {
+  flex: 1 1 280px;
+}
+
+/* evidence */
+.cites {
+  display: grid;
+  gap: var(--sp-3);
+}
+.cite blockquote,
+.citeEdit blockquote {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.cite blockquote::before,
+.citeEdit blockquote::before {
+  content: "“";
+}
+.cite blockquote::after,
+.citeEdit blockquote::after {
+  content: "”";
+}
+.citeFrom {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-3);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.citeActions {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 2px 0 0 calc(var(--sp-2) * -1);
+}
+.citeEdit {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.passage {
+  margin: var(--sp-1) 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.passage mark {
+  background: var(--fill);
+  color: var(--ink-inverse);
+}
+.origins {
+  display: grid;
+  gap: var(--sp-2);
+}
+.reviews {
+  display: grid;
+  gap: var(--sp-2);
+}
+.reviews span {
+  margin-left: var(--sp-2);
+}
+
+/* the line where a person signs */
+.sign,
+.signForm {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  border-top: 1px solid var(--line-strong);
+  background: var(--surface-2);
+}
+.sign {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+  min-height: 56px;
+  padding: var(--sp-2) var(--sp-4);
+}
+.signWords {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sp-3);
+}
+.signForm {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+.signTitle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+}
+.signFields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.signReason {
+  flex: 1 1 320px;
+}
+.signButtons {
+  display: flex;
+  gap: var(--sp-2);
+  align-self: flex-start;
+  /* lines the buttons up with the inputs, under the labels */
+  padding-top: 23px;
+}
+
+/* unlocked */
+.unlocked {
+  display: grid;
+  gap: var(--sp-5);
+  max-width: 1080px;
+  min-height: 100%;
+  align-content: start;
+  padding: var(--sp-6) var(--sp-5);
+}
+.needs {
+  margin-top: var(--sp-2);
+  border-top: 1px solid var(--line);
+}
+.needs li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+@container workspace (max-width: 1100px) {
+  .row {
+    grid-template-columns: 18px 128px minmax(0, 1fr) minmax(0, 190px) 128px;
+  }
+  .rowSettles {
+    display: none;
+  }
+}
+@container workspace (max-width: 860px) {
+  .lead,
+  .sheetGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .opening,
+  .sheetMain {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .row {
+    grid-template-columns: 18px 96px minmax(0, 1fr) 124px;
+  }
+  .rowFigures {
+    display: none;
+  }
+  .rowDrawing svg {
+    width: 96px;
+    height: auto;
+  }
+  .param {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container workspace (max-width: 560px) {
+  .row {
+    grid-template-columns: 14px minmax(0, 1fr) auto;
+    column-gap: var(--sp-3);
+    padding: var(--sp-3);
+  }
+  .rowNumber {
+    align-self: start;
+  }
+  .rowDrawing {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .rowDrawing svg {
+    width: 84px;
+  }
+  .rowMain {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .rowState {
+    grid-column: 2 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: var(--sp-2);
+  }
+  .rowNote {
+    padding-left: var(--sp-3);
+  }
+  .walkStep:not(.walkNow) span {
+    display: none;
+  }
+  .walk {
+    gap: var(--sp-2);
+  }
+  .signForm {
+    max-height: 70vh;
+    overflow: auto;
+  }
+  .signFields {
+    display: grid;
+  }
+  .signButtons {
+    padding-top: 0;
+  }
+  .unlocked {
+    padding: var(--sp-5) var(--sp-3);
+  }
+}

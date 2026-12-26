@@ -7,4 +7,8 @@ import type { Provenance } from "./Provenance";
 /**
  * Row in the experiment registry. Failed and abandoned trials stay listed.
  */
-export type ExperimentSummary = { id: string, name: string, strategy_name: string, strategy_hash: string, dataset_id: string, instrument_id: string, provenance: Provenance, created_at: number, status: JobStatus, n: number, expectancy_r?: Estimate | null, net_micros: number, holdout_sealed: boolean, gate: GateStatus, };
+export type ExperimentSummary = { id: string, name: string, strategy_name: string, strategy_hash: string, dataset_id: string, instrument_id: string, provenance: Provenance, created_at: number, status: JobStatus, n: number, expectancy_r?: Estimate | null, net_micros: number, holdout_sealed: boolean, gate: GateStatus, 
+/**
+ * Combinations tried in this run and earlier ones on the same data. More tries make a lucky result likelier.
+ */
+trials?: number | null, };

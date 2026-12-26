@@ -1,0 +1,20 @@
+[package]
+name = "traddy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Runs Traddy on your own computer: storage, local web server, command line and agent tools"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+traddy-domain.workspace = true
+traddy-app.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+[lints]
+workspace = true

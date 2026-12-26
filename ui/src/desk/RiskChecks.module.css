@@ -1,0 +1,47 @@
+.root {
+  font-size: var(--fs-12);
+}
+.sum {
+  color: var(--ink-2);
+}
+.sum b {
+  margin-right: var(--sp-1);
+  color: var(--ink);
+  font-weight: 600;
+}
+.list {
+  display: grid;
+  gap: 5px;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: var(--sp-2);
+  line-height: 1.4;
+}
+.row > svg {
+  margin-top: 2px;
+}
+.pass {
+  color: var(--ink-2);
+}
+.fail {
+  color: var(--danger);
+}
+.missing {
+  color: var(--warn);
+}
+.fix {
+  margin-left: var(--sp-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

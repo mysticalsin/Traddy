@@ -1,0 +1,80 @@
+// @f_down
+// Rounding in ticks, always towards the losing side for stops and away from it for entries and targets.
+f_down(float x) => math.floor(x + 0.000001)
+f_up(float x) => math.ceil(x - 0.000001)
+// @f_structure
+// Swings and what happened to them. A swing high is above the bars before it and not exceeded by the bars after
+// it, and it is only used once those later bars have closed, so nothing here repaints. ta.pivothigh is close but
+// treats equal highs differently.
+f_structure(simple int left, simple int right) =>
+    var float hi = na
+    var float lo = na
+    var bool hi_open = false
+    var bool lo_open = false
+    var int up_age = 1000000
+    var int down_age = 1000000
+    var float up_from = na
+    var float up_to = na
+    var float down_from = na
+    var float down_to = na
+    // Kept in variables because "and" may skip its second half, and these must run on every bar.
+    float high_before = ta.highest(high, left)
+    float high_after = ta.highest(high, right)
+    float low_before = ta.lowest(low, left)
+    float low_after = ta.lowest(low, right)
+    bool new_hi = high[right] > high_before[right + 1] and high[right] >= high_after
+    bool new_lo = low[right] < low_before[right + 1] and low[right] <= low_after
+    if new_hi
+        up_from := lo
+        up_to := high[right]
+    if new_lo
+        down_from := hi
+        down_to := low[right]
+    if new_hi
+        hi := high[right]
+        hi_open := true
+    if new_lo
+        lo := low[right]
+        lo_open := true
+    up_age += 1
+    down_age += 1
+    if hi_open and close > hi
+        hi_open := false
+        up_age := 0
+    if lo_open and close < lo
+        lo_open := false
+        down_age := 0
+    [hi, lo, up_age, down_age, up_from, up_to, down_from, down_to]
+// @f_efficiency
+// Net movement divided by the distance travelled.
+f_efficiency(simple int length) =>
+    float net = math.abs(close - close[length])
+    float path = math.sum(math.abs(close - close[1]), length)
+    na(net) ? na : path > 0 ? net / path : 0.0
+// @f_vwap
+// Volume-weighted average price since the trading day began at 17:00 New York.
+f_vwap() =>
+    var float pv = 0.0
+    var float total = 0.0
+    int day = dayofmonth(time + 7 * 3600000, "America/New_York")
+    if day != day[1]
+        pv := 0.0
+        total := 0.0
+    pv += hlc3 * nz(volume)
+    total += nz(volume)
+    total > 0 ? pv / total : na
+// @f_session
+// Session at an instant, each on its own clock: 0 closed, 1 Asia, 2 London, 3 New York, 4 both, 5 none.
+f_minutes(int t, string zone) => hour(t, zone) * 60 + minute(t, zone)
+f_inside(int t, string zone, int opens, int closes) =>
+    int d = dayofweek(t, zone)
+    int m = f_minutes(t, zone)
+    d >= 2 and d <= 6 and m >= opens and m < closes
+f_session(int t) =>
+    int d = dayofweek(t, "America/New_York")
+    int m = f_minutes(t, "America/New_York")
+    bool closed = d == 7 or (d == 6 and m >= 1020) or (d == 1 and m < 1080)
+    bool london = f_inside(t, "Europe/London", 480, 990)
+    bool new_york = f_inside(t, "America/New_York", 480, 1020)
+    bool asia = f_inside(t, "Asia/Tokyo", 540, 1080)
+    closed ? 0 : london and new_york ? 4 : london ? 2 : new_york ? 3 : asia ? 1 : 5

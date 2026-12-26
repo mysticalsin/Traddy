@@ -1,0 +1,34 @@
+/* The hidden copy of the text gives the sheet its height; the field lies on top of it. */
+.sheet {
+  --rule: 26px;
+  display: grid;
+}
+.sheet::after,
+.sheet textarea {
+  grid-area: 1 / 1;
+  width: 100%;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  font: inherit;
+  font-size: var(--fs-14);
+  line-height: var(--rule);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sheet::after {
+  content: attr(data-text);
+  visibility: hidden;
+}
+.sheet textarea {
+  min-height: calc(var(--rule) * 2);
+  resize: none;
+  overflow: hidden;
+  border-radius: 0;
+  color: var(--ink);
+  background: repeating-linear-gradient(transparent 0 calc(var(--rule) - 1px), var(--line) calc(var(--rule) - 1px) var(--rule));
+}
+.sheet textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}

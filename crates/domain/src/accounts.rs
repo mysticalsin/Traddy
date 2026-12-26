@@ -52,6 +52,9 @@ dto! {
         pub restrictions: Vec<String>,
         pub notes: String,
         pub updated_at: Ms,
+        /// Goes up by one on every change. Set by the core.
+        #[serde(default)]
+        pub version: Option<u32>,
     }
 
     pub struct FundedAccount {

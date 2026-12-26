@@ -1,0 +1,115 @@
+.scroll {
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.tall {
+  max-height: 560px;
+  overflow-y: auto;
+}
+.scroll:focus-visible {
+  outline-offset: -2px;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-stretch: var(--stretch-data);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.table th,
+.table td {
+  height: 30px;
+  padding: 5px var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-weight: 400;
+  vertical-align: middle;
+}
+.table th:first-child {
+  padding-left: var(--sp-4);
+}
+.table th:last-child,
+.table td:last-child {
+  padding-right: var(--sp-4);
+}
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-bottom-color: var(--line-strong);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.table tfoot > tr > * {
+  border-top: 1px solid var(--line-strong);
+  border-bottom: 0;
+  font-weight: 600;
+}
+.table small {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.table .right {
+  text-align: right;
+  white-space: nowrap;
+}
+.table .glyph {
+  width: 22%;
+  min-width: 120px;
+}
+.table .wide {
+  width: 34%;
+  min-width: 180px;
+}
+.what {
+  width: 32%;
+  min-width: 200px;
+}
+.table .muted {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.table .loss {
+  color: var(--danger);
+}
+.baseRow > * {
+  background: var(--surface-2);
+  font-weight: 500;
+}
+.lane {
+  position: relative;
+  display: block;
+  height: 14px;
+  background: linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat;
+}
+.trainLine {
+  position: absolute;
+  top: 6px;
+  height: 2px;
+  background: var(--ink-3);
+}
+.testBlock {
+  position: absolute;
+  top: 1px;
+  height: 12px;
+  background: var(--ink);
+}
+/* A losing test is an outline as well as a colour. */
+.lossBlock {
+  border: 1.5px solid var(--danger);
+  background: var(--danger-bg);
+}
+@container workspace (max-width: 700px) {
+  .table .optional {
+    display: none;
+  }
+  .what {
+    min-width: 160px;
+  }
+}

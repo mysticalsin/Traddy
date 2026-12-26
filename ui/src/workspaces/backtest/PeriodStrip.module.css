@@ -1,0 +1,158 @@
+.root {
+  min-width: 0;
+}
+.editable {
+  padding: 12px 0 0;
+}
+.strip {
+  position: relative;
+  display: flex;
+  height: 60px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius);
+  touch-action: none;
+}
+.part {
+  flex: var(--share) 1 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 var(--sp-3);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.part + .part {
+  border-left: 1px solid var(--line-control);
+}
+.train {
+  background: var(--surface-3);
+}
+.validation {
+  background: var(--surface-2);
+}
+/* The same curtain that hides the future in a replay. */
+.holdout {
+  background: repeating-linear-gradient(135deg, var(--surface) 0 6px, var(--surface-3) 6px 7px);
+}
+.name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+.name span,
+.job {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.job {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.holdout .name,
+.holdout .job {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0 4px;
+  background: var(--surface);
+}
+.gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--bg);
+  border-left: 1px dashed var(--line-control);
+  pointer-events: none;
+}
+/* Boundaries hang from the top edge, gaps from the bottom edge, so neighbours never cover each other. */
+.handle,
+.grip {
+  position: absolute;
+  width: 28px;
+  margin-left: -14px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.handle {
+  top: -12px;
+  height: 52px;
+}
+.handle::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 9px;
+  width: 10px;
+  height: 14px;
+  background: var(--fill);
+  clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%);
+}
+.handle::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  left: 13px;
+  width: 2px;
+  height: 59px;
+  background: var(--fill);
+  pointer-events: none;
+}
+.grip {
+  bottom: -11px;
+  height: 24px;
+}
+.grip::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 10px;
+  width: 8px;
+  height: 9px;
+  border: 1px solid var(--ink-2);
+  background: var(--surface);
+  clip-path: none;
+}
+.handle:focus-visible,
+.grip:focus-visible {
+  outline: none;
+}
+.handle:focus-visible::before,
+.grip:focus-visible::before {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  clip-path: none;
+}
+.dates {
+  position: relative;
+  display: flex;
+  margin-top: 16px;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.dates > div {
+  flex: var(--share) 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.dates b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.end {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+.root:not(.editable) .dates {
+  margin-top: var(--sp-2);
+}
+@container workspace (max-width: 700px) {
+  .end,
+  .job {
+    display: none;
+  }
+}

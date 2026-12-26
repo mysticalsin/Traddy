@@ -1,0 +1,17 @@
+[package]
+name = "traddy-strategy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Typed strategies, the rule interpreter, plain-text parsing and Pine export"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+traddy-domain.workspace = true
+traddy-signals.workspace = true
+
+[lints]
+workspace = true

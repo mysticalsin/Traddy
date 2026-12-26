@@ -1,0 +1,68 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+}
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 36px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.root[data-compact] .bar {
+  padding-left: var(--sp-2);
+}
+.pickTf {
+  flex: 0 1 132px;
+  min-width: 0;
+}
+.pickTf button {
+  min-height: 28px;
+}
+.tf {
+  font-weight: 600;
+}
+.spacer {
+  flex: 1;
+}
+.aim {
+  font-size: var(--fs-12);
+  color: var(--ink);
+}
+.stage {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.root[data-aim] .stage canvas {
+  cursor: crosshair;
+}
+.wait {
+  padding: var(--sp-4);
+}
+.note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  color: var(--danger);
+  font-size: var(--fs-12);
+  border-bottom: 1px solid var(--line);
+}
+.layers {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-1);
+  min-width: 160px;
+}
+.asOf {
+  margin-top: var(--sp-1);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}

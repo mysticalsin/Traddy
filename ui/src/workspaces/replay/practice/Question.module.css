@@ -1,0 +1,264 @@
+.question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 348px;
+  height: 100%;
+  min-height: 0;
+}
+.charts {
+  display: grid;
+  grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr) auto;
+  gap: 1px;
+  min-height: 0;
+  background: var(--line);
+}
+.chart {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+.chartTf {
+  flex: none;
+  display: flex;
+  padding: var(--sp-1) var(--sp-3) 0;
+}
+.canvas {
+  flex: 1;
+  min-height: 0;
+}
+.pad {
+  padding: var(--sp-4);
+}
+.shifted {
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+.ask {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-5) var(--sp-4);
+}
+.prompt {
+  max-width: 9em;
+  font-size: var(--fs-20);
+  font-stretch: var(--stretch-title);
+  line-height: 1.2;
+  letter-spacing: -0.012em;
+}
+.clock {
+  color: var(--ink-2);
+  font-size: var(--fs-20);
+  line-height: 1.2;
+}
+.answers {
+  display: grid;
+  border-block: 1px solid var(--line);
+}
+.answer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 76px;
+  padding: 0 var(--sp-5);
+  border: 0;
+  background: none;
+  font-size: var(--fs-28);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-align: left;
+  transition: background var(--dur-1) var(--ease);
+}
+.answer + .answer {
+  border-top: 1px solid var(--line);
+}
+.answer:hover {
+  background: var(--surface-2);
+}
+.answer:active {
+  background: var(--surface-3);
+}
+.answer:focus-visible {
+  outline-offset: -3px;
+}
+.answer[aria-disabled] {
+  color: var(--ink-3);
+  background: none;
+}
+.hint {
+  padding: var(--sp-4) var(--sp-5);
+  color: var(--ink-2);
+}
+.failed {
+  padding: 0 var(--sp-5) var(--sp-4);
+  color: var(--danger);
+}
+
+.statements {
+  flex: 1 0 auto;
+}
+.statement {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-5);
+}
+.statement + .statement {
+  border-top: 1px solid var(--line);
+}
+.what {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.ruled {
+  font-size: var(--fs-40);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+.moved {
+  font-size: var(--fs-20);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.012em;
+}
+.verdict {
+  font-weight: 600;
+}
+.why {
+  max-width: 60ch;
+}
+.fact {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.next {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  padding: var(--sp-4) var(--sp-5);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  padding: var(--sp-1) var(--sp-3) 0;
+}
+.mark {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 3px;
+  width: 26px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: var(--fs-11);
+}
+.mark i {
+  width: 1px;
+  height: 11px;
+  background: var(--line-control);
+}
+.matched,
+.missed {
+  color: var(--ink);
+}
+.matched i {
+  width: 3px;
+  background: var(--ink);
+}
+/* A tick with a gap in it: the question was answered and did not hold. */
+.missed i {
+  width: 3px;
+  background: linear-gradient(var(--ink) 0 0) top / 100% 3px no-repeat, linear-gradient(var(--ink) 0 0) bottom / 100% 3px no-repeat;
+}
+.mark.here {
+  color: var(--ink);
+  box-shadow: inset 0 -2px var(--ink);
+}
+.mark:not(:disabled):hover {
+  background: var(--surface-2);
+}
+.mark:focus-visible {
+  outline-offset: -2px;
+}
+
+@container workspace (max-width: 860px) {
+  .question {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  .charts {
+    grid-template-rows: 300px 260px auto;
+  }
+  .side {
+    position: sticky;
+    bottom: 0;
+    z-index: var(--z-sticky);
+    border-top: 1px solid var(--line-strong);
+    border-left: 0;
+    overflow: visible;
+  }
+  .ask {
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .prompt {
+    max-width: none;
+    font-size: var(--fs-16);
+  }
+  .clock {
+    font-size: var(--fs-16);
+  }
+  .answers {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-bottom: 0;
+  }
+  .answer {
+    min-height: 60px;
+    padding: 0 var(--sp-4);
+    font-size: var(--fs-20);
+  }
+  .answer + .answer {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+  .hint {
+    display: none;
+  }
+  /* The answer comes before the charts that explain it. */
+  .sideOpen {
+    position: static;
+    order: -1;
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .statement {
+    padding: var(--sp-4);
+  }
+  .next {
+    padding: var(--sp-3) var(--sp-4);
+  }
+}

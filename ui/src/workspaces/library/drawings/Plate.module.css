@@ -1,0 +1,115 @@
+.figure {
+  min-width: 0;
+}
+.canvas {
+  position: relative;
+  overflow: hidden;
+}
+.svg {
+  display: block;
+  font-size: var(--fs-12);
+  font-stretch: var(--stretch-data);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.svg text {
+  fill: var(--ink);
+  stroke: var(--surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.svg path,
+.svg line,
+.svg rect,
+.svg circle {
+  vector-effect: non-scaling-stroke;
+}
+.caption {
+  max-width: 104ch;
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  color: var(--ink-2);
+}
+
+.behind {
+  opacity: 0.38;
+}
+.ghost line,
+.ghost rect {
+  fill: none;
+  stroke: var(--line-control);
+}
+.scale {
+  fill: none;
+  stroke: var(--line-control);
+}
+.level line {
+  stroke: var(--ink-2);
+}
+.level text {
+  fill: var(--ink-2);
+}
+.dash line {
+  stroke-dasharray: 4 4;
+  stroke: var(--line-control);
+}
+.zone rect {
+  fill: var(--surface-3);
+}
+.zone path {
+  fill: none;
+  stroke: var(--line-control);
+}
+.hatch path {
+  fill: none;
+  stroke: var(--line-control);
+}
+.hatch text {
+  fill: var(--ink-2);
+}
+.hatchLine {
+  stroke: var(--line-strong);
+}
+.span path {
+  fill: none;
+  stroke: var(--ink-2);
+}
+.ruler .mark {
+  stroke: var(--ink);
+}
+.note rect {
+  fill: none;
+  stroke: var(--ink);
+}
+.note text {
+  font-weight: 600;
+}
+.hand {
+  transition: transform var(--dur-3) var(--ease);
+}
+.hand line {
+  stroke: var(--ink);
+  stroke-width: 1.5px;
+}
+.hand circle {
+  fill: var(--ink);
+}
+.hand text {
+  font-weight: 600;
+}
+.danger rect,
+.danger line {
+  stroke: var(--danger);
+}
+.danger circle,
+.svg .danger text {
+  fill: var(--danger);
+}
+.bare .level line {
+  stroke: var(--line-control);
+}
+.bare .hand line {
+  stroke-width: 1px;
+}
+.bare .hand circle {
+  r: 1.5px;
+}

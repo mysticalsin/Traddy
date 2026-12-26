@@ -1,0 +1,37 @@
+.form {
+  display: grid;
+  gap: var(--sp-5);
+  max-width: 760px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: var(--sp-4) var(--sp-5);
+}
+.source {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+}
+.switches {
+  display: grid;
+  gap: var(--sp-3);
+}
+.more summary {
+  width: fit-content;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.more[open] summary {
+  margin-bottom: var(--sp-3);
+}
+.companions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: var(--sp-2) var(--sp-5);
+}
+.bad {
+  display: block;
+  color: var(--danger);
+}

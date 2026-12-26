@@ -1,0 +1,66 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+}
+.head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 0 var(--sp-3) 0 var(--sp-2);
+  border-bottom: 1px solid var(--line);
+}
+.acts {
+  flex: none;
+}
+.body {
+  flex: 1;
+  min-height: 150px;
+}
+.rowActs {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
+.clip {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clip b {
+  font-weight: 600;
+}
+.quiet {
+  color: var(--ink-2);
+}
+.bad {
+  color: var(--danger);
+}
+p.bad {
+  margin-top: var(--sp-3);
+}
+.broken {
+  flex: none;
+  padding: var(--sp-2) var(--sp-4);
+  color: var(--danger);
+  border-bottom: 1px solid var(--line);
+}
+.lead {
+  margin-bottom: var(--sp-4);
+  line-height: 1.5;
+}
+.lead b {
+  font-weight: 600;
+}
+.fields {
+  display: grid;
+  gap: var(--sp-3);
+}

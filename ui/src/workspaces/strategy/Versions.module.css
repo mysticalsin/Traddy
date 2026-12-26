@@ -1,0 +1,99 @@
+.root {
+  padding-bottom: var(--sp-5);
+}
+.wait {
+  padding: var(--sp-4);
+}
+.version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  padding: 10px var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.number {
+  min-width: 28px;
+  color: var(--ink-2);
+  font-size: var(--fs-20);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+}
+.latest .number {
+  color: var(--ink);
+}
+.facts {
+  flex: 1 1 220px;
+}
+.quiet {
+  color: var(--ink-2);
+}
+p.quiet {
+  font-size: var(--fs-12);
+}
+.acts {
+  display: flex;
+  gap: var(--sp-1);
+}
+.compare {
+  padding: var(--sp-4);
+}
+.pickers {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 420px;
+  margin-bottom: var(--sp-3);
+  color: var(--ink-2);
+}
+.pickers > :not(span) {
+  flex: 1;
+}
+.change {
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line);
+}
+.change dt {
+  font-weight: 600;
+}
+.change dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-2);
+  margin-top: 2px;
+}
+.what {
+  min-width: 132px;
+  color: var(--ink-2);
+}
+.was {
+  color: var(--ink-2);
+}
+.is {
+  font-weight: 600;
+}
+.gone {
+  color: var(--ink-2);
+  text-decoration: line-through;
+}
+.same {
+  color: var(--ink-2);
+}
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.does {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding-left: var(--sp-4);
+  list-style: disc;
+}
+.fail {
+  color: var(--danger);
+}
+.warn {
+  color: var(--warn);
+}

@@ -15,3 +15,6 @@ ui/dist
 .DS_Store
 /test-results
 /.cache
+# Written by scripts/build-engine.sh
+/ui/src/api/engine/engine.wasm
+/ui/src/api/engine/engine.embed.js

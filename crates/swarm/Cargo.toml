@@ -1,0 +1,19 @@
+[package]
+name = "traddy-swarm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Eight independent reviewers, a judge and their scorecard"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+traddy-domain.workspace = true
+traddy-market.workspace = true
+traddy-signals.workspace = true
+traddy-stats.workspace = true
+
+[lints]
+workspace = true

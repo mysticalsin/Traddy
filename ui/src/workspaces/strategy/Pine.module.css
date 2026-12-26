@@ -1,0 +1,66 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-width: 860px;
+  padding: var(--sp-4) var(--sp-4) var(--sp-6);
+}
+.lost h3 {
+  font-size: var(--fs-20);
+  font-stretch: var(--stretch-title);
+  letter-spacing: -0.012em;
+}
+.lost p {
+  margin-top: var(--sp-1);
+  color: var(--ink-2);
+}
+.lost ul {
+  margin-top: var(--sp-2);
+}
+.lost li {
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--line);
+}
+.some h3 {
+  color: var(--warn);
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3);
+}
+.controls > :first-child {
+  flex: 0 1 300px;
+}
+.about {
+  max-width: 70ch;
+  margin: var(--sp-2) 0;
+  color: var(--ink-2);
+}
+.code pre {
+  max-height: 340px;
+}
+.section h3 {
+  margin-bottom: var(--sp-2);
+}
+.bullets,
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  max-width: 72ch;
+  padding-left: var(--sp-4);
+  color: var(--ink-2);
+}
+.bullets {
+  list-style: disc;
+}
+.steps {
+  margin-bottom: var(--sp-3);
+  list-style: decimal;
+}
+.warn {
+  margin-bottom: var(--sp-3);
+  color: var(--warn);
+}

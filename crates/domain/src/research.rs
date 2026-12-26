@@ -258,6 +258,10 @@ dto! {
         /// Quality verdict of the data when the experiment was planned. The promotion gate needs it.
         #[serde(default)]
         pub data_verdict: Option<QualityVerdict>,
+        /// Hash of the instrument's specification, the rule cards' numbers and approvals, and the news calendar.
+        /// They shape results but live outside the configuration.
+        #[serde(default)]
+        pub setup_hash: Option<String>,
     }
 
     /// Row in the experiment registry. Failed and abandoned trials stay listed.
@@ -276,6 +280,9 @@ dto! {
         pub net_micros: i64,
         pub holdout_sealed: bool,
         pub gate: GateStatus,
+        /// Combinations tried in this run and earlier ones on the same data. More tries make a lucky result likelier.
+        #[serde(default)]
+        pub trials: Option<u32>,
     }
 
     /// A fast single run for the strategy editor. Never counts as evidence.

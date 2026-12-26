@@ -53,6 +53,9 @@ dto! {
         pub min_impact: Option<Impact>,
         pub text: Option<String>,
         pub limit: Option<u32>,
+        /// Shows only what was known at this instant.
+        #[serde(default)]
+        pub as_of: Option<Ms>,
     }
 
     pub struct NewsCalendar {

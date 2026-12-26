@@ -1,0 +1,354 @@
+.note {
+  color: var(--ink-2);
+}
+.loss {
+  color: var(--danger);
+}
+.warnText {
+  color: var(--warn);
+}
+.problem {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+.problemBar {
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.inset {
+  padding: var(--sp-2) var(--sp-4) var(--sp-4);
+}
+
+/* Recall */
+.recall,
+.patterns {
+  min-height: 100%;
+  background: var(--surface);
+}
+.ask {
+  padding: var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.question {
+  display: flex;
+  gap: var(--sp-2);
+  max-width: 880px;
+}
+.question > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-3) var(--sp-5);
+  margin-top: var(--sp-3);
+}
+.filters > * {
+  min-width: 170px;
+}
+.preset {
+  padding-top: 25px;
+}
+.honest {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-4) var(--sp-4);
+}
+.honest p {
+  max-width: 76ch;
+  font-size: var(--fs-14);
+  color: var(--ink-2);
+}
+.honest .problem {
+  color: var(--danger);
+}
+.big {
+  font-size: var(--fs-40);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+
+/* The known past, the hand, and the hidden future. */
+.strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 20%);
+  height: 76px;
+  margin: 0 var(--sp-4) var(--sp-4);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.known {
+  position: relative;
+  height: 48px;
+  border-bottom: 1px solid var(--line-control);
+  border-right: 2px solid var(--ink);
+}
+.known i {
+  position: absolute;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  transform-origin: bottom;
+}
+.stripFrom,
+.stripAsOf {
+  position: absolute;
+  top: 54px;
+  white-space: nowrap;
+}
+.stripAsOf {
+  right: -1px;
+  padding-left: var(--sp-3);
+  background: var(--surface);
+  color: var(--ink);
+}
+.curtain {
+  display: grid;
+  place-items: center;
+  height: 48px;
+  border-bottom: 1px solid var(--line-control);
+  background: repeating-linear-gradient(-45deg, var(--line) 0 1px, transparent 1px 7px);
+}
+.curtain span {
+  padding: 2px var(--sp-2);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.hits {
+  border-top: 1px solid var(--line);
+}
+.hit {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 200px;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.score {
+  display: flex;
+  flex-direction: column;
+}
+.score strong {
+  font-size: var(--fs-20);
+  font-weight: 600;
+  line-height: 1.1;
+}
+.hitText {
+  max-width: 74ch;
+  font-size: var(--fs-16);
+  line-height: 1.4;
+}
+.why {
+  margin-top: 6px;
+  max-width: 80ch;
+}
+.why b {
+  font-weight: 600;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--sp-3);
+  margin-top: 6px;
+  color: var(--ink-2);
+}
+.hitSide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.hitSide > button {
+  margin-left: -8px;
+}
+.outcome {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.result {
+  font-size: var(--fs-20);
+  font-weight: 600;
+  line-height: 1.1;
+}
+/* The same hatch as the curtain: something is there, and it is not shown. */
+.sealed {
+  margin-bottom: 2px;
+  padding: 2px 6px;
+  border: 1px dashed var(--line-control);
+  border-radius: var(--radius);
+  font-weight: 600;
+}
+
+/* Items */
+.bank {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 32px;
+  align-items: center;
+  padding: 0 var(--sp-4);
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  text-align: left;
+}
+.bank:hover {
+  color: var(--ink);
+}
+.bank[aria-current] {
+  background: var(--surface-3);
+  color: var(--ink);
+  font-weight: 600;
+}
+.bank:focus-visible {
+  outline-offset: -3px;
+}
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.detailText {
+  font-size: var(--fs-16);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* Patterns */
+.idea {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr) auto;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.ideaStatus {
+  display: flex;
+  flex-direction: column;
+}
+.ideaBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-width: 78ch;
+}
+.ideaLead {
+  font-size: var(--fs-16);
+  font-weight: 500;
+  line-height: 1.4;
+}
+.ideaRest {
+  color: var(--ink-2);
+}
+.ideaSide {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--sp-2);
+}
+.patterns > section {
+  box-shadow: none;
+  border-top: 1px solid var(--line);
+}
+
+/* Graph */
+.graph {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.trail,
+.trail > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.trail {
+  margin-left: calc(-1 * var(--sp-2));
+}
+.trail b {
+  max-width: 48ch;
+  padding: 0 var(--sp-2);
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nodeName {
+  font-size: var(--fs-20);
+  font-stretch: var(--stretch-title);
+  letter-spacing: -0.012em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.subhead {
+  margin-bottom: var(--sp-1);
+}
+.links li {
+  border-top: 1px solid var(--line);
+}
+.links button {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: var(--sp-2);
+  width: 100%;
+  padding: 7px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.links button:hover .linkName {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.linkName {
+  overflow-wrap: anywhere;
+}
+
+@container workspace (max-width: 860px) {
+  .banks {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  }
+}
+@container workspace (max-width: 700px) {
+  .big {
+    font-size: var(--fs-28);
+  }
+  .hit,
+  .idea {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-2);
+  }
+  .score,
+  .ideaStatus {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--sp-2);
+  }
+  .strip {
+    grid-template-columns: minmax(0, 1fr) 112px;
+  }
+  .filters > * {
+    flex: 1 1 200px;
+  }
+  .stripFrom {
+    display: none;
+  }
+}
+.recallHost {
+  height: 100%;
+}

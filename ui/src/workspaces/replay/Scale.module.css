@@ -1,0 +1,38 @@
+.scale {
+  position: relative;
+  height: 18px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.ticks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.ticks i {
+  width: 1px;
+  height: 5px;
+  background: var(--line-strong);
+}
+.ticks i[data-major] {
+  height: 10px;
+  background: var(--ink-3);
+}
+.done {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--ink);
+  transform-origin: left;
+  transition: transform var(--dur-3) var(--ease);
+}
+.hand {
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  left: calc(var(--at) * (100% - 2px));
+  width: 2px;
+  background: var(--ink);
+  transition: left var(--dur-3) var(--ease);
+}

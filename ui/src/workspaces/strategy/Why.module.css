@@ -1,0 +1,84 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+}
+.verdict {
+  flex: 1 1 220px;
+}
+.when {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-1);
+}
+.when > button {
+  margin-top: 3px;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.table th {
+  padding: 0 0 var(--sp-1);
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  font-weight: 400;
+  text-align: left;
+}
+.table td {
+  padding: 7px var(--sp-3) 7px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.cell {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: var(--sp-2);
+  padding-left: calc(max(0, var(--depth) - 1) * var(--sp-3));
+}
+.mark {
+  height: 19px;
+  border: 1px dashed var(--line-control);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  line-height: 17px;
+  text-align: center;
+}
+.held .mark {
+  border: 1px solid var(--fill);
+  background: var(--fill);
+  color: var(--ink-inverse);
+  font-weight: 600;
+}
+.label {
+  line-height: 1.4;
+}
+.observed,
+.note {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+@container workspace (max-width: 480px) {
+  .table td,
+  .table th {
+    padding-right: var(--sp-2);
+  }
+  .cell {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .mark {
+    width: 38px;
+  }
+}

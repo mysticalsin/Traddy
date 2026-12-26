@@ -1,0 +1,57 @@
+.loss {
+  color: var(--danger);
+}
+.interval {
+  position: relative;
+  display: block;
+  flex: 1;
+  min-width: 48px;
+  height: 14px;
+}
+.interval::before {
+  content: "";
+  position: absolute;
+  inset: 7px 0 auto;
+  height: 1px;
+  background: var(--line);
+}
+.interval i {
+  position: absolute;
+}
+.zero {
+  top: 0;
+  width: 1px;
+  height: 100%;
+  background: var(--line-control);
+}
+.range {
+  top: 6px;
+  height: 3px;
+  background: var(--ink-2);
+}
+.dot {
+  top: 3px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--ink);
+}
+.hollow {
+  background: var(--surface);
+}
+.save {
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.save.loss {
+  color: var(--danger);
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

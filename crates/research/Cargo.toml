@@ -1,0 +1,21 @@
+[package]
+name = "traddy-research"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Backtests, walk-forward, sweeps, stress tests and the promotion gate"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+traddy-domain.workspace = true
+traddy-market.workspace = true
+traddy-signals.workspace = true
+traddy-strategy.workspace = true
+traddy-broker.workspace = true
+traddy-stats.workspace = true
+
+[lints]
+workspace = true
