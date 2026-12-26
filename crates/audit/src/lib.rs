@@ -723,7 +723,7 @@ impl AuditLedger {
 
         let (next_seq, last_hash) = {
             let mut stmt = conn
-                .prepare("SELECT seq, entry_hash FROM audit_events ORDER BY seq DESC LIMIT 1")
+                .prepare("SELECT seq, entry_hash FROM audit_events WHERE seq = (SELECT MAX(seq) FROM audit_events)")
                 .map_err(|e| AuditError::Storage(e.to_string()))?;
             let mut rows = stmt.query([]).map_err(|e| AuditError::Storage(e.to_string()))?;
             if let Some(r) = rows.next().map_err(|e| AuditError::Storage(e.to_string()))? {

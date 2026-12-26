@@ -392,7 +392,9 @@ impl HindsightMemory {
              CREATE INDEX IF NOT EXISTS idx_hindsight_tenant_time
                 ON hindsight_memories(tenant_id, event_time_ms ASC);
              CREATE INDEX IF NOT EXISTS idx_hindsight_tenant_bank_time
-                ON hindsight_memories(tenant_id, bank, event_time_ms ASC);",
+                ON hindsight_memories(tenant_id, bank, event_time_ms ASC);
+             CREATE INDEX IF NOT EXISTS idx_hindsight_tenant_bank_causal
+                ON hindsight_memories(tenant_id, bank, outcome_available_at_ms DESC);",
         )
         .map_err(|e| MemoryError::Storage(e.to_string()))?;
 

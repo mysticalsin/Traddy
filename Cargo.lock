@@ -2709,6 +2709,8 @@ version = "0.8.0"
 dependencies = [
  "axum",
  "chrono",
+ "dashmap",
+ "ed25519-dalek",
  "hex",
  "rayon",
  "rusqlite",
@@ -2716,6 +2718,7 @@ dependencies = [
  "rust_decimal_macros",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tower-http",
  "tracing",
@@ -2724,6 +2727,7 @@ dependencies = [
  "traddy-audit",
  "traddy-desktop",
  "traddy-domain",
+ "traddy-governance",
  "traddy-indicators",
  "traddy-inference",
  "traddy-market-data",
@@ -2734,6 +2738,7 @@ dependencies = [
  "traddy-replay",
  "traddy-risk",
  "traddy-strategy",
+ "traddy-tenancy",
  "uuid",
 ]
 

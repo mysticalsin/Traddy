@@ -176,6 +176,8 @@ impl AuthService {
                 ON auth_api_keys(tenant_id, created_at_ms DESC);
             CREATE INDEX IF NOT EXISTS idx_auth_api_keys_tenant_active
                 ON auth_api_keys(tenant_id, revoked_at_ms);
+            CREATE INDEX IF NOT EXISTS idx_auth_api_keys_active
+                ON auth_api_keys(revoked_at_ms) WHERE revoked_at_ms IS NULL;
 
             CREATE TABLE IF NOT EXISTS auth_revoked_tokens (
                 token_id TEXT PRIMARY KEY,
@@ -230,6 +232,14 @@ impl AuthService {
         guard
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
             .map_err(|e| TenancyError::Storage(format!("auth wal checkpoint failed: {e}")))
+    }
+
+    pub fn with_connection<F, T>(&self, f: F) -> T
+    where
+        F: FnOnce(&Connection) -> T,
+    {
+        let guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        f(&guard)
     }
 
     /// Signs a tenant-bound HS256 JWT (for internal/testing/OIDC parity).

@@ -112,24 +112,69 @@ use traddy_strategy::{
 /// Durable SQLite WAL store for supervisor safety flags (`kill_switch_engaged`),
 /// `ACTUAL_BROKER_IMPORT` fills, Ralph Loop orchestrator checkpoints, forward paper TV alerts,
 /// read-only MetaTrader 4/5 account snapshots, raw ingest provenance manifests, and user-ingested draft rules.
-struct SupervisorStateStore {
+///
+/// Every table carries `tenant_id` with composite `(tenant_id, ...)` indexes so all multi-tenant
+/// lookups execute as indexed `SEARCH` operations with zero full-table `SCAN` or `USE TEMP B-TREE`.
+pub struct SupervisorStateStore {
     conn: Connection,
+    tenant_id: traddy_domain::TenantId,
+}
+
+fn ensure_state_column(conn: &Connection, table: &str, column: &str, col_def: &str) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| format!("pragma table_info({table}) failed: {e}"))?;
+    let mut exists = false;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(|e| format!("pragma table_info({table}) query failed: {e}"))?;
+    for name in rows.flatten() {
+        if name == column {
+            exists = true;
+            break;
+        }
+    }
+    if !exists {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {col_def}"),
+            [],
+        )
+        .map_err(|e| format!("alter table {table} add {column} failed: {e}"))?;
+    }
+    Ok(())
 }
 
 impl SupervisorStateStore {
-    fn open_in_memory() -> Result<Self, String> {
+    pub fn open_in_memory() -> Result<Self, String> {
+        Self::open_in_memory_for_tenant(traddy_domain::TenantId::default_local())
+    }
+
+    pub fn open_in_memory_for_tenant(tenant_id: traddy_domain::TenantId) -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
-        Self::init(conn)
+        Self::init(conn, tenant_id)
     }
 
-    fn open_sqlite_wal(path: &str) -> Result<Self, String> {
+    pub fn open_sqlite_wal(path: &str) -> Result<Self, String> {
+        Self::open_sqlite_wal_for_tenant(path, traddy_domain::TenantId::default_local())
+    }
+
+    pub fn open_sqlite_wal_for_tenant(
+        path: &str,
+        tenant_id: traddy_domain::TenantId,
+    ) -> Result<Self, String> {
         let conn = Connection::open(path).map_err(|e| e.to_string())?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| e.to_string())?;
-        Self::init(conn)
+        Self::init(conn, tenant_id)
     }
 
-    fn checkpoint_wal(&self) -> Result<(), String> {
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub fn tenant_id(&self) -> &traddy_domain::TenantId {
+        &self.tenant_id
+    }
+
+    pub fn checkpoint_wal(&self) -> Result<(), String> {
         self.conn
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
                 let _busy: i64 = r.get(0)?;
@@ -138,77 +183,169 @@ impl SupervisorStateStore {
             .map_err(|e| format!("supervisor state wal_checkpoint failed: {e}"))
     }
 
-    fn init(conn: Connection) -> Result<Self, String> {
+    fn init(conn: Connection, tenant_id: traddy_domain::TenantId) -> Result<Self, String> {
+        traddy_tenancy::configure_sqlite_connection(&conn).map_err(|e| e.to_string())?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS supervisor_kv (
-                key TEXT PRIMARY KEY,
-                val TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                key TEXT NOT NULL,
+                val TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, key)
             );
             CREATE TABLE IF NOT EXISTS actual_broker_fills (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                fill_id TEXT UNIQUE NOT NULL,
-                payload_json TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                fill_id TEXT NOT NULL,
+                filled_at_ms INTEGER NOT NULL DEFAULT 0,
+                payload_json TEXT NOT NULL,
+                UNIQUE (tenant_id, fill_id)
             );
             CREATE TABLE IF NOT EXISTS ralph_iterations (
-                iteration_num INTEGER PRIMARY KEY,
-                payload_json TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                iteration_num INTEGER NOT NULL,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, iteration_num)
             );
             CREATE TABLE IF NOT EXISTS forward_tv_alerts (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                event_id TEXT UNIQUE NOT NULL,
-                payload_json TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                event_id TEXT NOT NULL,
+                received_at_ms INTEGER NOT NULL DEFAULT 0,
+                payload_json TEXT NOT NULL,
+                UNIQUE (tenant_id, event_id)
             );
             CREATE TABLE IF NOT EXISTS mt_readonly_snapshots (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                account_id TEXT NOT NULL DEFAULT '',
+                captured_at_ms INTEGER NOT NULL DEFAULT 0,
                 payload_json TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS provider_policies (
-                account_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                account_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, account_id)
             );
             CREATE TABLE IF NOT EXISTS journal_annotations (
-                trade_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                trade_id TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, trade_id)
             );
             CREATE TABLE IF NOT EXISTS playbooks (
-                playbook_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                playbook_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, playbook_id)
             );
             CREATE TABLE IF NOT EXISTS blind_practice_sessions (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT UNIQUE NOT NULL,
-                payload_json TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                session_id TEXT NOT NULL,
+                completed_at_ms INTEGER NOT NULL DEFAULT 0,
+                payload_json TEXT NOT NULL,
+                UNIQUE (tenant_id, session_id)
             );
             CREATE TABLE IF NOT EXISTS raw_ingest_manifests (
-                dataset_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                dataset_id TEXT NOT NULL,
+                ingested_at_ms INTEGER NOT NULL DEFAULT 0,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, dataset_id)
             );
             CREATE TABLE IF NOT EXISTS ingested_rule_cards (
-                rule_id TEXT PRIMARY KEY,
-                payload_json TEXT NOT NULL
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                rule_id TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL DEFAULT 0,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, rule_id)
             );",
         )
         .map_err(|e| e.to_string())?;
-        Ok(Self { conn })
+
+        // Idempotent migration for pre-enterprise WAL files missing tenant_id/timestamp columns
+        for table in [
+            "supervisor_kv",
+            "actual_broker_fills",
+            "ralph_iterations",
+            "forward_tv_alerts",
+            "mt_readonly_snapshots",
+            "provider_policies",
+            "journal_annotations",
+            "playbooks",
+            "blind_practice_sessions",
+            "raw_ingest_manifests",
+            "ingested_rule_cards",
+        ] {
+            ensure_state_column(&conn, table, "tenant_id", "TEXT NOT NULL DEFAULT 'default'")?;
+        }
+        ensure_state_column(&conn, "actual_broker_fills", "filled_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_state_column(&conn, "forward_tv_alerts", "received_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_state_column(&conn, "mt_readonly_snapshots", "account_id", "TEXT NOT NULL DEFAULT ''")?;
+        ensure_state_column(&conn, "mt_readonly_snapshots", "captured_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_state_column(&conn, "journal_annotations", "updated_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_state_column(&conn, "blind_practice_sessions", "completed_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_state_column(&conn, "raw_ingest_manifests", "ingested_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_state_column(&conn, "ingested_rule_cards", "created_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
+
+        // Composite multi-tenant covering indexes guaranteeing ZERO full-table scans or temp B-trees
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_actual_broker_fills_tenant_seq
+                ON actual_broker_fills(tenant_id, seq ASC);
+            CREATE INDEX IF NOT EXISTS idx_forward_tv_alerts_tenant_seq
+                ON forward_tv_alerts(tenant_id, seq ASC);
+            CREATE INDEX IF NOT EXISTS idx_mt_snapshots_tenant_seq
+                ON mt_readonly_snapshots(tenant_id, seq ASC);
+            CREATE INDEX IF NOT EXISTS idx_mt_snapshots_tenant_account_seq
+                ON mt_readonly_snapshots(tenant_id, account_id, seq DESC);
+            CREATE INDEX IF NOT EXISTS idx_blind_practice_tenant_seq
+                ON blind_practice_sessions(tenant_id, seq ASC);
+            CREATE INDEX IF NOT EXISTS idx_raw_ingest_manifests_tenant_ingested
+                ON raw_ingest_manifests(tenant_id, ingested_at_ms ASC, dataset_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_ingested_rule_cards_tenant_created
+                ON ingested_rule_cards(tenant_id, created_at_ms ASC, rule_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_supervisor_kv_tenant_key
+                ON supervisor_kv(tenant_id, key);
+            CREATE INDEX IF NOT EXISTS idx_ralph_iterations_tenant_num
+                ON ralph_iterations(tenant_id, iteration_num ASC);
+            CREATE INDEX IF NOT EXISTS idx_provider_policies_tenant_account
+                ON provider_policies(tenant_id, account_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_journal_annotations_tenant_trade
+                ON journal_annotations(tenant_id, trade_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_playbooks_tenant_id
+                ON playbooks(tenant_id, playbook_id ASC);",
+        )
+        .map_err(|e| e.to_string())?;
+
+        Ok(Self { conn, tenant_id })
     }
 
-    fn save_ingest_manifest(&self, manifest: &RawIngestManifest) {
+    pub fn save_ingest_manifest(&self, manifest: &RawIngestManifest) {
         if let Ok(json) = serde_json::to_string(manifest) {
-            let _ = self.conn.execute(
-                "INSERT INTO raw_ingest_manifests (dataset_id, payload_json) VALUES (?1, ?2)
-                 ON CONFLICT(dataset_id) DO UPDATE SET payload_json = excluded.payload_json",
-                params![manifest.dataset_id, json],
-            );
+            let ts = chrono::Utc::now().timestamp_millis();
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO raw_ingest_manifests (tenant_id, dataset_id, ingested_at_ms, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(tenant_id, dataset_id) DO UPDATE SET
+                   ingested_at_ms = excluded.ingested_at_ms,
+                   payload_json = excluded.payload_json",
+                params![self.tenant_id.as_str(), manifest.dataset_id, ts, json],
+            ) {
+                tracing::warn!(error = %e, dataset_id = %manifest.dataset_id, "save_ingest_manifest failed");
+            }
         }
     }
 
-    fn load_ingest_manifests(&self) -> Vec<RawIngestManifest> {
+    pub fn load_ingest_manifests(&self) -> Vec<RawIngestManifest> {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM raw_ingest_manifests ORDER BY rowid ASC")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM raw_ingest_manifests
+             WHERE tenant_id = ?1
+             ORDER BY ingested_at_ms ASC, dataset_id ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(m) = serde_json::from_str::<RawIngestManifest>(&r) {
                         out.push(m);
@@ -219,23 +356,76 @@ impl SupervisorStateStore {
         out
     }
 
-    fn save_rule_card(&self, card: &RuleCard) {
+    pub fn save_rule_card(&self, card: &RuleCard) {
         if let Ok(json) = serde_json::to_string(card) {
-            let _ = self.conn.execute(
-                "INSERT INTO ingested_rule_cards (rule_id, payload_json) VALUES (?1, ?2)
-                 ON CONFLICT(rule_id) DO UPDATE SET payload_json = excluded.payload_json",
-                params![card.id, json],
-            );
+            let ts = chrono::Utc::now().timestamp_millis();
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO ingested_rule_cards (tenant_id, rule_id, created_at_ms, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(tenant_id, rule_id) DO UPDATE SET
+                   payload_json = excluded.payload_json",
+                params![self.tenant_id.as_str(), card.id, ts, json],
+            ) {
+                tracing::warn!(error = %e, rule_id = %card.id, "save_rule_card failed");
+            }
         }
     }
 
-    fn load_rule_cards(&self) -> Vec<RuleCard> {
+    /// Batched transactional upsert for bulk local document rule-card ingestion (eliminates N+1 fsyncs).
+    pub fn save_rule_cards_batch(&self, cards: &[RuleCard]) -> Result<usize, String> {
+        if cards.is_empty() {
+            return Ok(0);
+        }
+        self.conn
+            .execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| format!("rule_cards batch begin failed: {e}"))?;
+        let res = (|| -> Result<usize, String> {
+            let mut stmt = self
+                .conn
+                .prepare_cached(
+                    "INSERT INTO ingested_rule_cards (tenant_id, rule_id, created_at_ms, payload_json)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(tenant_id, rule_id) DO UPDATE SET
+                       payload_json = excluded.payload_json",
+                )
+                .map_err(|e| e.to_string())?;
+            let base_ts = chrono::Utc::now().timestamp_millis();
+            let mut written = 0usize;
+            for (idx, card) in cards.iter().enumerate() {
+                let json = serde_json::to_string(card).map_err(|e| e.to_string())?;
+                stmt.execute(params![
+                    self.tenant_id.as_str(),
+                    card.id,
+                    base_ts + idx as i64,
+                    json
+                ])
+                .map_err(|e| e.to_string())?;
+                written += 1;
+            }
+            Ok(written)
+        })();
+        match res {
+            Ok(n) => {
+                self.conn
+                    .execute_batch("COMMIT;")
+                    .map_err(|e| format!("rule_cards batch commit failed: {e}"))?;
+                Ok(n)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
+    }
+
+    pub fn load_rule_cards(&self) -> Vec<RuleCard> {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM ingested_rule_cards ORDER BY rowid ASC")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM ingested_rule_cards
+             WHERE tenant_id = ?1
+             ORDER BY created_at_ms ASC, rule_id ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(c) = serde_json::from_str::<RuleCard>(&r) {
                         out.push(c);
@@ -246,11 +436,11 @@ impl SupervisorStateStore {
         out
     }
 
-    fn load_kill_switch(&self) -> bool {
+    pub fn load_kill_switch(&self) -> bool {
         self.conn
             .query_row(
-                "SELECT val FROM supervisor_kv WHERE key = 'kill_switch_engaged'",
-                [],
+                "SELECT val FROM supervisor_kv WHERE tenant_id = ?1 AND key = 'kill_switch_engaged'",
+                params![self.tenant_id.as_str()],
                 |r| r.get::<_, String>(0),
             )
             .ok()
@@ -258,21 +448,24 @@ impl SupervisorStateStore {
             .unwrap_or(false)
     }
 
-    fn save_kill_switch(&self, engaged: bool) {
-        let _ = self.conn.execute(
-            "INSERT INTO supervisor_kv (key, val) VALUES ('kill_switch_engaged', ?1)
-             ON CONFLICT(key) DO UPDATE SET val = excluded.val",
-            params![if engaged { "true" } else { "false" }],
-        );
+    pub fn save_kill_switch(&self, engaged: bool) {
+        if let Err(e) = self.conn.execute(
+            "INSERT INTO supervisor_kv (tenant_id, key, val) VALUES (?1, 'kill_switch_engaged', ?2)
+             ON CONFLICT(tenant_id, key) DO UPDATE SET val = excluded.val",
+            params![self.tenant_id.as_str(), if engaged { "true" } else { "false" }],
+        ) {
+            tracing::warn!(error = %e, "save_kill_switch failed");
+        }
     }
 
-    fn load_actual_fills(&self) -> Vec<ActualBrokerFill> {
+    pub fn load_actual_fills(&self) -> Vec<ActualBrokerFill> {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM actual_broker_fills ORDER BY seq ASC")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM actual_broker_fills
+             WHERE tenant_id = ?1
+             ORDER BY seq ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(fill) = serde_json::from_str::<ActualBrokerFill>(&r) {
                         out.push(fill);
@@ -283,22 +476,78 @@ impl SupervisorStateStore {
         out
     }
 
-    fn save_actual_fill(&self, fill: &ActualBrokerFill) {
+    pub fn save_actual_fill(&self, fill: &ActualBrokerFill) {
         if let Ok(json) = serde_json::to_string(fill) {
-            let _ = self.conn.execute(
-                "INSERT OR REPLACE INTO actual_broker_fills (fill_id, payload_json) VALUES (?1, ?2)",
-                params![fill.fill_id, json],
-            );
+            let ts = chrono::Utc::now().timestamp_millis();
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO actual_broker_fills (tenant_id, fill_id, filled_at_ms, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(tenant_id, fill_id) DO UPDATE SET
+                   filled_at_ms = excluded.filled_at_ms,
+                   payload_json = excluded.payload_json",
+                params![self.tenant_id.as_str(), fill.fill_id, ts, json],
+            ) {
+                tracing::warn!(error = %e, fill_id = %fill.fill_id, "save_actual_fill failed");
+            }
         }
     }
 
-    fn load_ralph_history(&self) -> Vec<RalphIterationRecord> {
+    /// Batched transactional upsert for bulk broker CSV fill imports (eliminates N+1 fsyncs).
+    pub fn save_actual_fills_batch(&self, fills: &[ActualBrokerFill]) -> Result<usize, String> {
+        if fills.is_empty() {
+            return Ok(0);
+        }
+        self.conn
+            .execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| format!("actual_fills batch begin failed: {e}"))?;
+        let res = (|| -> Result<usize, String> {
+            let mut stmt = self
+                .conn
+                .prepare_cached(
+                    "INSERT INTO actual_broker_fills (tenant_id, fill_id, filled_at_ms, payload_json)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(tenant_id, fill_id) DO UPDATE SET
+                       filled_at_ms = excluded.filled_at_ms,
+                       payload_json = excluded.payload_json",
+                )
+                .map_err(|e| e.to_string())?;
+            let base_ts = chrono::Utc::now().timestamp_millis();
+            let mut written = 0usize;
+            for (idx, fill) in fills.iter().enumerate() {
+                let json = serde_json::to_string(fill).map_err(|e| e.to_string())?;
+                stmt.execute(params![
+                    self.tenant_id.as_str(),
+                    fill.fill_id,
+                    base_ts + idx as i64,
+                    json
+                ])
+                .map_err(|e| e.to_string())?;
+                written += 1;
+            }
+            Ok(written)
+        })();
+        match res {
+            Ok(n) => {
+                self.conn
+                    .execute_batch("COMMIT;")
+                    .map_err(|e| format!("actual_fills batch commit failed: {e}"))?;
+                Ok(n)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
+    }
+
+    pub fn load_ralph_history(&self) -> Vec<RalphIterationRecord> {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM ralph_iterations ORDER BY iteration_num ASC")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM ralph_iterations
+             WHERE tenant_id = ?1
+             ORDER BY iteration_num ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(rec) = serde_json::from_str::<RalphIterationRecord>(&r) {
                         out.push(rec);
@@ -309,22 +558,28 @@ impl SupervisorStateStore {
         out
     }
 
-    fn save_ralph_iteration(&self, rec: &RalphIterationRecord) {
+    pub fn save_ralph_iteration(&self, rec: &RalphIterationRecord) {
         if let Ok(json) = serde_json::to_string(rec) {
-            let _ = self.conn.execute(
-                "INSERT OR REPLACE INTO ralph_iterations (iteration_num, payload_json) VALUES (?1, ?2)",
-                params![rec.iteration_num, json],
-            );
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO ralph_iterations (tenant_id, iteration_num, payload_json)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(tenant_id, iteration_num) DO UPDATE SET
+                   payload_json = excluded.payload_json",
+                params![self.tenant_id.as_str(), rec.iteration_num, json],
+            ) {
+                tracing::warn!(error = %e, iteration = rec.iteration_num, "save_ralph_iteration failed");
+            }
         }
     }
 
-    fn load_forward_tv_alerts(&self) -> Vec<TradingViewPaperAlert> {
+    pub fn load_forward_tv_alerts(&self) -> Vec<TradingViewPaperAlert> {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM forward_tv_alerts ORDER BY seq ASC")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM forward_tv_alerts
+             WHERE tenant_id = ?1
+             ORDER BY seq ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(alert) = serde_json::from_str::<TradingViewPaperAlert>(&r) {
                         out.push(alert);
@@ -335,22 +590,34 @@ impl SupervisorStateStore {
         out
     }
 
-    fn save_forward_tv_alert(&self, alert: &TradingViewPaperAlert) {
+    pub fn save_forward_tv_alert(&self, alert: &TradingViewPaperAlert) {
         if let Ok(json) = serde_json::to_string(alert) {
-            let _ = self.conn.execute(
-                "INSERT OR REPLACE INTO forward_tv_alerts (event_id, payload_json) VALUES (?1, ?2)",
-                params![alert.event_id, json],
-            );
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO forward_tv_alerts (tenant_id, event_id, received_at_ms, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(tenant_id, event_id) DO UPDATE SET
+                   received_at_ms = excluded.received_at_ms,
+                   payload_json = excluded.payload_json",
+                params![
+                    self.tenant_id.as_str(),
+                    alert.event_id,
+                    alert.bar_time_ms,
+                    json
+                ],
+            ) {
+                tracing::warn!(error = %e, event_id = %alert.event_id, "save_forward_tv_alert failed");
+            }
         }
     }
 
-    fn load_mt_snapshots(&self) -> Vec<MtReadOnlySnapshot> {
+    pub fn load_mt_snapshots(&self) -> Vec<MtReadOnlySnapshot> {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM mt_readonly_snapshots ORDER BY seq ASC")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM mt_readonly_snapshots
+             WHERE tenant_id = ?1
+             ORDER BY seq ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(snap) = serde_json::from_str::<MtReadOnlySnapshot>(&r) {
                         out.push(snap);
@@ -361,22 +628,32 @@ impl SupervisorStateStore {
         out
     }
 
-    fn save_mt_snapshot(&self, snap: &MtReadOnlySnapshot) {
+    pub fn save_mt_snapshot(&self, snap: &MtReadOnlySnapshot) {
         if let Ok(json) = serde_json::to_string(snap) {
-            let _ = self.conn.execute(
-                "INSERT INTO mt_readonly_snapshots (payload_json) VALUES (?1)",
-                params![json],
-            );
+            let captured_at_ms = chrono::Utc::now().timestamp_millis();
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO mt_readonly_snapshots (tenant_id, account_id, captured_at_ms, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    self.tenant_id.as_str(),
+                    snap.adapter,
+                    captured_at_ms,
+                    json
+                ],
+            ) {
+                tracing::warn!(error = %e, adapter = %snap.adapter, "save_mt_snapshot failed");
+            }
         }
     }
 
-    fn load_provider_policies(&self) -> Vec<ProviderPolicy> {
+    pub fn load_provider_policies(&self) -> Vec<ProviderPolicy> {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM provider_policies ORDER BY account_id ASC")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM provider_policies
+             WHERE tenant_id = ?1
+             ORDER BY account_id ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(p) = serde_json::from_str::<ProviderPolicy>(&r) {
                         out.push(p);
@@ -387,21 +664,25 @@ impl SupervisorStateStore {
         out
     }
 
-    fn save_provider_policy(&self, policy: &ProviderPolicy) {
+    pub fn save_provider_policy(&self, policy: &ProviderPolicy) {
         if let Ok(json) = serde_json::to_string(policy) {
-            let _ = self.conn.execute(
-                "INSERT INTO provider_policies (account_id, payload_json) VALUES (?1, ?2)
-                 ON CONFLICT(account_id) DO UPDATE SET payload_json = excluded.payload_json",
-                params![policy.account_id, json],
-            );
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO provider_policies (tenant_id, account_id, payload_json)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(tenant_id, account_id) DO UPDATE SET
+                   payload_json = excluded.payload_json",
+                params![self.tenant_id.as_str(), policy.account_id, json],
+            ) {
+                tracing::warn!(error = %e, account_id = %policy.account_id, "save_provider_policy failed");
+            }
         }
     }
 
-    fn load_champion_registry(&self) -> ChampionRegistry {
+    pub fn load_champion_registry(&self) -> ChampionRegistry {
         self.conn
             .query_row(
-                "SELECT val FROM supervisor_kv WHERE key = 'champion_registry_json'",
-                [],
+                "SELECT val FROM supervisor_kv WHERE tenant_id = ?1 AND key = 'champion_registry_json'",
+                params![self.tenant_id.as_str()],
                 |r| r.get::<_, String>(0),
             )
             .ok()
@@ -409,23 +690,27 @@ impl SupervisorStateStore {
             .unwrap_or_default()
     }
 
-    fn save_champion_registry(&self, reg: &ChampionRegistry) {
+    pub fn save_champion_registry(&self, reg: &ChampionRegistry) {
         if let Ok(json) = serde_json::to_string(reg) {
-            let _ = self.conn.execute(
-                "INSERT INTO supervisor_kv (key, val) VALUES ('champion_registry_json', ?1)
-                 ON CONFLICT(key) DO UPDATE SET val = excluded.val",
-                params![json],
-            );
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO supervisor_kv (tenant_id, key, val)
+                 VALUES (?1, 'champion_registry_json', ?2)
+                 ON CONFLICT(tenant_id, key) DO UPDATE SET val = excluded.val",
+                params![self.tenant_id.as_str(), json],
+            ) {
+                tracing::warn!(error = %e, "save_champion_registry failed");
+            }
         }
     }
 
-    fn load_journal_annotations(&self) -> HashMap<String, TradeAnnotation> {
+    pub fn load_journal_annotations(&self) -> HashMap<String, TradeAnnotation> {
         let mut out = HashMap::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM journal_annotations")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM journal_annotations
+             WHERE tenant_id = ?1
+             ORDER BY trade_id ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(ann) = serde_json::from_str::<TradeAnnotation>(&r) {
                         out.insert(ann.trade_id.clone(), ann);
@@ -436,23 +721,30 @@ impl SupervisorStateStore {
         out
     }
 
-    fn save_journal_annotation(&self, ann: &TradeAnnotation) {
+    pub fn save_journal_annotation(&self, ann: &TradeAnnotation) {
         if let Ok(json) = serde_json::to_string(ann) {
-            let _ = self.conn.execute(
-                "INSERT INTO journal_annotations (trade_id, payload_json) VALUES (?1, ?2)
-                 ON CONFLICT(trade_id) DO UPDATE SET payload_json = excluded.payload_json",
-                params![ann.trade_id, json],
-            );
+            let ts = chrono::Utc::now().timestamp_millis();
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO journal_annotations (tenant_id, trade_id, updated_at_ms, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(tenant_id, trade_id) DO UPDATE SET
+                   updated_at_ms = excluded.updated_at_ms,
+                   payload_json = excluded.payload_json",
+                params![self.tenant_id.as_str(), ann.trade_id, ts, json],
+            ) {
+                tracing::warn!(error = %e, trade_id = %ann.trade_id, "save_journal_annotation failed");
+            }
         }
     }
 
-    fn load_playbooks(&self) -> Vec<TradingPlaybook> {
+    pub fn load_playbooks(&self) -> Vec<TradingPlaybook> {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM playbooks ORDER BY playbook_id ASC")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM playbooks
+             WHERE tenant_id = ?1
+             ORDER BY playbook_id ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(pb) = serde_json::from_str::<TradingPlaybook>(&r) {
                         out.push(pb);
@@ -463,23 +755,28 @@ impl SupervisorStateStore {
         out
     }
 
-    fn save_playbook(&self, pb: &TradingPlaybook) {
+    pub fn save_playbook(&self, pb: &TradingPlaybook) {
         if let Ok(json) = serde_json::to_string(pb) {
-            let _ = self.conn.execute(
-                "INSERT INTO playbooks (playbook_id, payload_json) VALUES (?1, ?2)
-                 ON CONFLICT(playbook_id) DO UPDATE SET payload_json = excluded.payload_json",
-                params![pb.playbook_id, json],
-            );
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO playbooks (tenant_id, playbook_id, payload_json)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(tenant_id, playbook_id) DO UPDATE SET
+                   payload_json = excluded.payload_json",
+                params![self.tenant_id.as_str(), pb.playbook_id, json],
+            ) {
+                tracing::warn!(error = %e, playbook_id = %pb.playbook_id, "save_playbook failed");
+            }
         }
     }
 
-    fn load_blind_practice_sessions(&self) -> Vec<BlindPracticeResult> {
+    pub fn load_blind_practice_sessions(&self) -> Vec<BlindPracticeResult> {
         let mut out = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT payload_json FROM blind_practice_sessions ORDER BY seq ASC")
-        {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM blind_practice_sessions
+             WHERE tenant_id = ?1
+             ORDER BY seq ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0)) {
                 for r in rows.flatten() {
                     if let Ok(rec) = serde_json::from_str::<BlindPracticeResult>(&r) {
                         out.push(rec);
@@ -490,20 +787,27 @@ impl SupervisorStateStore {
         out
     }
 
-    fn save_blind_practice_session(&self, rec: &BlindPracticeResult) {
+    pub fn save_blind_practice_session(&self, rec: &BlindPracticeResult) {
         if let Ok(json) = serde_json::to_string(rec) {
-            let _ = self.conn.execute(
-                "INSERT OR REPLACE INTO blind_practice_sessions (session_id, payload_json) VALUES (?1, ?2)",
-                params![rec.session_id, json],
-            );
+            let ts = chrono::Utc::now().timestamp_millis();
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO blind_practice_sessions (tenant_id, session_id, completed_at_ms, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(tenant_id, session_id) DO UPDATE SET
+                   completed_at_ms = excluded.completed_at_ms,
+                   payload_json = excluded.payload_json",
+                params![self.tenant_id.as_str(), rec.session_id, ts, json],
+            ) {
+                tracing::warn!(error = %e, session_id = %rec.session_id, "save_blind_practice_session failed");
+            }
         }
     }
 
     fn load_runtime_settings(&self) -> Option<RuntimeSettingsSnapshot> {
         self.conn
             .query_row(
-                "SELECT val FROM supervisor_kv WHERE key = 'runtime_settings_json'",
-                [],
+                "SELECT val FROM supervisor_kv WHERE tenant_id = ?1 AND key = 'runtime_settings_json'",
+                params![self.tenant_id.as_str()],
                 |r| r.get::<_, String>(0),
             )
             .ok()
@@ -512,11 +816,14 @@ impl SupervisorStateStore {
 
     fn save_runtime_settings(&self, snap: &RuntimeSettingsSnapshot) {
         if let Ok(json) = serde_json::to_string(snap) {
-            let _ = self.conn.execute(
-                "INSERT INTO supervisor_kv (key, val) VALUES ('runtime_settings_json', ?1)
-                 ON CONFLICT(key) DO UPDATE SET val = excluded.val",
-                params![json],
-            );
+            if let Err(e) = self.conn.execute(
+                "INSERT INTO supervisor_kv (tenant_id, key, val)
+                 VALUES (?1, 'runtime_settings_json', ?2)
+                 ON CONFLICT(tenant_id, key) DO UPDATE SET val = excluded.val",
+                params![self.tenant_id.as_str(), json],
+            ) {
+                tracing::warn!(error = %e, "save_runtime_settings failed");
+            }
         }
     }
 }
@@ -1625,6 +1932,7 @@ impl SupervisorEngine {
     ) -> (usize, Vec<String>, ActualFillsSummary) {
         let mut added = 0usize;
         let mut errors = Vec::new();
+        let start_len = self.imported_actual_fills.len();
         let alias = if account_alias.trim().is_empty() {
             "BROKER-CSV-IMPORT"
         } else {
@@ -1710,9 +2018,16 @@ impl SupervisorEngine {
                 notes,
                 provenance: "ACTUAL_BROKER_IMPORT".into(),
             };
-            self.state_store.save_actual_fill(&fill);
             self.imported_actual_fills.push(fill);
             added += 1;
+        }
+        if added > 0 {
+            if let Err(e) = self
+                .state_store
+                .save_actual_fills_batch(&self.imported_actual_fills[start_len..])
+            {
+                tracing::warn!(error = %e, added, "save_actual_fills_batch failed");
+            }
         }
 
         let summary = self.summarize_actual_fills();
@@ -6351,8 +6666,8 @@ async fn post_library_ingest(
         .ingest_local_document(ns, &req.source_id, &req.title, &req.content)
     {
         Ok(drafts) => {
-            for d in &drafts {
-                guard.state_store.save_rule_card(d);
+            if let Err(e) = guard.state_store.save_rule_cards_batch(&drafts) {
+                tracing::warn!(error = %e, count = drafts.len(), "save_rule_cards_batch failed");
             }
             let _ = guard.audit.append(
                 chrono::Utc::now().timestamp_millis(),

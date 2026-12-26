@@ -111,12 +111,29 @@ impl SiemOutbox {
                 delivered INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_siem_outbox_tenant_delivered_ts
-                ON siem_outbox(tenant_id, delivered, created_at_ms ASC);",
+                ON siem_outbox(tenant_id, delivered, created_at_ms ASC);
+            CREATE INDEX IF NOT EXISTS idx_siem_outbox_tenant_ts
+                ON siem_outbox(tenant_id, created_at_ms DESC);",
         )
         .map_err(|e| GovernanceError::Storage(e.to_string()))?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    pub fn checkpoint_wal(&self) -> Result<(), GovernanceError> {
+        let guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        guard
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .map_err(|e| GovernanceError::Storage(e.to_string()))
+    }
+
+    pub fn with_connection<F, T>(&self, f: F) -> T
+    where
+        F: FnOnce(&Connection) -> T,
+    {
+        let guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        f(&guard)
     }
 
     pub fn enqueue(&self, ev: &AuditEvent, severity: u8) -> Result<i64, GovernanceError> {

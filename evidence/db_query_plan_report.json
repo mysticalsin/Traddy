@@ -1,0 +1,329 @@
+{
+  "gate": "Gate 5 — SQLite EXPLAIN QUERY PLAN & PostgreSQL FORCE RLS",
+  "plans": [
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH audit_events USING INDEX idx_audit_tenant_seq (tenant_id=?)"
+      ],
+      "query_name": "recent_for_tenant",
+      "sql": "SELECT seq, tenant_id, timestamp_ms, actor, category, summary, payload_json, prev_hash, entry_hash, traceparent, hash_version\n             FROM audit_events WHERE tenant_id = 'tenant_a' ORDER BY seq DESC LIMIT 50",
+      "store": "AuditLedger"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH audit_events USING INDEX idx_audit_tenant_ts_seq (tenant_id=?)"
+      ],
+      "query_name": "tenant_category_time",
+      "sql": "SELECT seq, entry_hash FROM audit_events\n             WHERE tenant_id = 'tenant_a' AND category = 'ORDER_FILLED'\n             ORDER BY timestamp_ms DESC LIMIT 25",
+      "store": "AuditLedger"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH audit_events USING INTEGER PRIMARY KEY (rowid=?)",
+        "SCALAR SUBQUERY 1",
+        "SEARCH audit_events"
+      ],
+      "query_name": "head_state_tail_lookup",
+      "sql": "SELECT seq, entry_hash FROM audit_events WHERE seq = (SELECT MAX(seq) FROM audit_events)",
+      "store": "AuditLedger"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH audit_legal_holds USING INDEX idx_audit_legal_holds_tenant_active (tenant_id=? AND active=?)"
+      ],
+      "query_name": "active_legal_holds_for_tenant",
+      "sql": "SELECT hold_id, reason FROM audit_legal_holds\n             WHERE tenant_id = 'tenant_a' AND active = 1",
+      "store": "AuditLedger"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH paper_orders USING INDEX idx_paper_orders_tenant_acct_updated (tenant_id=? AND account_id=?)"
+      ],
+      "query_name": "orders_by_tenant_account_updated",
+      "sql": "SELECT payload_json FROM paper_orders\n             WHERE tenant_id = 'tenant_a' AND account_id = 'acct_0'\n             ORDER BY updated_at_ms DESC LIMIT 50",
+      "store": "PaperBroker"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH paper_orders USING INDEX sqlite_autoindex_paper_orders_2 (idempotency_key=?)"
+      ],
+      "query_name": "orders_by_tenant_idempotency",
+      "sql": "SELECT order_id FROM paper_orders\n             WHERE tenant_id = 'tenant_a' AND idempotency_key = 'tenant_a:idem_0'",
+      "store": "PaperBroker"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH paper_positions USING INDEX idx_paper_positions_tenant_acct_sym (tenant_id=? AND account_id=? AND symbol=?)"
+      ],
+      "query_name": "positions_by_tenant_account_symbol",
+      "sql": "SELECT payload_json FROM paper_positions\n             WHERE tenant_id = 'tenant_a' AND account_id = 'acct_0' AND symbol = 'XAUUSD'",
+      "store": "PaperBroker"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH paper_closed_trades USING INDEX idx_paper_closed_trades_tenant_exit (tenant_id=?)"
+      ],
+      "query_name": "closed_trades_by_tenant_exit_time",
+      "sql": "SELECT payload_json FROM paper_closed_trades\n             WHERE tenant_id = 'tenant_a' ORDER BY exit_time_ms DESC LIMIT 100",
+      "store": "PaperBroker"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH hindsight_memories USING INDEX idx_hindsight_tenant_time (tenant_id=?)"
+      ],
+      "query_name": "load_tenant_memories_by_event_time",
+      "sql": "SELECT payload_json FROM hindsight_memories\n             WHERE tenant_id = 'tenant_a' ORDER BY event_time_ms ASC",
+      "store": "HindsightMemory"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH hindsight_memories USING INDEX idx_hindsight_tenant_bank_causal (tenant_id=? AND bank=? AND outcome_available_at_ms<?)"
+      ],
+      "query_name": "recall_tenant_bank_causal_window",
+      "sql": "SELECT payload_json FROM hindsight_memories\n             WHERE tenant_id = 'tenant_a' AND bank = 'EXPERIENCE' AND outcome_available_at_ms <= 1700000500000\n             ORDER BY outcome_available_at_ms DESC LIMIT 50",
+      "store": "HindsightMemory"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH supervisor_kv USING INDEX sqlite_autoindex_supervisor_kv_1 (tenant_id=? AND key=?)"
+      ],
+      "query_name": "supervisor_kv_lookup",
+      "sql": "SELECT val FROM supervisor_kv WHERE tenant_id = 'tenant_a' AND key = 'k_0'",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH actual_broker_fills USING INDEX idx_actual_broker_fills_tenant_seq (tenant_id=?)"
+      ],
+      "query_name": "actual_broker_fills_ordered",
+      "sql": "SELECT payload_json FROM actual_broker_fills WHERE tenant_id = 'tenant_a' ORDER BY seq ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH ralph_iterations USING INDEX idx_ralph_iterations_tenant_num (tenant_id=?)"
+      ],
+      "query_name": "ralph_iterations_ordered",
+      "sql": "SELECT payload_json FROM ralph_iterations WHERE tenant_id = 'tenant_a' ORDER BY iteration_num ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH forward_tv_alerts USING INDEX idx_forward_tv_alerts_tenant_seq (tenant_id=?)"
+      ],
+      "query_name": "forward_tv_alerts_ordered",
+      "sql": "SELECT payload_json FROM forward_tv_alerts WHERE tenant_id = 'tenant_a' ORDER BY seq ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH mt_readonly_snapshots USING INDEX idx_mt_snapshots_tenant_seq (tenant_id=?)"
+      ],
+      "query_name": "mt_snapshots_ordered",
+      "sql": "SELECT payload_json FROM mt_readonly_snapshots WHERE tenant_id = 'tenant_a' ORDER BY seq ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH mt_readonly_snapshots USING INDEX idx_mt_snapshots_tenant_account_seq (tenant_id=? AND account_id=?)"
+      ],
+      "query_name": "mt_snapshots_by_account_latest",
+      "sql": "SELECT payload_json FROM mt_readonly_snapshots WHERE tenant_id = 'tenant_a' AND account_id = 'mt_0' ORDER BY seq DESC LIMIT 1",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH provider_policies USING INDEX idx_provider_policies_tenant_account (tenant_id=?)"
+      ],
+      "query_name": "provider_policies_ordered",
+      "sql": "SELECT payload_json FROM provider_policies WHERE tenant_id = 'tenant_a' ORDER BY account_id ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH journal_annotations USING INDEX idx_journal_annotations_tenant_trade (tenant_id=?)"
+      ],
+      "query_name": "journal_annotations_ordered",
+      "sql": "SELECT payload_json FROM journal_annotations WHERE tenant_id = 'tenant_a' ORDER BY trade_id ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH playbooks USING INDEX idx_playbooks_tenant_id (tenant_id=?)"
+      ],
+      "query_name": "playbooks_ordered",
+      "sql": "SELECT payload_json FROM playbooks WHERE tenant_id = 'tenant_a' ORDER BY playbook_id ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH blind_practice_sessions USING INDEX idx_blind_practice_tenant_seq (tenant_id=?)"
+      ],
+      "query_name": "blind_practice_sessions_ordered",
+      "sql": "SELECT payload_json FROM blind_practice_sessions WHERE tenant_id = 'tenant_a' ORDER BY seq ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH raw_ingest_manifests USING INDEX idx_raw_ingest_manifests_tenant_ingested (tenant_id=?)"
+      ],
+      "query_name": "raw_ingest_manifests_ordered",
+      "sql": "SELECT payload_json FROM raw_ingest_manifests WHERE tenant_id = 'tenant_a' ORDER BY ingested_at_ms ASC, dataset_id ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH ingested_rule_cards USING INDEX idx_ingested_rule_cards_tenant_created (tenant_id=?)"
+      ],
+      "query_name": "ingested_rule_cards_ordered",
+      "sql": "SELECT payload_json FROM ingested_rule_cards WHERE tenant_id = 'tenant_a' ORDER BY created_at_ms ASC, rule_id ASC",
+      "store": "SupervisorStateStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH auth_api_keys USING INDEX sqlite_autoindex_auth_api_keys_2 (secret_hash=?)"
+      ],
+      "query_name": "verify_api_key_by_hash",
+      "sql": "SELECT key_id, tenant_id, principal_id, roles_json, expires_at_ms, revoked_at_ms\n             FROM auth_api_keys WHERE secret_hash = 'hash_42'",
+      "store": "AuthService"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH auth_api_keys USING INDEX idx_auth_api_keys_tenant_created (tenant_id=?)"
+      ],
+      "query_name": "list_api_keys_for_tenant",
+      "sql": "SELECT key_id, label FROM auth_api_keys\n             WHERE tenant_id = 'tenant_a' ORDER BY created_at_ms DESC",
+      "store": "AuthService"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH auth_api_keys USING COVERING INDEX idx_auth_api_keys_active (revoked_at_ms=?)"
+      ],
+      "query_name": "count_active_api_keys_partial_idx",
+      "sql": "SELECT COUNT(*) FROM auth_api_keys WHERE revoked_at_ms IS NULL",
+      "store": "AuthService"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH auth_revoked_tokens USING COVERING INDEX sqlite_autoindex_auth_revoked_tokens_1 (token_id=?)"
+      ],
+      "query_name": "check_revoked_token_pk",
+      "sql": "SELECT 1 FROM auth_revoked_tokens WHERE token_id = 'jti_42'",
+      "store": "AuthService"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH auth_revoked_tokens USING INDEX idx_auth_revoked_exp (expires_at_ms<?)"
+      ],
+      "query_name": "prune_expired_revocations",
+      "sql": "DELETE FROM auth_revoked_tokens WHERE expires_at_ms < 1700000100000",
+      "store": "AuthService"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH governance_proposals USING INDEX idx_gov_proposals_tenant_created (tenant_id=?)"
+      ],
+      "query_name": "list_proposals_for_tenant",
+      "sql": "SELECT proposal_id, status FROM governance_proposals\n             WHERE tenant_id = 'tenant_a' ORDER BY created_at_ms DESC LIMIT 50",
+      "store": "MakerCheckerStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH governance_proposals USING INDEX idx_gov_proposals_tenant_status_created (tenant_id=? AND status=?)"
+      ],
+      "query_name": "list_proposals_for_tenant_by_status",
+      "sql": "SELECT proposal_id, status FROM governance_proposals\n             WHERE tenant_id = 'tenant_a' AND status = 'PENDING_APPROVAL'\n             ORDER BY created_at_ms DESC LIMIT 50",
+      "store": "MakerCheckerStore"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH siem_outbox USING INDEX idx_siem_outbox_tenant_delivered_ts (tenant_id=? AND delivered=?)"
+      ],
+      "query_name": "export_undelivered_asc",
+      "sql": "SELECT cef_line, ecs_json FROM siem_outbox\n             WHERE tenant_id = 'tenant_a' AND delivered = 0\n             ORDER BY created_at_ms ASC LIMIT 100",
+      "store": "SiemOutbox"
+    },
+    {
+      "has_temp_btree": false,
+      "has_unindexed_scan": false,
+      "plan_lines": [
+        "SEARCH siem_outbox USING INDEX idx_siem_outbox_tenant_ts (tenant_id=?)"
+      ],
+      "query_name": "export_all_desc",
+      "sql": "SELECT cef_line, ecs_json FROM siem_outbox\n             WHERE tenant_id = 'tenant_a'\n             ORDER BY created_at_ms DESC LIMIT 100",
+      "store": "SiemOutbox"
+    }
+  ],
+  "queries_audited": 31,
+  "seeded_rows_total": 10550,
+  "seeded_tenants": [
+    "tenant_a",
+    "tenant_b",
+    "tenant_c",
+    "tenant_d",
+    "tenant_e"
+  ],
+  "temp_btrees": 0,
+  "unindexed_scans": 0,
+  "wal_stores_verified": 7
+}

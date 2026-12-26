@@ -177,6 +177,14 @@ impl MakerCheckerStore {
             .map_err(|e| GovernanceError::Storage(e.to_string()))
     }
 
+    pub fn with_connection<F, T>(&self, f: F) -> T
+    where
+        F: FnOnce(&Connection) -> T,
+    {
+        let guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        f(&guard)
+    }
+
     /// Maker creates a Four-Eyes governance proposal bound to canonical `payload_sha256` & `resource_version`.
     #[allow(clippy::too_many_arguments)]
     pub fn create_proposal(

@@ -17,6 +17,8 @@ traddy-inference = { path = "../inference" }
 traddy-observation = { path = "../observation" }
 traddy-adapter = { path = "../adapter" }
 traddy-audit = { path = "../audit" }
+traddy-tenancy = { path = "../tenancy" }
+traddy-governance = { path = "../governance" }
 traddy-render-bench = { path = "../render-bench" }
 traddy-desktop = { path = "../desktop" }
 serde.workspace = true
@@ -33,6 +35,6 @@ rusqlite.workspace = true
 chrono.workspace = true
 rayon.workspace = true
 hex.workspace = true
-
-
-
+sha2.workspace = true
+dashmap.workspace = true
+ed25519-dalek.workspace = true
