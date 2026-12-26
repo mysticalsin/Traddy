@@ -502,9 +502,19 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(appSrc).toContain("api.issueWsTicket()");
     expect(appSrc).toContain("ticket=${encodeURIComponent(grant.ticket)}");
     expect(appSrc).toContain("}, [authTokenVersion]);");
+    expect(appSrc).toContain("}, [workspace, symbol, newsRegime, newsSurprise, authTokenVersion]);");
+    expect(appSrc).toContain('if (keyLower === "t") {\n        toggleTheme();');
+    expect(appSrc).toContain("}, [toggleTheme]);");
     expect(appSrc).toContain(".catch(() => setTenantInfo(null))");
-    expect(appSrc).toContain("onAuthTokenChanged=");
+    expect(appSrc).toContain("onAuthTokenChanged={handleAuthTokenChanged}");
     expect(appSrc).toContain("onResetPreferences={resetUiPreferences}");
+    expect(appSrc).toContain("key={`auth-${authTokenVersion}`}");
+    expect(appSrc).toContain("key={`term-${uiResetVersion}`}");
+    const primarySrc = fs.readFileSync(
+      path.resolve(__dirname, "../workspaces/WorkspacesPrimary.tsx"),
+      "utf8",
+    );
+    expect(primarySrc).not.toContain('useEffect(() => {\n    localStorage.setItem("traddy_terminal_layout"');
     const settingsSrc = fs.readFileSync(
       path.resolve(__dirname, "../components/SettingsModal.tsx"),
       "utf8",

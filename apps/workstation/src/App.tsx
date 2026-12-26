@@ -149,6 +149,7 @@ export const App: React.FC = () => {
   } | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "warn" | "danger" } | null>(null);
   const [authTokenVersion, setAuthTokenVersion] = useState(0);
+  const [uiResetVersion, setUiResetVersion] = useState(0);
 
   const showToast = useCallback((msg: string, tone: "ok" | "warn" | "danger" = "ok") => {
     setToast({ msg, tone });
@@ -162,6 +163,42 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const selectSymbol = useCallback((next: string) => {
+    localStorage.setItem("traddy_symbol", next);
+    setSymbol(next);
+  }, []);
+
+  const selectProfileId = useCallback((next: string) => {
+    localStorage.setItem("traddy_profile_id", next);
+    setProfileId(next);
+  }, []);
+
+  const handleAuthTokenChanged = useCallback(() => {
+    setOverview(null);
+    setMarket(null);
+    setDataQuality(null);
+    setBacktest(null);
+    setEvolution(null);
+    setNews(null);
+    setIdeData(null);
+    setFunded(null);
+    setAdapterStatus(null);
+    setLibrary(null);
+    setSwarm(null);
+    setCalibration(null);
+    setObservationStatus(null);
+    setOrchestrator(null);
+    setMemory(null);
+    setBenchmarks(null);
+    setExperiments(null);
+    setActualFills(null);
+    setAnnotations({});
+    setPlaybooks([]);
+    setTenantInfo(null);
+    setErrorBanner("");
+    setAuthTokenVersion((v) => v + 1);
+  }, []);
+
   const resetUiPreferences = useCallback(() => {
     localStorage.removeItem("traddy_theme");
     localStorage.removeItem("traddy_symbol");
@@ -172,6 +209,7 @@ export const App: React.FC = () => {
     setSymbol("XAUUSD");
     setProfileId("tv_recovered_2021_provisional");
     setSidebarWidth(224);
+    setUiResetVersion((v) => v + 1);
     document.documentElement.setAttribute("data-theme", "dark");
     showToast("UI preferences reset to fresh-install Dark Mode defaults", "ok");
   }, [showToast]);
@@ -188,19 +226,7 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  useEffect(() => {
-    localStorage.setItem("traddy_symbol", symbol);
-  }, [symbol]);
-
-  useEffect(() => {
-    localStorage.setItem("traddy_profile_id", profileId);
-  }, [profileId]);
-
-  useEffect(() => {
-    localStorage.setItem("traddy_sidebar_width", String(sidebarWidth));
-  }, [sidebarWidth]);
-
-  // Drag-resizable sidebar splitter
+  // Drag-resizable sidebar splitter (persists width explicitly on drag)
   useEffect(() => {
     if (!draggingSidebar) return;
     const onMove = (e: MouseEvent) => {
@@ -208,6 +234,7 @@ export const App: React.FC = () => {
         176,
         Math.min(340, sidebarDragRef.current.startW + (e.clientX - sidebarDragRef.current.startX)),
       );
+      localStorage.setItem("traddy_sidebar_width", String(next));
       setSidebarWidth(next);
     };
     const onUp = () => setDraggingSidebar(false);
@@ -357,7 +384,7 @@ export const App: React.FC = () => {
     } else if (workspace === "memory") {
       api.memory().then((d) => { setMemory(d); setErrorBanner(""); }).catch(fail("Hindsight Memory"));
     }
-  }, [workspace, symbol, newsRegime, newsSurprise]);
+  }, [workspace, symbol, newsRegime, newsSurprise, authTokenVersion]);
 
   // Global keyboard shortcuts: Cmd/Ctrl+K palette, 1-9/0/G/-/= workspace nav, T theme, , settings, Escape modals
   useEffect(() => {
@@ -384,7 +411,7 @@ export const App: React.FC = () => {
       }
       const keyLower = e.key.toLowerCase();
       if (keyLower === "t") {
-        setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+        toggleTheme();
       } else if (e.key === ",") {
         e.preventDefault();
         setSettingsOpen((o) => !o);
@@ -395,7 +422,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [toggleTheme]);
 
   const profiles: ChartProfile[] = market?.chart_profiles?.profiles || [FALLBACK_PROFILE];
   const activeProfile = profiles.find((p) => p.id === profileId) || profiles[0] || FALLBACK_PROFILE;
@@ -420,7 +447,7 @@ export const App: React.FC = () => {
 
   const jumpToReplayTimestamp = async (targetMs: number, targetSym?: string) => {
     const sym = targetSym || symbol;
-    if (sym !== symbol) setSymbol(sym);
+    if (sym !== symbol) selectSymbol(sym);
     try {
       await api.replayControl({ action: "seek_timestamp", symbol: sym, timestamp_ms: targetMs });
     } catch {
@@ -457,10 +484,10 @@ export const App: React.FC = () => {
         id: `sym-${sym}`,
         label: `Switch Active Instrument to ${sym}`,
         group: "Market",
-        action: () => setSymbol(sym),
+        action: () => selectSymbol(sym),
       })),
     ],
-    [theme, toggleTheme],
+    [theme, toggleTheme, selectSymbol],
   );
 
   const groups = ["Core", "Research", "Practice", "Governance", "Intelligence"];
@@ -480,7 +507,7 @@ export const App: React.FC = () => {
             aria-label="Active Instrument"
             className="select mono"
             value={symbol}
-            onChange={(e) => setSymbol(e.target.value)}
+            onChange={(e) => selectSymbol(e.target.value)}
           >
             <option value="XAUUSD">XAUUSD · Spot Gold</option>
             <option value="XAGUSD">XAGUSD · Spot Silver</option>
@@ -600,7 +627,7 @@ export const App: React.FC = () => {
         />
       </div>
 
-      <main className="workspace-main">
+      <main key={`auth-${authTokenVersion}`} className="workspace-main">
         {errorBanner && (
           <div className="panel" role="alert" style={{ borderColor: "var(--negative)", marginBottom: 12 }}>
             <strong className="text-neg">Connection Notice:</strong> {errorBanner}
@@ -617,13 +644,14 @@ export const App: React.FC = () => {
         )}
         {workspace === "terminal" && (
           <TerminalWorkspace
+            key={`term-${uiResetVersion}`}
             market={market}
             overview={overview}
             news={news}
             symbol={symbol}
             profile={activeProfile}
             profiles={profiles}
-            onProfileChange={setProfileId}
+            onProfileChange={selectProfileId}
             onRefresh={loadCore}
           />
         )}
@@ -754,7 +782,7 @@ export const App: React.FC = () => {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onSaved={loadCore}
-        onAuthTokenChanged={() => setAuthTokenVersion((v) => v + 1)}
+        onAuthTokenChanged={handleAuthTokenChanged}
         onResetPreferences={resetUiPreferences}
       />
     </div>

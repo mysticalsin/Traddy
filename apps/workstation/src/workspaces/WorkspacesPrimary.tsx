@@ -332,10 +332,6 @@ export const TerminalWorkspace: React.FC<{
     ]);
   }, [symbol, market?.instrument?.tick_size]);
 
-  useEffect(() => {
-    localStorage.setItem("traddy_terminal_layout", layoutMode);
-  }, [layoutMode]);
-
   // Fetch market data for any pane displaying a different symbol than active `symbol`
   const visiblePaneCount = layoutMode === "1" ? 1 : layoutMode === "4-quad" ? 4 : 2;
   useEffect(() => {
@@ -626,7 +622,10 @@ export const TerminalWorkspace: React.FC<{
               <button
                 key={m}
                 className={`btn small mono ${layoutMode === m ? "primary" : ""}`}
-                onClick={() => setLayoutMode(m)}
+                onClick={() => {
+                  localStorage.setItem("traddy_terminal_layout", m);
+                  setLayoutMode(m);
+                }}
               >
                 {lbl}
               </button>

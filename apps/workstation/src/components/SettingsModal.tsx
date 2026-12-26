@@ -354,6 +354,8 @@ export const SettingsModal: React.FC<{
                     onResetPreferences();
                   } else {
                     localStorage.removeItem("traddy_theme");
+                    localStorage.removeItem("traddy_symbol");
+                    localStorage.removeItem("traddy_profile_id");
                     localStorage.removeItem("traddy_sidebar_width");
                     localStorage.removeItem("traddy_terminal_layout");
                     document.documentElement.setAttribute("data-theme", "dark");
