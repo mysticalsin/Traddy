@@ -24,9 +24,18 @@ export interface DurableObjectNamespaceLike {
   get(id: unknown): DurableObjectStubLike;
 }
 
+export interface DurableObjectSqlCursorLike<T = Record<string, unknown>> {
+  toArray(): T[];
+}
+
+export interface DurableObjectSqlStorageLike {
+  exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]): DurableObjectSqlCursorLike<T>;
+}
+
 export interface DurableObjectStorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>;
   put<T = unknown>(key: string, value: T): Promise<void>;
+  sql?: DurableObjectSqlStorageLike;
 }
 
 export interface DurableObjectContextLike {
@@ -42,10 +51,12 @@ export interface D1StatementLike {
   bind(...values: unknown[]): D1StatementLike;
   run(): Promise<unknown>;
   all?<T = Record<string, unknown>>(): Promise<D1ResultLike<T>>;
+  first?<T = Record<string, unknown>>(): Promise<T | null>;
 }
 
 export interface D1DatabaseLike {
   prepare(sql: string): D1StatementLike;
+  batch?(statements: D1StatementLike[]): Promise<unknown[]>;
 }
 
 export interface R2PutOptionsLike {
@@ -88,10 +99,16 @@ export interface McpEnv {
   MCP_SCOPED_TOKEN: string;
   /** Optional strictly read-only token; denied with 403 INSUFFICIENT_SCOPE on write tools. */
   MCP_READONLY_TOKEN?: string;
-  /** Optional comma-separated list of revoked tokens (checked constant-time -> 401 TOKEN_REVOKED). */
+  /** Optional JSON map of per-tenant credentials `{ "<tenant_id>": { "token": "...", "scope": "read_write" | "read_only" } }`. */
+  MCP_TENANT_TOKENS_JSON?: string;
+  /** Optional HMAC-SHA256 signing secret for tenant-bound `trd_cf.<payload_b64url>.<sig_hex>` tokens. */
+  MCP_TOKEN_SIGNING_SECRET?: string;
+  /** Optional comma-separated list of revoked tokens or JTIs (checked constant-time -> 401 TOKEN_REVOKED). */
   REVOKED_TOKENS?: string;
   /** Optional HMAC-SHA256 signing secret for verifying `x-mcp-signature` hex header over raw body. */
   MCP_SIGNING_SECRET?: string;
+  /** When "true" (or ENVIRONMENT === "production"), D1 persistence errors fail closed instead of being ignored. */
+  FAIL_CLOSED_D1?: string;
   ALLOWED_TENANTS: string; // comma-separated tenant allowlist
   ENVIRONMENT?: string;
   TOPSTEP_REMOTE_ORDER_TRIGGER_DENIED?: string;
@@ -390,11 +407,64 @@ export async function verifyRequestSignature(
   return verifyScopedTokenTimingSafe(signatureHex.trim().toLowerCase(), expectedHex);
 }
 
-/** Resolves bearer token against revocation list, read-write token, and read-only token in constant time. */
+export interface TenantBoundTokenClaims {
+  tid: string;
+  scope: TokenScope;
+  jti: string;
+  exp_ms: number;
+}
+
+function encodeBase64Url(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function decodeBase64Url(b64url: string): string {
+  const padded = b64url.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64url.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/** Mints a cryptographically tenant-bound `trd_cf.<payload_b64url>.<sig_hex>` bearer token. */
+export async function mintTenantBoundMcpToken(
+  claims: TenantBoundTokenClaims,
+  signingSecret: string,
+): Promise<string> {
+  const payloadB64 = encodeBase64Url(JSON.stringify(claims));
+  const signingInput = `trd_cf.${payloadB64}`;
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(signingSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(signingInput)));
+  const sigHex = Array.from(mac)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `${signingInput}.${sigHex}`;
+}
+
+type AuthOutcome =
+  | { ok: true; scope: TokenScope; boundTenant: string | null }
+  | { ok: false; code: "UNAUTHORIZED" | "TOKEN_REVOKED"; message: string };
+
+/** Resolves bearer token against revocation list, signed tenant-bound tokens, per-tenant token map, and legacy scoped tokens in constant time. */
 async function authenticateBearerToken(
   token: string,
   env: McpEnv,
-): Promise<{ ok: true; scope: TokenScope } | { ok: false; code: "UNAUTHORIZED" | "TOKEN_REVOKED"; message: string }> {
+  nowMs: number = Date.now(),
+): Promise<AuthOutcome> {
   if (!token) {
     return { ok: false, code: "UNAUTHORIZED", message: "Missing scoped MCP bearer token" };
   }
@@ -407,11 +477,70 @@ async function authenticateBearerToken(
       return { ok: false, code: "TOKEN_REVOKED", message: "Scoped MCP credential has been revoked" };
     }
   }
+
+  // 1. Cryptographically signed tenant-bound bearer token (`trd_cf.<payload_b64url>.<sig_hex>`)
+  if (token.startsWith("trd_cf.") && env.MCP_TOKEN_SIGNING_SECRET) {
+    const parts = token.split(".");
+    if (parts.length !== 3 || !parts[1] || !parts[2]) {
+      return { ok: false, code: "UNAUTHORIZED", message: "Malformed tenant-bound MCP token" };
+    }
+    const signingInput = `${parts[0]}.${parts[1]}`;
+    const sigOk = await verifyRequestSignature(signingInput, parts[2], env.MCP_TOKEN_SIGNING_SECRET);
+    if (!sigOk) {
+      return { ok: false, code: "UNAUTHORIZED", message: "Invalid tenant-bound MCP token signature" };
+    }
+    try {
+      const claims = JSON.parse(decodeBase64Url(parts[1])) as Partial<TenantBoundTokenClaims>;
+      if (
+        typeof claims.tid !== "string" ||
+        !claims.tid.trim() ||
+        (claims.scope !== "read_write" && claims.scope !== "read_only") ||
+        typeof claims.exp_ms !== "number"
+      ) {
+        return { ok: false, code: "UNAUTHORIZED", message: "Invalid tenant-bound MCP token claims" };
+      }
+      if (nowMs > claims.exp_ms) {
+        return { ok: false, code: "UNAUTHORIZED", message: "Tenant-bound MCP token expired" };
+      }
+      if (typeof claims.jti === "string" && claims.jti) {
+        for (const rev of revokedList) {
+          if (await verifyScopedTokenTimingSafe(claims.jti, rev)) {
+            return { ok: false, code: "TOKEN_REVOKED", message: "Tenant-bound MCP token JTI revoked" };
+          }
+        }
+      }
+      return { ok: true, scope: claims.scope, boundTenant: claims.tid.trim() };
+    } catch {
+      return { ok: false, code: "UNAUTHORIZED", message: "Corrupt tenant-bound MCP token payload" };
+    }
+  }
+
+  // 2. Per-tenant token map (`MCP_TENANT_TOKENS_JSON`)
+  if (env.MCP_TENANT_TOKENS_JSON) {
+    try {
+      const parsed = JSON.parse(env.MCP_TENANT_TOKENS_JSON) as Record<
+        string,
+        { token?: string; scope?: TokenScope }
+      >;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [tid, cfg] of Object.entries(parsed)) {
+          if (cfg?.token && (await verifyScopedTokenTimingSafe(token, cfg.token))) {
+            const scope: TokenScope = cfg.scope === "read_only" ? "read_only" : "read_write";
+            return { ok: true, scope, boundTenant: tid };
+          }
+        }
+      }
+    } catch {
+      // Fail closed on malformed JSON config
+    }
+  }
+
+  // 3. Legacy single-tenant/dev scoped tokens
   if (await verifyScopedTokenTimingSafe(token, env.MCP_SCOPED_TOKEN)) {
-    return { ok: true, scope: "read_write" };
+    return { ok: true, scope: "read_write", boundTenant: null };
   }
   if (env.MCP_READONLY_TOKEN && (await verifyScopedTokenTimingSafe(token, env.MCP_READONLY_TOKEN))) {
-    return { ok: true, scope: "read_only" };
+    return { ok: true, scope: "read_only", boundTenant: null };
   }
   return { ok: false, code: "UNAUTHORIZED", message: "Invalid scoped MCP token" };
 }
@@ -530,20 +659,48 @@ interface CoreToolExecutionResult {
   payload: McpResponsePayload;
 }
 
+function isD1FailClosed(env: McpEnv): boolean {
+  return (
+    (env.FAIL_CLOSED_D1 ?? "").toLowerCase() === "true" ||
+    (env.ENVIRONMENT ?? "").toLowerCase() === "production"
+  );
+}
+
 async function executeAuditedToolCall(
   body: McpRequestPayload,
   headerTenant: string | undefined,
   scope: TokenScope,
+  boundTenant: string | null,
   env: McpEnv,
   store: GatewayStateStore,
   nowMs: number,
   auditId: string,
 ): Promise<CoreToolExecutionResult> {
-  // 1. Tenant isolation check
+  // 1. Tenant isolation + BOLA credential-tenant binding check
   const allowedTenants = (env.ALLOWED_TENANTS ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  if (boundTenant && body.tenant_id !== boundTenant) {
+    store.auditLog.push({
+      audit_id: auditId,
+      tenant_id: String(body.tenant_id || "UNKNOWN"),
+      tool: String(body.tool || "UNKNOWN"),
+      status: "TENANT_TOKEN_BOLA_DENIED",
+      ts: nowMs,
+    });
+    return {
+      status: 403,
+      payload: {
+        ok: false,
+        tool: String(body.tool || "UNKNOWN"),
+        tenant_id: String(body.tenant_id || "UNKNOWN"),
+        error_code: "TENANT_TOKEN_BOLA_DENIED",
+        error_message: `Credential is bound to tenant '${boundTenant}' and cannot access tenant '${String(body.tenant_id || "")}'`,
+        audit_id: auditId,
+      },
+    };
+  }
   if (
     !body.tenant_id ||
     typeof body.tenant_id !== "string" ||
@@ -570,8 +727,12 @@ async function executeAuditedToolCall(
     };
   }
 
-  // 2. Replay protection (±60 second timestamp window)
-  if (typeof body.timestamp_ms !== "number" || Math.abs(nowMs - body.timestamp_ms) > 60_000) {
+  // 2. Replay protection (±60 second timestamp window; finite number mandatory)
+  if (
+    typeof body.timestamp_ms !== "number" ||
+    !Number.isFinite(body.timestamp_ms) ||
+    Math.abs(nowMs - body.timestamp_ms) > 60_000
+  ) {
     return {
       status: 400,
       payload: {
@@ -579,7 +740,7 @@ async function executeAuditedToolCall(
         tool: body.tool,
         tenant_id: body.tenant_id,
         error_code: "REPLAY_TIMESTAMP_REJECTED",
-        error_message: "Request timestamp outside ±60s replay window",
+        error_message: "Request timestamp missing or outside ±60s replay window",
         audit_id: auditId,
       },
     };
@@ -728,7 +889,7 @@ async function executeAuditedToolCall(
     };
   }
 
-  // 9. Mandatory idempotency key for write tools
+  // 9. Mandatory idempotency key for write tools (DO cache + durable D1 fallback on DO eviction)
   if (isWrite) {
     if (!body.idempotency_key || body.idempotency_key.trim().length < 4) {
       return {
@@ -750,6 +911,48 @@ async function executeAuditedToolCall(
         status: 200,
         payload: { ...existing, idempotency_replay: true },
       };
+    }
+    // Durable D1 idempotency check via unique covering index `idx_mcp_records_tenant_idem`
+    if (env.TRADDY_META_DB) {
+      const lookupStmt = env.TRADDY_META_DB.prepare(
+        "SELECT audit_id, kind, r2_key FROM mcp_records WHERE tenant_id = ?1 AND idempotency_key = ?2 LIMIT 1",
+      ).bind(body.tenant_id, body.idempotency_key);
+      try {
+        let d1Row: { audit_id?: string; kind?: string; r2_key?: string | null } | null = null;
+        if (lookupStmt.first) {
+          d1Row = await lookupStmt.first<{ audit_id?: string; kind?: string; r2_key?: string | null }>();
+        } else if (lookupStmt.all) {
+          const res = await lookupStmt.all<{ audit_id?: string; kind?: string; r2_key?: string | null }>();
+          d1Row = res.results?.[0] ?? null;
+        }
+        if (d1Row?.audit_id) {
+          const replayPayload: McpResponsePayload = {
+            ok: true,
+            tool: body.tool,
+            tenant_id: body.tenant_id,
+            idempotency_replay: true,
+            data: { recorded: true, kind: d1Row.kind ?? body.tool, r2_key: d1Row.r2_key ?? null, d1_recorded: true },
+            audit_id: d1Row.audit_id,
+          };
+          store.idempotencyCache.set(cacheKey, replayPayload);
+          return { status: 200, payload: replayPayload };
+        }
+      } catch (err) {
+        if (isD1FailClosed(env)) {
+          logStructured("mcp_d1_idempotency_error", { audit_id: auditId, error: String(err) });
+          return {
+            status: 503,
+            payload: {
+              ok: false,
+              tool: body.tool,
+              tenant_id: body.tenant_id,
+              error_code: "D1_PERSISTENCE_FAILED",
+              error_message: "Durable D1 idempotency check failed (fail-closed)",
+              audit_id: auditId,
+            },
+          };
+        }
+      }
     }
   }
 
@@ -794,8 +997,21 @@ async function executeAuditedToolCall(
           )
           .run();
         d1Recorded = true;
-      } catch {
-        // Non-fatal in unmigrated local dev; DO storage remains authoritative
+      } catch (err) {
+        logStructured("mcp_d1_write_error", { audit_id: auditId, tenant_id: body.tenant_id, error: String(err) });
+        if (isD1FailClosed(env)) {
+          return {
+            status: 503,
+            payload: {
+              ok: false,
+              tool: body.tool,
+              tenant_id: body.tenant_id,
+              error_code: "D1_PERSISTENCE_FAILED",
+              error_message: "Durable D1 write persistence failed (fail-closed)",
+              audit_id: auditId,
+            },
+          };
+        }
       }
     }
     if (env.INGESTION_QUEUE) {
@@ -967,10 +1183,10 @@ export async function handleMcpRequest(
     return Response.json({ ok: false, error_code: "NOT_FOUND", audit_id: auditId }, { status: 404 });
   }
 
-  // 1. Scoped bearer token verification + revocation check (constant-time Web Crypto)
+  // 1. Scoped bearer token verification + revocation + tenant-binding check (constant-time Web Crypto)
   const authHeader = request.headers.get("authorization") ?? "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  const auth = await authenticateBearerToken(token, env);
+  const auth = await authenticateBearerToken(token, env, nowMs);
   if (!auth.ok) {
     logStructured("mcp_auth_denied", { audit_id: auditId, error_code: auth.code });
     return Response.json(
@@ -1032,6 +1248,7 @@ export async function handleMcpRequest(
           capabilities: { tools: { listChanged: false } },
           security_policy: {
             token_scope: auth.scope,
+            bound_tenant: auth.boundTenant,
             live_order_tools_exposed: 0,
             topstep_remote_order_triggers: "HARD_DENIED",
           },
@@ -1082,11 +1299,16 @@ export async function handleMcpRequest(
       const tenantId =
         (typeof meta.tenant_id === "string" && meta.tenant_id) ||
         headerTenant ||
+        auth.boundTenant ||
         "";
+      // Fail-closed replay protection: timestamp_ms MUST be supplied explicitly via _meta.timestamp_ms or x-mcp-timestamp header (NO `|| nowMs` bypass!)
+      const rawHdrTs = request.headers.get("x-mcp-timestamp");
       const timestampMs =
         typeof meta.timestamp_ms === "number"
           ? meta.timestamp_ms
-          : Number(request.headers.get("x-mcp-timestamp") || nowMs);
+          : rawHdrTs !== null && rawHdrTs.trim() !== ""
+            ? Number(rawHdrTs)
+            : Number.NaN;
       const idempotencyKey =
         (typeof meta.idempotency_key === "string" && meta.idempotency_key) ||
         request.headers.get("x-idempotency-key") ||
@@ -1102,6 +1324,7 @@ export async function handleMcpRequest(
         },
         headerTenant,
         auth.scope,
+        auth.boundTenant,
         env,
         store,
         nowMs,
@@ -1112,6 +1335,7 @@ export async function handleMcpRequest(
         const rpcCode =
           execRes.payload.error_code === "SCHEMA_VALIDATION_FAILED" ||
           execRes.payload.error_code === "MISSING_IDEMPOTENCY_KEY" ||
+          execRes.payload.error_code === "REPLAY_TIMESTAMP_REJECTED" ||
           execRes.payload.error_code === "UNKNOWN_TOOL"
             ? -32602
             : execRes.status === 403
@@ -1148,28 +1372,124 @@ export async function handleMcpRequest(
 
   // --- Legacy Direct Invoke (`POST /mcp/invoke`) ---
   const body = parsedRaw as McpRequestPayload;
-  const execRes = await executeAuditedToolCall(body, headerTenant, auth.scope, env, store, nowMs, auditId);
+  const execRes = await executeAuditedToolCall(
+    body,
+    headerTenant,
+    auth.scope,
+    auth.boundTenant,
+    env,
+    store,
+    nowMs,
+    auditId,
+  );
   return Response.json(execRes.payload, { status: execRes.status });
 }
 
 /**
  * Durable Object coordinator (per-tenant state, idempotency, rate limits, audit persistence).
- * Hydrates/persists state via `ctx.storage` across hibernation/eviction and mirrors audit entries to `env.TRADDY_META_DB` (D1).
+ * Prefers native Durable Object SQLite (`ctx.storage.sql`, zero 128 KiB single-key KV limit)
+ * with graceful fallback to KV storage mocks in legacy tests, and mirrors audit entries to `env.TRADDY_META_DB` (D1).
  */
 export class SessionCoordinator {
   private readonly store = createInMemoryStore();
   private readonly ctx: DurableObjectContextLike | undefined;
   private readonly env: McpEnv;
   private hydrated = false;
+  private sqlInitialized = false;
 
   constructor(ctx: DurableObjectContextLike | undefined, env: McpEnv) {
     this.ctx = ctx;
     this.env = env;
   }
 
+  private ensureSqlSchema(sql: DurableObjectSqlStorageLike): void {
+    if (this.sqlInitialized) return;
+    this.sqlInitialized = true;
+    sql.exec(
+      `CREATE TABLE IF NOT EXISTS do_idempotency (
+         cache_key TEXT PRIMARY KEY,
+         response_json TEXT NOT NULL,
+         created_at_ms INTEGER NOT NULL
+       );`,
+    );
+    sql.exec(
+      `CREATE TABLE IF NOT EXISTS do_rate_buckets (
+         tenant_id TEXT PRIMARY KEY,
+         count INTEGER NOT NULL,
+         window_start_ms INTEGER NOT NULL
+       );`,
+    );
+    sql.exec(
+      `CREATE TABLE IF NOT EXISTS do_audit_log (
+         audit_id TEXT PRIMARY KEY,
+         tenant_id TEXT NOT NULL,
+         tool TEXT NOT NULL,
+         status TEXT NOT NULL,
+         ts INTEGER NOT NULL
+       );`,
+    );
+    sql.exec(
+      `CREATE TABLE IF NOT EXISTS do_stored_records (
+         seq INTEGER PRIMARY KEY AUTOINCREMENT,
+         kind TEXT NOT NULL,
+         payload_json TEXT NOT NULL
+       );`,
+    );
+  }
+
   private async hydrate(): Promise<void> {
     if (this.hydrated || !this.ctx?.storage) return;
     this.hydrated = true;
+
+    const sql = this.ctx.storage.sql;
+    if (sql) {
+      this.ensureSqlSchema(sql);
+      const idemRows = sql
+        .exec<{ cache_key: string; response_json: string }>(
+          "SELECT cache_key, response_json FROM do_idempotency ORDER BY created_at_ms DESC LIMIT 2048",
+        )
+        .toArray();
+      for (const r of idemRows) {
+        try {
+          this.store.idempotencyCache.set(r.cache_key, JSON.parse(r.response_json) as McpResponsePayload);
+        } catch {
+          // Ignore malformed row
+        }
+      }
+      const rateRows = sql
+        .exec<{ tenant_id: string; count: number; window_start_ms: number }>(
+          "SELECT tenant_id, count, window_start_ms FROM do_rate_buckets",
+        )
+        .toArray();
+      for (const r of rateRows) {
+        this.store.rateCounts.set(r.tenant_id, { count: r.count, windowStartMs: r.window_start_ms });
+      }
+      const auditRows = sql
+        .exec<{ audit_id: string; tenant_id: string; tool: string; status: string; ts: number }>(
+          "SELECT audit_id, tenant_id, tool, status, ts FROM do_audit_log ORDER BY ts ASC LIMIT 1000",
+        )
+        .toArray();
+      this.store.auditLog.push(...auditRows);
+      const recRows = sql
+        .exec<{ kind: string; payload_json: string }>(
+          "SELECT kind, payload_json FROM do_stored_records ORDER BY seq ASC LIMIT 2000",
+        )
+        .toArray();
+      for (const r of recRows) {
+        try {
+          const parsed = JSON.parse(r.payload_json);
+          if (r.kind === "observation") this.store.storedRecords.observations.push(parsed);
+          else if (r.kind === "paper_result") this.store.storedRecords.paperResults.push(parsed);
+          else if (r.kind === "hypothesis") this.store.storedRecords.hypotheses.push(parsed);
+          else if (r.kind === "review") this.store.storedRecords.reviews.push(parsed);
+        } catch {
+          // Ignore malformed row
+        }
+      }
+      return;
+    }
+
+    // Legacy KV storage fallback (only when test mock omits ctx.storage.sql)
     const savedIdem = await this.ctx.storage.get<Array<[string, McpResponsePayload]>>("idempotency_cache");
     if (Array.isArray(savedIdem)) {
       for (const [k, v] of savedIdem) {
@@ -1197,8 +1517,75 @@ export class SessionCoordinator {
     }
   }
 
-  private async persist(): Promise<void> {
+  private async persistIncremental(
+    prevAuditLen: number,
+    prevCounts: { obs: number; paper: number; hyp: number; rev: number },
+    nowMs: number,
+  ): Promise<void> {
     if (!this.ctx?.storage) return;
+    const sql = this.ctx.storage.sql;
+    if (sql) {
+      this.ensureSqlSchema(sql);
+      // Persist each idempotency entry, rate bucket, audit row, and record as normalized SQLite rows (no 128 KiB KV blob limit!)
+      for (const [k, v] of this.store.idempotencyCache.entries()) {
+        sql.exec(
+          "INSERT OR REPLACE INTO do_idempotency (cache_key, response_json, created_at_ms) VALUES (?1, ?2, ?3)",
+          k,
+          JSON.stringify(v),
+          nowMs,
+        );
+      }
+      for (const [tid, b] of this.store.rateCounts.entries()) {
+        sql.exec(
+          "INSERT OR REPLACE INTO do_rate_buckets (tenant_id, count, window_start_ms) VALUES (?1, ?2, ?3)",
+          tid,
+          b.count,
+          b.windowStartMs,
+        );
+      }
+      for (let i = prevAuditLen; i < this.store.auditLog.length; i++) {
+        const a = this.store.auditLog[i]!;
+        sql.exec(
+          "INSERT OR IGNORE INTO do_audit_log (audit_id, tenant_id, tool, status, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
+          a.audit_id,
+          a.tenant_id,
+          a.tool,
+          a.status,
+          a.ts,
+        );
+      }
+      for (let i = prevCounts.obs; i < this.store.storedRecords.observations.length; i++) {
+        sql.exec(
+          "INSERT INTO do_stored_records (kind, payload_json) VALUES (?1, ?2)",
+          "observation",
+          JSON.stringify(this.store.storedRecords.observations[i]),
+        );
+      }
+      for (let i = prevCounts.paper; i < this.store.storedRecords.paperResults.length; i++) {
+        sql.exec(
+          "INSERT INTO do_stored_records (kind, payload_json) VALUES (?1, ?2)",
+          "paper_result",
+          JSON.stringify(this.store.storedRecords.paperResults[i]),
+        );
+      }
+      for (let i = prevCounts.hyp; i < this.store.storedRecords.hypotheses.length; i++) {
+        sql.exec(
+          "INSERT INTO do_stored_records (kind, payload_json) VALUES (?1, ?2)",
+          "hypothesis",
+          JSON.stringify(this.store.storedRecords.hypotheses[i]),
+        );
+      }
+      for (let i = prevCounts.rev; i < this.store.storedRecords.reviews.length; i++) {
+        sql.exec(
+          "INSERT INTO do_stored_records (kind, payload_json) VALUES (?1, ?2)",
+          "review",
+          JSON.stringify(this.store.storedRecords.reviews[i]),
+        );
+      }
+      return;
+    }
+
+    // Legacy KV fallback
     const boundedIdem = Array.from(this.store.idempotencyCache.entries()).slice(-256);
     if (this.store.idempotencyCache.size > 256) {
       this.store.idempotencyCache = new Map(boundedIdem);
@@ -1217,8 +1604,14 @@ export class SessionCoordinator {
   async fetch(request: Request, nowMs = Date.now()): Promise<Response> {
     await this.hydrate();
     const prevAuditLen = this.store.auditLog.length;
+    const prevCounts = {
+      obs: this.store.storedRecords.observations.length,
+      paper: this.store.storedRecords.paperResults.length,
+      hyp: this.store.storedRecords.hypotheses.length,
+      rev: this.store.storedRecords.reviews.length,
+    };
     const res = await handleMcpRequest(request, this.env, this.store, nowMs);
-    await this.persist();
+    await this.persistIncremental(prevAuditLen, prevCounts, nowMs);
 
     if (this.env.TRADDY_META_DB && this.store.auditLog.length > prevAuditLen) {
       const latest = this.store.auditLog[this.store.auditLog.length - 1];
@@ -1230,8 +1623,19 @@ export class SessionCoordinator {
             )
             .bind(latest.audit_id, latest.tenant_id, latest.tool, latest.status, latest.ts)
             .run();
-        } catch {
-          // Non-fatal in local/test without migrated D1 schema
+        } catch (err) {
+          logStructured("mcp_d1_audit_error", { audit_id: latest.audit_id, error: String(err) });
+          if (isD1FailClosed(this.env)) {
+            return Response.json(
+              {
+                ok: false,
+                error_code: "D1_AUDIT_PERSISTENCE_FAILED",
+                error_message: "Durable D1 audit persistence failed (fail-closed)",
+                audit_id: latest.audit_id,
+              },
+              { status: 503 },
+            );
+          }
         }
       }
     }
@@ -1241,15 +1645,25 @@ export class SessionCoordinator {
 
 /**
  * Cloudflare Queues consumer for `INGESTION_QUEUE` (`traddy-ingestion-queue`).
- * Re-verifies Topstep / prompt-injection invariants before recording processed status in D1.
+ * Re-verifies Topstep / prompt-injection invariants and flushes D1 statuses in ONE batched RPC (`TRADDY_META_DB.batch()`).
  */
 export async function handleIngestionQueue(
   batch: QueueBatchLike<IngestionQueueMessage>,
   env: McpEnv,
   nowMs: number = Date.now(),
-): Promise<{ acked: number; rejected: number }> {
+): Promise<{ acked: number; rejected: number; retried: number; batched: boolean }> {
   let acked = 0;
   let rejected = 0;
+  let retried = 0;
+  let batched = false;
+
+  const preparedRows: Array<{
+    msg: QueueMessageLike<IngestionQueueMessage>;
+    body: IngestionQueueMessage | undefined;
+    status: string;
+    stmt: D1StatementLike | null;
+  }> = [];
+
   for (const msg of batch.messages) {
     const body = msg.body;
     const rawStr = JSON.stringify(body?.payload ?? {});
@@ -1262,36 +1676,99 @@ export async function handleIngestionQueue(
         ? "REJECTED_TOPSTEP_POLICY"
         : "PROCESSED_VERIFIED";
 
-    if (env.TRADDY_META_DB && body) {
-      try {
-        await env.TRADDY_META_DB.prepare(
-          "INSERT OR REPLACE INTO mcp_ingestion_status (audit_id, tenant_id, tool_name, status, processed_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
-        )
-          .bind(body.audit_id, body.tenant_id, body.tool, status, nowMs)
-          .run();
-      } catch {
-        // Non-fatal if D1 table not migrated yet
+    const stmt =
+      env.TRADDY_META_DB && body
+        ? env.TRADDY_META_DB.prepare(
+            "INSERT OR REPLACE INTO mcp_ingestion_status (audit_id, tenant_id, tool_name, status, processed_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+          ).bind(body.audit_id, body.tenant_id, body.tool, status, nowMs)
+        : null;
+    preparedRows.push({ msg, body, status, stmt });
+  }
+
+  // Execute all D1 writes in a single atomic batch() RPC when available
+  const statements = preparedRows.map((r) => r.stmt).filter((s): s is D1StatementLike => s !== null);
+  let d1Failed = false;
+  if (env.TRADDY_META_DB && statements.length > 0) {
+    try {
+      if (env.TRADDY_META_DB.batch) {
+        await env.TRADDY_META_DB.batch(statements);
+        batched = true;
+      } else {
+        for (const s of statements) {
+          await s.run();
+        }
       }
+    } catch (err) {
+      d1Failed = true;
+      logStructured("mcp_queue_d1_batch_error", { queue: batch.queue, count: statements.length, error: String(err) });
+    }
+  }
+
+  for (const row of preparedRows) {
+    if (d1Failed && isD1FailClosed(env)) {
+      row.msg.retry();
+      retried += 1;
+      continue;
     }
     logStructured("mcp_queue_processed", {
       queue: batch.queue,
-      message_id: msg.id,
-      audit_id: body?.audit_id,
-      status,
+      message_id: row.msg.id,
+      audit_id: row.body?.audit_id,
+      status: row.status,
+      batched,
     });
     // Ack permanently rejected malicious messages so they do not poison-loop; count them explicitly!
-    msg.ack();
-    if (status === "PROCESSED_VERIFIED") {
+    row.msg.ack();
+    if (row.status === "PROCESSED_VERIFIED") {
       acked += 1;
     } else {
       rejected += 1;
     }
   }
-  return { acked, rejected };
+
+  return { acked, rejected, retried, batched };
 }
 
 export default {
-  async fetch(request: Request, env: McpEnv): Promise<Response> {
+  async fetch(request: Request, env: McpEnv, nowMs: number = Date.now()): Promise<Response> {
+    const url = new URL(request.url);
+
+    // 1. Short-circuit GET /health at the Worker edge (ZERO DO instantiation, ZERO DO writes!)
+    if (url.pathname === "/health") {
+      return Response.json({
+        status: "ok",
+        service: "traddy-neon-swarm-mcp",
+        transports: ["POST /mcp (JSON-RPC 2.0)", "POST /mcp/invoke"],
+        read_tools: ALLOWED_READ_TOOLS,
+        write_tools: ALLOWED_WRITE_TOOLS,
+        live_order_tools_exposed: 0,
+        topstep_remote_order_triggers: "HARD_DENIED",
+        edge_short_circuit: true,
+        bindings: {
+          d1_bound: Boolean(env.TRADDY_META_DB),
+          r2_bound: Boolean(env.TRADDY_ARTIFACTS_R2),
+          queue_bound: Boolean(env.INGESTION_QUEUE),
+          do_bound: Boolean(env.SESSION_COORDINATOR),
+        },
+      });
+    }
+
+    // 2. Fail-closed edge AuthN BEFORE SESSION_COORDINATOR.idFromName(...) (prevents unauthenticated DO fan-out DoS!)
+    const authHeader = request.headers.get("authorization") ?? "";
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const auth = await authenticateBearerToken(token, env, nowMs);
+    if (!auth.ok) {
+      return Response.json(
+        {
+          ok: false,
+          error_code: auth.code,
+          error_message: auth.message,
+          audit_id: `MCP-${crypto.randomUUID().slice(0, 12)}`,
+        },
+        { status: 401 },
+      );
+    }
+
     let routingKey = (request.headers.get("x-tenant-id") || "").trim();
     let forwardedReq = request;
     if (!routingKey && request.method === "POST") {
@@ -1317,6 +1794,39 @@ export default {
         body: rawText,
       });
     }
+
+    // 3. Enforce tenant-bound credential BOLA check + tenant allowlist BEFORE spinning up a Durable Object!
+    if (auth.boundTenant) {
+      if (routingKey && routingKey !== auth.boundTenant) {
+        return Response.json(
+          {
+            ok: false,
+            error_code: "TENANT_TOKEN_BOLA_DENIED",
+            error_message: `Credential is bound to tenant '${auth.boundTenant}' and cannot route to '${routingKey}'`,
+            audit_id: `MCP-${crypto.randomUUID().slice(0, 12)}`,
+          },
+          { status: 403 },
+        );
+      }
+      routingKey = auth.boundTenant;
+    }
+
+    const allowedTenants = (env.ALLOWED_TENANTS ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (routingKey && !allowedTenants.includes(routingKey)) {
+      return Response.json(
+        {
+          ok: false,
+          error_code: "TENANT_ISOLATION_DENIED",
+          error_message: `Tenant '${routingKey}' is not in ALLOWED_TENANTS (blocked before DO allocation)`,
+          audit_id: `MCP-${crypto.randomUUID().slice(0, 12)}`,
+        },
+        { status: 403 },
+      );
+    }
+
     if (env.SESSION_COORDINATOR) {
       const id = env.SESSION_COORDINATOR.idFromName(`mcp-tenant:${routingKey || "anonymous"}`);
       const stub = env.SESSION_COORDINATOR.get(id);
@@ -1334,7 +1844,7 @@ export default {
       );
     }
     const localStore = createInMemoryStore();
-    return handleMcpRequest(forwardedReq, env, localStore);
+    return handleMcpRequest(forwardedReq, env, localStore, nowMs);
   },
 
   async queue(batch: QueueBatchLike<IngestionQueueMessage>, env: McpEnv): Promise<void> {

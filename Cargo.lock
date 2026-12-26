@@ -2708,6 +2708,7 @@ name = "traddy-supervisor"
 version = "0.8.0"
 dependencies = [
  "axum",
+ "base64",
  "chrono",
  "dashmap",
  "ed25519-dalek",

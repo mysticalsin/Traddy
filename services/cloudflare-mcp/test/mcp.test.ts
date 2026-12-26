@@ -498,3 +498,314 @@ test("rate limiter resets cleanly after 60s window and null JSON body returns HT
   );
   assert.equal(resetRes.status, 200);
 });
+
+test("enterprise MCP enforces tenant-bound BOLA, pre-auth DO isolation, edge /health short-circuit, and mandatory JSON-RPC timestamp", async () => {
+  const { default: worker, mintTenantBoundMcpToken } = await import("../src/index.ts");
+  const now = 1_793_620_000_000;
+  const signingSecret = "cf-mcp-test-token-signing-secret-32bytes!";
+
+  const alphaToken = await mintTenantBoundMcpToken(
+    { tid: "bank_alpha", scope: "read_write", jti: "jti-cf-alpha-1", exp_ms: now + 600_000 },
+    signingSecret,
+  );
+
+  let doAllocations = 0;
+  const entEnv: McpEnv = {
+    MCP_SCOPED_TOKEN: "unused-legacy-secret",
+    MCP_TOKEN_SIGNING_SECRET: signingSecret,
+    ALLOWED_TENANTS: "bank_alpha,bank_beta",
+    ENVIRONMENT: "production",
+    SESSION_COORDINATOR: {
+      idFromName(name: string) {
+        doAllocations += 1;
+        return name;
+      },
+      get() {
+        return {
+          async fetch(req: Request) {
+            return handleMcpRequest(req, entEnv, createInMemoryStore(), now);
+          },
+        };
+      },
+    },
+  };
+
+  // 1. GET /health MUST short-circuit at Worker edge with ZERO DO allocations
+  const healthRes = await worker.fetch(new Request("https://mcp.traddy.local/health"), entEnv, now);
+  assert.equal(healthRes.status, 200);
+  const healthJson = (await healthRes.json()) as { edge_short_circuit: boolean };
+  assert.equal(healthJson.edge_short_circuit, true);
+  assert.equal(doAllocations, 0, "GET /health must never allocate or write to a Durable Object");
+
+  // 2. Unauthenticated attacker spamming random x-tenant-id MUST fail 401 BEFORE DO allocation!
+  const unauthRes = await worker.fetch(
+    makeReq({ tool: "get_strategy_version", tenant_id: "spam-tenant-999", timestamp_ms: now, arguments: {} }, "bogus-token", "spam-tenant-999"),
+    entEnv,
+    now,
+  );
+  assert.equal(unauthRes.status, 401);
+  assert.equal(doAllocations, 0, "Unauthenticated requests must NEVER instantiate Durable Objects");
+
+  // 3. bank_alpha signed token trying to access bank_beta -> 403 TENANT_TOKEN_BOLA_DENIED BEFORE DO allocation!
+  const bolaRes = await worker.fetch(
+    makeReq({ tool: "get_strategy_version", tenant_id: "bank_beta", timestamp_ms: now, arguments: {} }, alphaToken, "bank_beta"),
+    entEnv,
+    now,
+  );
+  assert.equal(bolaRes.status, 403);
+  const bolaJson = (await bolaRes.json()) as { error_code: string };
+  assert.equal(bolaJson.error_code, "TENANT_TOKEN_BOLA_DENIED");
+  assert.equal(doAllocations, 0, "Cross-tenant BOLA must be rejected before DO allocation");
+
+  // 4. Valid bank_alpha call succeeds and allocates DO once
+  const okRes = await worker.fetch(
+    makeReq({ tool: "get_strategy_version", tenant_id: "bank_alpha", timestamp_ms: now, arguments: {} }, alphaToken, "bank_alpha"),
+    entEnv,
+    now,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(doAllocations, 1);
+
+  // 5. POST /mcp JSON-RPC tools/call WITHOUT timestamp_ms MUST fail 400 REPLAY_TIMESTAMP_REJECTED (no `|| nowMs` bypass!)
+  const missingTsRes = await handleMcpRequest(
+    makeReq(
+      {
+        jsonrpc: "2.0",
+        id: 99,
+        method: "tools/call",
+        params: {
+          name: "get_strategy_version",
+          arguments: {},
+          _meta: { tenant_id: "bank_alpha" },
+        },
+      },
+      alphaToken,
+      "bank_alpha",
+      "/mcp",
+    ),
+    entEnv,
+    createInMemoryStore(),
+    now,
+  );
+  assert.equal(missingTsRes.status, 400);
+  const missingTsJson = (await missingTsRes.json()) as { error: { data: { error_code: string } } };
+  assert.equal(missingTsJson.error.data.error_code, "REPLAY_TIMESTAMP_REJECTED");
+});
+
+test("SessionCoordinator DO SQLite handles >128KiB records across restart, D1 idempotency fallback, batched queue, and fail-closed D1 errors", async () => {
+  const { SessionCoordinator } = await import("../src/index.ts");
+  const now = 1_793_620_000_000;
+
+  // Lightweight deterministic in-memory DO SQLite mock implementing ctx.storage.sql.exec()
+  const idemTable = new Map<string, { cache_key: string; response_json: string; created_at_ms: number }>();
+  const rateTable = new Map<string, { tenant_id: string; count: number; window_start_ms: number }>();
+  const auditTable = new Map<string, { audit_id: string; tenant_id: string; tool: string; status: string; ts: number }>();
+  const recRows: Array<{ seq: number; kind: string; payload_json: string }> = [];
+
+  const mockSqlStorage = {
+    async get<T>(_k: string): Promise<T | undefined> {
+      throw new Error("KV storage.get must NOT be called when ctx.storage.sql is present");
+    },
+    async put<T>(_k: string, _v: T): Promise<void> {
+      throw new Error("KV storage.put must NOT be called when ctx.storage.sql is present");
+    },
+    sql: {
+      exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]) {
+        const q = query.trim().toUpperCase();
+        if (q.startsWith("CREATE TABLE")) return { toArray: () => [] as T[] };
+        if (q.startsWith("INSERT OR REPLACE INTO DO_IDEMPOTENCY")) {
+          idemTable.set(String(bindings[0]), {
+            cache_key: String(bindings[0]),
+            response_json: String(bindings[1]),
+            created_at_ms: Number(bindings[2]),
+          });
+          return { toArray: () => [] as T[] };
+        }
+        if (q.startsWith("SELECT CACHE_KEY, RESPONSE_JSON FROM DO_IDEMPOTENCY")) {
+          return { toArray: () => Array.from(idemTable.values()) as unknown as T[] };
+        }
+        if (q.startsWith("INSERT OR REPLACE INTO DO_RATE_BUCKETS")) {
+          rateTable.set(String(bindings[0]), {
+            tenant_id: String(bindings[0]),
+            count: Number(bindings[1]),
+            window_start_ms: Number(bindings[2]),
+          });
+          return { toArray: () => [] as T[] };
+        }
+        if (q.startsWith("SELECT TENANT_ID, COUNT, WINDOW_START_MS FROM DO_RATE_BUCKETS")) {
+          return { toArray: () => Array.from(rateTable.values()) as unknown as T[] };
+        }
+        if (q.startsWith("INSERT OR IGNORE INTO DO_AUDIT_LOG")) {
+          const id = String(bindings[0]);
+          if (!auditTable.has(id)) {
+            auditTable.set(id, {
+              audit_id: id,
+              tenant_id: String(bindings[1]),
+              tool: String(bindings[2]),
+              status: String(bindings[3]),
+              ts: Number(bindings[4]),
+            });
+          }
+          return { toArray: () => [] as T[] };
+        }
+        if (q.startsWith("SELECT AUDIT_ID, TENANT_ID, TOOL, STATUS, TS FROM DO_AUDIT_LOG")) {
+          return { toArray: () => Array.from(auditTable.values()) as unknown as T[] };
+        }
+        if (q.startsWith("INSERT INTO DO_STORED_RECORDS")) {
+          recRows.push({
+            seq: recRows.length + 1,
+            kind: String(bindings[0]),
+            payload_json: String(bindings[1]),
+          });
+          return { toArray: () => [] as T[] };
+        }
+        if (q.startsWith("SELECT KIND, PAYLOAD_JSON FROM DO_STORED_RECORDS")) {
+          return { toArray: () => recRows as unknown as T[] };
+        }
+        return { toArray: () => [] as T[] };
+      },
+    },
+  };
+
+  // Write 160 records * ~950 bytes = >150 KiB (exceeding legacy 128 KiB single-key KV limit!) across 3 rate windows
+  const bigNote = "A".repeat(920);
+  const coord1 = new SessionCoordinator({ storage: mockSqlStorage }, TEST_ENV);
+  for (let i = 0; i < 160; i++) {
+    const windowTs = now + Math.floor(i / 50) * 65_000;
+    const res = await coord1.fetch(
+      makeReq({
+        tool: "submit_observation",
+        tenant_id: "tony-local",
+        timestamp_ms: windowTs,
+        idempotency_key: `sql-big-${i}`,
+        arguments: { symbol: "XAUUSD", summary: `${i}:${bigNote}` },
+      }),
+      windowTs,
+    );
+    assert.equal(res.status, 200);
+  }
+  const totalBytesStored = recRows.reduce((acc, r) => acc + r.payload_json.length, 0);
+  assert.ok(totalBytesStored > 140_000, `Expected >140 KiB stored across DO SQLite rows, got ${totalBytesStored}`);
+
+  // Fresh DO instance hydrates from DO SQLite and replays idempotency key without duplicate write!
+  const coord2 = new SessionCoordinator({ storage: mockSqlStorage }, TEST_ENV);
+  const replayTs = now + 300_000;
+  const replayRes = await coord2.fetch(
+    makeReq({
+      tool: "submit_observation",
+      tenant_id: "tony-local",
+      timestamp_ms: replayTs,
+      idempotency_key: "sql-big-0",
+      arguments: { symbol: "XAUUSD", summary: `0:${bigNote}` },
+    }),
+    replayTs,
+  );
+  assert.equal(replayRes.status, 200);
+  const replayJson = (await replayRes.json()) as { idempotency_replay?: boolean };
+  assert.equal(replayJson.idempotency_replay, true);
+  assert.equal(recRows.length, 160, "Idempotent replay must not duplicate DO SQLite row");
+
+  // Batched Queue D1 writes (`batch()`) + fail-closed `msg.retry()` on D1 error in production
+  let batchCalls = 0;
+  const batchEnv: McpEnv = {
+    ...TEST_ENV,
+    TRADDY_META_DB: {
+      prepare(sql: string) {
+        const stmt = {
+          sql,
+          bind() {
+            return stmt;
+          },
+          async run() {
+            return { success: true };
+          },
+        };
+        return stmt;
+      },
+      async batch(stmts) {
+        batchCalls += 1;
+        return stmts.map(() => ({ success: true }));
+      },
+    },
+  };
+  let ackedMsgs = 0;
+  const batchRes = await handleIngestionQueue(
+    {
+      queue: "traddy-ingestion-queue",
+      messages: [
+        {
+          id: "b1",
+          body: { audit_id: "A1", tenant_id: "tony-local", tool: "submit_observation", idempotency_key: "k1", r2_key: null, payload: { symbol: "XAUUSD", summary: "ok" }, ts: now },
+          ack() { ackedMsgs++; },
+          retry() {},
+        },
+        {
+          id: "b2",
+          body: { audit_id: "A2", tenant_id: "tony-local", tool: "submit_observation", idempotency_key: "k2", r2_key: null, payload: { symbol: "XAUUSD", summary: "ok2" }, ts: now },
+          ack() { ackedMsgs++; },
+          retry() {},
+        },
+      ],
+    },
+    batchEnv,
+    now,
+  );
+  assert.equal(batchRes.batched, true);
+  assert.equal(batchCalls, 1, "Queue consumer must flush all D1 inserts in ONE single batch() RPC");
+  assert.equal(ackedMsgs, 2);
+
+  // Fail-closed D1 failure in production -> HTTP 503 on write AND msg.retry() on queue!
+  const failingD1Env: McpEnv = {
+    ...TEST_ENV,
+    ENVIRONMENT: "production",
+    FAIL_CLOSED_D1: "true",
+    TRADDY_META_DB: {
+      prepare() {
+        const stmt = {
+          bind() { return stmt; },
+          async first() { return null; },
+          async run() { throw new Error("D1_OVERLOADED"); },
+        };
+        return stmt;
+      },
+      async batch() {
+        throw new Error("D1_BATCH_FAILED");
+      },
+    },
+  };
+  const failWrite = await handleMcpRequest(
+    makeReq({
+      tool: "submit_paper_result",
+      tenant_id: "tony-local",
+      timestamp_ms: now,
+      idempotency_key: "d1-fail-001",
+      arguments: { symbol: "XAUUSD", net_pnl_usd: 100 },
+    }),
+    failingD1Env,
+    createInMemoryStore(),
+    now,
+  );
+  assert.equal(failWrite.status, 503);
+  const failWriteJson = (await failWrite.json()) as { error_code: string };
+  assert.equal(failWriteJson.error_code, "D1_PERSISTENCE_FAILED");
+
+  let retriedMsgs = 0;
+  const failQueue = await handleIngestionQueue(
+    {
+      queue: "traddy-ingestion-queue",
+      messages: [
+        {
+          id: "f1",
+          body: { audit_id: "AF1", tenant_id: "tony-local", tool: "submit_observation", idempotency_key: "kf1", r2_key: null, payload: { symbol: "XAUUSD", summary: "ok" }, ts: now },
+          ack() {},
+          retry() { retriedMsgs++; },
+        },
+      ],
+    },
+    failingD1Env,
+    now,
+  );
+  assert.equal(failQueue.retried, 1);
+  assert.equal(retriedMsgs, 1);
+});
+
