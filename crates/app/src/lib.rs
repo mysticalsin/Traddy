@@ -3,6 +3,7 @@
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use traddy_domain::*;
 use traddy_market::Dataset;
 use traddy_signals::SignalConfig;
@@ -84,6 +85,8 @@ pub struct App {
     pub(crate) chain: audit::Chain,
     /// Answers derived from stored data, kept for as long as that data stays the same.
     pub(crate) derived: status::Derived,
+    /// Set by a host while someone waits to engage the kill switch. A replay that is moving stops at its next bar.
+    pub stop: Arc<AtomicBool>,
 }
 
 /// Copies of stored things that are expensive to read. Emptied whenever a request fails, so it can never hold
@@ -114,6 +117,7 @@ impl App {
             revisions,
             chain: audit::Chain::default(),
             derived: status::Derived::default(),
+            stop: Arc::default(),
         };
         app.transaction(ctx, |app| {
             audit::load(app)?;

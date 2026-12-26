@@ -110,20 +110,25 @@ impl Core {
         self.broker.waiting()
     }
 
+    /// The account as it would be with every waiting entry filled, costs included.
+    fn with_waiting(&self) -> Option<AccountState> {
+        let waiting: Vec<Order> = self.waiting().cloned().collect();
+        let cost = self.spread() + 2 * self.broker.config().slippage_ticks;
+        account_with_pending(&self.facts.instrument, self.broker.account(), &waiting, self.price(), cost)
+    }
+
     /// True when stopping out everything open and waiting would by now break the daily loss or the drawdown. That
     /// comes about without a new order, when the price jumps past a stop.
     pub fn overspent(&self) -> bool {
-        let (l, waiting) = (&self.facts.limits, self.waiting().cloned().collect::<Vec<_>>());
+        let l = &self.facts.limits;
         let beyond = |loss: i64, limit: Option<i64>| limit.is_none_or(|m| loss > m);
-        account_with_pending(&self.facts.instrument, self.broker.account(), &waiting, self.price())
-            .is_none_or(|a| beyond(day_loss(&a, 0), l.max_daily_loss_micros) || beyond(drawdown(&a, 0), l.max_drawdown_micros))
+        self.with_waiting().is_none_or(|a| beyond(day_loss(&a, 0), l.max_daily_loss_micros) || beyond(drawdown(&a, 0), l.max_drawdown_micros))
     }
 
     /// Largest size for an entry, counting what is open and what is waiting.
     pub fn size(&self, entry: f64, stop: f64, risk_pct: f64) -> SizeSuggestion {
         let i = &self.facts.instrument;
-        let waiting: Vec<Order> = self.waiting().cloned().collect();
-        let Some(account) = account_with_pending(i, self.broker.account(), &waiting, self.price()) else {
+        let Some(account) = self.with_waiting() else {
             let note = "A waiting order has no stop, so what is already at risk has no bound. Cancel it or give it a stop.";
             return SizeSuggestion { qty: 0.0, risk_micros: 0, stop_ticks: 0, limited_by: "stop".into(), note: note.into() };
         };

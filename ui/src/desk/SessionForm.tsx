@@ -60,7 +60,7 @@ function NoData({ kind }: { kind: SessionKind }) {
       action={
         <>
           <Button variant="primary" busy={load.busy} onClick={() => void load.run({})}>
-            Load the sample markets
+            Load sample markets
           </Button>
           <Button onClick={() => openWith("market", { tab: "data", action: "import" })}>Import a price file</Button>
         </>

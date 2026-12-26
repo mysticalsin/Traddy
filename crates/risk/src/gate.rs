@@ -67,7 +67,7 @@ pub fn evaluate(input: &RiskInput) -> RiskDecision {
     let good_stop = entry.zip(stop).filter(|(e, s)| dir.sign() * (e - s) > 0);
     let trade = good_stop.zip(steps).map(|((e, s), n)| move_micros(i, e, s, n).saturating_add(input.est_cost_micros.max(0)));
     // Waiting entries may all fill, so they count as if they had.
-    let account = if ok { account_with_pending(i, input.account, input.open_entry_orders, input.ref_price) } else { None };
+    let account = if ok { with_waiting(input) } else { None };
     let bounded = input.positions.iter().all(|p| p.stop_loss.is_some());
     let staked = trade.zip(account.as_ref()).filter(|_| bounded);
     let waiting = input.open_entry_orders.iter().filter(|w| w.role == OrderRole::Entry && w.state.is_open() && w.position_id.is_none()).count() as u32;
@@ -116,6 +116,12 @@ pub fn evaluate(input: &RiskInput) -> RiskDecision {
         est_cost_micros: Some(input.est_cost_micros),
         limits_hash: hash_json(l),
     }
+}
+
+/// The account with every waiting entry filled, at the costs the order itself is judged by.
+fn with_waiting(input: &RiskInput) -> Option<AccountState> {
+    let cost = input.spread_ticks.unwrap_or(0).max(0) + 2 * input.slippage_ticks.max(0);
+    account_with_pending(input.instrument, input.account, input.open_entry_orders, input.ref_price, cost)
 }
 
 fn kill(k: &KillSwitch) -> Found {
@@ -232,7 +238,7 @@ fn policy(input: &RiskInput, trade: Option<i64>) -> Found {
     // positions already show lies between the two.
     let floating = input.positions.iter().fold(0i64, |n, x| n.saturating_add(x.realized_micros).saturating_add(x.unrealized_micros)).saturating_neg().max(0);
     // What is open now and waiting now can be lost on top of this trade, on the firm's count as well.
-    let staked = account_with_pending(input.instrument, input.account, input.open_entry_orders, input.ref_price)
+    let staked = with_waiting(input)
         .filter(|_| input.positions.iter().all(|x| x.stop_loss.is_some()))
         .zip(trade)
         .map(|(a, t)| a.open_risk_micros.max(0).saturating_add(floating).saturating_add(t));

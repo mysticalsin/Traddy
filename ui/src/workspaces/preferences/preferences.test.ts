@@ -7,7 +7,7 @@ import { formatMicros, lateFrames, refreshNote, refreshRate, summarise } from ".
 import { ENGINE_PARTS, INTERFACE_PARTS } from "./licences";
 import { ALL_LIMITS, exampleMarket, fillFrom, limitChanges, LIMIT_COUNT, missingLimits, STARTING_POINTS } from "./limits";
 import { sectionFrom } from "./sections";
-import { TOOLS } from "./toolList";
+import { entry, TOOLS } from "./toolList";
 import { findZones, regionOf, utcOffset } from "./zones";
 
 // Vitest runs from ui/, one level below the repository.
@@ -130,6 +130,13 @@ describe("lists that must match the rest of the repository", () => {
   it("has the tools the server offers, in the same order", () => {
     const names = [...source("crates/server/src/tools.rs").matchAll(/^\s+name: "(\w+)",\n\s+title: "[^"]+",\n\s+writes: (true|false)/gm)];
     expect(TOOLS.map((t) => [t.name, String(t.writes ?? false)])).toEqual(names.map((m) => [m[1], m[2]]));
+  });
+  it("give an agent the whole path of the program, whatever is in it", () => {
+    for (const program of ["/home/a b/Traddy/target/release/traddy", 'C:\\Traddy\\"x"\\traddy.exe'])
+      expect(JSON.parse(entry(program))).toEqual({ mcpServers: { traddy: { command: program, args: ["mcp"] } } });
+    // The page takes the path from the server's health answer.
+    expect(source("crates/server/src/http.rs")).toContain('"program": program');
+    expect(source("ui/src/workspaces/preferences/Tools.tsx")).toContain("entry(program)");
   });
   it("names the versions that are shipped", () => {
     for (const p of INTERFACE_PARTS) expect([p.name, JSON.parse(readFileSync(`node_modules/${p.name}/package.json`, "utf8")).version]).toEqual([p.name, p.version]);

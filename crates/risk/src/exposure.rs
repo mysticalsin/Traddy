@@ -35,10 +35,11 @@ pub fn loss_at_stop(i: &Instrument, entry: f64, stop: f64, qty: f64) -> Option<i
     Some(move_micros(i, ticks(i, entry)?, ticks(i, stop)?, i.to_steps(qty)))
 }
 
-/// The account as it would look if every waiting entry filled: their loss at the stop joins the open risk, their
-/// size joins the notional, and each counts as a trade. Give this to `suggest_size` when entries are waiting.
-/// Empty when one of them has no stop or no known price, because then what is at stake has no bound.
-pub fn account_with_pending(i: &Instrument, account: &AccountState, orders: &[Order], last_price: Option<f64>) -> Option<AccountState> {
+/// The account as it would look if every waiting entry filled: their loss at the stop with its costs joins the open
+/// risk, their size joins the notional, and each counts as a trade. Give this to `suggest_size` when entries are
+/// waiting. `cost_ticks` is the spread and the slippage of both sides. Empty when one of them has no stop or no known
+/// price, because then what is at stake has no bound.
+pub fn account_with_pending(i: &Instrument, account: &AccountState, orders: &[Order], last_price: Option<f64>, cost_ticks: i64) -> Option<AccountState> {
     let mut a = account.clone();
     for o in orders.iter().filter(|o| o.role == OrderRole::Entry && o.state.is_open()) {
         let (price, left) = (o.price.or(last_price)?, o.qty - o.filled_qty);
@@ -46,9 +47,10 @@ pub fn account_with_pending(i: &Instrument, account: &AccountState, orders: &[Or
             continue;
         }
         let loss = loss_at_stop(i, price, o.stop_loss?, left)?;
-        let commission = i.commission_micros.saturating_mul(2).saturating_mul(i.to_steps(left));
-        a.open_risk_micros = a.open_risk_micros.saturating_add(loss).saturating_add(commission);
-        a.notional_micros = a.notional_micros.saturating_add(notional(i, ticks(i, price)?, i.to_steps(left)));
+        let entry = ticks(i, price)?;
+        let cost = move_micros(i, entry + cost_ticks.max(0), entry, i.to_steps(left)).saturating_add(i.commission_micros.saturating_mul(2).saturating_mul(i.to_steps(left)));
+        a.open_risk_micros = a.open_risk_micros.saturating_add(loss).saturating_add(cost);
+        a.notional_micros = a.notional_micros.saturating_add(notional(i, entry, i.to_steps(left)));
         // A partly filled order already opened its position and was already counted.
         a.trades_today = a.trades_today.saturating_add(u32::from(o.position_id.is_none()));
     }

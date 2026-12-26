@@ -9,6 +9,7 @@ import type {
   Time,
 } from "lightweight-charts";
 import { DATA_FAMILY } from "./font.ts";
+import { fmtPrice } from "./format.ts";
 import { lastAtOrBefore } from "./math.ts";
 import { type ChartColors, type OverlayInks, sessionColor } from "./profile.ts";
 import type { HiddenFuture, NewsEvent, OrderLine, Overlays } from "./types.ts";
@@ -110,7 +111,7 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
     const { inks } = this.state;
     this.axis = (this.state.overlays.orders ?? []).map((o) => ({
       coordinate: () => this.host?.series.priceToCoordinate(o.price) ?? -100,
-      text: () => o.price.toFixed(this.state.decimals),
+      text: () => fmtPrice(o.price, this.state.decimals),
       textColor: () => inks.inverse,
       backColor: () => (o.kind === "stop" ? inks.danger : inks.ink),
     }));

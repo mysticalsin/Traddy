@@ -1,3 +1,13 @@
+/** What an agent's settings need to start the tools. `program` is the whole path, because no installer puts Traddy on the PATH. */
+export const entry = (program: string) => `{
+  "mcpServers": {
+    "traddy": {
+      "command": ${JSON.stringify(program)},
+      "args": ["mcp"]
+    }
+  }
+}`;
+
 /** The tools of `traddy mcp`, in its order. A test compares the names with crates/server/src/tools.rs. */
 export const TOOLS: ReadonlyArray<{ name: string; what: string; writes?: boolean }> = [
   { name: "get_strategy_version", what: "Reads a strategy: its rules in words, numbers and open problems." },

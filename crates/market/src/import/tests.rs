@@ -180,6 +180,13 @@ fn preview_suggests_without_deciding() {
     // 153.10 could also be silver or the fund, so they are offered too. Gold and the indices are not.
     let has = |id: &str| yen.instrument_guesses.iter().any(|g| g == id);
     assert!(has("USDJPY") && has("QQQ") && !has("XAUUSD") && !has("US30") && !has("6J"));
+    // At 2,900 the Nasdaq futures fit as well and have as many decimals. A file called gold still offers gold first.
+    let mut by_id = all.clone();
+    by_id.sort_by(|a, b| a.id.cmp(&b.id));
+    let first = |file: &str, price: &str| preview(&text.replace("406", price), file, &by_id).unwrap().instrument_guesses[0].clone();
+    assert_eq!((first("gold.csv", "290"), first("export.csv", "290")), ("XAUUSD".into(), "MNQ".into()));
+    assert_eq!((first("My gold, 1m.csv", "290"), first("us100 cash.csv", "2060")), ("XAUUSD".into(), "NAS100".into()));
+    assert_eq!((first("MNQ 1m.csv", "2060"), first("download.csv", "2060")), ("MNQ".into(), first("x.csv", "2060")));
     // Only the first 400 rows are read, however long the file is.
     let long = many(1000).join("\n") + "\nbroken";
     assert_eq!(preview(&long, "", &all).unwrap().rows_seen, 400);

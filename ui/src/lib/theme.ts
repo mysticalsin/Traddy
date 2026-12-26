@@ -26,6 +26,11 @@ export function themeChoice(): ThemeChoice {
   return readStored<ThemeChoice>("theme", currentTheme());
 }
 
+/** The theme from Preferences, for a browser where nobody has chosen one yet. */
+export function themeFromSettings(choice: ThemeChoice): void {
+  if (readStored<ThemeChoice | null>("theme", null) === null) apply(choice);
+}
+
 /** Runs before the first paint. A saved choice wins, then whatever the page already carries, then dark. */
 export function startTheme(): void {
   apply(themeChoice());

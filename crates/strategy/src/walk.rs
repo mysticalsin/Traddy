@@ -50,6 +50,17 @@ pub fn all_tfs(spec: &StrategySpec) -> Vec<Tf> {
     out
 }
 
+/// Whether the strategy follows confirmed swings, and whether it follows whole waves.
+pub fn structure(spec: &StrategySpec) -> (bool, bool) {
+    let mut swings = matches!(spec.stop, StopRule::Swing { .. });
+    let mut waves = matches!(spec.stop, StopRule::WaveCorrection { .. });
+    each(&spec.entry_when, &mut |r, _, _| {
+        swings |= matches!(r.when, Condition::BreakOfStructure { .. } | Condition::Retrace { .. });
+        waves |= matches!(r.when, Condition::Wave { .. });
+    });
+    (swings || waves, waves)
+}
+
 /// False for conditions that answer the same for longs and shorts, such as a session.
 pub fn directional(r: &Rule) -> bool {
     use Condition::*;

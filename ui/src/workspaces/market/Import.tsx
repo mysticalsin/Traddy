@@ -9,7 +9,7 @@ import { Button, type DroppedFile, ErrorState, errorText, Field, FileDrop, KeyVa
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { Added } from "./Added";
 import s from "./market.module.css";
-import { FORMAT, KIND, ZONE, ZONE_HINT, ZONES } from "./words";
+import { FORMAT, KIND, suggestion, ZONE, ZONE_HINT, ZONES } from "./words";
 
 type Clock = Zone | "fixed";
 
@@ -71,7 +71,7 @@ export function Import({ instruments, zone, onClose, onOpen }: { instruments: re
     void look.run({ file_name: f.name, content: f.content }).then((p) => {
       if (!p) return;
       setPreview(p);
-      setInstrument(p.instrument_guesses[0] ?? null);
+      setInstrument(suggestion(f.name, p.instrument_guesses));
       // MetaTrader writes its server's clock; anything else is most often written in UTC.
       setClock(p.format === "mt4" || p.format === "mt5" ? "broker_ny_close" : "utc");
     });
@@ -131,7 +131,7 @@ export function Import({ instruments, zone, onClose, onOpen }: { instruments: re
             </ul>
           )}
           <div className={s.fields}>
-            <Field label="Instrument" hint={chosen ? `${chosen.name}. ${guesses.includes(chosen.id) ? "Suggested, because prices and decimals fit." : "Chosen by you."}` : "Which contract these prices belong to."} error={guesses.length === 0 && !chosen ? "Nothing fits these prices. Choose the instrument yourself." : null}>
+            <Field label="Instrument" hint={chosen ? `${chosen.name}. ${chosen.id === suggestion(file.name, guesses) ? "Suggested by the name of the file and its prices." : "Chosen by you."}` : "Which contract these prices belong to."} error={guesses.length === 0 && !chosen ? "Nothing fits these prices. Choose the instrument yourself." : null}>
               <Select value={instrument} onChange={setInstrument} placeholder="Choose one" options={order.map((i) => ({ value: i.id, label: `${i.symbol}, ${KIND[i.kind]}${guesses.includes(i.id) ? ", fits" : ""}` }))} />
             </Field>
             <Field label="Clock of the file" hint={clock === "broker_ny_close" ? ZONE_HINT : "The zone the times in the file are written in. A wrong one shifts every session."}>

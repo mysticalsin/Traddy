@@ -47,7 +47,7 @@ function Hit({ hit, asOf, zone, symbol, onOpen }: { hit: RecallHit; asOf: number
             <span key={c}>{c}</span>
           ))}
           <span>
-            Words {hit.lexical.toFixed(2)}, wording {hit.vector.toFixed(2)}, freshness {hit.freshness.toFixed(2)}
+            Same words {hit.lexical.toFixed(2)}, similar wording {hit.vector.toFixed(2)}, recent {hit.freshness.toFixed(2)}
           </span>
         </p>
       </div>

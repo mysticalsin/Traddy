@@ -1,7 +1,7 @@
 import type { NewsEvent } from "@/api/types/NewsEvent";
 import { cx } from "@/lib/cx";
 import { zonedParts } from "@/lib/format";
-import { dayKey, dayStart, IMPACT_LEVEL, shortDay } from "./model";
+import { dayKey, dayStart, IMPACT_LEVEL } from "./model";
 import s from "./news.module.css";
 
 /** Seven days of 24 hours on one scale. Each release is a tick, taller with impact, and one hand marks the time. */
@@ -38,7 +38,7 @@ export function WeekRuler({
             className={cx(s.rulerDay, day === dayKey(start, zone) && s.rulerOn)}
             aria-pressed={day === dayKey(start, zone)}
             aria-current={current ? "date" : undefined}
-            aria-label={`${shortDay(start, zone)}: ${mine.length} releases, ${high} high impact. Show this day.`}
+            aria-label={`${name.weekday} ${name.day}${current ? " today" : ""}: ${mine.length === 1 ? "1 release" : `${mine.length} releases`}, ${high} high impact. Show this day.`}
             onClick={() => onDay(start + (end - start) / 2)}
           >
             <span className={s.rulerName}>

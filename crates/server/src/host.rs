@@ -21,6 +21,8 @@ pub struct Host {
     open: Open,
     programs: Arc<Programs>,
     asking: AtomicBool,
+    /// See [`App::stop`].
+    stop: Arc<AtomicBool>,
 }
 
 struct Inner {
@@ -36,7 +38,7 @@ struct Inner {
 impl Host {
     pub fn new(open: Open, programs: Arc<Programs>) -> ApiResult<Host> {
         let inner = Inner { app: None, clock: 0, rest_until: None, last_tick_error: String::new() };
-        let host = Host { inner: Mutex::new(inner), open, programs, asking: AtomicBool::new(false) };
+        let host = Host { inner: Mutex::new(inner), open, programs, asking: AtomicBool::new(false), stop: Arc::default() };
         host.with(Actor::Person, "starting", |_, _| Ok(()))?;
         Ok(host)
     }
@@ -70,7 +72,9 @@ impl Host {
         let ctx = Ctx { now: inner.clock, host: traddy_domain::Host::Server, actor };
         let caught = catch_unwind(AssertUnwindSafe(|| {
             if inner.app.is_none() {
-                inner.app = Some((self.open)(&ctx)?);
+                let mut app = (self.open)(&ctx)?;
+                app.stop = self.stop.clone();
+                inner.app = Some(app);
             }
             match &mut inner.app {
                 Some(app) => f(app, &ctx),
@@ -98,6 +102,13 @@ impl Host {
         match method {
             "swarm.ask" => envelope(&self.ask(params)),
             "research.reproduce" => envelope(&self.reproduce(params)),
+            "system.kill" => {
+                // A long step holds the application. It ends at its next bar, so that the switch need not wait for it.
+                self.stop.store(serde_json::from_str(params).is_ok_and(|p: traddy_app::params::KillParams| p.engage), Ordering::Relaxed);
+                let r = self.with(Actor::Person, method, |app, ctx| Ok(rpc::respond(app, ctx, body)));
+                self.stop.store(false, Ordering::Relaxed);
+                answer(r)
+            }
             "system.bench" => {
                 let start = Instant::now();
                 let r = self.with(Actor::Person, method, |app, ctx| rpc::call(app, ctx, method, params));
@@ -259,6 +270,27 @@ mod tests {
             assert_eq!(v["ok"], false, "{body}");
             assert!(v["error"]["message"].as_str().unwrap().ends_with('.'), "{v}");
         }
+    }
+
+    #[test]
+    fn the_kill_switch_does_not_wait_for_a_long_step() {
+        let h = host();
+        let ask = |method: &str, params: Value| -> Value {
+            let v: Value = serde_json::from_str(&h.reply(&serde_json::json!({ "method": method, "params": params }).to_string())).unwrap();
+            assert_eq!(v["ok"], true, "{method} {v}");
+            v["result"].clone()
+        };
+        let d = ask("data.generate", serde_json::json!({ "name": "Gold", "instrument_id": "XAUUSD", "seed": 5, "days": 20 }));
+        let s = ask("session.create", serde_json::json!({ "kind": "replay", "dataset_id": d["meta"]["id"] }));
+        // What happens to a step that is running while somebody waits with the switch.
+        h.stop.store(true, Ordering::Relaxed);
+        let moved = |v: &Value| v["meta"]["bars_done"].as_u64().unwrap() - s["meta"]["bars_done"].as_u64().unwrap();
+        let v = ask("session.step", serde_json::json!({ "id": s["meta"]["id"], "bars": 500 }));
+        assert_eq!(moved(&v), 1);
+        assert!(v["paused_on"].as_str().unwrap().contains("kill switch"), "{v}");
+        assert_eq!(ask("system.kill", serde_json::json!({ "engage": true }))["engaged"], true);
+        // Once it is engaged, a replay moves on as usual.
+        assert_eq!(moved(&ask("session.step", serde_json::json!({ "id": s["meta"]["id"], "bars": 500 }))), 501);
     }
 
     #[test]

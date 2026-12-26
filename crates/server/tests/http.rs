@@ -81,7 +81,11 @@ fn health_pages_and_sizes() {
     c.env("TRADDY_UI_DIR", &ui);
     let s = Server::with(c);
     let (status, _, body) = s.get("/api/health");
-    assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "name": "traddy", "version": env!("CARGO_PKG_VERSION") })));
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_traddy")).canonicalize().unwrap();
+    assert_eq!(
+        (status, serde_json::from_str::<Value>(&body).unwrap()),
+        (200, json!({ "name": "traddy", "version": env!("CARGO_PKG_VERSION"), "program": program.to_str().unwrap() }))
+    );
     let (status, head, body) = s.get("/?x=1");
     assert_eq!((status, body.as_str()), (200, "<title>page</title>"));
     assert!(head.contains("cache-control: no-store") && head.contains("'wasm-unsafe-eval'") && head.contains("worker-src 'self'"), "{head}");

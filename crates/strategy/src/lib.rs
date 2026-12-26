@@ -59,6 +59,10 @@ pub fn numbers(spec: &StrategySpec) -> Vec<SweepAxis> {
 pub fn with_number(spec: &StrategySpec, path: &str, value: f64) -> Result<StrategySpec, String> {
     numbers::with_number(spec, path, value)
 }
+/// Whether the strategy follows confirmed swings, and whether it follows whole waves. Their definitions are rule cards.
+pub fn structure(spec: &StrategySpec) -> (bool, bool) {
+    walk::structure(spec)
+}
 /// The strategy with one rule taken out, for ablation. `None` when nothing would be left.
 pub fn without_rule(spec: &StrategySpec, rule_id: &str) -> Option<StrategySpec> {
     walk::without_rule(spec, rule_id)

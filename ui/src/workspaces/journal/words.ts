@@ -58,7 +58,8 @@ export const longDay = (date: string) => dayFormat.format(Date.parse(date)).repl
 const inMonthFormat = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", timeZone: "UTC" });
 /** "Thu 5" */
 export const dayInMonth = (date: string) => inMonthFormat.format(Date.parse(date)).replace(",", "");
-export const shortDay = (date: string) => shortFormat.format(Date.parse(date));
+/** "14 Sep 2026", with the three-letter months used on every screen. */
+export const shortDay = (date: string) => shortFormat.format(Date.parse(date)).replace("Sept", "Sep");
 export const monthName = (month: string) => monthFormat.format(Date.parse(`${month}-01`));
 
 /** "Rate news in 40 minutes" from signed minutes: positive is still to come. */

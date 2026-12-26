@@ -19,7 +19,7 @@ export function OnTheTable({ session, zone }: { session: SessionMeta | undefined
     return (
       <Panel
         title="On the table"
-        state={{ kind: "empty", title: "No session", reason: "The reviewers judge the setup in a paper session.", action: <Button onClick={() => openWith("replay", { action: "new" })}>Start a replay</Button> }}
+        state={{ kind: "empty", title: "No session", reason: "The reviewers judge the setup in a paper session." }}
       />
     );
   const v = view.data;

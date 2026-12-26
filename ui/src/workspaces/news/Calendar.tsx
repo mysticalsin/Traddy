@@ -5,7 +5,7 @@ import { useQuery } from "@/api";
 import type { Impact } from "@/api/types/Impact";
 import type { NewsEvent } from "@/api/types/NewsEvent";
 import type { NewsFilter } from "@/api/types/NewsFilter";
-import { Button, Checkbox, Drawer, EmptyState, IconButton, Panel, panelState, Popover, SearchInput, Segmented, StatusWord } from "@/kit";
+import { Button, Checkbox, Drawer, EmptyState, IconButton, Panel, panelState, Popover, ProvenanceTag, SearchInput, Segmented, StatusWord } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatDate, formatDuration } from "@/lib/format";
 import { useMedia, useNow } from "@/lib/hooks";
@@ -128,7 +128,7 @@ export function Calendar({
             word={formatDuration(next.at - ref)}
             reason={
               <>
-                until {next.title}, {next.currency}, {IMPACT_WORD[next.impact].toLowerCase()} impact. {shortWhen(next.at, zone)}.{" "}
+                until {next.title}, {next.currency}, {IMPACT_WORD[next.impact].toLowerCase()} impact. {shortWhen(next.at, zone)}. {next.provenance === "synthetic" && <ProvenanceTag kind="synthetic" />}{" "}
                 <button type="button" className={s.link} onClick={() => goTo(next)}>
                   Show it
                 </button>
@@ -206,7 +206,7 @@ export function Calendar({
       <WeekRuler from={from} zone={zone} now={ref} events={events} day={place.view === "day" ? today : null} onDay={(at) => set({ view: "day", anchor: at })} />
 
       <div className={s.columns}>
-        <Panel title="Releases" count={week.data ? listed.length : undefined} flush state={state}>
+        <Panel title="Releases" count={week.data ? listed.length : undefined} tag={listed.length > 0 && listed.every((e) => e.provenance === "synthetic") ? <ProvenanceTag kind="synthetic" /> : undefined} flush state={state}>
           {listed.length > 0 ? (
             <Agenda events={listed} zone={zone} now={ref} selected={place.selected} onSelect={(e) => set({ selected: e.id })} />
           ) : (

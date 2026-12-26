@@ -268,6 +268,21 @@ fn missing_bars_make_the_engine_abstain() {
 }
 
 #[test]
+fn a_hole_in_coarse_data_is_noticed_too() {
+    // No waves are read from bars this long, but an order right after missing hours is just as blind.
+    for tf in [Tf::M15, Tf::H1] {
+        let mut e = SignalEngine::new(&gold(), tf, approved());
+        let mut bar = |n: i64| {
+            e.on_bar(&Bar { t: utc(2026, 3, 10, 1, 0) + n * tf.ms(), o: BASE, h: BASE + 3, l: BASE - 3, c: BASE, v: 0, s: 0 });
+            e.market_state(&ctx(e.clock())).quality.status
+        };
+        assert!((0..6).all(|n| bar(n) == FeedStatus::Fresh), "{tf:?}");
+        assert!((9..14).all(|n| bar(n) == FeedStatus::Gap), "{tf:?}");
+        assert_eq!(bar(14), FeedStatus::Fresh, "{tf:?}");
+    }
+}
+
+#[test]
 fn closed_markets_are_not_gaps() {
     let hours = gold().hours;
     // Three weeks of 15-minute steps across the change to summer time in New York, only when the market is open.

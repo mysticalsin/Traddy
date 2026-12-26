@@ -247,6 +247,12 @@ impl Core {
             self.event("proposal", "Proposal rejected".into(), reason.unwrap_or_else(|| "No reason was given.".into()), Severity::Info, Some(id.into()));
             return Ok(());
         }
+        // Each bar settles what is overdue, but a live file can fall silent while the time runs on.
+        if self.setup.live && p.expires_at <= self.now {
+            self.settle_proposal(i, ProposalStatus::Expired, "system", Some("Nobody decided in time.".into()), None);
+            self.event("proposal", "Proposal expired".into(), "The approval came too late.".into(), Severity::Info, Some(id.into()));
+            return Ok(());
+        }
         let cards: Vec<String> = p.rules.iter().filter_map(|r| r.rsplit_once('@').map(|(c, _)| c.to_string())).collect();
         let (risk, why) = self.against(&p, &cards, sig);
         if let Some(p) = self.proposals.get_mut(i).map(Arc::make_mut) {

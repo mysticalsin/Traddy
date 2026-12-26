@@ -4,12 +4,13 @@ import { Power } from "@phosphor-icons/react/Power";
 import { SidebarSimple } from "@phosphor-icons/react/SidebarSimple";
 import { Sun } from "@phosphor-icons/react/Sun";
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@/api";
 import { errorText, Toaster, toast } from "@/kit";
 import { cx } from "@/lib/cx";
 import { useMedia } from "@/lib/hooks";
 import { type Hotkey, useHotkeys } from "@/lib/hotkeys";
 import { useStored } from "@/lib/storage";
-import { setTheme, useTheme } from "@/lib/theme";
+import { setTheme, themeFromSettings, useTheme } from "@/lib/theme";
 import { ROUTES } from "@/routes";
 import { Tour } from "@/tour";
 import { type Command, useCommands } from "./commands";
@@ -50,6 +51,11 @@ export function Shell() {
     if (first.current) first.current = false;
     else main.current?.focus({ preventScroll: true });
   }, [place]);
+
+  const saved = useQuery("settings.get", {}).data?.theme;
+  useEffect(() => {
+    if (saved) themeFromSettings(saved);
+  }, [saved]);
 
   // A kill switch that fails must be loud wherever it was pressed from.
   useEffect(() => {

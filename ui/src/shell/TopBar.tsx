@@ -75,7 +75,7 @@ function KillSwitch({ status, setKill, busy, killError, open, setOpen }: ShellSt
         <IconButton label={engaged ? name : "Engage kill switch"} icon={icon} {...shared} />
       ) : (
         <Button icon={icon} title={engaged ? undefined : "Stops every new order at once"} aria-label={engaged ? name : "Engage kill switch"} {...shared}>
-          {engaged ? "Kill switch on" : "Kill switch"}
+          {name}
         </Button>
       )}
       <Dialog
@@ -112,7 +112,7 @@ export function TopBar({ core, openPalette, releaseOpen, setReleaseOpen }: { cor
       <Tag tone="strong">Paper</Tag>
       {status?.active_session ? <Session meta={status.active_session} /> : <NoSession status={status} error={error} />}
       <div className={s.tools}>
-        <button type="button" className={s.find} aria-label="Find, open the command palette" aria-keyshortcuts="Control+K Meta+K" onClick={openPalette}>
+        <button type="button" className={s.find} title="Find a place, a command or a market" aria-keyshortcuts="Control+K Meta+K" onClick={openPalette}>
           <MagnifyingGlass weight="light" size={16} aria-hidden />
           <span>Find</span>
           <span className={cx(s.wide, s.keep)} aria-hidden>

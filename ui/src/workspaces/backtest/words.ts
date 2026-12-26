@@ -36,7 +36,7 @@ export interface Verdict {
 
 export function verdictOf(e: Experiment): Verdict {
   if (e.status === "failed") return { word: "Failed", sentence: "The run failed, so it proves nothing.", tone: "danger" };
-  if (e.status === "canceled") return { word: "Canceled", sentence: "Canceled before it finished. It stays on record.", tone: undefined };
+  if (e.status === "canceled") return { word: "Cancelled", sentence: "Cancelled before it finished. It stays on record.", tone: undefined };
   if (e.status !== "done") return { word: "Running", sentence: "Still running.", tone: undefined };
   if (e.gate.status === "promoted") return { word: "Promoted", sentence: "Promoted. Every check passed and a person approved it.", tone: undefined };
   if (e.gate.status === "eligible") return { word: "Ready", sentence: "Every check passes. A person can now approve it.", tone: undefined };
@@ -60,7 +60,7 @@ export function verdictOf(e: Experiment): Verdict {
 export function rowVerdict(x: ExperimentSummary): Verdict {
   const v = (word: string, sentence: string, tone?: Tone): Verdict => ({ word, sentence, tone });
   if (x.status === "failed") return v("Failed", "The run stopped with an error", "danger");
-  if (x.status === "canceled") return v("Canceled", "Stopped by hand");
+  if (x.status === "canceled") return v("Cancelled", "Stopped by hand");
   if (x.status === "queued") return v("Waiting", "Registered, not started");
   if (x.status === "running") return v("Running", "Not finished");
   if (x.gate === "promoted") return v("Promoted", "Approved by a person");

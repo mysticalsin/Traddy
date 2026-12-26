@@ -26,15 +26,15 @@ export function Sessions({ onOpen, onNew }: { onOpen: (id: string) => void; onNe
   const share = (m: SessionMeta) => (m.bars_total ? m.bars_done / m.bars_total : null);
 
   const columns: Column<SessionMeta>[] = [
-    { key: "name", header: "Session", width: 176, grow: 2, cell: (m) => m.name, value: (m) => m.name },
-    { key: "market", header: "Market", width: 88, cell: (m) => (isHidden(m) ? "Hidden" : names.market(m.instrument_id)), value: (m) => (isHidden(m) ? null : names.market(m.instrument_id)) },
-    { key: "data", header: "Data", width: 92, grow: 0, cell: (m) => <ProvenanceTag kind={m.provenance} /> },
-    { key: "period", header: "Period", width: 200, cell: (m) => period(m, zone), value: (m) => (isHidden(m) ? null : m.start_at) },
-    { key: "status", header: "State", width: 88, grow: 0, cell: (m) => (m.status === "halted" ? <Tag tone="danger">Halted</Tag> : STATUS_WORDS[m.status]), value: (m) => m.status },
-    { key: "done", header: "Replayed", numeric: true, width: 88, cell: (m) => (m.kind === "live" ? "Live" : share(m) === null ? `${m.bars_done.toLocaleString("en-US")} bars` : formatPercent(share(m), 0)), value: share },
+    { key: "name", header: "Session", width: 160, grow: 2, cell: (m) => m.name, value: (m) => m.name },
+    { key: "market", header: "Market", width: 80, cell: (m) => (isHidden(m) ? "Hidden" : names.market(m.instrument_id)), value: (m) => (isHidden(m) ? null : names.market(m.instrument_id)) },
+    { key: "data", header: "Data", width: 88, grow: 0, cell: (m) => <ProvenanceTag kind={m.provenance} /> },
+    { key: "period", header: "Period", width: 184, cell: (m) => period(m, zone), value: (m) => (isHidden(m) ? null : m.start_at) },
+    { key: "status", header: "State", width: 80, grow: 0, cell: (m) => (m.status === "halted" ? <Tag tone="danger">Halted</Tag> : STATUS_WORDS[m.status]), value: (m) => m.status },
+    { key: "done", header: "Replayed", numeric: true, width: 84, cell: (m) => (m.kind === "live" ? "Live" : share(m) === null ? `${m.bars_done.toLocaleString("en-US")} bars` : formatPercent(share(m), 0)), value: share },
     { key: "trades", header: "Trades", numeric: true, width: 72, cell: (m) => (results.ready ? results.of(m.id).trades : "–"), value: (m) => results.of(m.id).trades },
     { key: "net", header: "Result", numeric: true, width: 112, cell: (m) => <Net ready={results.ready} result={results.of(m.id)} />, value: (m) => (results.of(m.id).trades ? results.of(m.id).netMicros : null) },
-    { key: "r", header: "R", numeric: true, width: 76, cell: (m) => formatR(results.of(m.id).r), value: (m) => results.of(m.id).r },
+    { key: "r", header: "R", numeric: true, width: 72, cell: (m) => <span className={cx((results.of(m.id).r ?? 0) < 0 && s.bad)}>{formatR(results.of(m.id).r)}</span>, value: (m) => results.of(m.id).r },
     { key: "created", header: "Started", width: 168, grow: 0, cell: (m) => formatDateTime(m.created_at, zone), value: (m) => m.created_at },
   ];
 

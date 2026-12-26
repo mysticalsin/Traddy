@@ -32,7 +32,7 @@ function summary(all: readonly ExperimentSummary[]): { word: string; reason: str
   const parts = [
     real ? `${count(real, "finished experiment")} on market data` : "No finished experiment on market data yet",
     made ? `${made} on synthetic data, which can never count` : null,
-    stopped ? `${stopped} failed or canceled, kept here because they were tries too` : null,
+    stopped ? `${stopped} failed or cancelled, kept here because they were tries too` : null,
   ].filter(Boolean);
   return { word: promoted ? `${count(promoted, "strategy", "strategies")} promoted` : ready ? `${count(ready, "experiment")} ready to promote` : "Nothing proven yet", reason: `${parts.join(". ")}.` };
 }
@@ -88,7 +88,7 @@ export function Registry({
         grow: 0,
         cell: (x) => (
           <>
-            <span className={s.clip}>{symbol(x.instrument_id)}</span>
+            <span className={s.symbol}>{symbol(x.instrument_id)}</span>
             <ProvenanceTag kind={x.provenance} />
           </>
         ),
@@ -156,7 +156,7 @@ export function Registry({
             { value: "all", label: `All ${all.length}` },
             { value: "done", label: "Finished" },
             { value: "open", label: "Unfinished" },
-            { value: "stopped", label: "Failed or canceled" },
+            { value: "stopped", label: "Failed or cancelled" },
           ]}
         />
         {strategies.length > 1 && (

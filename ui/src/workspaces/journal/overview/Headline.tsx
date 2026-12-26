@@ -36,7 +36,7 @@ export function Headline({ report }: { report: JournalReport }) {
           <p className={cx(s.big, "num", stats.net_micros < 0 && s.loss)}>{formatMoney(stats.net_micros, { plus: true })}</p>
           <p className={cx(s.small, "num")}>
             {trades(stats.n)}
-            {first && last ? `, ${shortDay(first.date)} to ${shortDay(last.date)}` : ""}. {formatMoney(stats.costs_micros)} paid in commission.
+            {first && last ? `, ${shortDay(first.date)} to ${shortDay(last.date)}` : ""}. {formatMoney(stats.costs_micros)} paid in commission. A trade lasts {formatDuration(stats.avg_hold_ms)} on average.
           </p>
         </div>
         <div className={s.expect}>
@@ -72,7 +72,7 @@ export function Headline({ report }: { report: JournalReport }) {
             n = {whole(stats.losses)}
           </Figure>
           <Figure name="Losses in a row" value={String(stats.max_consecutive_losses)}>
-            Trades last {formatDuration(stats.avg_hold_ms)}
+            the longest run
           </Figure>
         </dl>
       </div>

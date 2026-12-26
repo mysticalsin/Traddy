@@ -24,6 +24,8 @@ pub struct SignalEngine {
     last: Option<Bar>,
     day: (Ms, Ms),
     waves_possible: bool,
+    /// Bars still needed after a hole in data that is too coarse for waves. The wave tracker counts its own.
+    unsettled: u32,
     /// Structure bars that built levels. Coarse data uses its own bars.
     level_tf: Tf,
     closed: Vec<(Ms, Tf, Bar)>,
@@ -51,6 +53,7 @@ impl SignalEngine {
             last: None,
             day: (0, 0),
             waves_possible,
+            unsettled: 0,
             level_tf: base_tf.max(cfg.structure_tf),
             closed: Vec::with_capacity(8),
             cfg,
@@ -96,7 +99,11 @@ impl SignalEngine {
             }
             if self.waves_possible {
                 self.wave.on_gap(prev_clock, bar.t, self.clock);
+            } else {
+                self.unsettled = self.cfg.swing_left + self.cfg.swing_right + 1;
             }
+        } else {
+            self.unsettled = self.unsettled.saturating_sub(1);
         }
         for (_, tf, b) in &closed {
             self.on_closed(*tf, b);
@@ -155,6 +162,10 @@ impl SignalEngine {
     }
     pub(crate) fn last_bar(&self) -> Option<&Bar> {
         self.last.as_ref()
+    }
+    /// True for some bars after a hole in the data.
+    pub(crate) fn in_gap(&self) -> bool {
+        self.unsettled > 0 || self.wave.in_gap()
     }
     pub(crate) fn waves_possible(&self) -> bool {
         self.waves_possible

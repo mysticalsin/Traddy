@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { barInterval, clipToCurtain, visibleBarCount } from "./curtain.ts";
 import { drawdown } from "./EquityChart.tsx";
-import { minuteOfDay, wallClock, zoneName } from "./format.ts";
+import { fmtDate, fmtDateTime, fmtDay, fmtMonth, fmtPrice, minuteOfDay, wallClock, zoneName } from "./format.ts";
 import { binValues } from "./Histogram.tsx";
 import { forceLayout } from "./layout.ts";
 import { ticks } from "./math.ts";
@@ -80,6 +80,13 @@ describe("helpers", () => {
 
   it("measures drawdown from the highest point so far", () => {
     expect(drawdown([100, 200, 150, 300])).toEqual([0, 0, -25, 0]);
+  });
+
+  it("writes months and prices the way every other screen does", () => {
+    const at = Date.UTC(2026, 8, 16, 18, 40);
+    // A browser's own British English says "Sept" for this one month.
+    expect([fmtDay(at), fmtMonth(at), fmtDate(at), fmtDateTime(at)]).toEqual(["16 Sep", "Sep", "16 Sep 2026", "Wed 16 Sep 2026 18:40"]);
+    expect([fmtPrice(4108.05, 2), fmtPrice(1.08432, 5), fmtPrice(-0.4, 1)]).toEqual(["4,108.05", "1.08432", "\u22120.4"]);
   });
 
   it("gives clean ticks", () => {

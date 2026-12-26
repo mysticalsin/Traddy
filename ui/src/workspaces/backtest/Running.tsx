@@ -79,7 +79,7 @@ export function Running({ e, run }: { e: Experiment; run: Run | undefined }) {
       </div>
       {cancel.error && (
         <p className={s.error} role="alert">
-          It could not be canceled. {errorText(cancel.error)}
+          It could not be cancelled. {errorText(cancel.error)}
         </p>
       )}
       <div className={s.below}>
@@ -119,7 +119,7 @@ export function Running({ e, run }: { e: Experiment; run: Run | undefined }) {
         cancelLabel="Keep running"
         onConfirm={() => void cancel.run({ id: e.id }).then(() => setAsking(false))}
       >
-        <p>It cannot be continued afterwards. The experiment stays in the list as canceled, so the attempt is not forgotten.</p>
+        <p>It cannot be continued afterwards. The experiment stays in the list as cancelled, so the attempt is not forgotten.</p>
       </ConfirmDialog>
     </div>
   );

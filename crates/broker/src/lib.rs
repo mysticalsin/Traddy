@@ -34,7 +34,8 @@
 //!
 //! **MAE and MFE** are non-negative sizes, before commission: the worst and best result the position could have
 //! shown, on the side of the spread where it would be closed, including parts already closed. Inside the entry and
-//! exit bars only prices that can have occurred while the position was open count.
+//! exit bars only prices that can have occurred while the position was open count. When the entry bar also reaches the
+//! target, nobody knows which came first: the target is not credited, and the best result stops at it.
 //!
 //! **Account.** Marked at each close (long at bid, short at ask). `open_risk_micros` is what would be lost from the
 //! current equity if every open stop were hit now; positions without a stop cannot be counted there. Day values

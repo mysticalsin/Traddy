@@ -93,6 +93,35 @@ fn a_live_session_follows_the_file() {
 }
 
 #[test]
+fn an_approval_that_comes_too_late_places_no_order() {
+    // A generated market is written to the live file up to the bar that brings a proposal. Then the file falls silent.
+    let (mut t, d) = ready(60);
+    let id = t.session(&d, json!({})).meta.id;
+    let (_, p) = t.until_proposal(&id);
+    let bars: BarsCol = serde_json::from_value(t.ok("data.bars", json!({ "dataset_id": d, "tf": "M1", "before": p.created_at, "limit": 20_000 }))).unwrap();
+    let rows: Vec<String> = (0..bars.t.len())
+        .filter(|i| bars.t[*i] + MINUTE <= p.created_at)
+        .map(|i| format!("{},{:.2},{:.2},{:.2},{:.2},{}\n", iso_minute(bars.t[i]), bars.o[i], bars.h[i], bars.l[i], bars.c[i], bars.v[i]))
+        .collect();
+    let (history, last) = rows.split_at(rows.len() - 1);
+    let mut t = open(Default::default(), Host1::default(), p.created_at - 30 * SECOND);
+    t.set_limits(json!({ "max_quote_age_ms": 24 * 60 * MINUTE }));
+    t.approve_all();
+    t.add(&("time,open,high,low,close,volume\n".to_string() + &history.concat()));
+    let f: FeedStatusView = serde_json::from_value(t.ok("feed.configure", json!({ "enabled": true, "path": "/data/gold.csv", "instrument_id": "XAUUSD", "zone": "utc" }))).unwrap();
+    let id = t.view("session.create", json!({ "kind": "live", "dataset_id": f.dataset_id })).meta.id;
+    t.add(&last[0]);
+    t.ctx.now = p.created_at + 3 * SECOND;
+    t.app.tick(&t.ctx).unwrap();
+    let live = t.get(&id).proposals.iter().find(|p| p.status == ProposalStatus::Pending).cloned().expect("the same bar brings a proposal here too");
+    t.ctx.now = live.expires_at + SECOND;
+    let v = t.view("session.decide", json!({ "id": id, "proposal_id": live.id, "approve": true, "reason": null }));
+    assert_eq!(v.proposals.iter().find(|p| p.id == live.id).unwrap().status, ProposalStatus::Expired);
+    assert!(v.orders.is_empty() && v.positions.is_empty());
+    t.prove(&id);
+}
+
+#[test]
 fn the_feed_survives_what_files_do() {
     let (mut t, f) = live();
     let d = f.dataset_id.unwrap();

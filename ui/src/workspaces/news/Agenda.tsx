@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useMemo } from "react";
 import type { NewsEvent } from "@/api/types/NewsEvent";
+import { ProvenanceTag } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatRelative, formatTime } from "@/lib/format";
 import { dayKey, formatValue, revised, shortDay, SURPRISE_WORD } from "./model";
@@ -38,6 +39,8 @@ export function Agenda({
     return [...out.values()];
   }, [events, zone]);
   const next = events.find((e) => e.at > now)?.id;
+  // When every release was made up, the title of the list says so once.
+  const mixed = events.some((e) => e.provenance === "synthetic") && events.some((e) => e.provenance !== "synthetic");
   const entry = events.some((e) => e.id === selected) ? selected : (next ?? events[0]?.id);
 
   return (
@@ -75,6 +78,11 @@ export function Agenda({
                   <td className={s.what}>
                     <button type="button" tabIndex={e.id === entry ? 0 : -1} aria-pressed={e.id === selected} onClick={(ev) => { ev.stopPropagation(); onSelect(e); }}>
                       <span className={s.ccy}>{e.currency}</span> {e.title}
+                      {mixed && e.provenance === "synthetic" && (
+                        <span className={s.made}>
+                          <ProvenanceTag kind="synthetic" />
+                        </span>
+                      )}
                     </button>
                   </td>
                   <td className={cx(s.right, "num")} data-label="Previous">{formatValue(e.previous, e.unit)}</td>

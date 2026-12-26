@@ -14,7 +14,7 @@ impl SignalEngine {
         }
         // In replay the simulated clock is the present, so the wall clock says nothing about age.
         let age = if ctx.live { ctx.now.saturating_sub(self.clock()) } else { 0 };
-        if self.wave.in_gap() {
+        if self.in_gap() {
             return make(FeedStatus::Gap, Some(age), "Price data was missing a moment ago. Waiting for complete candles.".into());
         }
         if !ctx.live {

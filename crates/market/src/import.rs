@@ -126,14 +126,15 @@ pub fn preview(content: &str, file_name: &str, instruments: &[Instrument]) -> Ap
 /// Everything whose grid and price range fit. The order is a convenience: names found in the file name first,
 /// then the closest number of decimals.
 fn guess(all: &[Instrument], price: f64, decimals: u8, file_name: &str) -> Vec<String> {
-    let name = file_name.to_uppercase();
+    let name = file_name.to_lowercase().replace(|c: char| !c.is_alphanumeric(), " ");
+    // Short names such as "GC" or "dow" also appear inside other words, so they only count when they stand alone.
+    let named = |n: &str| if n.len() > 3 { name.contains(&n.to_lowercase()) } else { name.split(' ').any(|w| w.eq_ignore_ascii_case(n)) };
     let mut fits: Vec<(bool, u8, &str)> = all
         .iter()
         .filter(|i| decimals <= i.price_decimals.saturating_add(1))
         .filter(|i| plausible_range(i).is_none_or(|(lo, hi)| (lo..=hi).contains(&price)))
         .map(|i| {
-            // Two-letter futures roots appear inside other words, so only longer symbols count as named.
-            let named = i.symbol.len() > 2 && name.contains(&i.symbol.to_uppercase());
+            let named = named(&i.symbol) || i.aliases.iter().any(|a| named(a));
             (!named, i.price_decimals.abs_diff(decimals), i.id.as_str())
         })
         .collect();

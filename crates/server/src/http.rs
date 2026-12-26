@@ -212,8 +212,10 @@ async fn text_of(request: Request, limit: usize) -> Result<String, Refusal> {
     String::from_utf8(bytes.into()).map_err(|_| (StatusCode::BAD_REQUEST, "The request is not UTF-8 text.", "Send JSON as UTF-8."))
 }
 
+/// Says who answers, and where this program lies: an agent needs the whole path to start `traddy mcp`.
 async fn health() -> Response {
-    json(StatusCode::OK, serde_json::json!({ "name": "traddy", "version": env!("CARGO_PKG_VERSION") }).to_string())
+    let program = std::env::current_exe().and_then(|p| p.canonicalize()).ok().map(|p| p.display().to_string());
+    json(StatusCode::OK, serde_json::json!({ "name": "traddy", "version": env!("CARGO_PKG_VERSION"), "program": program }).to_string())
 }
 
 /// Runs `work` where it may take its time.

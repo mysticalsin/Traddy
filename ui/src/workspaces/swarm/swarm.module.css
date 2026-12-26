@@ -544,6 +544,16 @@ p.caseLine {
   }
 }
 @container page (max-width: 800px) {
+  /* Two rows of four, so the longest name, Statistician, fits. */
+  .seats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .seats > li:nth-child(4n + 1) {
+    border-left: 0;
+  }
+  .seats > li:nth-child(n + 5) {
+    border-top: 1px solid var(--line);
+  }
   .calibration {
     grid-template-columns: 180px minmax(0, 1fr);
   }
@@ -572,15 +582,6 @@ p.caseLine {
   .columnAgainst {
     border-top: 1px solid var(--line-strong);
     border-left: 0;
-  }
-  .seats {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .seats > li:nth-child(4n + 1) {
-    border-left: 0;
-  }
-  .seats > li:nth-child(n + 5) {
-    border-top: 1px solid var(--line);
   }
   .seat,
   .seats > li:first-child .seat {

@@ -24,7 +24,7 @@ export function Path({ items, current }: { items: readonly ReadinessItem[]; curr
           const helps = !i.required && i.id !== "session";
           return (
             <li key={i.id} className={cx(s.step, i.done && s.stepDone, now && s.stepNow, helps && s.stepHelps)} aria-current={now ? "step" : undefined}>
-              <span className={s.stepState}>{i.done ? "Done" : now ? "Next" : helps ? "Helps" : "Then"}</span>
+              <span className={s.stepState}>{i.done ? "Done" : now ? "Next" : helps ? "Optional" : "Then"}</span>
               <span className={s.stepName}>{i.label}</span>
               {/* The current step has its reason in large type above, and later steps can wait with theirs. */}
               {(i.done || helps) && <p className={s.stepDetail}>{i.detail}</p>}

@@ -288,8 +288,12 @@
 }
 
 @media (max-width: 1180px) {
+  /* The word goes, the button keeps its name. */
   .find > span:not(.keep) {
-    display: none;
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 @media (max-width: 720px) {

@@ -398,9 +398,10 @@ fn an_unverified_specification_warns_but_passes_and_a_broken_one_fails() {
 #[test]
 fn waiting_entries_and_open_positions_count() {
     let mut c = good();
-    // Another 10 ounces with 10 dollars to its stop: 100 plus 0.60 commission.
+    // Another 10 ounces with 10 dollars to its stop: 100 plus 0.60 commission, plus the spread and two slippages.
     c.waiting = vec![waiting(0.1, Some(1995.0), Some(1985.0))];
-    assert_eq!(c.check("daily_loss").value, Some((103.0 + 100.6) * 1e6));
+    let ticks = (c.spread.unwrap() + 2 * c.slippage) as f64;
+    assert_eq!(c.check("daily_loss").value, Some(((103.0 + 100.6 + ticks * 0.1) * 1e6).round()));
     assert_eq!((c.check("positions").value, c.check("trades_day").value), (Some(2.0), Some(2.0)));
     assert_eq!(c.check("leverage").value, Some(3.995));
     assert!(c.run().allowed);

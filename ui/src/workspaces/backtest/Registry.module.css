@@ -34,6 +34,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Symbols differ in width; the labels behind them stand in one column. */
+.symbol {
+  width: 56px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .loss {
   color: var(--danger);
 }

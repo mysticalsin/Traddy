@@ -59,6 +59,13 @@ if (!axe) console.log("axe-core was not found, so accessibility rules are not ch
 /** Runs in the page. Texts that are cut off with nothing to show for it. */
 function cutTexts() {
   const found = [];
+  /** Text for screen readers only, kept in a box of one pixel. */
+  const unseen = (el) => {
+    for (let box = el; box && box !== document.body; box = box.parentElement) {
+      if (getComputedStyle(box).clipPath === "inset(50%)" || box.clientWidth === 1) return true;
+    }
+    return false;
+  };
   for (const el of document.querySelectorAll("body *")) {
     if (el.children.length > 0 && ![...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) continue;
     if (!el.textContent.trim() || el.closest(".visually-hidden, [aria-hidden='true'], svg, canvas, textarea, input, select")) continue;
@@ -76,7 +83,11 @@ function cutTexts() {
       const b = box.getBoundingClientRect();
       const cut = text.right - b.right > 1.5 || b.left - text.left > 1.5 || text.bottom - b.bottom > 4;
       if (!cut) continue;
-      const softly = st.textOverflow === "ellipsis" || st.webkitLineClamp !== "none";
+      if (unseen(el)) break;
+      // A field that found no room is left out whole, as in the row above a price chart. Nothing of it can be seen.
+      if (text.top >= b.bottom - 1 || text.left >= b.right - 1) break;
+      const title = Boolean(el.closest("th, [role='columnheader']"));
+      const softly = !title && (st.textOverflow === "ellipsis" || st.webkitLineClamp !== "none");
       found.push({ text: el.textContent.trim().slice(0, 60), softly, by: `${Math.round(Math.max(text.right - b.right, b.left - text.left))} px`, where: el.className?.toString().slice(0, 60) });
       break;
     }
@@ -90,8 +101,14 @@ async function look(browser, { size, theme }, place) {
   await context.addInitScript((t) => {
     localStorage.setItem("traddy:theme", JSON.stringify(t));
     window.__moved = 0;
+    window.__movers = [];
     new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) if (!e.hadRecentInput) window.__moved += e.value;
+      for (const e of list.getEntries()) {
+        if (e.hadRecentInput) continue;
+        window.__moved += e.value;
+        const first = e.sources[0];
+        if (e.value > 0.01 && first) window.__movers.push(`${first.node?.className || first.node?.nodeName || "something gone"} by ${Math.round(first.currentRect.x - first.previousRect.x)}, ${Math.round(first.currentRect.y - first.previousRect.y)} px`);
+      }
     }).observe({ type: "layout-shift", buffered: true });
   }, theme);
   const page = await context.newPage();
@@ -126,11 +143,12 @@ async function look(browser, { size, theme }, place) {
     sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     inside: [...document.querySelectorAll("main, main > *, main > * > *")].filter((e) => e.scrollWidth - e.clientWidth > 1 && getComputedStyle(e).overflowX !== "visible").map((e) => `${e.tagName.toLowerCase()} by ${e.scrollWidth - e.clientWidth} px`),
     moved: window.__moved,
+    movers: window.__movers,
     smallest: Math.min(...[...document.querySelectorAll("main *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).map((e) => Number.parseFloat(getComputedStyle(e).fontSize))),
   }));
   if (seen.sideways > 0) problems.push(`the page scrolls sideways by ${seen.sideways} px`);
   for (const i of seen.inside) problems.push(`the place scrolls sideways: ${i}`);
-  if (seen.moved > MOVES) problems.push(`the page moved while it filled (layout shift ${seen.moved.toFixed(3)})`);
+  if (seen.moved > MOVES) problems.push(`the page moved while it filled (layout shift ${seen.moved.toFixed(3)}): ${seen.movers.slice(0, 5).join("; ")}`);
   for (const c of await page.evaluate(cutTexts)) (c.softly ? notes : problems).push(`${c.softly ? "shortened with an ellipsis" : "text cut off"}: "${c.text}" ${c.by} [${c.where}]`);
 
   if (axe) {

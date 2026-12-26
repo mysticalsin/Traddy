@@ -62,4 +62,8 @@
   .count {
     padding-right: var(--sp-3);
   }
+  /* Room for the last tab. */
+  .unit {
+    display: none;
+  }
 }

@@ -95,7 +95,7 @@ export function Lead({ meta, result, names, onOpen }: { meta: SessionMeta; resul
             { label: "Trades", value: result?.trades ?? "–" },
             { label: "Rules", value: names.strategy(meta.config.strategy_id) },
             { label: "Risk per proposal", value: `${meta.config.risk_pct}% of equity` },
-            { label: "Beside it", value: meta.config.companions.length ? count(meta.config.companions.length, "more market") : "One market" },
+            { label: "Markets beside it", value: meta.config.companions.length || "None" },
           ]}
         />
       </div>

@@ -18,7 +18,7 @@ import {
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { barInterval, clipToCurtain, visibleBarCount } from "./curtain.ts";
 import { DATA_FAMILY, loadDataFont } from "./font.ts";
-import { fmtCompact, fmtDate, fmtDateTime, fmtDay, fmtMonth, fmtNum, fmtSigned, fmtTime, fmtYear, wallClock, zoneName } from "./format.ts";
+import { fmtCompact, fmtDate, fmtDateTime, fmtDay, fmtMonth, fmtNum, fmtPrice, fmtSigned, fmtTime, fmtYear, wallClock, zoneName } from "./format.ts";
 import { lastAtOrBefore } from "./math.ts";
 import { OverlayPrimitive, type OverlayState } from "./overlay.ts";
 import { type ChartColors, type ChartProfile, defaultProfile, overlayInks } from "./profile.ts";
@@ -179,7 +179,7 @@ function chartOptions(c: ChartColors, tz: string, decimals: number, store: Store
     rightPriceScale: { borderColor: c.grid, entireTextOnly: true, scaleMargins: { top: 0.08, bottom: 0.2 } },
     localization: {
       locale: "en-GB",
-      priceFormatter: (p: number) => p.toFixed(decimals),
+      priceFormatter: (p: number) => fmtPrice(p, decimals),
       timeFormatter: (t: Time) => (daily() ? fmtDate(real(t)) : fmtDateTime(real(t), tz)),
     },
     timeScale: {
@@ -252,10 +252,10 @@ export function PriceChart(props: PriceChartProps) {
       const e = el[k];
       if (e && e.textContent !== v) e.textContent = v;
     };
-    set("o", b.o.toFixed(d));
-    set("h", b.h.toFixed(d));
-    set("l", b.l.toFixed(d));
-    set("c", b.c.toFixed(d));
+    set("o", fmtPrice(b.o, d));
+    set("h", fmtPrice(b.h, d));
+    set("l", fmtPrice(b.l, d));
+    set("c", fmtPrice(b.c, d));
     set("chg", `${fmtSigned(b.c - prev, d)} (${fmtSigned(prev ? ((b.c - prev) / prev) * 100 : 0, 2)}%)`);
     if (el.chg) el.chg.dataset.loss = String(b.c < prev);
     set("v", fmtCompact(b.v));
@@ -532,7 +532,7 @@ export function PriceChart(props: PriceChartProps) {
     setTip(events.length ? { x: ts.logicalToCoordinate(i as never) ?? 0, events } : null);
     if (announce.current) {
       announce.current.textContent =
-        `${fmtDateTime(b.time, timezone)}. Open ${b.o.toFixed(decimals)}, high ${b.h.toFixed(decimals)}, low ${b.l.toFixed(decimals)}, close ${b.c.toFixed(decimals)}.` +
+        `${fmtDateTime(b.time, timezone)}. Open ${fmtPrice(b.o, decimals)}, high ${fmtPrice(b.h, decimals)}, low ${fmtPrice(b.l, decimals)}, close ${fmtPrice(b.c, decimals)}.` +
         events.map((n) => ` News: ${n.title}, ${n.impact} impact.`).join("");
     }
     latest.current.onCrosshair?.(b);
@@ -557,6 +557,8 @@ export function PriceChart(props: PriceChartProps) {
       aria-label={label}
     >
       <div className={css.legend}>
+        {/* One row at every width: a field without room goes, the last ones first, and the chart below never moves. */}
+        <div className={css.fields} data-lines={(shown.indicators ?? []).length > 0 || undefined}>
         <span className={css.title}>{label}</span>
         <span className={css.open}>
           {field("o", "O")}
@@ -577,11 +579,11 @@ export function PriceChart(props: PriceChartProps) {
             {i.label}
           </span>
         ))}
-        <span className={css.spacer} />
         {profile.provisional && <span className={`${css.note} ${css.more}`} title="Built-in neutral colours. Import your own in Preferences.">Provisional colours</span>}
+        </div>
         <button type="button" className={css.button} aria-pressed={table} onClick={() => setTable(!table)}>
-          <span className={css.long}>Show {table ? "" : "as "}</span>
-          {table ? "chart" : "table"}
+          <span className={css.long}>{table ? "Show chart" : "Show as table"}</span>
+          <span className={css.short}>{table ? "Chart" : "Table"}</span>
         </button>
       </div>
       <div className={css.stage}>
@@ -685,7 +687,7 @@ function OrderHandle(p: {
       aria-disabled={fixed}
       aria-label={`${name} price`}
       aria-valuenow={line.price}
-      aria-valuetext={`${line.price.toFixed(decimals)}${line.note ? `, ${line.note}` : ""}`}
+      aria-valuetext={`${fmtPrice(line.price, decimals)}${line.note ? `, ${line.note}` : ""}`}
       onKeyDown={fixed ? undefined : key}
       onPointerDown={(e) => {
         if (fixed || e.button !== 0) return;
@@ -706,7 +708,7 @@ function OrderHandle(p: {
       }}
     >
       <span className={css.grip}>
-        {name} {line.price.toFixed(decimals)}
+        {name} {fmtPrice(line.price, decimals)}
         {line.note && <em>{line.note}</em>}
       </span>
     </div>
@@ -719,7 +721,7 @@ function PriceTable({ label, bars, count, overlays: o, decimals, timezone: tz }:
   const [page, setPage] = useState(0);
   const end = count - page * PAGE;
   const start = Math.max(0, end - PAGE);
-  const p = (v: number) => v.toFixed(decimals);
+  const p = (v: number) => fmtPrice(v, decimals);
   const t = (ms: number) => fmtDateTime(ms, tz);
   const marks: [string, string, string][] = [
     ...(o.orders ?? []).map((x): [string, string, string] => ["", `${ORDER_NAMES[x.kind]} order line`, `${p(x.price)} ${x.note ?? ""}`]),

@@ -31,7 +31,7 @@ const structure = (dec: number): ReadonlyArray<Column<TfStructure>> => {
 const levels = (m: MarketState, dec: number): ReadonlyArray<Column<Level>> => [
   { key: "price", header: "Price", numeric: true, width: 76, cell: (l) => formatPrice(l.price, dec), value: (l) => l.price },
   { key: "away", header: "Away", numeric: true, width: 64, cell: (l) => (m.price == null ? MISSING : formatPrice(l.price - m.price, dec)), value: (l) => (m.price == null ? null : Math.abs(l.price - m.price)) },
-  { key: "label", header: "Level", width: 172, cell: (l) => <span title={l.label}>{l.label}</span> },
+  { key: "label", header: "Level", width: 172, cell: (l) => <span className={s.levelName} title={l.label}>{l.label}</span> },
   { key: "status", header: "Status", width: 62, cell: (l) => <span className={l.status === "broken" ? s.dim : undefined}>{LEVEL_STATUS[l.status]}</span>, value: (l) => l.status },
   { key: "touches", header: "Hits", numeric: true, width: 52, cell: (l) => l.touches.length, value: (l) => l.touches.length },
 ];

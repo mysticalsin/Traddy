@@ -617,6 +617,21 @@ fn synthetic_markets_exercise_everything_and_never_pass() {
     assert_eq!(gate(&e, 1_000).status, GateStatus::NotEligible);
 }
 
+/// Draft rule cards are named only to a strategy whose rules rest on them.
+#[test]
+fn draft_cards_are_named_only_where_they_matter() {
+    let mut ctx = context(noise(3_000, 9));
+    ctx.signals = SignalConfig::draft();
+    let said = |spec: &StrategySpec| quick(&ctx, spec, &costs(), BALANCE).unwrap().warnings.into_iter().find(|w| w.contains("still drafts"));
+    let plain = breakout();
+    assert_eq!(said(&plain), None);
+    let swing = StrategySpec { stop: StopRule::Swing { tf: plain.base_tf, buffer_atr: 0.1 }, ..plain.clone() };
+    assert_eq!(said(&swing).unwrap(), "These rule cards are still drafts: icc.swing.");
+    let mut wave = plain;
+    wave.entry_when = Rule { when: Condition::Wave { state: WaveState::WaveConfirmed }, ..wave.entry_when };
+    assert!(said(&wave).unwrap().contains("icc.expiry"));
+}
+
 #[test]
 fn monte_carlo_by_hand() {
     let ctx = context(noise(6_000, 9));

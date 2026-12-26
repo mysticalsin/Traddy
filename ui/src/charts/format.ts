@@ -17,16 +17,21 @@ function dtf(tz: string, key: string, opts: Intl.DateTimeFormatOptions): Intl.Da
   return f;
 }
 
+/** Browsers write "Sept" in British English. Every other month has three letters, and so does the rest of Traddy. */
+const sep = (text: string) => text.replace("Sept", "Sep");
+
 export const fmtTime = (ms: number, tz = "UTC") => dtf(tz, "t", { hour: "2-digit", minute: "2-digit" }).format(ms);
-export const fmtDay = (ms: number, tz = "UTC") => dtf(tz, "d", { day: "numeric", month: "short" }).format(ms);
-export const fmtMonth = (ms: number, tz = "UTC") => dtf(tz, "m", { month: "short" }).format(ms);
+export const fmtDay = (ms: number, tz = "UTC") => sep(dtf(tz, "d", { day: "numeric", month: "short" }).format(ms));
+export const fmtMonth = (ms: number, tz = "UTC") => sep(dtf(tz, "m", { month: "short" }).format(ms));
 export const fmtYear = (ms: number, tz = "UTC") => dtf(tz, "y", { year: "numeric" }).format(ms);
 export const fmtDate = (ms: number, tz = "UTC") =>
-  dtf(tz, "dy", { day: "numeric", month: "short", year: "numeric" }).format(ms);
+  sep(dtf(tz, "dy", { day: "numeric", month: "short", year: "numeric" }).format(ms));
 export const fmtDateTime = (ms: number, tz = "UTC") =>
-  dtf(tz, "f", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
-    .format(ms)
-    .replace(/,/g, "");
+  sep(
+    dtf(tz, "f", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+      .format(ms)
+      .replace(/,/g, ""),
+  );
 
 /** Last part of an IANA name, or "UTC" when the name is not one this browser knows. */
 export function zoneName(tz: string): string {
@@ -55,6 +60,14 @@ export function fmtNum(v: number, digits = 2): string {
   if (!Number.isFinite(v)) return "\u2013";
   const s = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   return v < 0 && Number(Math.abs(v).toFixed(digits)) !== 0 ? MINUS + s : s;
+}
+
+const prices = new Map<number, Intl.NumberFormat>();
+/** A price as every other screen writes it: 4,108.05. The format is kept, because a moving chart asks for it on every frame. */
+export function fmtPrice(v: number, digits: number): string {
+  let f = prices.get(digits);
+  if (!f) prices.set(digits, (f = new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })));
+  return v < 0 ? MINUS + f.format(-v) : f.format(v);
 }
 
 export const fmtSigned = (v: number, digits = 2) => (v > 0 ? "+" : "") + fmtNum(v, digits);

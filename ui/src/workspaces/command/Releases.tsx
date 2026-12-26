@@ -19,7 +19,7 @@ export function ImpactMark({ impact }: { impact: Impact }) {
 
 const figure = (v: number | null | undefined, unit?: string | null) => (v == null ? null : `${formatQuantity(v, 3)}${unit ?? ""}`);
 
-function Release({ event: e, now, zone }: { event: NewsEvent; now: number; zone: string }) {
+function Release({ event: e, now, zone, mixed }: { event: NewsEvent; now: number; zone: string; mixed: boolean }) {
   const day = `${zonedParts(e.at, zone).weekday} ${formatDate(e.at, zone).slice(0, 6)}`;
   const expected = figure(e.forecast, e.unit);
   const before = figure(e.previous, e.unit);
@@ -34,7 +34,7 @@ function Release({ event: e, now, zone }: { event: NewsEvent; now: number; zone:
         <span className={s.releaseWhat}>
           <span className={s.releaseTitle}>{e.title}</span>
           <span className={`${s.dim} num`}>
-            {[e.currency, expected && `expected ${expected}`, before && `before ${before}`].filter(Boolean).join(", ")}
+            {[mixed && e.provenance === "synthetic" && "Synthetic", e.currency, expected && `expected ${expected}`, before && `before ${before}`].filter(Boolean).join(", ")}
           </span>
         </span>
         <span className={`${s.releaseIn} num`}>
@@ -80,7 +80,7 @@ export function Releases({ query, events, now, zone }: { query: Query<NewsCalend
     >
       <ol className={s.releases}>
         {next.map((e) => (
-          <Release key={e.id} event={e} now={now} zone={zone} />
+          <Release key={e.id} event={e} now={now} zone={zone} mixed={kinds.size > 1} />
         ))}
       </ol>
     </Panel>

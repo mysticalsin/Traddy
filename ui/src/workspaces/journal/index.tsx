@@ -163,7 +163,8 @@ export default function Journal() {
                 <Tabs label="Journal" value={tab} onChange={setTab} items={TABS} />
                 {list.data && !empty && (
                   <span className={s.count} role="status">
-                    <b className="num">{shown.length.toLocaleString("en-US")}</b> of {tradesWord(list.data.total)}
+                    <b className="num">{shown.length.toLocaleString("en-US")}</b> of {list.data.total.toLocaleString("en-US")}
+                    <span className={s.unit}> {list.data.total === 1 ? "trade" : "trades"}</span>
                   </span>
                 )}
               </div>

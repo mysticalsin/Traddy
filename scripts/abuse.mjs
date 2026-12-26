@@ -9,7 +9,7 @@
 
    First every method gets a request that must work. Then each field of that request is left out, or gets the wrong
    type, a huge number, a year of 1 or 9999, a megabyte of text and so on. What must hold every time:
-   - an answer within five seconds, with status 200 and a readable envelope
+   - an answer within five seconds (SLOW=20000 allows a busy computer more), with status 200 and a readable envelope
    - a refusal is a short sentence for a person, and nothing at all was written
    - after an odd request was accepted, every screen's reading still works
    - both hosts say the same
@@ -29,7 +29,7 @@ const value = (name) => process.argv[process.argv.indexOf(name) + 1];
 const FULL = flag("--full");
 const ONLY = flag("--only") ? value("--only") : "";
 const PER_METHOD = flag("--quick") ? 6 : 60;
-const SLOW = 5_000;
+const SLOW = Number(process.env.SLOW ?? 5_000);
 const DAY = 86_400_000;
 const METHODS = [...readFileSync(new URL("ui/src/api/rpc.gen.ts", ROOT), "utf8").matchAll(/^ {2}"([a-z_.]+)":/gm)].map((m) => m[1]);
 
@@ -164,6 +164,9 @@ async function build(host) {
   }
   await ask("session.finish", { id: done });
   const blind = (await ask("session.create", { name: "Blind", kind: "replay", dataset_id: gold.id, config: { ...settings.default_config, blind: true } })).meta.id;
+  // As long as it runs, it covers every stored market and most readings are refused.
+  await ask("session.finish", { id: blind });
+  const other = (await ask("session.create", { name: "Other", kind: "replay", dataset_id: gold.id, config: settings.default_config })).meta.id;
   await ask("session.activate", { id: session });
 
   const statement = "Ticket,Open Time,Type,Size,Item,Price,S / L,T / P,Close Time,Price,Commission,Taxes,Swap,Profit\n" +
@@ -206,7 +209,7 @@ async function build(host) {
   const instrument = (await ask("instruments.list")).find((i) => i.id === "XAGUSD");
   const secret = /alerts\/([^/"]+)/.exec(JSON.stringify(await ask("forward.report")))?.[1] ?? "none";
   const clock = v.meta.clock;
-  return { gold, yen, spare, settings, limits, session, done, blind, price, order, position, waiting, pending: pending?.id ?? "none", review, trade, playbook, picture, attachment, drill, spec, strategy, unused, config, experiment, running, policy, free, account, source, document, card, idea, instrument, secret, clock, statement, calendar: calendar.join("\n"), START, note };
+  return { gold, yen, spare, settings, limits, session, done, blind, other, price, order, position, waiting, pending: pending?.id ?? "none", review, trade, playbook, picture, attachment, drill, spec, strategy, unused, config, experiment, running, policy, free, account, source, document, card, idea, instrument, secret, clock, statement, calendar: calendar.join("\n"), START, note };
 }
 
 const PRICES = Array.from({ length: 12 }, (_, i) => `2026.01.05,0${Math.floor(i / 10)}:${String((i * 5) % 60).padStart(2, "0")},4000.10,4001.20,3999.30,40${"00"}.40,${10 + i}`).slice(0, 12).join("\n");
@@ -233,7 +236,7 @@ const good = (w) => ({
   "feed.configure": [{ enabled: false, path: "/tmp/none.csv", instrument_id: "XAUUSD", zone: "utc" }],
   "session.create": [{ name: "New", kind: "replay", dataset_id: w.yen.id, start_at: w.START + 3 * DAY, end_at: w.START + 6 * DAY, config: w.settings.default_config }],
   "session.get": [{ id: w.session }, { id: w.blind }, { id: w.done }],
-  "session.activate": [{ id: w.blind }],
+  "session.activate": [{ id: w.other }],
   "session.step": [{ id: w.session, bars: 5, stop_on: "any_event" }],
   "session.seek": [{ id: w.session, to: w.clock - DAY }, { id: w.session, to: w.clock + DAY }],
   "session.bars": [{ id: w.session, tf: "M5", dataset_id: w.yen.id, after: w.START, before: w.START + 3 * DAY, limit: 20 }, { id: w.blind, tf: "H1" }],
@@ -247,7 +250,7 @@ const good = (w) => ({
   "session.flatten": [{ id: w.session }],
   "session.decide": [{ id: w.session, proposal_id: w.pending, approve: false, reason: "Not now" }],
   "session.prove": [{ id: w.done }],
-  "session.finish": [{ id: w.blind }],
+  "session.finish": [{ id: w.other }],
   "session.delete": [{ id: w.done }],
   "forward.ingest": [{ secret: w.secret, body: JSON.stringify({ strategy: "x", symbol: "XAUUSD", side: "buy", price: 4000 }) }],
   "strategy.save": [{ spec: { ...w.strategy, name: "Changed" } }],
@@ -414,7 +417,9 @@ function judge(host, method, label, r, mustWork) {
   const said = `${host.name}: ${label}: ${code}: ${String(message).slice(0, 220)}`;
   if (mustWork) trouble("A good request was refused", method, said);
   if (code === "internal") trouble("Something broke inside", method, said);
-  if (typeof message !== "string" || !/[.?!)]$/.test(message) || !/^[\p{Lu}\p{N}"$(<]/u.test(message)) trouble("Not a sentence", method, said);
+  // The words of a person end as they like.
+  const own = /it was already (approved|rejected)\. /.test(message);
+  if (typeof message !== "string" || !(own || /[.?!)]$/.test(message)) || !/^[\p{Lu}\p{N}"$(<]/u.test(message)) trouble("Not a sentence", method, said);
   if (`${message}${hint ?? ""}`.length > 700) trouble("A very long refusal", method, `${host.name}: ${label}: ${`${message}${hint ?? ""}`.length} characters`);
   if (/\b(undefined|unwrap|panicked|Some\(|None\b|src\/|i64|f64|u32)\b/.test(`${message}${hint ?? ""}`) && !/not in the expected form/.test(message)) trouble("Programmer's words", method, said);
   return a;
@@ -427,7 +432,8 @@ const HOST = new Set(["host", "storage_note", "storage_ok", "warnings"]);
 const STAMPED = new Set(["hash", "prev", "head", "sha256", "json", "retrieval_id"]);
 let began = Date.now();
 function plain(v, key = "") {
-  if (typeof v === "number") return v > began - 60_000 && v < Date.now() + 60_000 ? "now" : v;
+  // A memory fades with every moment, so its score differs in the last digits.
+  if (typeof v === "number") return v > began - 60_000 && v < Date.now() + 60_000 ? "now" : key === "score" ? v.toFixed(6) : v;
   // Each host has its own audit chain, because the times in it differ.
   if (typeof v === "string") return v.replace(/log that ended with [0-9a-f]+/, "log that ended").replace(/Runs in the [a-z ]+\./, "");
   if (Array.isArray(v)) return v.map((x) => plain(x, key));
@@ -457,6 +463,7 @@ const READS = [
 async function healthy(host, method, after) {
   for (const read of READS) {
     const a = judge(host, read, `after ${method}`, await host.ask(JSON.stringify({ method: read, params: {} })), false);
+    if (/while a blind session runs/.test(a?.error?.message)) continue;
     if (!a?.ok) return trouble("Reading fails after an odd request", method, `${host.name}: ${read}: ${a?.error?.message?.slice(0, 200)} after ${after}`);
     if (read === "system.verify_audit" && !a.result.ok) trouble("The audit chain is broken", method, `${host.name}: ${a.result.message}`);
     if (read === "session.list") for (const s of a.result) if (!judge(host, "session.get", `after ${method}`, await host.ask(JSON.stringify({ method: "session.get", params: { id: s.id } })), false)?.ok) trouble("A session cannot be opened after an odd request", method, `${host.name}: ${s.id} after ${after}`);
@@ -470,7 +477,15 @@ const hosts = [await server(), await engine()];
 let t = performance.now();
 const world = await build(hosts[0]);
 world.backup = (await need(hosts[0], "system.backup")).json;
-const reset = () => Promise.all(hosts.map(async (h) => (await need(h, "system.restore", { json: world.backup }), h.wrote())));
+const reset = () =>
+  Promise.all(
+    hosts.map(async (h) => {
+      await need(h, "system.restore", { json: world.backup });
+      // A file does not release the kill switch.
+      if ((await need(h, "system.status")).kill.engaged) await need(h, "system.kill", { engage: false, reason: "The next test begins." });
+      h.wrote();
+    }),
+  );
 await reset();
 console.log(`Prepared in ${((performance.now() - t) / 1000).toFixed(1)} s. The backup holds ${(world.backup.length / 1e6).toFixed(1)} MB.`);
 
@@ -485,7 +500,7 @@ async function both(method, label, params, mustWork) {
   const answers = [];
   let wrote = false;
   for (const h of hosts) {
-    const a = judge(h, method, label, await h.ask(body), mustWork);
+    const a = judge(h, method, label, await h.ask(body), mustWork && (h === hosts[0] || !SERVER_ONLY.has(method)));
     const changed = h.wrote();
     if (changed && a && !a.ok) trouble("Something was written although the request was refused", method, `${h.name}: ${label}`);
     wrote ||= changed;
@@ -502,6 +517,8 @@ async function both(method, label, params, mustWork) {
 
 t = performance.now();
 for (const method of METHODS.filter((m) => m.startsWith(ONLY))) {
+  // The address for alerts belongs to the computer, so a restore does not bring an old one back.
+  if (method === "forward.ingest") requests[method][0].secret = /alerts\/([^/"]+)/.exec(JSON.stringify(await need(hosts[0], "forward.report")))[1];
   for (const params of requests[method]) if (await both(method, "a good request", JSON.stringify(params), true)) await reset();
   const list = [...requests[method], ...(extra[method] ?? [])].flatMap((p) => [...spoiled(p)]);
   // A backup inside a request is large, and one bad value for the whole text says it all.

@@ -72,7 +72,10 @@ pub fn lane_warnings(ctx: &RunContext, lanes: &[&Lane]) -> Vec<String> {
     if ctx.instrument.verified_at.is_none() {
         out.push(format!("Tick value, spread and commission of {} have not been checked against your broker.", ctx.instrument.symbol));
     }
-    let missing: Vec<&str> = ctx.signals.required.iter().filter(|r| !ctx.signals.approved.contains(r)).map(String::as_str).collect();
+    // A strategy without swings or waves does not rest on their definitions.
+    let (swings, waves) = lanes.iter().map(|l| traddy_strategy::structure(l.spec())).fold((false, false), |a, b| (a.0 || b.0, a.1 || b.1));
+    let rests_on = |card: &str| waves || (swings && card == traddy_signals::RULE_SWING);
+    let missing: Vec<&str> = ctx.signals.required.iter().filter(|r| rests_on(r) && !ctx.signals.approved.contains(r)).map(String::as_str).collect();
     if !missing.is_empty() {
         out.push(format!("These rule cards are still drafts: {}.", missing.join(", ")));
     }

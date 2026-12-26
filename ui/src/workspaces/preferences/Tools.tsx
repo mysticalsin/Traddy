@@ -1,19 +1,25 @@
+import { useEffect, useState } from "react";
 import { Button, CodeBlock, Panel, Tag } from "@/kit";
 import { Lead } from "./parts";
 import s from "./preferences.module.css";
-import { TOOLS } from "./toolList";
+import { entry, TOOLS } from "./toolList";
 
-const CONFIG = `{
-  "mcpServers": {
-    "traddy": {
-      "command": "traddy",
-      "args": ["mcp"]
-    }
-  }
-}`;
+/** Where the running program lies. "traddy" until it is known, and in the browser version. */
+function useProgram(host: string | undefined): string {
+  const [program, setProgram] = useState("traddy");
+  useEffect(() => {
+    if (host !== "server") return;
+    fetch("api/health")
+      .then((r) => r.json())
+      .then((h: { program?: unknown }) => typeof h.program === "string" && setProgram(h.program))
+      .catch(() => undefined);
+  }, [host]);
+  return program;
+}
 
 export function Tools({ host, onAudit }: { host: "server" | "browser" | undefined; onAudit: (kind: string) => void }) {
   const browser = host === "browser";
+  const program = useProgram(host);
   return (
     <>
       <Lead
@@ -37,7 +43,7 @@ export function Tools({ host, onAudit }: { host: "server" | "browser" | undefine
               <li>Restart that program. It starts "traddy mcp" by itself and stops it again.</li>
               <li>Only if you start Traddy with your own data folder: add <code className={s.inline}>--data</code> and that folder to the args.</li>
             </ol>
-            <CodeBlock title="MCP server entry" code={CONFIG} />
+            <CodeBlock title="MCP server entry" code={entry(program)} />
           </div>
         </Panel>
         <Panel title="What it can use" count={TOOLS.length}>

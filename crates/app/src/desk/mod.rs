@@ -7,6 +7,7 @@
 use crate::{App, Ctx, feed, market};
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use traddy_domain::*;
 use traddy_market::Dataset;
 use traddy_signals::{RULE_BEARISH, RULE_NEWS, SignalConfig};
@@ -309,6 +310,9 @@ impl Session {
                 StopOn::Proposal => self.core.needs_decision.take(),
                 StopOn::AnyEvent => self.core.needs_decision.take().or_else(|| self.core.noticed.take()),
             };
+            if w.app.stop.load(Ordering::Relaxed) {
+                paused = Some("The kill switch was pressed, so the replay stopped here.".into());
+            }
         }
         if let (Some(a), Some(b)) = (started, app.services.micros()) {
             // Per bar, so that long and short steps can be compared.

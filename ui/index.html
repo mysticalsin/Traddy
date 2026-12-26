@@ -6,9 +6,18 @@
     <title>Traddy</title>
     <meta name="claude:search" content="Traddy, a paper-trading research terminal. Study price charts, replay past markets bar by bar with the future hidden, test strategies with realistic costs, keep a trade journal and check funded-account rules. Monochrome black and white, dark or light. A trading journal, backtester and market replay tool." />
     <meta name="color-scheme" content="dark light" />
+    <style>
+      .starting { margin: 0; padding: 32px 32px 0; font: 16px/1.5 "Helvetica Neue", Arial, sans-serif; visibility: hidden; animation: starting 0s 0.4s forwards; }
+      .starting + .starting { padding-top: 8px; font-size: 13px; animation-delay: 10s; }
+      @keyframes starting { to { visibility: visible; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Seen until the program draws the page, and for good where the browser may not load the program. -->
+    <div id="root">
+      <p class="starting">Traddy is starting.</p>
+      <p class="starting">This is taking long. If nothing else appears, this page was not allowed to load its own files. Reload it, or open it in a window of its own.</p>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

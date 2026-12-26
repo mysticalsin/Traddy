@@ -304,6 +304,9 @@
   color: var(--ink-2);
   font-weight: 400;
 }
+.made {
+  margin-left: var(--sp-2);
+}
 .past td:not(.actual):not(.what) {
   color: var(--ink-2);
 }

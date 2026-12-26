@@ -16,14 +16,32 @@
 }
 .legend {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-1) var(--sp-3);
-  min-height: 32px;
+  align-items: flex-start;
+  gap: var(--sp-3);
   padding: var(--sp-1) var(--sp-3);
   border-bottom: var(--hair) solid var(--pc-line);
 }
+/* What does not fit wraps to a second row, and that row is not shown. */
+.fields {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  min-width: 0;
+  height: 24px;
+  overflow: hidden;
+  line-height: 24px;
+  white-space: nowrap;
+}
+/* Every line of an indicator needs its name, so these charts keep all rows. They do not change while bars arrive. */
+.fields[data-lines] {
+  height: auto;
+  min-height: 24px;
+}
 .title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 600;
   font-size: var(--fs-13);
   font-stretch: calc(var(--wdth-text) * 1%);
@@ -36,7 +54,12 @@
   display: inline-flex;
   gap: var(--sp-3);
 }
-/* A narrow chart keeps its legend on one row, so the price keeps its height. */
+.note {
+  margin-left: auto;
+}
+.short {
+  display: none;
+}
 @container price (max-width: 720px) {
   .legend .more {
     display: none;
@@ -47,14 +70,8 @@
   .legend .long {
     display: none;
   }
-  .legend {
-    flex-wrap: nowrap;
-    white-space: nowrap;
-  }
-  .title {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .legend .short {
+    display: inline;
   }
 }
 .key,
@@ -65,8 +82,8 @@
 .change[data-loss="true"] {
   color: var(--pc-danger);
 }
-.spacer {
-  flex: 1;
+.button {
+  flex: none;
 }
 .button,
 .latest {

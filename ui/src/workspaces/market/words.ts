@@ -29,3 +29,14 @@ export const ZONE_HINT = "MetaTrader server time runs seven hours ahead of New Y
 
 export const period = (d: Pick<DatasetMeta, "from" | "to">, zone: string) => `${formatDate(d.from, zone)} to ${formatDate(d.to, zone)}`;
 export const count = (n: number, one: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : `${one}s`}`;
+
+/**
+ * The instrument a price file names itself: its symbol stands in the file's name, or nothing else fits the prices.
+ * Otherwise nothing is chosen, because the wrong contract would give every later order the wrong size.
+ */
+export function suggestion(fileName: string, fits: readonly string[]): string | null {
+  // "MNQZ4.csv" and "XAUUSDm.csv" name theirs, "silver.csv" does not name SIL.
+  const named = fits.filter((id) => new RegExp(`(^|[^A-Z])${id.toUpperCase().replace(/\W/g, "\\$&")}(?![A-Z]{2})`).test(fileName.toUpperCase()));
+  const only = named.length > 0 ? named : fits;
+  return only.length === 1 ? (only[0] ?? null) : null;
+}
