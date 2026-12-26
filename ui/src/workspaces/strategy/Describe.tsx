@@ -2,9 +2,10 @@ import { ArrowLeft } from "@phosphor-icons/react/ArrowLeft";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@/api";
 import type { StrategySpec } from "@/api/types/StrategySpec";
-import { Button, ConfirmDialog, ErrorState, errorText, SkeletonLines, StatusWord, TextArea, Workspace } from "@/kit";
+import { Button, ErrorState, errorText, SkeletonLines, StatusWord, TextArea, Workspace } from "@/kit";
 import { useCommands } from "@/shell/commands";
 import s from "./Describe.module.css";
+import { ReplaceUnsaved } from "./States";
 import { asNew, NEW, storedDraft } from "./draft";
 
 /** The trader's words with every phrase that was not used marked where it stands. */
@@ -134,9 +135,7 @@ export function Describe({ text: given, onBack, onAccept }: { text: string; onBa
           )}
         </section>
       </div>
-      <ConfirmDialog open={replace} onClose={() => setReplace(false)} danger title={`Replace ${storedDraft(NEW)?.spec.name || "the unsaved strategy"}?`} confirmLabel="Replace it" cancelLabel="Keep it" onConfirm={accept}>
-        <p>It was never saved, and only one unsaved strategy can be kept. Go back and save it first if you want both.</p>
-      </ConfirmDialog>
+      <ReplaceUnsaved open={replace} onClose={() => setReplace(false)} onConfirm={accept} />
     </Workspace>
   );
 }

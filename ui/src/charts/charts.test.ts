@@ -3,6 +3,7 @@ import { barInterval, clipToCurtain, visibleBarCount } from "./curtain.ts";
 import { drawdown } from "./EquityChart.tsx";
 import { fmtDate, fmtDateTime, fmtDay, fmtMonth, fmtPrice, minuteOfDay, wallClock, zoneName } from "./format.ts";
 import { binValues } from "./Histogram.tsx";
+import { placeWords, type Word } from "./labels.ts";
 import { forceLayout } from "./layout.ts";
 import { ticks } from "./math.ts";
 import { timeTicks } from "./timeTicks.ts";
@@ -110,5 +111,29 @@ describe("helpers", () => {
     expect(minuteOfDay(Date.UTC(2026, 2, 30, 12), "Europe/London")).toBe(780);
     expect(zoneName("Nowhere/Land")).toBe("UTC");
     expect(zoneName("America/New_York")).toBe("New York");
+  });
+});
+
+describe("texts on the chart", () => {
+  const plot = { right: 400, height: 300, band: 18 };
+  const word = (text: string, x: number, y: number, more: Partial<Word> = {}): Word => ({ text, x, y, align: "center", color: "", rank: 2, ...more });
+  const place = (words: Word[], marks: { x: number; y: number }[] = []) => placeWords(words, (t) => t.length * 6, plot, marks).map((p) => [p.word.text, p.left, p.y]);
+
+  it("keeps a text whole at the newest bar", () => {
+    // 15 letters, 90 wide: centred on the last bar it would run 45 pixels behind the curtain.
+    expect(place([word("Indication down", 398, 100)])).toEqual([["Indication down", 306, 100]]);
+    expect(place([word("Indication up", 10, 2)])).toEqual([["Indication up", 4, 8]]);
+  });
+
+  it("never sets two texts on each other, and the more important one stays", () => {
+    const level = word("Asia high", 394, 100, { align: "right", rank: 3 });
+    const wave = word("Invalid above", 330, 104, { align: "left", otherY: 124 });
+    // The name of the level steps aside on its own line; a second level there is left out.
+    expect(place([level, word("Day open", 394, 103, { align: "right", rank: 3 }), wave])).toEqual([["Invalid above", 318, 104], ["Asia high", 256, 100]]);
+    expect(place([word("Trigger above", 200, 100, { align: "left", otherY: 130 })], [{ x: 230, y: 100 }])).toEqual([["Trigger above", 200, 130]]);
+  });
+
+  it("leaves out what has scrolled away", () => {
+    expect(place([word("Indication up", -5, 100), word("Invalid below", 200, 900), word("Indication up", 420, 100)])).toEqual([]);
   });
 });

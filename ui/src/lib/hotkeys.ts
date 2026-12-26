@@ -41,7 +41,7 @@ export function matches(combo: string, e: KeyLike, mac = isMac): boolean {
 function inField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
-  return target instanceof HTMLInputElement && !["checkbox", "radio", "button"].includes(target.type);
+  return target instanceof HTMLInputElement && !["checkbox", "radio", "button", "range"].includes(target.type);
 }
 
 function onKeyDown(e: KeyboardEvent) {
@@ -85,6 +85,11 @@ export function useHotkeyList(): readonly Hotkey[] {
     },
     () => list,
   );
+}
+
+/** True while a key opens a place. The open place may use the same key for something else, and then no hint may promise it. */
+export function useOpensPlace(combo: string): boolean {
+  return useHotkeyList().findLast((k) => k.combo === combo)?.group === "Places";
 }
 
 const NAMES: Record<string, string> = {

@@ -81,13 +81,16 @@ function cutTexts() {
       if (/auto|scroll/.test(st.overflowX) || /auto|scroll/.test(st.overflowY)) break;
       if (st.overflowX !== "hidden" && st.overflowX !== "clip") continue;
       const b = box.getBoundingClientRect();
-      const cut = text.right - b.right > 1.5 || b.left - text.left > 1.5 || text.bottom - b.bottom > 4;
+      // With an ellipsis, a fifth of a pixel too much already costs a letter or two.
+      const slack = st.textOverflow === "ellipsis" ? 0.2 : 1.5;
+      const cut = text.right - b.right > slack || b.left - text.left > slack || text.bottom - b.bottom > 4;
       if (!cut) continue;
       if (unseen(el)) break;
       // A field that found no room is left out whole, as in the row above a price chart. Nothing of it can be seen.
       if (text.top >= b.bottom - 1 || text.left >= b.right - 1) break;
       const title = Boolean(el.closest("th, [role='columnheader']"));
       const softly = !title && (st.textOverflow === "ellipsis" || st.webkitLineClamp !== "none");
+      if (softly && box.title) break; // The whole text is one hover away.
       found.push({ text: el.textContent.trim().slice(0, 60), softly, by: `${Math.round(Math.max(text.right - b.right, b.left - text.left))} px`, where: el.className?.toString().slice(0, 60) });
       break;
     }

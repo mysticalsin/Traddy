@@ -275,7 +275,7 @@ pub fn drill_scores(drills: &[DrillState]) -> Vec<DrillScore> {
                 at: d.view.finished_at.unwrap_or(d.view.created_at),
                 score_pct: done.iter().map(|(_, r)| r.points).sum::<f64>() / done.len() as f64 * 100.0,
                 n: done.len() as u32,
-                waited_right_pct: (waits > 0).then(|| waited as f64 / waits as f64 * 100.0),
+                waited_right_pct: (waits > 0).then_some(waited as f64 / waits as f64 * 100.0),
             })
         })
         .collect();

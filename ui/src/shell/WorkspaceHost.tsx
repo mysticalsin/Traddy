@@ -1,4 +1,5 @@
 import { Component, type ComponentType, lazy, type ReactNode, Suspense, useState } from "react";
+import { useUnanswered } from "@/api";
 import { Button, EmptyState, ErrorState, errorText, SkeletonLines, Workspace } from "@/kit";
 import { ROUTES } from "@/routes";
 import { go, type Place } from "./router";
@@ -6,6 +7,12 @@ import s from "./Shell.module.css";
 
 const modules = import.meta.glob<{ default: ComponentType }>("../workspaces/*/index.tsx");
 const cache = new Map<string, ComponentType>();
+
+/** Fetches every place ahead of time, one after the other so that the open one stays quick. */
+export async function fetchPlaces(): Promise<void> {
+  // One that cannot be fetched now is asked for again, and explained, when it is opened.
+  for (const importer of Object.values(modules)) await importer().catch(() => undefined);
+}
 
 function load(place: Place, fresh: boolean): ComponentType | null {
   const importer = modules[`../workspaces/${place}/index.tsx`];
@@ -47,6 +54,15 @@ class Boundary extends Component<{ title: string; onReload: () => void; children
   }
 }
 
+function Opening() {
+  useUnanswered(true);
+  return (
+    <div className={s.loading}>
+      <SkeletonLines lines={5} />
+    </div>
+  );
+}
+
 function Host({ place }: { place: Place }) {
   const [attempt, setAttempt] = useState(0);
   const [View, setView] = useState(() => load(place, false));
@@ -70,13 +86,7 @@ function Host({ place }: { place: Place }) {
         setAttempt((n) => n + 1);
       }}
     >
-      <Suspense
-        fallback={
-          <div className={s.loading}>
-            <SkeletonLines lines={5} />
-          </div>
-        }
-      >
+      <Suspense fallback={<Opening />}>
         <View />
       </Suspense>
     </Boundary>

@@ -4,7 +4,7 @@ import { Power } from "@phosphor-icons/react/Power";
 import { SidebarSimple } from "@phosphor-icons/react/SidebarSimple";
 import { Sun } from "@phosphor-icons/react/Sun";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@/api";
+import { anyUnanswered, useQuery } from "@/api";
 import { errorText, Toaster, toast } from "@/kit";
 import { cx } from "@/lib/cx";
 import { useMedia } from "@/lib/hooks";
@@ -22,13 +22,36 @@ import s from "./Shell.module.css";
 import { ShortcutSheet } from "./ShortcutSheet";
 import { useShellStatus } from "./status";
 import { Alerts, TopBar } from "./TopBar";
-import { WorkspaceHost } from "./WorkspaceHost";
+import { fetchPlaces, WorkspaceHost } from "./WorkspaceHost";
 
 const PLACE_COMMANDS: readonly Command[] = ROUTES.map((r) => {
   const Icon = ROUTE_ICONS[r.icon];
   return { id: `go-${r.id}`, label: r.label, hint: r.blurb, combo: r.key, icon: <Icon weight="light" size={18} />, run: () => go(r.id) };
 });
 const PLACE_KEYS: readonly Hotkey[] = ROUTES.map((r) => ({ combo: r.key, label: r.label, group: "Places", run: () => go(r.id) }));
+
+/** The longest a place stays out of sight. After that its own placeholders show that something is still being read. */
+const SHOWN_WITHIN = 300;
+
+/**
+ * True until a place that was just opened has its first answers. They take a few milliseconds here, so the place appears
+ * once and whole, and nothing in it is pushed down by a part that comes a moment later.
+ */
+function useArriving(place: string): boolean {
+  const [arrived, setArrived] = useState<string>();
+  useEffect(() => {
+    const start = performance.now();
+    let quiet = 0;
+    let frame = requestAnimationFrame(function look() {
+      // Three quiet frames, because one answer often leads to the next question.
+      quiet = anyUnanswered() ? 0 : quiet + 1;
+      if (quiet >= 3 || performance.now() - start > SHOWN_WITHIN) setArrived(place);
+      else frame = requestAnimationFrame(look);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [place]);
+  return arrived !== place;
+}
 
 /** The frame around every workspace: navigation, top bar, palette, shortcuts and notices. */
 export function Shell() {
@@ -43,6 +66,13 @@ export function Shell() {
   const [sheet, setSheet] = useState(false);
   const [release, setRelease] = useState(false);
   const main = useRef<HTMLElement>(null);
+  const arriving = useArriving(place);
+
+  // Inside the browser Traddy needs its web address only to load. After that it keeps working without a connection.
+  const inBrowser = core.status?.host === "browser";
+  useEffect(() => {
+    if (inBrowser) void fetchPlaces();
+  }, [inBrowser]);
 
   const first = useRef(true);
   useEffect(() => {
@@ -110,7 +140,7 @@ export function Shell() {
       <TopBar core={core} openPalette={() => setPalette(true)} releaseOpen={release} setReleaseOpen={setRelease} />
       <Rail place={place} collapsed={collapsed} onToggle={() => setNarrowed(!collapsed)} />
       <Alerts core={core} onRelease={() => setRelease(true)} />
-      <main ref={main} id="main" className={s.main} tabIndex={-1}>
+      <main ref={main} id="main" className={cx(s.main, arriving && s.arriving)} tabIndex={-1}>
         <WorkspaceHost place={place} />
       </main>
       <Dock place={place} />

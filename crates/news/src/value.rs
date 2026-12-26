@@ -70,7 +70,7 @@ pub fn convert(x: f64, from: Option<&str>, to: Option<&str>) -> Option<f64> {
     }
     let ((df, sf), (dt, st)) = (scale(from), scale(to));
     // Zero is zero in any unit; some files print a bare 0 next to percentages.
-    if x == 0.0 { Some(0.0) } else { (df == dt).then(|| x * sf / st) }
+    if x == 0.0 { Some(0.0) } else { (df == dt).then_some(x * sf / st) }
 }
 
 /// Size in units of one, so 950K and 1.02M can be compared across releases.

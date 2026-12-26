@@ -49,7 +49,7 @@ export function Breakdown({ report }: { report: JournalReport }) {
       { key: "r", header: "Average R", numeric: true, width: 92, cell: (b) => <R value={b.expectancy_r?.value} />, value: (b) => b.expectancy_r?.value ?? null },
       {
         key: "range",
-        header: "95% interval, zero marked",
+        header: "95% interval",
         width: 150,
         cell: (b) =>
           b.expectancy_r ? (

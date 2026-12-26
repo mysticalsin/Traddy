@@ -69,7 +69,7 @@ pub fn coverage(sources: &[Source], documents: &[Document], cards: &[RuleCard]) 
             documents: docs,
             cards: own.len() as u32,
             approved: approved.len() as u32,
-            cited_pct: (!approved.is_empty()).then(|| cited as f64 * 100.0 / approved.len() as f64),
+            cited_pct: (!approved.is_empty()).then_some(cited as f64 * 100.0 / approved.len() as f64),
             contradictions: pairs.iter().filter(|(a, b)| [a, b].iter().any(|x| title[**x].namespace == ns)).count() as u32,
         });
     }

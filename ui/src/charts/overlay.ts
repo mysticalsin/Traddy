@@ -10,6 +10,7 @@ import type {
 } from "lightweight-charts";
 import { DATA_FAMILY } from "./font.ts";
 import { fmtPrice } from "./format.ts";
+import { type Mark, placeWords, type Word } from "./labels.ts";
 import { lastAtOrBefore } from "./math.ts";
 import { type ChartColors, type OverlayInks, sessionColor } from "./profile.ts";
 import type { HiddenFuture, NewsEvent, OrderLine, Overlays } from "./types.ts";
@@ -48,7 +49,13 @@ interface Frame {
   /** Visible times, with one screen of margin on the left for marks that extend. */
   from: number;
   to: number;
+  /** Texts wait here until everything is drawn, then the important ones are placed first. */
+  words: Word[];
+  marks: Mark[];
 }
+
+/** Which text keeps its place when two would touch: the trader's own trades, the newest wave, levels, older waves. */
+const RANK = { result: 0, entry: 1, wave: 2, level: 3, old: 4 } as const;
 
 /** Draws every overlay except the indicator lines. One object, so all layers share one coordinate frame. */
 export class OverlayPrimitive implements ISeriesPrimitive<Time> {
@@ -89,6 +96,8 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
         this.trades(f);
         this.orders(f);
         this.news(f);
+        this.levelNames(f);
+        this.write(f);
         this.curtain(f);
         this.onFrame();
       }),
@@ -175,6 +184,8 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
       y: (p) => series.priceToCoordinate(p),
       from: timeAt(inv(-20)),
       to: timeAt(inv(w + 20)),
+      words: [],
+      marks: [],
     };
   }
 
@@ -189,6 +200,11 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
     ctx.globalAlpha = 1;
     ctx.fillStyle = color;
     ctx.fillText(text, x, y + 0.5);
+  }
+
+  private write(f: Frame) {
+    const width = (text: string) => f.ctx.measureText(text).width;
+    for (const p of placeWords(f.words, width, { right: f.right, height: f.h, band: BAND }, f.marks)) this.label(f, p.word.text, p.left, p.y, p.word.color);
   }
 
   private hline(f: Frame, x0: number, x1: number, y: number, dash: number[], width: number, color: string) {
@@ -289,9 +305,7 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
   }
 
   private levels(f: Frame) {
-    const placed: number[] = [];
-    const byStrength = [...(this.state.overlays.levels ?? [])].sort((a, b) => b.strength - a.strength);
-    for (const l of byStrength) {
+    for (const l of this.state.overlays.levels ?? []) {
       const y = f.y(l.price);
       if (y == null || y < 0 || y > f.h || l.from > f.to) continue;
       const x0 = f.at(l.from);
@@ -299,18 +313,25 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
       f.ctx.globalAlpha = 0.35 + 0.5 * Math.min(1, Math.max(0, l.strength));
       this.hline(f, x0, f.right, y, [], l.strength >= 0.75 ? 2 : 1, this.state.inks.quiet);
       f.ctx.globalAlpha = 1;
-      // A weaker level whose label would overlap keeps its line and stays readable in the table.
-      if (placed.some((p) => Math.abs(p - y) < 15)) continue;
-      placed.push(y);
-      this.label(f, l.touched > 0 ? `${l.label} \u00d7${l.touched}` : l.label, f.right - 6, y, this.state.inks.ink, "right");
+    }
+  }
+
+  private levelNames(f: Frame) {
+    for (const l of [...(this.state.overlays.levels ?? [])].sort((a, b) => b.strength - a.strength)) {
+      const y = f.y(l.price);
+      if (y == null || y < 0 || y > f.h || l.from > f.to || f.at(l.from) > f.right) continue;
+      f.words.push({ text: l.touched > 0 ? `${l.label} \u00d7${l.touched}` : l.label, x: f.right - 6, y, color: this.state.inks.ink, align: "right", rank: RANK.level });
     }
   }
 
   private waveLines(f: Frame) {
     const { ctx } = f;
     const { ink, danger, quiet } = this.state.inks;
-    for (const w of this.state.overlays.waves ?? []) {
+    const waves = this.state.overlays.waves ?? [];
+    const newest = Math.max(...waves.map((w) => w.indication.to.time));
+    for (const w of waves) {
       const up = w.direction === "long";
+      const rank = w.indication.to.time === newest ? RANK.wave : RANK.old;
       const { from, to } = w.indication;
       const [ya, yb] = [f.y(from.price), f.y(to.price)];
       if (ya != null && yb != null && to.time >= f.from && from.time <= f.to) {
@@ -329,13 +350,13 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
-        this.label(f, up ? "Indication up" : "Indication down", xb, yb + (up ? -14 : 14), ink, "center");
+        f.words.push({ text: up ? "Indication up" : "Indication down", x: xb, y: yb + (up ? -14 : 14), color: ink, align: "center", rank });
       }
       const c = w.correction;
       if (c && c.from <= f.to && (c.to ?? Infinity) >= f.from) {
         const y = f.y(up ? c.bottom : c.top);
         const x = f.edge(c.from) + 4;
-        if (y != null && x > 0 && x < f.right - 60) this.label(f, "Correction", x, y + (up ? 10 : -10), quiet);
+        if (y != null && x < f.right - 60) f.words.push({ text: "Correction", x, y: y + (up ? 10 : -10), color: quiet, align: "left", rank });
       }
       const line = (l: { price: number; from: number } | undefined, text: string, bad: boolean) => {
         const y = l && f.y(l.price);
@@ -345,9 +366,8 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
         const end = c?.to != null ? f.edge(c.to) + Math.max(40, f.sp * 6) : f.right;
         if (end < 0) return;
         this.hline(f, x0, end, y, bad ? [2, 3] : [6, 4], 1.5, bad ? danger : ink);
-        const x = Math.max(6, x0 + 6);
-        const flip = x + ctx.measureText(text).width > f.right - 4;
-        this.label(f, text, flip ? f.right - 6 : x, y + (up === bad ? 10 : -10), bad ? danger : ink, flip ? "right" : "left");
+        const side = up === bad ? 10 : -10;
+        f.words.push({ text, x: Math.max(6, x0 + 6), y: y + side, otherY: y - side, color: bad ? danger : ink, align: "left", rank });
       };
       line(w.continuation, up ? "Trigger above" : "Trigger below", false);
       line(w.invalidation, up ? "Invalid below" : "Invalid above", true);
@@ -400,7 +420,6 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
         }
       }
     }
-    const words: { text: string; x: number; y: number; color: string; align: CanvasTextAlign }[] = [];
     for (const t of this.state.overlays.trades ?? []) {
       if (t.time < f.from || t.time > f.to) continue;
       const y = f.y(t.price);
@@ -424,22 +443,14 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = ink;
       ctx.stroke();
+      f.marks.push({ x, y });
       if (f.sp < 1.5) continue;
-      if (t.type === "entry") words.push({ text: t.side === "long" ? "Long" : "Short", x, y: y + (t.side === "long" ? 17 : -17), color: ink, align: "center" });
+      if (t.type === "entry") f.words.push({ text: t.side === "long" ? "Long" : "Short", x, y: y + (t.side === "long" ? 17 : -17), color: ink, align: "center", rank: RANK.entry });
       else if (t.result) {
         const flip = x + 16 + ctx.measureText(t.result).width > f.right;
         // Results come first: when there is no room for both, the triangle still says which way a trade went.
-        words.unshift({ text: t.result, x: x + (flip ? -11 : 11), y, color: /^[-\u2212]/.test(t.result) ? danger : ink, align: flip ? "right" : "left" });
+        f.words.push({ text: t.result, x: x + (flip ? -12 : 12), y, color: /^[-\u2212]/.test(t.result) ? danger : ink, align: flip ? "right" : "left", rank: RANK.result });
       }
-    }
-    const taken: number[][] = [];
-    for (const w of words) {
-      const tw = ctx.measureText(w.text).width;
-      const left = w.align === "left" ? w.x : w.align === "right" ? w.x - tw : w.x - tw / 2;
-      // Words that would touch another are left out. The mark stays, and the table has every trade.
-      if (taken.some(([x0, x1, y]) => left < x1! + 4 && left + tw > x0! - 4 && Math.abs(w.y - y!) < 14)) continue;
-      taken.push([left, left + tw, w.y]);
-      this.label(f, w.text, w.x, w.y, w.color, w.align);
     }
   }
 

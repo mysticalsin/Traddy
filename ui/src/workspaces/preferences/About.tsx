@@ -84,11 +84,23 @@ export function About({ status }: { status: SystemStatus | undefined }) {
         <Panel title="Open-source parts in the interface" count={INTERFACE_PARTS.length} flush footer={<ChartNotice />}>
           <DataTable label="Open-source parts in the interface" columns={PART_COLUMNS} rows={INTERFACE_PARTS} rowKey={(p) => p.name} />
         </Panel>
-        <Panel title="Open-source parts in the engine" count={ENGINE_PARTS.length} flush footer="Each licence allows use, change and redistribution as long as its text and copyright notice travel along.">
+        <Panel title="Open-source parts in the engine" count={ENGINE_PARTS.length} flush footer={<Texts />}>
           <DataTable label="Open-source parts in the engine" columns={PART_COLUMNS} rows={ENGINE_PARTS} rowKey={(p) => p.name} maxHeight={900} />
         </Panel>
       </div>
     </>
+  );
+}
+
+function Texts() {
+  return (
+    <span>
+      Each licence allows use, change and redistribution as long as its text and copyright notice travel along.{" "}
+      <a href="licences.txt" target="_blank" rel="noreferrer">
+        Read all the texts
+      </a>
+      .
+    </span>
   );
 }
 

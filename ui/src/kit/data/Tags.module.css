@@ -80,6 +80,8 @@
 }
 .reason {
   max-width: 60ch;
+  /* No single word on the last line. */
+  text-wrap: pretty;
   color: var(--ink-2);
   font-size: var(--fs-14);
 }

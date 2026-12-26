@@ -1,4 +1,4 @@
-import type { EvidenceGroup, ExitReason, Instrument, LevelKind, MarketState, OrderRole, OrderState, ProposalStatus, RiskCheck, SessionName, Tf, VolRegime, Zone } from "@/api";
+import type { EvidenceGroup, ExitReason, Instrument, LevelKind, MarketState, OrderRole, OrderState, ProposalStatus, RiskCheck, SessionName, Tf, VolRegime } from "@/api";
 import { openWith } from "@/lib/handoff";
 
 /** The engine's ids in the words the desk uses. */
@@ -96,18 +96,6 @@ export const LIMITED_BY: Record<string, string> = {
   min_qty: "the smallest order this instrument allows",
   instrument: "the list of allowed instruments",
 };
-
-const IANA: Record<Zone, string> = {
-  utc: "UTC",
-  new_york: "America/New_York",
-  chicago: "America/Chicago",
-  london: "Europe/London",
-  tokyo: "Asia/Tokyo",
-  sydney: "Australia/Sydney",
-  // Broker server time is New York time plus seven hours; New York is the clock people know.
-  broker_ny_close: "America/New_York",
-};
-export const marketZone = (i: Instrument) => IANA[i.hours.zone];
 
 export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 

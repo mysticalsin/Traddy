@@ -7,6 +7,7 @@ import type { Instrument } from "@/api/types/Instrument";
 import type { StrategySpec } from "@/api/types/StrategySpec";
 import { type CrosshairInfo, type Overlays, PriceChart, type PriceChartHandle } from "@/charts";
 import { Button, errorText, IconButton, ProvenanceTag, Select, SkeletonLines, StatusWord, Tabs } from "@/kit";
+import { formatDate } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
 import { useHotkeys } from "@/lib/hotkeys";
 import s from "./Fires.module.css";
@@ -19,6 +20,8 @@ import { Empty, Failed } from "./States";
 /** Bars asked for at once. Enough to scroll through, small enough to answer at once. */
 const WINDOW = 3000;
 const DAY = 86_400_000;
+/** The engine lists every signal up to this many, and beyond that the newest ones. */
+const MOST_LISTED = 5000;
 export type Lower = "result" | "why";
 
 export function Fires({
@@ -204,7 +207,11 @@ export function Fires({
     ) : n === 0 ? (
       <StatusWord size="md" word="Never fires" reason={`Not once in ${days} days. Click a bar where you expected a trade to see what stopped it.`} />
     ) : (
-      <StatusWord size="md" word={n === 1 ? "Fires once" : `Fires ${n.toLocaleString("en-US")} times`} reason={`In ${days} days: ${long} long, ${n - long} short.`} />
+      <StatusWord
+        size="md"
+        word={n === 1 ? "Fires once" : `Fires ${n < MOST_LISTED ? "" : "at least "}${n.toLocaleString("en-US")} times`}
+        reason={`${n < MOST_LISTED ? `In ${days} days` : `The newest ${n.toLocaleString("en-US")} are marked, from ${formatDate(list[0]!.at, zone)} on`}: ${long.toLocaleString("en-US")} long, ${(n - long).toLocaleString("en-US")} short.`}
+      />
     );
 
   return (
@@ -254,7 +261,7 @@ export function Fires({
         />
         <span className={s.signalNav}>
           <IconButton size="sm" label="Previous signal" shortcut="[" icon={<CaretLeft size={14} />} disabled={n === 0 || current === 0} onClick={() => stepSignal(-1)} />
-          <span className="num">{n > 0 && (errors > 0 || runs.signals.updating) ? `${n.toLocaleString("en-US")} before this edit` : n === 0 ? "No signals" : current >= 0 ? `${current + 1} of ${n}` : n === 1 ? "1 signal" : `${n.toLocaleString("en-US")} signals`}</span>
+          <span className="num">{n > 0 && (errors > 0 || runs.signals.updating) ? `${n.toLocaleString("en-US")} before this edit` : n === 0 ? "No signals" : current >= 0 ? `${(current + 1).toLocaleString("en-US")} of ${n.toLocaleString("en-US")}` : n === 1 ? "1 signal" : `${n.toLocaleString("en-US")} signals`}</span>
           <IconButton size="sm" label="Next signal" shortcut="]" icon={<CaretRight size={14} />} disabled={n === 0 || current === n - 1} onClick={() => stepSignal(1)} />
         </span>
         <span className={s.caveat}>Not evidence: this data has been looked at</span>

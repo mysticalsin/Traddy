@@ -12,11 +12,56 @@ const subscribe = (f: () => void) => {
   return () => void listeners.delete(f);
 };
 
-/** Re-asks every query on screen. `useAction` does this by itself. */
-export function refreshAll(): void {
+const askAgain = () => {
   generation += 1;
   listeners.forEach((f) => f());
+};
+
+/* Two pages may show the same session. A change made in one is told to the others, which would otherwise go on
+   showing a position that is closed. A page that is out of sight asks once it is looked at again. */
+const pages = typeof document === "undefined" || typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("traddy");
+if (pages) {
+  let missed = false;
+  const look = () => {
+    if (!missed || document.hidden) return;
+    missed = false;
+    askAgain();
+  };
+  pages.onmessage = () => {
+    missed = true;
+    look();
+  };
+  document.addEventListener("visibilitychange", look);
 }
+
+/** Re-asks every query on screen, here and in every other open page. `useAction` does this by itself. */
+export function refreshAll(): void {
+  askAgain();
+  pages?.postMessage(null);
+}
+
+let away = false;
+let returns = 0;
+/** Follows whether the engine answers. What is on screen when it comes back is from before it went, so all of it is asked again. */
+function heard(error?: RpcError): void {
+  if (error?.code === "offline") away = true;
+  else if (away) {
+    away = false;
+    returns += 1;
+    askAgain();
+  }
+}
+
+let unanswered = 0;
+/** Counts what is on screen without its first answer. The shell waits for it, a moment, before it shows a place. */
+export function useUnanswered(waiting: boolean): void {
+  useEffect(() => {
+    if (!waiting) return;
+    unanswered += 1;
+    return () => void (unanswered -= 1);
+  }, [waiting]);
+}
+export const anyUnanswered = () => unanswered > 0;
 
 export interface Query<T> {
   data: T | undefined;
@@ -43,7 +88,7 @@ const asError = (e: unknown) =>
 export function useQuery<M extends Method>(method: M, params: RpcMap[M]["params"], options: QueryOptions = {}): Query<RpcMap[M]["result"]> {
   type T = RpcMap[M]["result"];
   const { enabled = true, every, live = true } = options;
-  const gen = useSyncExternalStore(subscribe, () => (live ? generation : 0));
+  const gen = useSyncExternalStore(subscribe, () => (live ? generation : returns));
   const [manual, setManual] = useState(0);
   const [state, setState] = useState<{ key: string; data?: T; error?: RpcError; fetching: boolean }>({ key: "", fetching: false });
   const body = JSON.stringify(params);
@@ -55,8 +100,15 @@ export function useQuery<M extends Method>(method: M, params: RpcMap[M]["params"
     const ticket = ++latest.current;
     setState((s) => (s.key === key ? { ...s, fetching: true } : { key, fetching: true }));
     rpc(method, JSON.parse(body) as RpcMap[M]["params"]).then(
-      (data) => ticket === latest.current && setState({ key, data, fetching: false }),
-      (e: unknown) => ticket === latest.current && setState((s) => ({ key, data: s.key === key ? s.data : undefined, error: asError(e), fetching: false })),
+      (data) => {
+        if (ticket === latest.current) setState({ key, data, fetching: false });
+        heard();
+      },
+      (e: unknown) => {
+        const error = asError(e);
+        if (ticket === latest.current) setState((s) => ({ key, data: s.key === key ? s.data : undefined, error, fetching: false }));
+        heard(error);
+      },
     );
   }, [method, body, key, enabled, gen, manual]);
 
@@ -70,10 +122,12 @@ export function useQuery<M extends Method>(method: M, params: RpcMap[M]["params"
 
   const refetch = useCallback(() => setManual((n) => n + 1), []);
   const current = state.key === key;
+  const loading = enabled && (!current || (state.data === undefined && state.error === undefined));
+  useUnanswered(loading);
   return {
     data: current ? state.data : undefined,
     error: current ? state.error : undefined,
-    loading: enabled && (!current || (state.data === undefined && state.error === undefined)),
+    loading,
     fetching: current && state.fetching,
     refetch,
   };

@@ -1,12 +1,11 @@
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { type AuditEvent, rpc, RpcError, useAction, useQuery } from "@/api";
-import { Button, CodeBlock, type Column, DataTable, EmptyState, KeyValue, Panel, panelState, SearchInput, Select } from "@/kit";
+import { Button, CodeBlock, type Column, DataTable, EmptyState, ExportDialog, KeyValue, Panel, panelState, SearchInput, Select } from "@/kit";
 import { formatDate, formatDateTime, formatQuantity, formatTime } from "@/lib/format";
 import { useMedia } from "@/lib/hooks";
 import { useDisplayZone } from "@/shell/status";
 import { Failure, Lead, why } from "./parts";
 import s from "./preferences.module.css";
-import { SaveDialog } from "./SaveDialog";
 
 const PAGE = 200;
 const WHO = { person: "You", tool: "A tool" } as const;
@@ -219,7 +218,7 @@ export function Audit({ startKind = "all" }: { startKind?: string }) {
         </div>
       </div>
       {file.text !== undefined && (
-        <SaveDialog onClose={() => setFile({ busy: false })} title={`Export ${formatQuantity(file.count)} audit entries`} filename="traddy-audit.jsonl" mime="application/x-ndjson" text={file.text} />
+        <ExportDialog open onClose={() => setFile({ busy: false })} title={`Export ${formatQuantity(file.count)} audit entries`} filename="traddy-audit.jsonl" mime="application/x-ndjson" text={file.text} />
       )}
     </>
   );

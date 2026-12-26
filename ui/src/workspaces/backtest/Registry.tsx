@@ -79,8 +79,8 @@ export function Registry({
     const toggle = (id: string, on: boolean) => setPicked(on ? [...picked, id].slice(-2) : picked.filter((x) => x !== id));
     return [
       { key: "pick", header: "Pick", width: 52, grow: 0, cell: (x) => <Checkbox label={<span className="visually-hidden">{`Compare ${x.name}`}</span>} checked={picked.includes(x.id)} onChange={(on) => toggle(x.id, on)} /> },
-      { key: "name", header: "Experiment", width: 192, grow: 3, cell: (x) => x.name, value: (x) => x.name },
-      { key: "strategy", header: "Strategy", width: 140, grow: 2, cell: (x) => x.strategy_name, value: (x) => x.strategy_name },
+      { key: "name", header: "Experiment", width: 168, grow: 2, cell: (x) => x.name, value: (x) => x.name },
+      { key: "strategy", header: "Strategy", width: 176, grow: 2, cell: (x) => x.strategy_name, value: (x) => x.strategy_name },
       {
         key: "market",
         header: "Market",
@@ -97,7 +97,7 @@ export function Registry({
       {
         key: "verdict",
         header: "Verdict",
-        width: 108,
+        width: 116,
         grow: 0,
         cell: (x) => {
           const p = runs.get(x.id)?.experiment?.progress;
@@ -110,7 +110,7 @@ export function Registry({
         },
         value: (x) => rowVerdict(x).word,
       },
-      { key: "interval", header: "Out of sample, 95%", width: 132, grow: 1, cell: (x) => <IntervalBar estimate={x.status === "done" ? x.expectancy_r : null} scale={scale} /> },
+      { key: "interval", header: "Out of sample, 95%", width: 128, grow: 1, cell: (x) => <IntervalBar estimate={x.status === "done" ? x.expectancy_r : null} scale={scale} /> },
       { key: "r", header: "R", numeric: true, width: 68, cell: (x) => <span className={cx((x.expectancy_r?.value ?? 0) < 0 && s.loss)}>{formatR(x.expectancy_r?.value)}</span>, value: (x) => x.expectancy_r?.value ?? null },
       { key: "n", header: "n", numeric: true, width: 52, cell: (x) => (x.status === "done" ? x.n.toLocaleString("en-US") : MISSING), value: (x) => x.n },
       { key: "net", header: "Net", numeric: true, width: 80, cell: (x) => (x.status === "done" ? <span className={cx(x.net_micros < 0 && s.loss)}>{formatMoney(x.net_micros, { decimals: 0 })}</span> : MISSING), value: (x) => x.net_micros },

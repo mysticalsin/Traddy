@@ -1,6 +1,6 @@
 # Reuse decisions
 
-Checked on 2026-12-25. `REPO_SCORECARD.csv` holds 102 candidates: 97 scored, 1 vetoed without a score (TradeNote) and 4 not evaluated. `THIRD_PARTY.md` lists what is installed.
+Checked on 2026-12-25, and compared with the finished code a day later. `REPO_SCORECARD.csv` holds 102 candidates: 97 scored, 1 vetoed without a score (TradeNote) and 4 not evaluated. `THIRD_PARTY.md` lists what is installed.
 
 ## How to read the scores
 
@@ -16,22 +16,22 @@ The Rust standard library comes first. A package comes in only when our own vers
 
 | Part | Choice | Why | Runner-up |
 |---|---|---|---|
-| Shared types | serde, serde_json, ts-rs | One definition in Rust, with the TypeScript generated from it | Types written by hand twice |
-| Storage | rusqlite | One local file, transactions, full-text search, no server | sqlx; duckdb for very large imports |
+| Shared types | serde, serde_json; ts-rs in tests only | One definition in Rust, with the TypeScript generated from it | Types written by hand twice |
+| Storage | rusqlite, which brings SQLite | One local file, transactions, no server. Searching text is our own code | sqlx; duckdb for very large imports |
 | Local server | axum, tokio | Small, well maintained, made to work together | A hand-written HTTP server |
-| Hashing | sha2 | Audit chain and file fingerprints | None considered |
+| Maths | libm | Logarithms and powers that give the same bits on every computer. Added after the study, so it has no score | The computer's own maths library, whose last digit differs |
 | Interface | React, Vite, TypeScript | The team's chosen stack, current releases, small runtime dependency set | None considered |
 | Charts | lightweight-charts | Candles, panes and custom overlays with one small dependency | klinecharts |
 | Icons, type | Phosphor icons, Archivo | One icon family, one bundled variable font, no font service at run time | None considered |
-| Tests | vitest, Playwright | Development only | None considered |
+| Tests | vitest; Playwright, installed by whoever runs the browser checks | Development only | None considered |
 
-When this was written the Cargo files declared only serde, serde_json and ts-rs. rusqlite, axum, tokio and sha2 are the selected choices for storage, server and hashing, not yet dependencies.
+sha2 was chosen in the study for hashing and is not used. SHA-256 is about a hundred lines in `crates/domain/src/hash.rs`, checked against the published examples.
 
 The simulator, wave rules, risk checks and replay are Traddy's own code. They must run bar by bar, refuse to act when a fact is missing, and contain no order path. The nearest candidates, nautilus_trader and barter, are much larger frameworks; both are worth reading for design.
 
 ## What was rejected
 
-**Licence.** The repository is public and its crates declare MIT. GPL and AGPL packages are therefore vetoed: backtrader, backtesting, freqtrade, lumibot, octobot, fastquant, beancount and TradeNote. The LGPL nautilus-backtest crate is vetoed because it would be linked into the binary. vectorbt and lib-pybroker add a Commons Clause, which restricts selling and is not open source. Highcharts is proprietary.
+**Licence.** The repository is public and no licence has been chosen for it, so all rights are reserved. A GPL or AGPL package would make that choice for us. Such packages are therefore vetoed: backtrader, backtesting, freqtrade, lumibot, octobot, fastquant, beancount and TradeNote. The LGPL nautilus-backtest crate is vetoed because it would be linked into the binary. vectorbt and lib-pybroker add a Commons Clause, which restricts selling and is not open source. Highcharts is proprietary.
 
 **A Python runtime.** Most trading and quantitative libraries need Python and many packages. That is a heavy install for a local desktop tool and puts decisions in a second language. empyrical-reloaded, TA-Lib and statsmodels remain useful outside the app to check our formulas.
 

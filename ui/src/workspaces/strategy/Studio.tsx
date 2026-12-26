@@ -16,7 +16,7 @@ import { useDisplayZone } from "@/shell/status";
 import { placeOf, StudioContext, type Studio as StudioValue } from "./context";
 import { Document } from "./Document";
 import docCss from "./Document.module.css";
-import { asNew, type Draft, dropDraft, NEW, useDraft } from "./draft";
+import { asNew, type Draft, dropDraft, NEW, storedDraft, useDraft } from "./draft";
 import { Fires, type Lower } from "./Fires";
 import { useHeld, usePaced, useWords } from "./live";
 import { Pine } from "./Pine";
@@ -25,10 +25,10 @@ import s from "./Studio.module.css";
 import { each, kidsOf, opOf, parentOf } from "./tree";
 import { STATUS } from "./vocabulary";
 import { StatusDialog, Versions } from "./Versions";
-import { Empty, Failed } from "./States";
+import { Empty, Failed, ReplaceUnsaved } from "./States";
 
 type Side = "fires" | "versions" | "pine";
-type Asking = { status: "frozen" | "retired"; of: StrategySpec } | "discard" | "delete" | null;
+type Asking = { status: "frozen" | "retired"; of: StrategySpec } | "duplicate" | "discard" | "delete" | null;
 
 /** One strategy: its text on the left, what the text does on the right. */
 export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: { saved: StrategySpec | null; initial: Draft; datasetId?: string; onClose: () => void; onOpen: (saved: StrategySpec | null, initial: Draft) => void }) {
@@ -113,7 +113,7 @@ export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: {
     const ready = dirty ? await keep() : saved;
     if (ready) openWith("backtest", { tab: "experiments", strategyId: ready.id, datasetId: dataset?.id });
   };
-  const copy = () => onOpen(null, { spec: { ...asNew(live, `${spec.name || "Strategy"}, copy`), parent: saved ? `${saved.id}@${saved.version}` : null }, off: [] });
+  const duplicate = () => onOpen(null, { spec: { ...asNew(live, `${spec.name || "Strategy"}, copy`), parent: saved ? `${saved.id}@${saved.version}` : null }, off: [] });
 
   const busyDialog = asking !== null;
   useHotkeys(
@@ -142,7 +142,7 @@ export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: {
   );
 
   const more: MenuItem[] = [
-    { label: "Duplicate as a new strategy", onSelect: copy },
+    { label: "Duplicate as a new strategy", onSelect: () => (storedDraft(NEW) ? setAsking("duplicate") : duplicate()) },
     ...(saved?.status === "draft" ? [{ label: `Freeze version ${saved.version}`, onSelect: () => setAsking({ status: "frozen" as const, of: saved }) }] : []),
     ...(saved && saved.status !== "retired" ? [{ label: `Retire version ${saved.version}`, onSelect: () => setAsking({ status: "retired" as const, of: saved }) }] : []),
     "divider",
@@ -279,6 +279,7 @@ export function Studio({ saved: opened, initial, datasetId, onClose, onOpen }: {
           }}
         />
       )}
+      <ReplaceUnsaved open={asking === "duplicate"} onClose={() => setAsking(null)} onConfirm={duplicate} />
       <ConfirmDialog
         open={asking === "discard"}
         onClose={() => setAsking(null)}

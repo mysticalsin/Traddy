@@ -2,7 +2,7 @@
 
 What Traddy contains that others made. Written on 2026-12-26 from `cargo tree`, `cargo metadata` and the installed npm packages. Versions and licences are what each package declares about itself.
 
-Every licence in the two "shipped" lists allows use, change and redistribution, also in a closed program, as long as its text and copyright notice travel along. None of them asks for Traddy's own source. The same two lists are shown in the program under Preferences, About; a test compares them (`ui/src/workspaces/preferences/preferences.test.ts`).
+Every licence in the two "shipped" lists allows use, change and redistribution, also in a closed program, as long as its text and copyright notice travel along. They do: `scripts/licences.mjs` writes the texts to `ui/public/licences.txt`, every build carries that file, and Preferences, About links to it. None of them asks for Traddy's own source. The same two lists are shown in the program under Preferences, About; a test compares them (`ui/src/workspaces/preferences/preferences.test.ts`).
 
 To see the lists again after a change: `cargo tree -p traddy -e normal,no-proc-macro` and, in `ui`, `npm ls --omit=dev --all`.
 

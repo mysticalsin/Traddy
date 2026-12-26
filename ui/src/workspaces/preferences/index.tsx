@@ -10,7 +10,7 @@ import { Audit } from "./Audit";
 import { DataBackup } from "./DataBackup";
 import { Display } from "./Display";
 import { useDraftKeys } from "./draft";
-import { Limits } from "./Limits";
+import { Limits } from "./RiskLimits";
 import { missingLimits } from "./limits";
 import { Models } from "./Models";
 import { Paper } from "./Paper";

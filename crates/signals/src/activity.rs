@@ -60,7 +60,7 @@ impl Activity {
         }
         let slot = (((b.t - day_start) / (15 * MINUTE)).max(0) as usize).min(self.by_slot.len() - 1);
         let (avg, n) = &mut self.by_slot[slot];
-        self.volume_ratio = (b.v > 0 && *n >= 3 && *avg > 0.0).then(|| b.v as f64 / *avg);
+        self.volume_ratio = (b.v > 0 && *n >= 3 && *avg > 0.0).then_some(b.v as f64 / *avg);
         if b.v > 0 {
             *n = (*n + 1).min(DAYS as u32);
             *avg += (b.v as f64 - *avg) / *n as f64;

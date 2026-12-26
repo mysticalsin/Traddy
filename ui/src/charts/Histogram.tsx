@@ -8,7 +8,7 @@ export interface HistogramProps extends ChartProps {
   bins?: number;
   format?: (v: number) => string;
   /** Vertical marks, such as the mean or a percentile. */
-  marks?: { value: number; label: string }[];
+  marks?: { value: number; label: string; /** Said instead of the label and the value. */ text?: string }[];
   /** Hatch bins that lie below zero, for results. Default true. */
   lossBelowZero?: boolean;
 }
@@ -89,7 +89,7 @@ export function Histogram(p: HistogramProps) {
             {xt.map((v) => <text key={v} x={X(v)} y={height - 5} textAnchor="middle">{fmt(v)}</text>)}
             {marks.map((m, i) => {
               const x = X(m.value);
-              const text = `${m.label} ${p.format ? fmt(m.value) : fmtNum(m.value, digits + 1)}`;
+              const text = m.text ?? `${m.label} ${p.format ? fmt(m.value) : fmtNum(m.value, digits + 1)}`;
               const end = x + text.length * 6 > w;
               return (
                 <g key={i}>

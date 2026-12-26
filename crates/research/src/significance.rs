@@ -143,7 +143,7 @@ pub fn sharpe(rs: &[f64]) -> Option<f64> {
     let n = rs.len() as f64;
     let m = rs.iter().sum::<f64>() / n;
     let sd = (rs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
-    (sd > 1e-12).then(|| m / sd)
+    (sd > 1e-12).then_some(m / sd)
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ server=$!
 trap 'kill "$server" 2>/dev/null || true; rm -rf "$data"' EXIT
 
 ask() {
-  curl -sS --fail -H 'content-type: application/json' -H 'x-traddy: 1' -d "{\"method\":\"$1\",\"params\":${2:-{\}}}" "http://127.0.0.1:$port/api/rpc"
+  curl -sS --fail -H 'content-type: application/json' -H 'x-traddy: 1' -d "{\"method\":\"$1\",\"params\":{}}" "http://127.0.0.1:$port/api/rpc"
 }
 want() { # want <what it proves> <text that must be in the answer> <answer>
   case "$3" in

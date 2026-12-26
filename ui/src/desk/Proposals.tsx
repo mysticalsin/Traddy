@@ -8,7 +8,7 @@ import { calm } from "./calm";
 import s from "./Proposals.module.css";
 import { RiskChecks } from "./RiskChecks";
 import type { Desk } from "./types";
-import { marketZone, openCard, PROPOSAL } from "./words";
+import { openCard, PROPOSAL } from "./words";
 
 const VERDICT: Record<JudgeOutcome, string> = { proceed: "Proceed", wait: "Wait", reject: "Reject" };
 
@@ -31,7 +31,7 @@ export const Proposals = calm(function Proposals({ desk }: { desk: Desk }) {
       {waiting.length === 0 && !blocked && (
         <p className={s.none}>No proposal is waiting. One appears when a wave is confirmed and nothing mandatory speaks against it.</p>
       )}
-      {earlier.length > 0 && <Earlier list={earlier} instrument={view.instrument} />}
+      {earlier.length > 0 && <Earlier list={earlier} instrument={view.instrument} zone={desk.zone} />}
     </div>
   );
 });
@@ -42,7 +42,7 @@ function Card({ p, desk, instrument: i, currency, meta }: { p: Proposal; desk: D
   const [sent, setSent] = useState<"approve" | "reject" | null>(null);
   const money = (v: number) => formatMoney(v, { currency });
   const price = (v: number) => formatPrice(v, i.price_decimals);
-  const zone = marketZone(i);
+  const { zone } = desk;
   const open = p.status === "pending" && !desk.readOnly;
   const decide = async (approve: boolean) => {
     if (!approve && reason.trim() === "") return setNeedsReason(true);
@@ -170,8 +170,7 @@ function Ladder({ p, price }: { p: Proposal; price: (v: number) => string }) {
   );
 }
 
-const Earlier = memo(function Earlier({ list, instrument }: { list: Proposal[]; instrument: Instrument }) {
-  const zone = marketZone(instrument);
+const Earlier = memo(function Earlier({ list, instrument, zone }: { list: Proposal[]; instrument: Instrument; zone: string }) {
   return (
     <details className={s.earlier}>
       <summary>

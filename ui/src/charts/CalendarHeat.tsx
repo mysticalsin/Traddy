@@ -70,7 +70,7 @@ export function CalendarHeat(p: CalendarHeatProps) {
           {Array.from({ length: lead }, (_, i) => <div key={`x${i}`} />)}
           {Array.from({ length: count }, (_, i) => i + 1).map((d) => {
             const r = by.get(iso(d));
-            const say = `${long(d)}: ${r ? `${fmt(r.value)}${r.count != null ? `, ${r.count} trades` : ""}` : "no trades"}`;
+            const say = `${long(d)}: ${r ? `${fmt(r.value)}${r.count != null ? `, ${r.count} ${r.count === 1 ? "trade" : "trades"}` : ""}` : "no trades"}`;
             return (
               <button
                 key={d} type="button" data-day={d} className={css.day} data-selected={selected === iso(d)} aria-label={say} aria-pressed={selected === iso(d)}

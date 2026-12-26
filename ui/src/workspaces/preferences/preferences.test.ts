@@ -143,6 +143,11 @@ describe("lists that must match the rest of the repository", () => {
     const lock = source("Cargo.lock");
     for (const p of ENGINE_PARTS) if (p.name !== "SQLite") expect(lock).toContain(`name = "${p.name}"\nversion = "${p.version}"`);
   });
+  it("carries the licence text of every part, which scripts/licences.mjs collects", () => {
+    const texts = readFileSync("public/licences.txt", "utf8");
+    for (const p of [...INTERFACE_PARTS, ...ENGINE_PARTS]) expect(texts).toContain(`${p.name} ${p.version} (${p.licence}) ${p.link}\n`);
+    expect(texts.length).toBeGreaterThan(50_000);
+  });
   it("shows the same parts and licences as THIRD_PARTY.md, which is written from cargo and npm", () => {
     const section = (title: string) => source("docs/research/THIRD_PARTY.md").split(`## ${title}\n`)[1]!.split(/\n## |\nA program built/)[0]!;
     const listed = (title: string) => [...section(title).matchAll(/^\| (\S+) \| ([\d.]+) \| ([^|]+) \|/gm)].map((m) => [m[1], m[2], m[3]!.replace("/Apache", " OR Apache")]);

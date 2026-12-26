@@ -218,6 +218,10 @@
 .main:focus-visible {
   outline: none;
 }
+/* Not "visibility", so a dialog that opens with the place can take the focus. */
+.arriving {
+  opacity: 0;
+}
 .loading {
   max-width: 560px;
   padding: var(--sp-5) var(--sp-4);

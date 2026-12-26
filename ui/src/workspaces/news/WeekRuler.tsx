@@ -43,7 +43,7 @@ export function WeekRuler({
           >
             <span className={s.rulerName}>
               {name.weekday} <b className="num">{name.day}</b>
-              {current && <i>today</i>}
+              {current && <i> today</i>}
             </span>
             <span className={s.lane}>
               {mine.map((e, k) => {

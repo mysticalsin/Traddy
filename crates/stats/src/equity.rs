@@ -80,7 +80,7 @@ pub fn drawdown(points: &[EquityPoint], starting_balance_micros: i64) -> (i64, f
             }
         }
     }
-    (worst, worst_pct, (total > 0).then(|| under as f64 / total as f64 * 100.0))
+    (worst, worst_pct, (total > 0).then_some(under as f64 / total as f64 * 100.0))
 }
 
 /// Trading date as days since 1970. The markets here are closed from Friday 17:00 New York, so an instant that

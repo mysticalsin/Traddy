@@ -156,7 +156,7 @@ pub fn gate(experiment: &Experiment, forward_trades: u32) -> PromotionGate {
         "Reproduced with an identical result",
         e.reproduction.as_ref(),
         |r| (r.equal && e.result_hash.as_ref() == Some(&r.first_hash), if r.equal { "The second run gave the same hash.".into() } else { "The second run gave a different hash.".into() }),
-        "It has not been run a second time.",
+        if h.sealed { "It has not been run a second time." } else { "It has not been run a second time since the holdout was opened." },
     ));
     checks.push(check(
         FORWARD,

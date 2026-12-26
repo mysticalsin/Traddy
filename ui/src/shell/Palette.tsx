@@ -4,6 +4,7 @@ import { Kbd } from "@/kit";
 import { BareDialog } from "@/kit/overlays/Dialog";
 import { cx } from "@/lib/cx";
 import { fuzzyScore } from "@/lib/fuzzy";
+import { useHotkeyList } from "@/lib/hotkeys";
 import { type Command, useCommandSets } from "./commands";
 import s from "./Palette.module.css";
 
@@ -28,6 +29,7 @@ function search(entries: readonly Entry[], query: string): Entry[] {
 
 function PaletteBody({ onClose }: { onClose: () => void }) {
   const sets = useCommandSets();
+  const keys = useHotkeyList();
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const deferred = useDeferredValue(query);
@@ -104,7 +106,8 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
               <span className={s.icon}>{h.icon}</span>
               <span className={s.label}>{h.label}</span>
               {h.hint && <span className={s.hint}>{h.hint}</span>}
-              {h.combo && <Kbd combo={h.combo} />}
+              {/* The open place may use the key of another place for itself. */}
+              {h.combo && (h.group !== "Places" || keys.findLast((k) => k.combo === h.combo)?.group === "Places") && <Kbd combo={h.combo} />}
             </div>
           </div>
         ))}

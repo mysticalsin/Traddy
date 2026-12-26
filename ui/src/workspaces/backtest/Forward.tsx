@@ -3,7 +3,7 @@ import { Eye } from "@phosphor-icons/react/Eye";
 import { EyeSlash } from "@phosphor-icons/react/EyeSlash";
 import { useMemo, useState } from "react";
 import { type ForwardAlert, type ForwardReport, type Instrument, type StrategySpec, useAction, useQuery } from "@/api";
-import { Button, CodeBlock, type Column, ConfirmDialog, CopyButton, DataTable, EmptyState, errorText, Field, IconButton, KeyValue, Panel, panelState, Panels, ProvenanceTag, Segmented, Select, StatusWord, TextInput, toast } from "@/kit";
+import { Button, CodeBlock, type Column, ConfirmDialog, CopyButton, DataTable, EmptyState, errorText, Field, IconButton, KeyValue, Panel, panelState, Panels, ProvenanceTag, Segmented, Select, StatusWord, TextArea, TextInput, toast } from "@/kit";
 import { useCommands } from "@/shell/commands";
 import { useDisplayZone } from "@/shell/status";
 import { cx } from "@/lib/cx";
@@ -104,7 +104,10 @@ export function Forward({ instruments }: { instruments: readonly Instrument[] })
             initialSort={{ key: "arrived", dir: "desc" }}
             empty={
               kind === "all" ? (
-                <EmptyState title="The ledger is empty" reason="Follow the steps to connect a TradingView alert. Every message that reaches Traddy is written here, the broken ones too." />
+                <EmptyState
+                  title="The ledger is empty"
+                  reason={d.endpoint ? "Follow the steps to connect a TradingView alert. Every message that reaches Traddy is written here, the broken ones too." : "It stays empty in this copy, because alerts can only reach the Traddy server on your own computer."}
+                />
               ) : (
                 <EmptyState title={`No ${WORD[kind].toLowerCase()} alert`} reason={`${MEANING[kind]}. None so far.`} action={<Button onClick={() => setKind("all")}>Show all alerts</Button>} />
               )
@@ -143,6 +146,8 @@ function fill(template: string, with_: { strategy: StrategySpec | undefined; ins
 
 function Connect({ d, instruments }: { d: ForwardReport; instruments: readonly Instrument[] }) {
   const rotate = useAction("forward.rotate_secret");
+  const write = useAction("forward.ingest");
+  const [pasted, setPasted] = useState("");
   const [asking, setAsking] = useState(false);
   const [shown, setShown] = useState(false);
   const [host, setHost] = useStored("backtest.publicAddress", "");
@@ -160,6 +165,12 @@ function Connect({ d, instruments }: { d: ForwardReport; instruments: readonly I
   const full = path && base && !wrong ? `${base}${path}` : null;
   // The last part of the path is the secret.
   const hide = (text: string) => (shown ? text : text.replace(/[^/=]+$/, "••••••••"));
+  const bringIn = async () => {
+    const a = await write.run({ secret: path?.split("/").pop() ?? "", body: pasted });
+    if (!a) return;
+    setPasted("");
+    toast(`${wordOf(a.status)}. ${a.reason}`, a.status === "accepted" ? "done" : "warn");
+  };
   useCommands("Forward test", path ? [{ id: "rotate", label: "Replace the alert secret", run: () => setAsking(true) }] : []);
   return (
     <Panel title="Connect TradingView">
@@ -208,6 +219,19 @@ function Connect({ d, instruments }: { d: ForwardReport; instruments: readonly I
             </div>
             <CodeBlock title="Alert message" code={message} />
             <p className={s.note}>{strategy && instrumentId ? "" : "The words in capitals are blanks. Choose a strategy and a market to fill them. "}TradingView fills in the words in double braces. Long and short need an alert each. Set the alert to trigger once per bar close, so it cannot fire on a candle that is still moving.</p>
+          </li>
+          <li>
+            <h3>Or bring a message in by hand</h3>
+            <p className={s.note}>Without a public address, paste the message of an alert here as soon as it fires. It is judged like any other, so one that comes too late counts as stale.</p>
+            <TextArea code label="Message of the alert" rows={4} value={pasted} onChange={setPasted} />
+            <Button busy={write.busy} disabled={!pasted.trim()} onClick={() => void bringIn()}>
+              Write it into the ledger
+            </Button>
+            {write.error && (
+              <p className={s.error} role="alert">
+                {errorText(write.error)}
+              </p>
+            )}
           </li>
           <li>
             <h3>If the secret gets out</h3>

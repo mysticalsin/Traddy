@@ -206,6 +206,11 @@ fn a_file_that_is_written_anew_each_time_is_followed() {
     assert_eq!((f.last_bar, b.t.len()), (Some(T0 + 2 * MINUTE), 603));
     assert_eq!(b.c[600..], [2_004.1; 3], "the last version of each bar counts");
     assert_eq!(f.message, "The live file is up to date.");
+    // A file that reaches further back adds nothing before the first bar, and is not taken for a changed past.
+    t.file.0.lock().unwrap().text = "time,open,high,low,close,volume\n".to_string() + &(-700..=2).map(|n| row(n, settled(n))).collect::<String>();
+    let f = t.at(3, 20);
+    assert_eq!(t.bars(&d).t.len(), 603);
+    assert!(f.message.contains("bars from before the first one used here") && !f.message.contains("changed after"), "{}", f.message);
 }
 
 #[test]

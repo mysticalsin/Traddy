@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { type Backup, type RestoreResult, type SampleLoaded, useAction, useQuery } from "@/api";
-import { Button, ConfirmDialog, CopyButton, Dialog, Field, FileDrop, KeyValue, Panel, panelState, ProvenanceTag, TextInput, toast } from "@/kit";
+import { Button, ConfirmDialog, CopyButton, Dialog, ExportDialog, Field, FileDrop, KeyValue, Panel, panelState, ProvenanceTag, TextInput, toast } from "@/kit";
 import { formatBytes, formatDate, formatDateTime, formatQuantity, MISSING, msToZonedInput } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
 import { useDisplayZone } from "@/shell/status";
@@ -8,7 +8,6 @@ import { type BackupSummary, readBackup } from "./backupFile";
 import { dropDrafts } from "./draft";
 import { Failure, Lead } from "./parts";
 import s from "./preferences.module.css";
-import { SaveDialog } from "./SaveDialog";
 
 /** A backup comes back in one request of at most 320 MB, in which every quote takes two characters. */
 const MOST = 256 * 1024 * 1024;
@@ -63,7 +62,7 @@ function BackUp() {
           </Button>
         </div>
       )}
-      {made && open && <SaveDialog onClose={() => setOpen(false)} title={`Backup of ${formatQuantity(made.items)} items`} filename={`traddy-backup-${msToZonedInput(made.created_at, zone).slice(0, 10)}.json`} mime="application/json" text={made.json} />}
+      {made && open && <ExportDialog open onClose={() => setOpen(false)} title={`Backup of ${formatQuantity(made.items)} items`} filename={`traddy-backup-${msToZonedInput(made.created_at, zone).slice(0, 10)}.json`} mime="application/json" text={made.json} />}
     </Panel>
   );
 }

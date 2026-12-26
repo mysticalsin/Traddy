@@ -95,9 +95,12 @@ export interface DraftState {
   discard: () => void;
 }
 
+/** What the editor opens with: the edits left behind on a saved strategy, and otherwise exactly what it was asked to open. */
+export const opening = (key: string, saved: StrategySpec | null, initial: Draft): Draft => (saved && storedDraft(key)) ?? initial;
+
 /** One strategy under edit, with undo, and kept on this device until it is saved. Remount it per strategy. */
 export function useDraft(key: string, saved: StrategySpec | null, initial: Draft): DraftState {
-  const [h, act] = useReducer(history, null, () => fresh(storedDraft(key) ?? initial));
+  const [h, act] = useReducer(history, null, () => fresh(opening(key, saved, initial)));
   const draft = h.now;
   const live = useMemo(() => withoutOff(draft.spec, draft.off), [draft]);
   const dirty = useMemo(() => !saved || contentOf(live) !== contentOf(saved), [live, saved]);

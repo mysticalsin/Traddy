@@ -19,9 +19,12 @@ export function Verdict({ review }: { review: SwarmReview }) {
             <li key={i}>{r}</li>
           ))}
         </ul>
-        <p className={cx(s.tally, "num")}>
-          {v.supporting} for, {v.opposing} against, {plural(v.abstaining, "abstention")}, {plural(v.vetoes, "veto", "vetoes")}
-        </p>
+        {/* A setup that may proceed already has these numbers in its reason. */}
+        {v.outcome !== "proceed" && (
+          <p className={cx(s.tally, "num")}>
+            {v.supporting} for, {v.opposing} against, {plural(v.abstaining, "abstention")}, {plural(v.vetoes, "veto", "vetoes")}
+          </p>
+        )}
       </div>
       <div className={s.dissent}>
         <h3>Strongest dissent</h3>

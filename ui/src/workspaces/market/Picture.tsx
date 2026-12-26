@@ -33,7 +33,7 @@ const levels = (m: MarketState, dec: number): ReadonlyArray<Column<Level>> => [
   { key: "away", header: "Away", numeric: true, width: 64, cell: (l) => (m.price == null ? MISSING : formatPrice(l.price - m.price, dec)), value: (l) => (m.price == null ? null : Math.abs(l.price - m.price)) },
   { key: "label", header: "Level", width: 172, cell: (l) => <span className={s.levelName} title={l.label}>{l.label}</span> },
   { key: "status", header: "Status", width: 62, cell: (l) => <span className={l.status === "broken" ? s.dim : undefined}>{LEVEL_STATUS[l.status]}</span>, value: (l) => l.status },
-  { key: "touches", header: "Hits", numeric: true, width: 52, cell: (l) => l.touches.length, value: (l) => l.touches.length },
+  { key: "touches", header: "Hits", numeric: true, width: 60, cell: (l) => l.touches.length, value: (l) => l.touches.length },
 ];
 
 function facts(m: MarketState, dec: number, zone: string): Array<{ label: string; value: ReactNode }> {

@@ -41,7 +41,7 @@ export function Overview() {
           <EquityChart label="Account equity after each trade" t={equity.t} equity={equity.v} timezone={zone} format={(v) => formatMoney(v * 1e6, { decimals: 0 })} height={280} />
         </Panel>
         <Panel title="How results are spread" footer={mean ? `The dashed line is the average, ${formatR(mean.value)}. Trades without a stop have no R and are not here.` : undefined}>
-          <Histogram label="Trades by result in R" values={results} bins={16} marks={mean ? [{ value: mean.value, label: "Average" }] : []} format={(v) => formatR(v, 1)} height={262} />
+          <Histogram label="Trades by result in R" values={results} bins={16} marks={mean ? [{ value: mean.value, label: "Average", text: `Average ${formatR(mean.value)}` }] : []} format={(v) => formatR(v, 1)} height={262} />
         </Panel>
       </Panels>
       <Diary daily={d.daily} />

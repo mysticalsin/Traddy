@@ -49,6 +49,7 @@ async function server() {
     rmSync(folder, { recursive: true, force: true });
   };
   process.on("exit", stop);
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(1));
   let port;
   const ask = async (body) => {
     const started = performance.now();
@@ -550,5 +551,5 @@ for (const h of hosts) {
   if (h.log().includes("panicked")) trouble("The program panicked", h.name, h.log().split("\n").filter((l) => l.includes("panicked")).slice(0, 5).join("\n"));
 }
 const bad = [...problems.values()].reduce((n, l) => n + l.length, 0);
-console.log(bad ? `${bad} findings in ${problems.size} groups.` : `Nothing wrong in ${METHODS.length} methods.`);
+console.log(bad ? `${bad} findings in ${problems.size} groups.` : `Nothing wrong in ${METHODS.filter((m) => m.startsWith(ONLY)).length} methods.`);
 process.exit(bad ? 1 : 0);

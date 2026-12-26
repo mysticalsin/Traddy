@@ -100,7 +100,7 @@ export function Pine({ spec, blocked, instruments, instrumentId, dirty }: { spec
           <li>In TradingView, open the Pine editor, paste the indicator and choose “Add to chart”. Use a {TF_LABEL[spec.base_tf]} chart of the instrument above.</li>
           <li>Open the script's settings. Paste the secret from the forward test into “Alert secret”, and check that “Send alerts” is on.</li>
           <li>Create an alert. As its condition choose the script, then “Any alert() function call”. The script writes the message itself.</li>
-          <li>Under notifications, enter the web address shown in the forward test. TradingView can only reach a public address. If yours is not public, copy each message into the forward test by hand.</li>
+          <li>Under notifications, enter the web address shown in the forward test. TradingView can only reach a public address. If yours is not public, paste each message into the forward test by hand.</li>
         </ol>
         {dirty && <p className={s.warn}>These scripts include unsaved edits. Save the strategy before you use them, so alerts match a version Traddy knows.</p>}
         <Button size="sm" onClick={() => openWith("backtest", { tab: "forward" })}>

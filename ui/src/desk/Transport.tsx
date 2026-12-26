@@ -106,7 +106,6 @@ export function Transport({ desk }: { desk: Desk }) {
       </span>
       <div className={s.track}>
         <Scrubber desk={desk} zone={zone} />
-        {/* The line keeps its height when empty, so a pause never moves the charts. */}
         <p className={s.why} role="status" title={note}>
           {note}
         </p>

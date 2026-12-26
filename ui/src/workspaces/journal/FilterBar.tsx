@@ -138,16 +138,23 @@ export function FilterBar({ search, extra }: { search: Ref<HTMLInputElement>; ex
   const latest = useRef(setView);
   latest.current = setView;
   const typing = useRef(0);
+  const sent = useRef(view.text);
   // Whatever changes the filter from outside also ends a search that is still waiting, so a cleared text cannot come back.
+  // The bar's own search comes back here too. More may have been typed by then, and that must stay.
   useEffect(() => {
+    if (view.text === sent.current) return;
+    sent.current = view.text;
     window.clearTimeout(typing.current);
     setText(view.text);
-    return () => window.clearTimeout(typing.current);
   }, [view.text]);
+  useEffect(() => () => window.clearTimeout(typing.current), []);
   const type = (next: string) => {
     setText(next);
     window.clearTimeout(typing.current);
-    typing.current = window.setTimeout(() => latest.current({ text: next }), 220);
+    typing.current = window.setTimeout(() => {
+      sent.current = next;
+      latest.current({ text: next });
+    }, 220);
   };
   const known = list.data;
   const filtered = isFiltered(view);

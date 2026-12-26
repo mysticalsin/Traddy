@@ -87,13 +87,16 @@ export function Why({
               </tr>
             </thead>
             <tbody>
-              {(reports[0]?.rules ?? []).map((row, i) => (
-                <tr key={row.rule_id}>
-                  {reports.map((r) => (
-                    <td key={r.direction}>{r.rules[i] && <Cell rule={r.rules[i]} />}</td>
-                  ))}
-                </tr>
-              ))}
+              {(reports[0]?.rules ?? []).map((row, i, all) =>
+                // A group of one rule reads like that rule and says nothing more.
+                all[i + 1]?.label === row.label && all[i + 1]!.depth > row.depth ? null : (
+                  <tr key={row.rule_id}>
+                    {reports.map((r) => (
+                      <td key={r.direction}>{r.rules[i] && <Cell rule={r.rules[i]} />}</td>
+                    ))}
+                  </tr>
+                ),
+              )}
             </tbody>
           </table>
           {seen !== at && !held.updating && <p className={s.note}>The last bar closed by then ended at {formatDateTime(seen, zone)}.</p>}

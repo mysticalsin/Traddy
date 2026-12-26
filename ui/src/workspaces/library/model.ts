@@ -39,7 +39,7 @@ export const waiting = (g: Groups) => g.required.filter((c) => !isApproved(c));
 const SETTLES: Record<string, string> = {
   "icc.swing": "Which highs and lows count as structure",
   "icc.indication": "When a wave may begin",
-  "icc.correction": "How far a pullback must go, and may go",
+  "icc.correction": "How far a pullback must and may go",
   "icc.continuation": "Which close confirms the wave",
   "icc.invalidation": "When the wave is over",
   "icc.expiry": "How long the wave may take",

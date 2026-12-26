@@ -70,6 +70,9 @@
   font-size: var(--fs-12);
 }
 @container desk-chart (max-width: 460px) {
+  .bar {
+    gap: var(--sp-1);
+  }
   .word {
     display: none;
   }

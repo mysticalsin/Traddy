@@ -165,7 +165,7 @@ impl TfState {
         let from = end.checked_sub(n as usize)?;
         // Summed as i128 so absurd prices cannot overflow.
         let sum: i128 = self.bars.range(from..end).map(|b| b.c as i128).sum();
-        (n > 0).then(|| sum as f64 / n as f64)
+        (n > 0).then_some(sum as f64 / n as f64)
     }
 
     /// 50 when nothing moved, so a flat market looks neither strong nor weak.

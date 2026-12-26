@@ -363,6 +363,8 @@ fn an_experiment_is_complete_and_repeats_exactly() {
     assert!(a.reproduction.as_ref().unwrap().equal);
     open_holdout(&ctx, &mut a, 6).unwrap();
     assert!(a.reproduction.is_none());
+    // Whoever already repeated the run has to see why that no longer counts.
+    assert!(gate(&a, 0).checks.iter().any(|c| c.id == "reproduced" && c.pass.is_none() && c.detail.contains("since the holdout was opened")));
     reproduce(&ctx, &mut a, 7).unwrap();
     assert!(a.reproduction.as_ref().unwrap().equal);
     assert_eq!(a.holdout.times_opened, 1, "a rerun is not another look");

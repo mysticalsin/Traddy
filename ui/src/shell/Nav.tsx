@@ -3,6 +3,7 @@ import { SidebarSimple } from "@phosphor-icons/react/SidebarSimple";
 import { useState } from "react";
 import { Drawer, IconButton, Tooltip } from "@/kit";
 import { cx } from "@/lib/cx";
+import { useOpensPlace } from "@/lib/hotkeys";
 import { ROUTES } from "@/routes";
 import { ROUTE_ICONS } from "./icons";
 import type { Place } from "./router";
@@ -20,12 +21,17 @@ const DOCK: ReadonlyArray<[Route["id"], string]> = [
 
 function PlaceLink({ route, current, tip, onGo }: { route: Route; current: boolean; tip: boolean; onGo?: () => void }) {
   const Icon = ROUTE_ICONS[route.icon];
+  const works = useOpensPlace(route.key);
   return (
-    <Tooltip text={route.label} shortcut={route.key} side="right" disabled={!tip}>
-      <a href={`#${route.id}`} className={s.place} aria-current={current ? "page" : undefined} aria-label={tip ? route.label : undefined} aria-keyshortcuts={route.key} onClick={onGo}>
+    <Tooltip text={route.label} shortcut={works ? route.key : undefined} side="right" disabled={!tip}>
+      <a href={`#${route.id}`} className={s.place} aria-current={current ? "page" : undefined} aria-label={tip ? route.label : undefined} aria-keyshortcuts={works ? route.key : undefined} onClick={onGo}>
         <Icon weight="light" size={18} aria-hidden />
         <span className={s.placeLabel}>{route.label}</span>
-        <span className={cx(s.placeKey, "num")} aria-hidden>{route.key.toUpperCase()}</span>
+        {works && (
+          <span className={cx(s.placeKey, "num")} aria-hidden>
+            {route.key.toUpperCase()}
+          </span>
+        )}
       </a>
     </Tooltip>
   );

@@ -2,11 +2,12 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@/api";
 import type { ExperimentSummary } from "@/api/types/ExperimentSummary";
 import type { StrategySpec } from "@/api/types/StrategySpec";
-import { Button, type Column, ConfirmDialog, DataTable, errorText, Panel, Panels, panelState, SearchInput, SkeletonLines, Tag, TextArea, Workspace } from "@/kit";
+import { Button, type Column, DataTable, errorText, Panel, Panels, panelState, SearchInput, SkeletonLines, Tag, TextArea, Workspace } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { useCommands } from "@/shell/commands";
+import { ReplaceUnsaved } from "./States";
 import { asNew, blank, type Draft, NEW, storedDraft } from "./draft";
 import s from "./Home.module.css";
 import { STATUS, TF_LABEL } from "./vocabulary";
@@ -34,7 +35,7 @@ export function Home({ onOpen, onDescribe }: { onOpen: (saved: StrategySpec | nu
   const now = useNow(60_000);
   const [query, setQuery] = useState("");
   const [text, setText] = useState("");
-  const [unsaved, setUnsaved] = useState(() => storedDraft(NEW));
+  const [unsaved] = useState(() => storedDraft(NEW));
   const [replace, setReplace] = useState<StrategySpec | null>(null);
 
   // Only one strategy can be unsaved. Starting another would overwrite it, so ask.
@@ -145,22 +146,7 @@ export function Home({ onOpen, onDescribe }: { onOpen: (saved: StrategySpec | nu
           </div>
         )}
       </div>
-      <ConfirmDialog
-        open={replace !== null}
-        onClose={() => setReplace(null)}
-        danger
-        title={`Replace ${unsaved?.spec.name || "the unsaved strategy"}?`}
-        confirmLabel="Replace it"
-        cancelLabel="Keep it"
-        onConfirm={() => {
-          const spec = replace;
-          setReplace(null);
-          setUnsaved(null);
-          if (spec) onOpen(null, { spec, off: [] });
-        }}
-      >
-        <p>It was never saved, and only one unsaved strategy can be kept. Open it and save it first if you want both.</p>
-      </ConfirmDialog>
+      <ReplaceUnsaved open={replace !== null} onClose={() => setReplace(null)} onConfirm={() => replace && onOpen(null, { spec: replace, off: [] })} />
     </Workspace>
   );
 }

@@ -62,6 +62,9 @@ struct State {
     wrong: u32,
     /// Bars that were changed or added after they had been used. The first version stays.
     late: BTreeSet<Ms>,
+    /// The file also holds bars from before the first one that was used.
+    #[serde(default)]
+    older: bool,
 }
 
 /// Reads the stored state once.
@@ -192,10 +195,13 @@ fn add(app: &mut App, ctx: &Ctx, s: &mut State, bars: &[Bar], instrument: &Instr
     };
     app.desks.feed.touched = true;
     let last = data.bars.last().map_or(Ms::MIN, |b| b.t);
+    let first_used = data.bars.first().map_or(Ms::MIN, |b| b.t);
     let mut new = Vec::new();
     for b in bars {
         if b.t > last {
             new.push(*b);
+        } else if b.t < first_used {
+            s.older = true;
         } else if data.bars.binary_search_by_key(&b.t, |x| x.t).ok().and_then(|i| data.bars.get(i)) != Some(b) && s.late.len() < 1_000 {
             s.late.insert(b.t);
         }
@@ -433,6 +439,9 @@ pub(crate) fn status(app: &mut App, ctx: &Ctx) -> ApiResult<FeedStatusView> {
         if n > 0 {
             said += &format!(" {n} {}.", if n == 1 { one } else { many });
         }
+    }
+    if s.older {
+        said += " It also holds bars from before the first one used here. They are left out.";
     }
     match s.restarts {
         0 => {}

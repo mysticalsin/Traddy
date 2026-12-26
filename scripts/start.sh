@@ -66,7 +66,7 @@ older() {
 
 if older ui/node_modules/.package-lock.json ui/package-lock.json; then
   say "Fetching the interface's libraries into this folder..."
-  (cd ui && npm ci --no-audit --no-fund --loglevel=error) || failed "The interface's libraries could not be fetched. This needs the internet once."
+  (cd ui && npm ci --no-audit --no-fund --no-update-notifier --loglevel=error) || failed "The interface's libraries could not be fetched. This needs the internet once."
   touch ui/node_modules/.package-lock.json
 fi
 
