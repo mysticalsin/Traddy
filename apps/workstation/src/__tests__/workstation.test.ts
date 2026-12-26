@@ -5,9 +5,12 @@ import {
   buildSampleTvOhlcvCsv,
   computeFilteredJournalMetrics,
   contrastRatio,
+  deriveUtcSession,
+  formatPrice,
   formatUsdSigned,
   isSampleFixtureSourceLabel,
   parseRfc4180CsvRow,
+  priceDecimalsForSymbol,
   resolveSupervisorEndpoints,
   validateOhlcvCsvPreview,
 } from "../utils/format";
@@ -423,6 +426,65 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(secondary).toContain("revealedFutureBars");
     expect(secondary).toContain("Simulate Path");
     expect(secondary).toContain("Public-Only ACL");
+  });
+
+  it("enforces ONT-14 dynamic instrument precision, UTC session derivation, and zero cross-symbol multi-chart bleed", () => {
+    expect(priceDecimalsForSymbol("XAUUSD")).toBe(2);
+    expect(priceDecimalsForSymbol("USDJPY")).toBe(3);
+    expect(priceDecimalsForSymbol("XAGUSD")).toBe(3);
+    expect(priceDecimalsForSymbol("EURUSD")).toBe(5);
+    expect(priceDecimalsForSymbol("6J")).toBe(6);
+    expect(priceDecimalsForSymbol("CUSTOM", "0.0001")).toBe(4);
+
+    expect(formatPrice(156.425, "USDJPY")).toBe("156.425");
+    expect(formatPrice(0.006543, "6J")).toBe("0.006543");
+    expect(formatPrice(2652.5, "XAUUSD")).toBe("2652.50");
+
+    expect(deriveUtcSession(Date.UTC(2026, 0, 15, 3, 0))).toBe("ASIA");
+    expect(deriveUtcSession(Date.UTC(2026, 0, 15, 9, 30))).toBe("LONDON");
+    expect(deriveUtcSession(Date.UTC(2026, 0, 15, 15, 0))).toBe("NEW_YORK");
+    expect(deriveUtcSession(Date.UTC(2026, 0, 15, 22, 30))).toBe("OFF_HOURS");
+
+    const primary = fs.readFileSync(path.resolve(__dirname, "../workspaces/WorkspacesPrimary.tsx"), "utf8");
+    const secondary = fs.readFileSync(path.resolve(__dirname, "../workspaces/WorkspacesSecondary.tsx"), "utf8");
+    expect(primary).not.toContain("siblingMarkets[spec.symbol] || market");
+    expect(primary).toContain("skeleton-block");
+    expect(secondary).toContain("use_synthetic_demo_fixture: true");
+    expect(secondary).toContain("HIGH_VOL_NEWS_SHOCK");
+  });
+
+  it("wires all Enterprise Governance v1 endpoints, Poka-Yoke Four-Eyes guard, and Emil Design Eng CSS tokens", () => {
+    const apiSrc = fs.readFileSync(path.resolve(__dirname, "../api.ts"), "utf8");
+    const entSrc = fs.readFileSync(
+      path.resolve(__dirname, "../workspaces/EnterpriseGovernanceWorkspace.tsx"),
+      "utf8",
+    );
+    const appSrc = fs.readFileSync(path.resolve(__dirname, "../App.tsx"), "utf8");
+    const cssSrc = fs.readFileSync(path.resolve(__dirname, "../styles/theme.css"), "utf8");
+
+    for (const ep of [
+      "/api/livez",
+      "/api/readyz",
+      "/metrics",
+      "/api/v1/tenants/me",
+      "/api/v1/auth/api-keys",
+      "/api/v1/auth/revoke",
+      "/api/v1/governance/proposals",
+      "/api/v1/governance/legal-holds",
+      "/api/v1/compliance/audit/verify",
+      "/api/v1/compliance/siem/export",
+      "/api/v1/compliance/attestation-pack",
+      "/api/v1/flags",
+    ]) {
+      expect(apiSrc).toContain(ep);
+    }
+    expect(appSrc).toContain("EnterpriseGovernanceWorkspace");
+    expect(appSrc).toContain('aria-label="13 Workspaces"');
+    expect(entSrc).toContain("disabled={isSelfMaker}");
+    expect(entSrc).toContain("Four-Eyes Separation of Duties");
+    expect(cssSrc).toContain("--ease-out:");
+    expect(cssSrc).toContain("transform: scale(0.97)");
+    expect(cssSrc).toContain("@media (hover: hover) and (pointer: fine)");
   });
 });
 

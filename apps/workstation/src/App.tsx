@@ -10,6 +10,7 @@ import {
   Cpu,
   Globe,
   History,
+  Lock,
   Moon,
   NotebookPen,
   Settings,
@@ -37,6 +38,7 @@ import {
   ReplayWorkspace,
   SwarmWorkspace,
 } from "./workspaces/WorkspacesSecondary";
+import { EnterpriseGovernanceWorkspace } from "./workspaces/EnterpriseGovernanceWorkspace";
 import type { ChartProfile, WorkspaceId } from "./types";
 
 const NAV_ITEMS: NavItemDef[] = [
@@ -50,12 +52,13 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: "journal", label: "Journal & Coach", group: "Practice", keyHint: "8" },
   { id: "funded-accounts", label: "Funded Accounts", group: "Governance", keyHint: "9" },
   { id: "library", label: "Course Library", group: "Governance", keyHint: "0" },
+  { id: "enterprise", label: "Enterprise Ops", group: "Governance", keyHint: "G" },
   { id: "swarm", label: "Swarm & CLIs", group: "Intelligence", keyHint: "-" },
   { id: "memory", label: "Memory & Graph", group: "Intelligence", keyHint: "=" },
 ];
 
 const SHORTCUT_TO_WS: Record<string, WorkspaceId> = Object.fromEntries(
-  NAV_ITEMS.map((item) => [item.keyHint, item.id]),
+  NAV_ITEMS.map((item) => [item.keyHint.toLowerCase(), item.id]),
 );
 
 const ICONS: Record<WorkspaceId, React.ReactNode> = {
@@ -69,6 +72,7 @@ const ICONS: Record<WorkspaceId, React.ReactNode> = {
   journal: <NotebookPen size={14} />,
   "funded-accounts": <ShieldCheck size={14} />,
   library: <BookOpen size={14} />,
+  enterprise: <Lock size={14} />,
   swarm: <ShieldAlert size={14} />,
   memory: <Brain size={14} />,
 };
@@ -138,6 +142,22 @@ export const App: React.FC = () => {
   const [wsStatus, setWsStatus] = useState<"connecting" | "live" | "fallback">("connecting");
   const [wsTick, setWsTick] = useState<any>(null);
   const [blindPracticeCategory, setBlindPracticeCategory] = useState<string | null>(null);
+  const [tenantInfo, setTenantInfo] = useState<{
+    tenant_id: string;
+    deployment_mode: string;
+    principal_id: string;
+  } | null>(null);
+  const [toast, setToast] = useState<{ msg: string; tone: "ok" | "warn" | "danger" } | null>(null);
+
+  const showToast = useCallback((msg: string, tone: "ok" | "warn" | "danger" = "ok") => {
+    setToast({ msg, tone });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 3800);
+    return () => window.clearTimeout(t);
+  }, [toast]);
 
   const sidebarDragRef = useRef<{ startX: number; startW: number }>({ startX: 0, startW: 224 });
 
@@ -232,7 +252,37 @@ export const App: React.FC = () => {
     loadCore();
     api.benchmarks().then(setBenchmarks).catch(() => {});
     api.news(symbol, newsRegime, newsSurprise).then(setNews).catch(() => {});
+    api
+      .tenantMe()
+      .then((me) =>
+        setTenantInfo({
+          tenant_id: me?.tenant_id || "default",
+          deployment_mode: me?.deployment_mode || "desktop_local",
+          principal_id: me?.principal_id || "local-desktop-operator",
+        }),
+      )
+      .catch(() => {});
   }, [loadCore, symbol, newsRegime, newsSurprise]);
+
+  // Intent hover prefetch for snappy workspace switching
+  const prefetchWorkspace = useCallback(
+    (id: WorkspaceId) => {
+      if (id === "backtest" && !backtest) {
+        api.backtest(symbol).then(setBacktest).catch(() => {});
+      } else if (id === "memory" && !memory) {
+        api.memory().then(setMemory).catch(() => {});
+      } else if (id === "swarm" && !swarm) {
+        api.swarm().then(setSwarm).catch(() => {});
+      } else if (id === "funded-accounts" && !funded) {
+        api.fundedAccounts().then(setFunded).catch(() => {});
+      } else if (id === "library" && !library) {
+        api.library().then(setLibrary).catch(() => {});
+      } else if (id === "strategy-ide" && !ideData) {
+        api.strategyIde().then(setIdeData).catch(() => {});
+      }
+    },
+    [symbol, backtest, memory, swarm, funded, library, ideData],
+  );
 
   // Lazy-load secondary workspace datasets when entered
   useEffect(() => {
@@ -272,7 +322,7 @@ export const App: React.FC = () => {
     }
   }, [workspace, symbol, newsRegime, newsSurprise]);
 
-  // Global keyboard shortcuts: Cmd/Ctrl+K palette, 1-9/0/-/= workspace nav, T theme, , settings, Escape modals
+  // Global keyboard shortcuts: Cmd/Ctrl+K palette, 1-9/0/G/-/= workspace nav, T theme, , settings, Escape modals
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -295,14 +345,15 @@ export const App: React.FC = () => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTextEntry) {
         return;
       }
-      if (e.key.toLowerCase() === "t") {
+      const keyLower = e.key.toLowerCase();
+      if (keyLower === "t") {
         setTheme((prev) => (prev === "dark" ? "light" : "dark"));
       } else if (e.key === ",") {
         e.preventDefault();
         setSettingsOpen((o) => !o);
-      } else if (SHORTCUT_TO_WS[e.key]) {
+      } else if (SHORTCUT_TO_WS[keyLower]) {
         e.preventDefault();
-        setWorkspace(SHORTCUT_TO_WS[e.key]!);
+        setWorkspace(SHORTCUT_TO_WS[keyLower]!);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -312,10 +363,22 @@ export const App: React.FC = () => {
   const profiles: ChartProfile[] = market?.chart_profiles?.profiles || [FALLBACK_PROFILE];
   const activeProfile = profiles.find((p) => p.id === profileId) || profiles[0] || FALLBACK_PROFILE;
 
+  // Optimistic kill switch toggle with instant rollback on rejection
   const toggleKillSwitch = async () => {
-    const next = !overview?.kill_switch_engaged;
-    await api.toggleKillSwitch(next, "Topbar emergency switch");
-    loadCore();
+    const prev = Boolean(overview?.kill_switch_engaged);
+    const next = !prev;
+    setOverview((cur: any) => (cur ? { ...cur, kill_switch_engaged: next } : cur));
+    try {
+      await api.toggleKillSwitch(next, "Topbar emergency switch");
+      showToast(
+        next ? "Kill Switch engaged — all execution halted" : "Kill Switch released",
+        next ? "danger" : "ok",
+      );
+      loadCore();
+    } catch (e: any) {
+      setOverview((cur: any) => (cur ? { ...cur, kill_switch_engaged: prev } : cur));
+      showToast(`Kill Switch update failed (rolled back): ${e.message}`, "danger");
+    }
   };
 
   const jumpToReplayTimestamp = async (targetMs: number, targetSym?: string) => {
@@ -403,6 +466,16 @@ export const App: React.FC = () => {
           <span className="provenance-pill ok mono" title="Default incremental API budget is $0.00">
             API $0.00
           </span>
+          {tenantInfo && (
+            <button
+              className="provenance-pill mono"
+              style={{ cursor: "pointer" }}
+              onClick={() => setWorkspace("enterprise")}
+              title={`Active Tenant: ${tenantInfo.tenant_id} · Topology: ${tenantInfo.deployment_mode} · Principal: ${tenantInfo.principal_id}`}
+            >
+              TENANT {tenantInfo.tenant_id}
+            </button>
+          )}
           <span
             className={`provenance-pill mono ${wsStatus === "live" ? "ok" : ""}`}
             title={
@@ -456,7 +529,7 @@ export const App: React.FC = () => {
       </header>
 
       <div className="sidebar-wrap">
-        <nav className="sidebar" aria-label="12 Workspaces" style={{ flex: 1 }}>
+        <nav className="sidebar" aria-label="13 Workspaces" style={{ flex: 1 }}>
           {groups.map((grp) => (
             <React.Fragment key={grp}>
               <div className="nav-group-label">{grp}</div>
@@ -465,6 +538,7 @@ export const App: React.FC = () => {
                   key={item.id}
                   className={`nav-item ${workspace === item.id ? "active" : ""}`}
                   onClick={() => setWorkspace(item.id)}
+                  onMouseEnter={() => prefetchWorkspace(item.id)}
                 >
                   <span className="nav-item-left">
                     {ICONS[item.id]}
@@ -491,7 +565,7 @@ export const App: React.FC = () => {
 
       <main className="workspace-main">
         {errorBanner && (
-          <div className="panel" style={{ borderColor: "var(--negative)", marginBottom: 12 }}>
+          <div className="panel" role="alert" style={{ borderColor: "var(--negative)", marginBottom: 12 }}>
             <strong className="text-neg">Connection Notice:</strong> {errorBanner}
           </div>
         )}
@@ -602,6 +676,12 @@ export const App: React.FC = () => {
             onRefresh={() => api.library().then(setLibrary).catch(() => {})}
           />
         )}
+        {workspace === "enterprise" && (
+          <EnterpriseGovernanceWorkspace
+            onToast={showToast}
+            onTenantInfoLoaded={setTenantInfo}
+          />
+        )}
         {workspace === "swarm" && (
           <SwarmWorkspace
             swarm={swarm}
@@ -620,6 +700,12 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      {toast && (
+        <div className={`toast-bar mono ${toast.tone}`} role="status" aria-live="polite">
+          {toast.msg}
+        </div>
+      )}
 
       <CommandPalette
         open={paletteOpen}

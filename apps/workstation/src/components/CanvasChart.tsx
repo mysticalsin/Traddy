@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { Candle, ChartProfile, FairValueGap, KeyLevel, RejectedSetup } from "../types";
+import { priceDecimalsForSymbol } from "../utils/format";
 
 export interface ChartLayerToggles {
   levels: boolean;
@@ -92,6 +93,8 @@ interface CanvasChartProps {
   linkedVisibleCount?: number;
   linkedPanOffset?: number;
   onViewportChange?: (visibleCount: number, panOffset: number) => void;
+  symbol?: string;
+  priceDecimals?: number;
 }
 
 /** Exact US Eastern Daylight Saving Time check matching crates/domain/src/lib.rs::is_us_dst_utc. */
@@ -153,7 +156,11 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   linkedVisibleCount,
   linkedPanOffset,
   onViewportChange,
+  symbol,
+  priceDecimals,
 }) => {
+  const priceDp =
+    priceDecimals ?? priceDecimalsForSymbol(symbol || bars[0]?.symbol || title.split(" ")[0]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const perfHudRef = useRef<HTMLSpanElement | null>(null);
   const frameSamplesRef = useRef<number[]>([]);
@@ -365,7 +372,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       ctx.moveTo(padLeft, Math.round(y) + 0.5);
       ctx.lineTo(padLeft + plotW, Math.round(y) + 0.5);
       ctx.stroke();
-      ctx.fillText(priceVal.toFixed(2), padLeft + plotW + 6, y + 3);
+      ctx.fillText(priceVal.toFixed(priceDp), padLeft + plotW + 6, y + 3);
     }
 
     // DST-aware NY Session Liquidity Window shading (ICC Sec 3.1: London ~07:30-08:45 & NY ~09:00-12:00 America/New_York)
@@ -515,7 +522,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
         ctx.setLineDash([]);
         ctx.fillStyle = col;
         ctx.font = "9.5px ui-monospace, SFMono-Regular, monospace";
-        ctx.fillText(`${lbl} ${px.toFixed(2)}`, padLeft + 6, y - 3);
+        ctx.fillText(`${lbl} ${px.toFixed(priceDp)}`, padLeft + 6, y - 3);
       };
       drawPriceLine(tm.entry_price, tm.side === "BUY" ? "#26A69A" : "#EF5350", tm.label || tm.side);
       drawPriceLine(tm.stop_loss, "#EF5350", "SL");
@@ -599,7 +606,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
         ctx.stroke();
         ctx.fillStyle = profile.level_pivot || "#2962FF";
         ctx.font = "9.5px ui-monospace, monospace";
-        ctx.fillText(`H ${d.p1.price.toFixed(2)}`, padLeft + 6, y1 - 3);
+        ctx.fillText(`H ${d.p1.price.toFixed(priceDp)}`, padLeft + 6, y1 - 3);
       } else if (d.p2) {
         const x2 = xForTime(d.p2.timeMs);
         const y2 = yFor(d.p2.price);
@@ -635,7 +642,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
             ctx.lineTo(Math.min(rx1, padLeft + plotW), fy);
             ctx.stroke();
             ctx.fillStyle = fl.color;
-            ctx.fillText(`${fl.ratio} (${fl.price.toFixed(2)})`, rx0 + 4, fy - 2);
+            ctx.fillText(`${fl.ratio} (${fl.price.toFixed(priceDp)})`, rx0 + 4, fy - 2);
           }
         } else if (d.tool === "long_rr" || d.tool === "short_rr") {
           const isLong = d.tool === "long_rr";
@@ -658,7 +665,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
           ctx.strokeRect(bx, Math.min(yE, ySl), bw, Math.abs(ySl - yE));
           ctx.fillStyle = "#F5F5F5";
           ctx.font = "9px ui-monospace, monospace";
-          ctx.fillText(`${isLong ? "LONG" : "SHORT"} 3.0R · E ${entry.toFixed(2)}`, bx + 4, yE - 3);
+          ctx.fillText(`${isLong ? "LONG" : "SHORT"} 3.0R · E ${entry.toFixed(priceDp)}`, bx + 4, yE - 3);
         }
       }
     }
@@ -730,6 +737,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     pendingAnchor,
     revealSplitGlobalIdx,
     startIdx,
+    priceDp,
   ]);
 
   const activeBar =
@@ -758,8 +766,8 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
                 {activeBar.is_synthetic ? "SYNTHETIC" : "REAL OHLCV"}
               </span>
               <span className="text-muted">
-                O {Number(activeBar.open).toFixed(2)} · H {Number(activeBar.high).toFixed(2)} · L{" "}
-                {Number(activeBar.low).toFixed(2)} · C {Number(activeBar.close).toFixed(2)}
+                O {Number(activeBar.open).toFixed(priceDp)} · H {Number(activeBar.high).toFixed(priceDp)} · L{" "}
+                {Number(activeBar.low).toFixed(priceDp)} · C {Number(activeBar.close).toFixed(priceDp)}
               </span>
             </>
           )}
@@ -841,7 +849,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
             </button>
           ))}
           {pendingAnchor && (
-            <span className="tag warn">Click 2nd point ({pendingAnchor.price.toFixed(2)})</span>
+            <span className="tag warn">Click 2nd point ({pendingAnchor.price.toFixed(priceDp)})</span>
           )}
           {drawings.length > 0 && (
             <>

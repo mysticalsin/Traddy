@@ -10,7 +10,8 @@ export type WorkspaceId =
   | "funded-accounts"
   | "library"
   | "swarm"
-  | "memory";
+  | "memory"
+  | "enterprise";
 
 export interface Candle {
   symbol: string;

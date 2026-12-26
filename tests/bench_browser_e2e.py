@@ -82,6 +82,7 @@ def main() -> int:
             ("8", "TradeZella Journal"),
             ("9", "Funded Accounts"),
             ("0", "Library & Provenance"),
+            ("g", "Enterprise Governance & Ops"),
             ("-", "Swarm & Adversarial"),
             ("=", "Hindsight Memory"),
         ]
@@ -258,6 +259,29 @@ def main() -> int:
                 "interactive provenance knowledge graph" in page.locator(".workspace-main").inner_text().lower()
             )
 
+        # Enterprise Governance & Ops Console (Four-Eyes Poka-Yoke + Verify Chain + Signed Attestation Pack)
+        page.keyboard.press("g")
+        page.wait_for_timeout(450)
+        sub_prop_btn = page.get_by_role("button", name="Submit Proposal")
+        if sub_prop_btn.count() > 0:
+            sub_prop_btn.first.click()
+            page.wait_for_timeout(450)
+        approve_btns = page.get_by_role("button", name="Approve")
+        self_approve_disabled = approve_btns.count() > 0 and approve_btns.first.is_disabled()
+        verify_btn = page.get_by_role("button", name="Verify Chain")
+        if verify_btn.count() > 0:
+            verify_btn.first.click()
+            page.wait_for_timeout(350)
+        att_btn = page.get_by_role("button", name="Sign Attestation Pack")
+        if att_btn.count() > 0:
+            att_btn.first.click()
+            page.wait_for_timeout(450)
+        ent_txt = page.locator(".workspace-main").inner_text()
+        wave17_checks["enterprise_governance_console"] = (
+            self_approve_disabled
+            and "Ed25519 Signed Compliance Attestation Pack Verified" in ent_txt
+        )
+
         # 6. Settings modal shortcut (,)
         page.keyboard.press(",")
         page.wait_for_timeout(250)
@@ -265,7 +289,7 @@ def main() -> int:
         page.keyboard.press("Escape")
         page.wait_for_timeout(120)
 
-        # 7. Dual-Theme & Compact Viewport Pass: Light Mode @ 1024x768 across all 12 workspaces
+        # 7. Dual-Theme & Compact Viewport Pass: Light Mode @ 1024x768 across all 13 workspaces
         page.set_viewport_size({"width": 1024, "height": 768})
         page.keyboard.press("t")
         page.wait_for_timeout(200)
@@ -291,7 +315,7 @@ def main() -> int:
 
         browser.close()
 
-    all_wave17_ok = len(wave17_checks) == 6 and all(wave17_checks.values())
+    all_wave17_ok = len(wave17_checks) == 7 and all(wave17_checks.values())
     report = {
         "experiment_id": "EXP-019",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),

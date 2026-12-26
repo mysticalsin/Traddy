@@ -12,6 +12,52 @@ export function formatUsdSigned(value: number | string, forcePlus = false): stri
   return `$${abs}`;
 }
 
+/**
+ * Returns authoritative display decimal precision for an instrument symbol or tick size.
+ * Fixes ONT-14 hardcoded .toFixed(2) precision truncation across FX, metals, and futures.
+ */
+export function priceDecimalsForSymbol(symbol?: string, tickSize?: number | string): number {
+  if (tickSize !== undefined && tickSize !== null) {
+    const raw = String(tickSize).trim();
+    const num = Number(raw);
+    if (Number.isFinite(num) && num > 0 && num < 1) {
+      if (raw.includes(".")) {
+        const frac = raw.split(".")[1]!.replace(/0+$/, "");
+        if (frac.length > 0 && frac.length <= 6) return frac.length;
+      }
+      const inferred = Math.ceil(-Math.log10(num));
+      if (inferred >= 1 && inferred <= 6) return inferred;
+    }
+  }
+  const sym = (symbol || "").trim().toUpperCase();
+  if (sym === "6J" || sym.startsWith("6J")) return 6;
+  if (sym === "EURUSD" || sym === "GBPUSD" || sym === "AUDUSD" || sym === "NZDUSD" || sym === "USDCAD") return 5;
+  if (sym.endsWith("JPY") || sym === "XAGUSD") return 3;
+  return 2;
+}
+
+/** Formats an instrument price using its exact dynamic decimal precision. */
+export function formatPrice(
+  value: number | string | null | undefined,
+  symbol?: string,
+  tickSize?: number | string,
+): string {
+  const num = typeof value === "number" ? value : Number(value);
+  const dp = priceDecimalsForSymbol(symbol, tickSize);
+  if (!Number.isFinite(num)) return (0).toFixed(dp);
+  return num.toFixed(dp);
+}
+
+/** Deterministically derives canonical UTC session label from an epoch millisecond timestamp. */
+export function deriveUtcSession(timestampMs: number): "ASIA" | "LONDON" | "NEW_YORK" | "OFF_HOURS" {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return "OFF_HOURS";
+  const hour = new Date(timestampMs).getUTCHours();
+  if (hour >= 0 && hour < 7) return "ASIA";
+  if (hour >= 7 && hour < 13) return "LONDON";
+  if (hour >= 13 && hour < 21) return "NEW_YORK";
+  return "OFF_HOURS";
+}
+
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace(/^#/, "").trim();
   const full =

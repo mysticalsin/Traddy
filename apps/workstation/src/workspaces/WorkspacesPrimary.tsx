@@ -8,7 +8,12 @@ import {
 import { EquityChart } from "../components/EquityChart";
 import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
 import type { ChartProfile, StrategyIr } from "../types";
-import { buildSampleTvOhlcvCsv, formatUsdSigned, validateOhlcvCsvPreview } from "../utils/format";
+import {
+  buildSampleTvOhlcvCsv,
+  formatPrice,
+  formatUsdSigned,
+  validateOhlcvCsvPreview,
+} from "../utils/format";
 
 export const DEFAULT_LAYERS: ChartLayerToggles = {
   levels: true,
@@ -405,12 +410,13 @@ export const TerminalWorkspace: React.FC<{
   const submitTicket = async (mode: "paper" | "manual_live_proposal") => {
     setOrderStatus("Evaluating RiskGate...");
     try {
+      const tickSize = market.instrument?.tick_size;
       const refPx =
         orderType !== "MARKET" && parseFloat(limitPrice) > 0 ? parseFloat(limitPrice) : lastClose;
       const offS = parseFloat(stopOffset) || 4.5;
       const offT = parseFloat(tpOffset) || 13.5;
-      const sl = side === "BUY" ? (refPx - offS).toFixed(2) : (refPx + offS).toFixed(2);
-      const tp = side === "BUY" ? (refPx + offT).toFixed(2) : (refPx - offT).toFixed(2);
+      const sl = formatPrice(side === "BUY" ? refPx - offS : refPx + offS, symbol, tickSize);
+      const tp = formatPrice(side === "BUY" ? refPx + offT : refPx - offT, symbol, tickSize);
       const payload: Record<string, unknown> = {
         symbol,
         side,
@@ -421,7 +427,7 @@ export const TerminalWorkspace: React.FC<{
         mode,
       };
       if (orderType !== "MARKET" && parseFloat(limitPrice) > 0) {
-        payload.limit_or_stop_price = parseFloat(limitPrice).toFixed(2);
+        payload.limit_or_stop_price = formatPrice(parseFloat(limitPrice), symbol, tickSize);
       }
       const res = await api.submitPaperOrder(payload);
       setOrderStatus(
@@ -486,8 +492,9 @@ export const TerminalWorkspace: React.FC<{
 
   const renderChartPane = (idx: number, chartHeight: number) => {
     const spec = paneSpecs[idx] || { symbol, tf: "M5" as const };
-    const mk = spec.symbol === symbol ? market : siblingMarkets[spec.symbol] || market;
-    const bars = spec.tf === "M15" ? mk.m15_bars || [] : mk.bars || [];
+    // ONT-14 fix: never render primary symbol data under a sibling pane header while loading
+    const mk = spec.symbol === symbol ? market : siblingMarkets[spec.symbol] || null;
+    const bars = mk ? (spec.tf === "M15" ? mk.m15_bars || [] : mk.bars || []) : [];
     const paneMarkers: ChartTradeMarker[] = openPositions
       .filter((p) => p.symbol === spec.symbol)
       .map((p) => ({
@@ -500,7 +507,7 @@ export const TerminalWorkspace: React.FC<{
       }));
 
     return (
-      <div key={`pane-${idx}`} className="stack" style={{ gap: 4, minWidth: 0 }}>
+      <div key={`pane-${idx}-${spec.symbol}-${spec.tf}`} className="stack" style={{ gap: 4, minWidth: 0 }}>
         <div
           className="row"
           style={{
@@ -508,7 +515,7 @@ export const TerminalWorkspace: React.FC<{
             padding: "4px 8px",
             background: "var(--surface)",
             border: "1px solid var(--border)",
-            borderRadius: 3,
+            borderRadius: "var(--radius-control)",
           }}
         >
           <div className="row" style={{ gap: 6 }}>
@@ -536,35 +543,57 @@ export const TerminalWorkspace: React.FC<{
             </select>
           </div>
           <span className="mono text-muted" style={{ fontSize: 10.5 }}>
-            {bars.length} bars · {mk?.is_synthetic === false ? "REAL CSV" : "SYNTHETIC"}
+            {mk
+              ? `${bars.length} bars · ${mk?.is_synthetic === false ? "REAL CSV" : "SYNTHETIC"}`
+              : `Loading ${spec.symbol}…`}
           </span>
         </div>
-        <CanvasChart
-          title={`${spec.symbol} · ${spec.tf === "M15" ? "15m Structure" : "5m Confirmation"} (Closed Bars)`}
-          bars={bars}
-          profile={profile}
-          levels={mk?.snapshot?.key_levels || []}
-          fvgs={mk?.fvgs || []}
-          rejections={mk?.rejected_setups || []}
-          newsEvents={news?.vintages || []}
-          tradeMarkers={paneMarkers}
-          layers={layers}
-          height={chartHeight}
-          syncTimestampMs={syncTs}
-          onHoverTimestamp={setSyncTs}
-          showDrawingToolbar={idx === 0}
-          drawingStorageKey={`traddy_drawings_${spec.symbol}_${spec.tf}`}
-          linkedVisibleCount={linkedViewport ? sharedVisibleCount : undefined}
-          linkedPanOffset={linkedViewport ? sharedPanOffset : undefined}
-          onViewportChange={
-            linkedViewport
-              ? (vis, pan) => {
-                  setSharedVisibleCount(vis);
-                  setSharedPanOffset(pan);
-                }
-              : undefined
-          }
-        />
+        {!mk ? (
+          <div
+            className="skeleton-block"
+            role="status"
+            aria-label={`Loading ${spec.symbol} ${spec.tf} stream`}
+            style={{
+              height: chartHeight,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "var(--muted)",
+              fontSize: 12,
+            }}
+          >
+            <span className="mono">Loading {spec.symbol} ({spec.tf}) closed-bar stream…</span>
+          </div>
+        ) : (
+          <CanvasChart
+            key={`canvas-${idx}-${spec.symbol}-${spec.tf}`}
+            title={`${spec.symbol} · ${spec.tf === "M15" ? "15m Structure" : "5m Confirmation"} (Closed Bars)`}
+            symbol={spec.symbol}
+            bars={bars}
+            profile={profile}
+            levels={mk?.snapshot?.key_levels || []}
+            fvgs={mk?.fvgs || []}
+            rejections={mk?.rejected_setups || []}
+            newsEvents={news?.vintages || []}
+            tradeMarkers={paneMarkers}
+            layers={layers}
+            height={chartHeight}
+            syncTimestampMs={syncTs}
+            onHoverTimestamp={setSyncTs}
+            showDrawingToolbar={idx === 0}
+            drawingStorageKey={`traddy_drawings_${spec.symbol}_${spec.tf}`}
+            linkedVisibleCount={linkedViewport ? sharedVisibleCount : undefined}
+            linkedPanOffset={linkedViewport ? sharedPanOffset : undefined}
+            onViewportChange={
+              linkedViewport
+                ? (vis, pan) => {
+                    setSharedVisibleCount(vis);
+                    setSharedPanOffset(pan);
+                  }
+                : undefined
+            }
+          />
+        )}
       </div>
     );
   };
@@ -768,7 +797,7 @@ export const TerminalWorkspace: React.FC<{
                             : side === "BUY"
                               ? lastClose + 2.0
                               : lastClose - 2.0;
-                        setLimitPrice(suggested.toFixed(2));
+                        setLimitPrice(formatPrice(suggested, symbol, market.instrument?.tick_size));
                       }
                     }}
                   >
@@ -777,7 +806,8 @@ export const TerminalWorkspace: React.FC<{
                 ))}
               </div>
               <div className="mono" style={{ fontSize: 12 }}>
-                Bid {Number(market.quote?.bid || 0).toFixed(2)} · Ask {Number(market.quote?.ask || 0).toFixed(2)}
+                Bid {formatPrice(market.quote?.bid || 0, symbol, market.instrument?.tick_size)} · Ask{" "}
+                {formatPrice(market.quote?.ask || 0, symbol, market.instrument?.tick_size)}
               </div>
               {orderType !== "MARKET" && (
                 <label className="stack" style={{ gap: 3 }}>
@@ -786,7 +816,7 @@ export const TerminalWorkspace: React.FC<{
                     className="input mono"
                     value={limitPrice}
                     onChange={(e) => setLimitPrice(e.target.value)}
-                    placeholder={lastClose.toFixed(2)}
+                    placeholder={formatPrice(lastClose, symbol, market.instrument?.tick_size)}
                   />
                 </label>
               )}

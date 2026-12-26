@@ -8,6 +8,8 @@ import { DEFAULT_LAYERS } from "./WorkspacesPrimary";
 import type { Candle, ChartProfile } from "../types";
 import {
   computeFilteredJournalMetrics,
+  deriveUtcSession,
+  formatPrice,
   formatUsdSigned,
   type NormalizedJournalTrade,
 } from "../utils/format";
@@ -186,6 +188,7 @@ export const ReplayWorkspace: React.FC<{
   };
 
   const quickSimOrder = async (side: "BUY" | "SELL") => {
+    const tickSize = market.instrument?.tick_size;
     const askPx = parseFloat(market.quote?.ask || "2650");
     const refPx = orderType !== "MARKET" && parseFloat(limitPrice) > 0 ? parseFloat(limitPrice) : askPx;
     try {
@@ -193,17 +196,17 @@ export const ReplayWorkspace: React.FC<{
         symbol,
         side,
         order_type: orderType,
-        stop_loss: (side === "BUY" ? refPx - 4.5 : refPx + 4.5).toFixed(2),
-        take_profit: (side === "BUY" ? refPx + 13.5 : refPx - 13.5).toFixed(2),
+        stop_loss: formatPrice(side === "BUY" ? refPx - 4.5 : refPx + 4.5, symbol, tickSize),
+        take_profit: formatPrice(side === "BUY" ? refPx + 13.5 : refPx - 13.5, symbol, tickSize),
         risk_pct: "0.5",
         mode: "paper",
       };
       if (orderType !== "MARKET" && parseFloat(limitPrice) > 0) {
-        payload.limit_or_stop_price = refPx.toFixed(2);
+        payload.limit_or_stop_price = formatPrice(refPx, symbol, tickSize);
       }
       const res = await api.submitPaperOrder(payload);
       setStatusNote(
-        `Paper ${orderType} ${side} ${res.order?.state} @ ${refPx.toFixed(2)} (${res.order?.order_id})`,
+        `Paper ${orderType} ${side} ${res.order?.state} @ ${formatPrice(refPx, symbol, tickSize)} (${res.order?.order_id})`,
       );
       onRefresh();
     } catch (e: any) {
@@ -731,16 +734,16 @@ export const JournalWorkspace: React.FC<{
         source: "PAPER_BROKER",
         symbol: t.symbol,
         side: t.side,
-        session: "PAPER_SESSION",
+        session: t.session || deriveUtcSession(t.entry_time_ms || 0),
         entry_time_ms: t.entry_time_ms || 0,
         exit_time_ms: t.exit_time_ms || t.entry_time_ms || 0,
         entry_price: Number(t.entry_price),
         exit_price: Number(t.exit_price),
         net_pnl_usd: Number(t.net_pnl_usd || 0),
         commission_usd: Number(t.commission_usd || 0),
-        r_multiple: null,
-        mae_r: null,
-        mfe_r: null,
+        r_multiple: Number.isFinite(Number(t.r_multiple)) ? Number(t.r_multiple) : null,
+        mae_r: Number.isFinite(Number(t.mae_r)) ? Number(t.mae_r) : null,
+        mfe_r: Number.isFinite(Number(t.mfe_r)) ? Number(t.mfe_r) : null,
         notes: `${t.account_id} · ${t.exit_reason}`,
       }));
     }
@@ -751,14 +754,14 @@ export const JournalWorkspace: React.FC<{
         source: "ACTUAL_BROKER",
         symbol: f.symbol,
         side: f.side,
-        session: "BROKER_IMPORT",
+        session: f.session || deriveUtcSession(ts),
         entry_time_ms: ts,
         exit_time_ms: ts,
         entry_price: Number(f.entry_price),
         exit_price: Number(f.exit_price),
         net_pnl_usd: Number(f.net_pnl_usd || 0),
         commission_usd: Number(f.commission_usd || 0),
-        r_multiple: null,
+        r_multiple: Number.isFinite(Number(f.r_multiple)) ? Number(f.r_multiple) : null,
         mae_r: null,
         mfe_r: null,
         notes: f.notes,
@@ -2304,9 +2307,13 @@ export const SwarmWorkspace: React.FC<{
               children: [{ role: "alertdialog", label: "2FA MFA Challenge", focused: true, children: [] }],
             },
           }
-        : {};
+        : {
+            expected_account_alias: "LOCAL-PAPER-01",
+            use_synthetic_demo_fixture: true,
+          };
       const res = await api.verifyObservation(payload);
-      setObsMsg(`ARIA Verified Read-Only: ${res.snapshot?.account_alias} · ${res.snapshot?.symbol} (${res.snapshot?.bid}/${res.snapshot?.ask})`);
+      const prov = res.is_synthetic ? "SYNTHETIC DEMO ARIA" : "LIVE ARIA";
+      setObsMsg(`${prov} Verified Read-Only: ${res.snapshot?.account_alias} · ${res.snapshot?.symbol} (${res.snapshot?.bid}/${res.snapshot?.ask})`);
       onRefreshObservation();
     } catch (e: any) {
       setObsMsg(`Fail-Closed Guard Triggered (Expected on 2FA): ${e.message}`);
@@ -2897,9 +2904,13 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
               value={tfFilter}
               onChange={(e) => setTfFilter(e.target.value)}
             >
-              <option value="">All TF</option>
+              <option value="">All Timeframes</option>
+              <option value="M1">M1</option>
               <option value="M5">M5</option>
               <option value="M15">M15</option>
+              <option value="H1">H1</option>
+              <option value="H4">H4</option>
+              <option value="D1">D1</option>
             </select>
             <select
               aria-label="Recall Regime Filter"
@@ -2908,9 +2919,10 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
               onChange={(e) => setRegimeFilter(e.target.value)}
             >
               <option value="">All Regimes</option>
-              <option value="TRENDING">TRENDING</option>
-              <option value="RANGE">RANGE</option>
-              <option value="HIGH_VOL">HIGH_VOL</option>
+              <option value="TRENDING_CLEAN">TRENDING_CLEAN</option>
+              <option value="CHOPPY_RANGE">CHOPPY_RANGE</option>
+              <option value="HIGH_VOL_NEWS_SHOCK">HIGH_VOL_NEWS_SHOCK</option>
+              <option value="LOW_LIQUIDITY_DEAD_ZONE">LOW_LIQUIDITY_DEAD_ZONE</option>
             </select>
             <button className="btn primary" onClick={runRecall}>Recall</button>
           </div>

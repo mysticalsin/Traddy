@@ -5,8 +5,21 @@ function getApiBase(): string {
   return resolveSupervisorEndpoints(window.location, "__TAURI_INTERNALS__" in window).apiBase;
 }
 
+function getAuthHeaders(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const token = window.sessionStorage.getItem("traddy_bearer_token");
+    if (token && token.trim().length > 0) {
+      return { Authorization: `Bearer ${token.trim()}` };
+    }
+  } catch {
+    // ignore storage restriction
+  }
+  return {};
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...getAuthHeaders() };
   if (init?.body) {
     headers["content-type"] = "application/json";
   }
@@ -25,6 +38,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(data?.error || JSON.stringify(data?.vetoes || data));
   }
   return data as T;
+}
+
+async function requestText(path: string): Promise<string> {
+  const res = await fetch(`${getApiBase()}${path}`, { headers: getAuthHeaders() });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${text.slice(0, 160)}`);
+  }
+  return text;
 }
 
 export const api = {
@@ -314,5 +336,91 @@ export const api = {
     request<any>("/api/ops/reconcile", {
       method: "POST",
       body: "{}",
+    }),
+  // Enterprise Multi-Tenant Governance, Compliance & SRE Endpoints
+  livez: () => request<any>("/api/livez"),
+  readyz: () => request<any>("/api/readyz"),
+  metricsText: () => requestText("/metrics"),
+  tenantMe: () => request<any>("/api/v1/tenants/me"),
+  cryptoShredTenant: () =>
+    request<any>("/api/v1/tenants/crypto-shred", {
+      method: "POST",
+      body: "{}",
+    }),
+  listApiKeys: () => request<any>("/api/v1/auth/api-keys"),
+  createApiKey: (payload: { label: string; principal_id?: string; roles: string[]; ttl_seconds?: number }) =>
+    request<any>("/api/v1/auth/api-keys", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  revokeCredential: (payload: { token_id: string; reason?: string }) =>
+    request<any>("/api/v1/auth/revoke", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listGovernanceProposals: (status?: string) =>
+    request<any>(
+      status ? `/api/v1/governance/proposals?status=${encodeURIComponent(status)}` : "/api/v1/governance/proposals",
+    ),
+  createGovernanceProposal: (payload: {
+    action_kind: string;
+    target_resource: string;
+    resource_version?: number;
+    payload: Record<string, unknown>;
+    ttl_seconds?: number;
+  }) =>
+    request<any>("/api/v1/governance/proposals", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  approveGovernanceProposal: (proposalId: string, expected_payload_sha256: string) =>
+    request<any>(`/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ expected_payload_sha256 }),
+    }),
+  rejectGovernanceProposal: (proposalId: string, reason: string) =>
+    request<any>(`/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  executeGovernanceProposal: (
+    proposalId: string,
+    expected_payload_sha256: string,
+    current_resource_version?: number,
+  ) =>
+    request<any>(`/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/execute`, {
+      method: "POST",
+      body: JSON.stringify({ expected_payload_sha256, current_resource_version }),
+    }),
+  listLegalHolds: () => request<any>("/api/v1/governance/legal-holds"),
+  placeLegalHold: (reason: string, min_retention_days?: number) =>
+    request<any>("/api/v1/governance/legal-holds", {
+      method: "POST",
+      body: JSON.stringify({ reason, min_retention_days }),
+    }),
+  releaseLegalHold: (holdId: string, proposal_id: string) =>
+    request<any>(`/api/v1/governance/legal-holds/${encodeURIComponent(holdId)}/release`, {
+      method: "POST",
+      body: JSON.stringify({ proposal_id }),
+    }),
+  verifyComplianceAudit: () =>
+    request<any>("/api/v1/compliance/audit/verify", {
+      method: "POST",
+      body: "{}",
+    }),
+  exportSiem: (format: "ecs_jsonl" | "cef" = "ecs_jsonl") =>
+    request<any>(`/api/v1/compliance/siem/export?format=${encodeURIComponent(format)}`),
+  complianceAttestationPack: () => request<any>("/api/v1/compliance/attestation-pack"),
+  listFeatureFlags: () => request<any>("/api/v1/flags"),
+  upsertFeatureFlag: (rule: {
+    key: string;
+    description: string;
+    global_enabled: boolean;
+    canary_percent: number;
+    tenant_overrides: Record<string, boolean>;
+  }) =>
+    request<any>("/api/v1/flags", {
+      method: "POST",
+      body: JSON.stringify(rule),
     }),
 };
