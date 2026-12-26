@@ -1,0 +1,16 @@
+[package]
+name = "traddy-stats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Performance statistics with honest uncertainty"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+traddy-domain.workspace = true
+
+[lints]
+workspace = true

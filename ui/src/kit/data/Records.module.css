@@ -1,0 +1,194 @@
+.timeline {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+/* The spine is one hairline and each entry a tick on it. The current entry gets the hand. */
+.entry {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.time {
+  padding: 7px var(--sp-3) 7px 0;
+  color: var(--ink-2);
+  text-align: right;
+  white-space: nowrap;
+}
+.what {
+  position: relative;
+  padding: 7px 0 7px 22px;
+}
+.what::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: var(--line-strong);
+}
+.entry:first-child .what::before {
+  top: 16px;
+}
+.entry:last-child .what::before {
+  bottom: calc(100% - 17px);
+}
+.what::after {
+  content: "";
+  position: absolute;
+  top: 16px;
+  left: 4px;
+  width: 7px;
+  height: 1px;
+  background: var(--line-control);
+}
+.current .what::after {
+  top: 15px;
+  left: 0;
+  width: 15px;
+  height: 3px;
+  background: var(--ink);
+}
+.future {
+  color: var(--ink-2);
+}
+.title {
+  font-weight: 500;
+}
+.current .title {
+  font-weight: 650;
+}
+.warn .title {
+  color: var(--warn);
+}
+.danger .title {
+  color: var(--danger);
+}
+.detail {
+  color: var(--ink-2);
+}
+
+.ledger {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.ledger th,
+.ledger td {
+  padding: 7px var(--sp-3);
+  vertical-align: top;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.ledger thead th {
+  padding-top: 0;
+  font-weight: 600;
+  border-bottom-color: var(--line-strong);
+}
+.ledger tr > :first-child {
+  width: 26%;
+  padding-left: 0;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.ledger tr > :last-child {
+  padding-right: 0;
+  border-left: 1px solid var(--line);
+}
+.ledger tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.tally {
+  margin-left: 6px;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.none {
+  color: var(--ink-3);
+}
+@container workspace (max-width: 560px) {
+  .ledger tr > :first-child {
+    width: 30%;
+  }
+  .ledger th,
+  .ledger td {
+    padding-inline: var(--sp-2);
+  }
+}
+
+.code {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.codeHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+  padding: 0 4px 0 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.code pre {
+  overflow: auto;
+  max-height: 360px;
+  padding: var(--sp-3);
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+}
+
+.diff {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.diffHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-4);
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.diffBody {
+  overflow: auto;
+  max-height: 420px;
+  padding: var(--sp-1) 0;
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+}
+.line {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  padding-right: var(--sp-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.line > :first-child {
+  text-align: center;
+  user-select: none;
+}
+.same {
+  color: var(--ink-2);
+}
+.added {
+  background: var(--surface-3);
+  font-weight: 600;
+}
+.removed {
+  color: var(--ink-2);
+}
+.removed > :last-child {
+  text-decoration: line-through;
+  text-decoration-color: var(--line-control);
+}
+.gap {
+  padding: 2px 0 2px 24px;
+  color: var(--ink-3);
+}

@@ -1,0 +1,43 @@
+.dial {
+  margin: 0 auto;
+  border-radius: 50%;
+}
+.dial .numeral {
+  fill: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+.dial .session {
+  fill: var(--ink-2);
+  font-size: var(--fs-11);
+}
+.dial .session[data-open="true"] {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.hand {
+  transition: transform var(--dur-3) var(--ease);
+  pointer-events: none;
+}
+.dial .word {
+  fill: var(--ink);
+  font-weight: 640;
+  font-stretch: calc(var(--wdth-title) * 1%);
+  letter-spacing: -0.01em;
+}
+.dial .clock {
+  font-size: var(--fs-13);
+}
+.dial .line {
+  fill: var(--ink-2);
+  font-size: var(--fs-13);
+  font-stretch: calc(var(--wdth-text) * 1%);
+}
+.below {
+  margin: var(--sp-2) auto 0;
+  max-width: 36ch;
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+  font-stretch: calc(var(--wdth-text) * 1%);
+  text-align: center;
+}

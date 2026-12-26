@@ -1,0 +1,63 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  /* A ring instead of a border: neighbours with a 1px gap share the same line. */
+  box-shadow: 0 0 0 1px var(--line);
+}
+.head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-height: 40px;
+  padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-4);
+}
+.title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  min-width: 0;
+}
+.count {
+  color: var(--ink-2);
+}
+.actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--sp-1) var(--sp-4) var(--sp-4);
+}
+.bare {
+  padding-top: var(--sp-4);
+}
+.flush {
+  padding: 0;
+}
+.withHead.flush {
+  border-top: 1px solid var(--line);
+}
+.stale {
+  padding: 0 var(--sp-4) var(--sp-2);
+}
+.foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 36px;
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}

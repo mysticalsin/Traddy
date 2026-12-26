@@ -1,0 +1,151 @@
+.root {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: var(--fs-12);
+  font-stretch: calc(var(--wdth-data) * 1%);
+  font-variant-numeric: tabular-nums;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 24px;
+  margin-bottom: var(--sp-2);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  color: var(--ink-2);
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.button {
+  flex: none;
+  height: 24px;
+  padding: 0 var(--sp-2);
+  border: var(--hair) solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.button:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.root :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.box {
+  position: relative;
+  min-width: 0;
+}
+.box > svg {
+  display: block;
+  overflow: visible;
+}
+.root text {
+  fill: var(--ink-2);
+  font-size: var(--fs-11);
+}
+.root text.strong {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.root text.danger {
+  fill: var(--danger);
+}
+.grid {
+  stroke: var(--line);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.cross {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.table {
+  overflow: auto;
+  border-top: var(--hair) solid var(--line);
+}
+.table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.table th,
+.table td {
+  height: 28px;
+  padding: 0 var(--sp-3) 0 0;
+  border-bottom: var(--hair) solid var(--line);
+  text-align: left;
+  font-weight: 400;
+}
+.table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  color: var(--ink-2);
+}
+.empty {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--ink-2);
+  text-align: center;
+}
+.tip {
+  position: absolute;
+  z-index: var(--z-popover);
+  width: max-content;
+  max-width: 260px;
+  padding: 6px var(--sp-2);
+  border: var(--hair) solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+.tip[data-flip="true"] {
+  transform: translateX(-100%);
+}
+.tipTitle {
+  margin-bottom: 2px;
+  color: var(--ink-2);
+}
+.tipRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tipRow strong {
+  font-weight: 600;
+}
+.tipRow strong[data-danger="true"] {
+  color: var(--danger);
+}
+.tipRow span {
+  color: var(--ink-2);
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

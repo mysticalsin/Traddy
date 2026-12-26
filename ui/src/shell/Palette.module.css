@@ -1,0 +1,75 @@
+.search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 52px;
+  padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  color: var(--ink);
+  font-size: var(--fs-16);
+}
+.list {
+  overflow: auto;
+  max-height: min(440px, 60dvh);
+  padding: 6px;
+  overscroll-behavior: contain;
+}
+.group {
+  padding: 10px 10px 4px;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 2px;
+}
+.current {
+  background: var(--surface-3);
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  color: var(--ink-2);
+}
+.current .icon {
+  color: var(--ink);
+}
+.label {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.item > :last-child:not(.label, .hint, .icon) {
+  margin-left: auto;
+}
+.none {
+  padding: var(--sp-4) 10px;
+  color: var(--ink-2);
+}

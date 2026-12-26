@@ -1,0 +1,223 @@
+.box {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: var(--control);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius);
+  background: var(--bg);
+  transition: border-color var(--dur-1) var(--ease);
+}
+.box:hover {
+  border-color: var(--ink-2);
+}
+.box:focus-within {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+  outline-offset: 0;
+}
+.box:has([aria-invalid="true"]) {
+  border-color: var(--danger);
+}
+.box:has([aria-invalid="true"]):focus-within {
+  outline-color: var(--danger);
+}
+.box:has(> :disabled) {
+  border-color: var(--line);
+  background: none;
+  color: var(--ink-3);
+}
+.input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  outline: none;
+}
+.input:disabled {
+  cursor: not-allowed;
+}
+.lead {
+  display: flex;
+  padding-left: 10px;
+  color: var(--ink-2);
+}
+.lead + .input {
+  padding-left: 8px;
+}
+.suffix {
+  flex: none;
+  padding-right: 10px;
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+}
+.steps {
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  width: 20px;
+  border-left: 1px solid var(--line);
+}
+.step {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+}
+.step + .step {
+  border-top: 1px solid var(--line);
+}
+.step:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--surface-3);
+}
+.area {
+  display: block;
+  width: 100%;
+  min-height: 72px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius);
+  background: var(--bg);
+  line-height: 1.5;
+  resize: vertical;
+}
+.area:hover {
+  border-color: var(--ink-2);
+}
+.area:focus-visible {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+  outline-offset: 0;
+}
+.area[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.code {
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+}
+
+/* Select: native, so phones and screen readers get their own. Chromium also gets a styled list. */
+.select {
+  appearance: none;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+}
+.selectBox {
+  position: relative;
+}
+.caret {
+  position: absolute;
+  right: 9px;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+@supports (appearance: base-select) {
+  .select,
+  .select::picker(select) {
+    appearance: base-select;
+  }
+  .select {
+    display: flex;
+    align-items: center;
+    height: calc(var(--control) - 2px);
+    min-block-size: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .select::picker-icon {
+    display: none;
+  }
+  .select::picker(select) {
+    margin-block: 4px;
+    margin-left: -1px;
+    min-width: calc(anchor-size(width) + 2px);
+    max-height: 320px;
+    padding: 4px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+    scrollbar-width: thin;
+  }
+  .select option {
+    display: flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: 2px;
+    outline: none;
+  }
+  .select option:hover,
+  .select option:focus-visible {
+    background: var(--surface-3);
+  }
+  .select option:checked {
+    font-weight: 600;
+  }
+  .select option::checkmark {
+    order: 1;
+    margin-left: auto;
+    padding-left: 16px;
+  }
+  .select option:disabled {
+    color: var(--ink-3);
+  }
+}
+
+.tags {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--control);
+  gap: 4px;
+  padding: 3px 4px;
+}
+.tags .input {
+  flex: 1 1 80px;
+  width: 80px;
+  height: 24px;
+  padding: 0 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding-left: 8px;
+  border-radius: 2px;
+  background: var(--surface-3);
+  font-size: var(--fs-12);
+}
+.chip button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+}
+.chip button:hover {
+  color: var(--ink);
+}
+.chip button:focus-visible {
+  outline-offset: -2px;
+}
+.zoneNote {
+  margin-top: 6px;
+  font-size: var(--fs-12);
+  color: var(--ink-2);
+}

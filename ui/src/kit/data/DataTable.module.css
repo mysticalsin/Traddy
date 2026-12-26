@@ -1,0 +1,133 @@
+.frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.fill {
+  height: 100%;
+}
+.grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-stretch: var(--stretch-data);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.grid:focus-visible {
+  outline: none;
+}
+/* Drawn over the pinned header and footer, which would otherwise cover it. */
+.frame:has(> .grid:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-sticky) + 1);
+  border: 2px solid var(--focus);
+  pointer-events: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: var(--template);
+  align-items: stretch;
+  min-width: var(--min);
+  height: var(--row);
+  padding: 0 calc(var(--sp-4) - 8px);
+  border-bottom: 1px solid var(--line);
+}
+.cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.numeric {
+  justify-content: flex-end;
+  text-align: right;
+}
+.head {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
+  font-stretch: var(--stretch-text);
+  border-bottom-color: var(--line-strong);
+}
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: inherit;
+}
+.sort:hover,
+.sorted {
+  color: var(--ink);
+}
+.sort:focus-visible {
+  outline-offset: -3px;
+}
+.arrow {
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease);
+}
+.sort:hover .arrow {
+  opacity: 0.55;
+}
+.sorted .arrow,
+.sorted:hover .arrow {
+  opacity: 1;
+}
+/* The arrow sits outside numeric labels, so digits and label still share a right edge. */
+.numeric .sort {
+  flex-direction: row-reverse;
+}
+.clickable:hover {
+  background: var(--surface-2);
+}
+.active {
+  box-shadow: inset 0 0 0 1px var(--line-control);
+}
+.grid:not(:focus) .active {
+  box-shadow: none;
+}
+.selected,
+.selected:hover {
+  background: var(--surface-3);
+}
+.foot {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  background: var(--surface);
+  border-top: 1px solid var(--line-strong);
+  border-bottom: 0;
+  font-weight: 600;
+}
+.empty {
+  padding: 0 var(--sp-4);
+}
+/* Stacked panes have no height to fill, so the table brings its own. */
+@container workspace (max-width: 860px) {
+  .fill {
+    height: auto;
+  }
+  .fill .grid {
+    max-height: 60dvh;
+  }
+}

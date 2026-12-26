@@ -1,0 +1,46 @@
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  max-width: 52ch;
+  padding: var(--sp-4) 0;
+}
+.title {
+  font-size: var(--fs-16);
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.text {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.failed {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.failed svg {
+  margin-top: 1px;
+  color: var(--danger);
+}
+.stale {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: var(--fs-12);
+}
+.stale svg {
+  margin-top: 1px;
+}

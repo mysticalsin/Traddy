@@ -1,0 +1,224 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--pc-bg);
+  color: var(--pc-ink);
+  font-family: var(--font);
+  font-size: var(--fs-12);
+  font-stretch: calc(var(--wdth-data) * 1%);
+  font-variant-numeric: tabular-nums;
+}
+.root[data-fill="true"] {
+  height: 100%;
+  min-height: 0;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  min-height: 32px;
+  padding: var(--sp-1) var(--sp-3);
+  border-bottom: var(--hair) solid var(--pc-line);
+}
+.title {
+  font-weight: 600;
+  font-size: var(--fs-13);
+  font-stretch: calc(var(--wdth-text) * 1%);
+}
+.field {
+  display: inline-flex;
+  gap: 5px;
+}
+.key,
+.when,
+.note {
+  color: var(--pc-text);
+}
+.change[data-loss="true"] {
+  color: var(--pc-danger);
+}
+.spacer {
+  flex: 1;
+}
+.button,
+.latest {
+  height: 24px;
+  padding: 0 var(--sp-2);
+  border: var(--hair) solid var(--pc-line);
+  border-radius: var(--radius);
+  background: var(--pc-bg);
+  color: var(--pc-text);
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease);
+}
+.button:hover:not(:disabled),
+.latest:hover {
+  color: var(--pc-ink);
+  border-color: var(--pc-text);
+}
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.root :focus-visible {
+  outline: 2px solid var(--pc-ink);
+  outline-offset: 2px;
+}
+.canvas:focus-visible,
+.table:focus-visible {
+  outline-offset: -2px;
+}
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.canvas {
+  position: absolute;
+  inset: 0;
+}
+.handles {
+  position: absolute;
+  inset: 0 auto auto 0;
+  height: 0;
+  z-index: 3;
+}
+.order {
+  position: absolute;
+  top: -5px;
+  left: 0;
+  right: 0;
+  height: 10px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.order[data-fixed="true"] {
+  pointer-events: none;
+}
+.root .order:focus-visible {
+  outline: none;
+}
+.grip {
+  position: absolute;
+  top: -5px;
+  left: var(--sp-3);
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: var(--hair) solid var(--pc-ink);
+  border-radius: var(--radius);
+  background: var(--pc-bg);
+  color: var(--pc-ink);
+  white-space: nowrap;
+  user-select: none;
+}
+.order[data-kind="stop"] .grip {
+  border-color: var(--pc-danger);
+  color: var(--pc-danger);
+}
+.order[data-fixed="true"] .grip {
+  border-style: dotted;
+}
+.order:focus-visible .grip {
+  outline: 2px solid var(--pc-ink);
+  outline-offset: 2px;
+}
+.grip em {
+  font-style: normal;
+  opacity: 0.8;
+}
+.tip {
+  position: absolute;
+  bottom: 64px;
+  z-index: 4;
+  display: grid;
+  gap: 6px;
+  max-width: 260px;
+  padding: var(--sp-2) var(--sp-3);
+  border: var(--hair) solid var(--pc-text);
+  border-radius: var(--radius);
+  background: var(--pc-bg);
+  pointer-events: none;
+}
+.tip[data-flip="true"] {
+  transform: translateX(-100%);
+}
+.tip strong,
+.tip span {
+  display: block;
+  font-weight: 600;
+}
+.tip span {
+  color: var(--pc-text);
+  font-weight: 400;
+}
+.latest {
+  position: absolute;
+  right: 84px;
+  bottom: 66px;
+  z-index: 3;
+  color: var(--pc-ink);
+}
+.empty {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--pc-text);
+  background: var(--pc-bg);
+}
+.table {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: auto;
+  background: var(--pc-bg);
+}
+.pager {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--pc-bg);
+  color: var(--pc-text);
+}
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-5);
+  padding: 0 var(--sp-3) var(--sp-3);
+}
+.table table {
+  border-collapse: collapse;
+}
+.table th,
+.table td {
+  height: 26px;
+  padding: 0 var(--sp-3) 0 0;
+  border-bottom: var(--hair) solid var(--pc-line);
+  text-align: left;
+  white-space: nowrap;
+}
+.table th {
+  color: var(--pc-text);
+  font-weight: 500;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

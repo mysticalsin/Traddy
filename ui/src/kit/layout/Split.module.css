@@ -1,0 +1,95 @@
+.split {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+.vertical {
+  flex-direction: column;
+}
+.pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+/* A lone Panel fills its pane and scrolls inside itself. */
+.pane > :only-child {
+  height: 100%;
+}
+.first {
+  flex: 0 0 var(--size);
+}
+.second {
+  flex: 1 1 0;
+}
+/* A 1px line with a 9px grab area, so the layout stays hairline thin. */
+.handle {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  background: var(--line);
+  touch-action: none;
+  transition: background var(--dur-1) var(--ease);
+}
+.horizontal > .handle {
+  width: 1px;
+  cursor: col-resize;
+}
+.vertical > .handle {
+  height: 1px;
+  cursor: row-resize;
+}
+.handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+.vertical > .handle::before {
+  inset: -4px 0;
+}
+/* The grip: three index ticks. */
+.handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 13px;
+  translate: -50% -50%;
+  background: linear-gradient(var(--line-control) 0 0) 0 0 / 100% 1px no-repeat, linear-gradient(var(--line-control) 0 0) 0 50% / 100% 1px no-repeat,
+    linear-gradient(var(--line-control) 0 0) 0 100% / 100% 1px no-repeat, var(--surface);
+}
+.vertical > .handle::after {
+  rotate: 90deg;
+}
+.handle:hover,
+.handle:focus-visible,
+.dragging {
+  background: var(--ink);
+}
+.handle:focus-visible {
+  outline-offset: 1px;
+  z-index: 2;
+}
+@container workspace (max-width: 860px) {
+  .horizontal {
+    flex-direction: column;
+    height: auto;
+  }
+  .horizontal > .pane {
+    flex: none;
+    overflow: visible;
+  }
+  .horizontal > .pane > :only-child {
+    height: auto;
+  }
+  .horizontal > .handle {
+    width: auto;
+    height: 1px;
+    pointer-events: none;
+  }
+  .horizontal > .handle::before,
+  .horizontal > .handle::after {
+    display: none;
+  }
+}

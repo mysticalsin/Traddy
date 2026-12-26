@@ -1,0 +1,33 @@
+.graph {
+  overflow: hidden !important;
+  cursor: grab;
+  touch-action: none;
+}
+.graph:active {
+  cursor: grabbing;
+}
+.graph g {
+  cursor: pointer;
+}
+.zoom {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  gap: 2px;
+}
+.zoom button {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: var(--hair) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.zoom button:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}

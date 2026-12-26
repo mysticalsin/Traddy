@@ -1,0 +1,68 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.row {
+  display: flex;
+  min-width: 0;
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.g0 { gap: 0; }
+.g1 { gap: var(--sp-1); }
+.g2 { gap: var(--sp-2); }
+.g3 { gap: var(--sp-3); }
+.g4 { gap: var(--sp-4); }
+.g5 { gap: var(--sp-5); }
+.g6 { gap: var(--sp-6); }
+
+.divider {
+  flex: none;
+  border: 0;
+  margin: 0;
+  background: var(--line);
+}
+.h {
+  height: 1px;
+  width: 100%;
+}
+.v {
+  width: 1px;
+  align-self: stretch;
+  min-height: 16px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 48px;
+  padding: var(--sp-2) var(--sp-4);
+}
+
+/* Panels draw their own 1px ring, so a 1px gap makes neighbours share one line. */
+.panels {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  align-content: start;
+  grid-template-columns: var(--cols);
+}
+.panels > * {
+  min-width: 0;
+}
+.fill {
+  height: 100%;
+  align-content: stretch;
+  grid-template-rows: var(--rows);
+}
+@container workspace (max-width: 860px) {
+  .panels {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    height: auto;
+  }
+}

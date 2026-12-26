@@ -1,0 +1,203 @@
+.segmented {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  height: var(--control);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius);
+}
+.sm {
+  height: var(--control-sm);
+  font-size: var(--fs-12);
+}
+.segment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 12px;
+  color: var(--ink-2);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.sm .segment {
+  padding: 0 9px;
+}
+.segment + .segment {
+  border-left: 1px solid var(--line-control);
+}
+.segment:hover {
+  color: var(--ink);
+}
+.segment:has(:checked) {
+  background: var(--fill);
+  color: var(--ink-inverse);
+}
+.segment:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  z-index: 1;
+}
+.segment:has(:disabled) {
+  color: var(--ink-3);
+}
+.native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+
+.choice {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 var(--sp-2);
+  align-items: start;
+  width: fit-content;
+}
+.choice:has(:disabled) {
+  color: var(--ink-3);
+}
+.hint {
+  grid-column: 2;
+  font-size: var(--fs-12);
+  color: var(--ink-2);
+}
+.box {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1.5px;
+  border: 1px solid var(--line-control);
+  border-radius: 2px;
+  background: var(--bg);
+  color: transparent;
+  transition: background var(--dur-1) var(--ease);
+}
+.choice:hover .box {
+  border-color: var(--ink);
+}
+.choice > :checked + .box,
+.choice > :indeterminate + .box {
+  background: var(--fill);
+  border-color: var(--fill);
+  color: var(--ink-inverse);
+}
+.choice > :focus-visible + .box,
+.choice > :focus-visible + .track {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.choice > :disabled + .box,
+.choice > :disabled + .track {
+  border-color: var(--line);
+}
+
+/* The switch is a slot with a hand: upright bar, left for off, right for on. */
+.track {
+  position: relative;
+  width: 30px;
+  height: 16px;
+  margin-top: 1.5px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius);
+  background: var(--bg);
+  transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease);
+}
+.track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--ink-2);
+  transition: transform var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
+}
+.choice:hover .track {
+  border-color: var(--ink);
+}
+.choice > :checked + .track {
+  background: var(--fill);
+  border-color: var(--fill);
+}
+.choice > :checked + .track::after {
+  background: var(--ink-inverse);
+  transform: translateX(14px);
+}
+.choice > :checked:disabled + .track,
+.choice > :checked:disabled + .box {
+  border-color: var(--line-strong);
+  background: var(--line-strong);
+}
+
+/* The slider is a scale: baseline, index ticks, one hand. */
+.slider {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.scale {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  height: var(--control);
+}
+.ticks {
+  position: absolute;
+  inset: calc(50% + 1px) 0 auto;
+  height: 6px;
+  display: flex;
+  justify-content: space-between;
+  margin: 0 4px;
+}
+.ticks i {
+  width: 1px;
+  height: 4px;
+  background: var(--line-strong);
+}
+.ticks i:first-child,
+.ticks i:last-child,
+.ticks i:nth-child(6) {
+  height: 7px;
+  background: var(--line-control);
+}
+.range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  background: linear-gradient(var(--ink) 0 0) 4px 50% / calc((100% - 8px) * var(--at)) 2px no-repeat, linear-gradient(var(--line-control) 0 0) 4px 50% / calc(100% - 8px) 1px
+    no-repeat;
+}
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 8px;
+  height: 18px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--ink);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.range::-moz-range-thumb {
+  width: 8px;
+  height: 18px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--ink);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.readout {
+  flex: none;
+  min-width: 5ch;
+  text-align: right;
+}

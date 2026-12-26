@@ -1,0 +1,17 @@
+/target
+/target-*
+node_modules
+ui/dist
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+!.env.example
+# Private source material never belongs in this repository
+/private
+/packs
+*.zip
+.DS_Store
+/test-results
+/.cache

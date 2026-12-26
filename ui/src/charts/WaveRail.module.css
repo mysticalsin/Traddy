@@ -1,0 +1,81 @@
+.root {
+  min-width: 0;
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: var(--fs-12);
+  font-stretch: calc(var(--wdth-data) * 1%);
+  font-variant-numeric: tabular-nums;
+}
+.root[data-size="compact"] {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.box {
+  min-width: 0;
+}
+.root[data-size="compact"] .box {
+  flex: 0 1 200px;
+  min-width: 110px;
+}
+.box[data-upright="true"] {
+  max-width: 340px;
+}
+.box svg {
+  display: block;
+  overflow: visible;
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--sp-3);
+  color: var(--ink-2);
+}
+.root[data-size="full"] .head {
+  margin-bottom: var(--sp-2);
+}
+.head strong {
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 620;
+}
+.root[data-size="full"] .head strong {
+  font-size: var(--fs-20);
+  font-stretch: calc(var(--wdth-title) * 1%);
+}
+.way {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink);
+}
+.reason {
+  flex-basis: 100%;
+  font-size: var(--fs-13);
+  font-stretch: calc(var(--wdth-text) * 1%);
+}
+.root text {
+  fill: var(--ink-2);
+  font-size: var(--fs-11);
+}
+.root text[data-on="true"] {
+  fill: var(--ink);
+  font-weight: 640;
+}
+.root text[data-off="true"] {
+  fill: var(--ink-3);
+}
+.root .time {
+  fill: var(--ink-2);
+  font-weight: 400;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

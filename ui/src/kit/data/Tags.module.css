@@ -1,0 +1,111 @@
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-size: var(--fs-11);
+  font-stretch: var(--stretch-text);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.strong {
+  border-color: var(--fill);
+  background: var(--fill);
+  color: var(--ink-inverse);
+}
+.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+/* Made-up data gets a broken outline; somebody else's claim a dotted one. */
+.synthetic {
+  border-style: dashed;
+  border-color: var(--line-control);
+}
+.reported {
+  border-style: dotted;
+  border-color: var(--line-control);
+}
+.live_file::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.word {
+  font-stretch: var(--stretch-title);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  text-wrap: balance;
+}
+.sm {
+  font-size: var(--fs-20);
+}
+.md {
+  font-size: var(--fs-40);
+}
+.lg {
+  font-size: var(--fs-64);
+  letter-spacing: -0.03em;
+}
+@container workspace (max-width: 560px) {
+  .lg {
+    font-size: 3rem;
+  }
+}
+.wordWarn {
+  color: var(--warn);
+}
+.wordDanger {
+  color: var(--danger);
+}
+.reason {
+  max-width: 60ch;
+  color: var(--ink-2);
+  font-size: var(--fs-14);
+}
+.sm + .reason {
+  font-size: var(--fs-13);
+}
+.md + .reason,
+.lg + .reason {
+  margin-top: var(--sp-2);
+}
+
+.caps {
+  display: inline-flex;
+  gap: 3px;
+}
+.kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 1;
+}

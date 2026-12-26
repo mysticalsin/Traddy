@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "LicenseRef-All-Rights-Reserved"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+ts-rs = { version = "12", default-features = false, features = ["serde-compat", "no-serde-warnings"] }
+traddy-domain = { path = "crates/domain" }
+traddy-market = { path = "crates/market" }
+traddy-signals = { path = "crates/signals" }
+traddy-strategy = { path = "crates/strategy" }
+traddy-broker = { path = "crates/broker" }
+traddy-risk = { path = "crates/risk" }
+traddy-research = { path = "crates/research" }
+traddy-news = { path = "crates/news" }
+traddy-journal = { path = "crates/journal" }
+traddy-knowledge = { path = "crates/knowledge" }
+traddy-swarm = { path = "crates/swarm" }
+traddy-stats = { path = "crates/stats" }
+traddy-app = { path = "crates/app" }
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+unused_must_use = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+[profile.wasm]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
