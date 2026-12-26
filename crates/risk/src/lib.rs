@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use traddy_domain::{InstrumentSpec, Quote, RiskLimitsConfig, Side};
+use traddy_domain::{BrokerFirm, InstrumentSpec, Quote, RiskLimitsConfig, Side};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -70,6 +70,8 @@ pub struct ProviderPolicy {
     pub account_id: String,
     pub account_alias: String,
     pub firm: String,
+    #[serde(default)]
+    pub broker_firm: Option<BrokerFirm>,
     pub stage: AccountStage,
     pub terminal: String,
     pub jurisdiction: String,
@@ -127,10 +129,18 @@ impl ProviderPolicy {
         }
     }
 
+    pub fn resolved_broker_firm(&self) -> BrokerFirm {
+        self.broker_firm
+            .clone()
+            .unwrap_or_else(|| BrokerFirm::from_firm_name(&self.firm))
+    }
+
+    /// Uses typed `BrokerFirm::TopstepX` plus terminal/firm fallback so renaming `firm` cannot bypass V4 Topstep override.
     pub fn is_topstep(&self) -> bool {
-        let f = self.firm.to_lowercase();
-        let t = self.terminal.to_lowercase();
-        f.contains("topstep") || t.contains("topstep") || t.contains("projectx")
+        self.resolved_broker_firm().is_topstep_family()
+            || self.firm.to_ascii_lowercase().contains("topstep")
+            || self.terminal.to_ascii_lowercase().contains("topstep")
+            || self.terminal.to_ascii_lowercase().contains("projectx")
     }
 }
 
@@ -147,6 +157,7 @@ impl FundedAccountRegistry {
                 account_id: "LOCAL-PAPER-01".into(),
                 account_alias: "Neon Swarm Local Paper Sandbox".into(),
                 firm: "LocalSimulator".into(),
+                broker_firm: Some(BrokerFirm::LocalPaper),
                 stage: AccountStage::LocalPaperSimulator,
                 terminal: "Traddy Rust PaperBroker".into(),
                 jurisdiction: "Local".into(),
@@ -179,6 +190,7 @@ impl FundedAccountRegistry {
                 account_id: "TOPSTEPX-COMBINE-RO".into(),
                 account_alias: "TopstepX Combine (Policy-Locked Read-Only / Local Sim)".into(),
                 firm: "Topstep".into(),
+                broker_firm: Some(BrokerFirm::TopstepX),
                 stage: AccountStage::PropEvaluation,
                 terminal: "TopstepX / ProjectX".into(),
                 jurisdiction: "US / Futures".into(),
@@ -211,6 +223,7 @@ impl FundedAccountRegistry {
                 account_id: "TOPSTEPX-LIVE-FUNDED".into(),
                 account_alias: "Topstep Live Funded (Read-Only / Manual Proposal Only)".into(),
                 firm: "Topstep".into(),
+                broker_firm: Some(BrokerFirm::TopstepX),
                 stage: AccountStage::PropLiveFunded,
                 terminal: "TopstepX".into(),
                 jurisdiction: "US / Futures".into(),
@@ -243,6 +256,7 @@ impl FundedAccountRegistry {
                 account_id: "MT5-DEMO-UNVERIFIED".into(),
                 account_alias: "MT5 Broker Demo (Awaiting Policy Verification)".into(),
                 firm: "GenericMT5".into(),
+                broker_firm: Some(BrokerFirm::MetaTrader),
                 stage: AccountStage::BrokerDemo,
                 terminal: "MetaTrader 5 / MQL5".into(),
                 jurisdiction: "User-Specified".into(),
@@ -275,6 +289,7 @@ impl FundedAccountRegistry {
                 account_id: "FTMO-EVAL-UNVERIFIED".into(),
                 account_alias: "FTMO Evaluation (Pending Signed Policy)".into(),
                 firm: "FTMO".into(),
+                broker_firm: Some(BrokerFirm::Ftmo),
                 stage: AccountStage::PropEvaluation,
                 terminal: "MT5 / cTrader".into(),
                 jurisdiction: "EU / CFD".into(),
@@ -620,6 +635,24 @@ impl RiskGate {
                 reason: format!(
                     "Intent account '{}' does not match supplied AccountState '{}' (strict cross-account isolation)",
                     intent.account_id, account.account_id
+                ),
+            });
+        }
+        if !intent.symbol.trim().eq_ignore_ascii_case(instrument.symbol.trim()) {
+            vetoes.push(RiskVeto {
+                code: "SYMBOL_INSTRUMENT_MISMATCH".into(),
+                reason: format!(
+                    "Intent symbol '{}' does not match resolved InstrumentSpec '{}'",
+                    intent.symbol, instrument.symbol
+                ),
+            });
+        }
+        if !quote.symbol.trim().eq_ignore_ascii_case(instrument.symbol.trim()) {
+            vetoes.push(RiskVeto {
+                code: "QUOTE_SYMBOL_MISMATCH".into(),
+                reason: format!(
+                    "Quote symbol '{}' does not match resolved InstrumentSpec '{}'",
+                    quote.symbol, instrument.symbol
                 ),
             });
         }
@@ -1462,6 +1495,58 @@ mod tests {
         assert!(!sim_ok.consistency_breached);
         assert!(sim_ok.payout_eligible);
         assert_eq!(sim_ok.verdict, "PAYOUT_ELIGIBLE");
+    }
+
+    #[test]
+    fn ont06_symbol_mismatch_and_broker_firm_topstep_override_fail_closed() {
+        let reg = InstrumentRegistry::canonical();
+        let xau = reg.resolve("XAUUSD").unwrap();
+        let limits = RiskLimitsConfig::icc_paper_sandbox();
+        let policies = FundedAccountRegistry::default_verified_templates();
+        let mut intent = sample_intent();
+        intent.symbol = "MNQ".into(); // Mismatched against XAUUSD InstrumentSpec!
+        let dec1 = RiskGate::evaluate(
+            &intent,
+            xau,
+            &sample_quote(10_000),
+            10_000,
+            &sample_account(),
+            &limits,
+            policies.get("LOCAL-PAPER-01"),
+            false,
+        );
+        match dec1 {
+            RiskDecision::Vetoed(v) => {
+                assert!(v.iter().any(|x| x.code == "SYMBOL_INSTRUMENT_MISMATCH"));
+            }
+            RiskDecision::Approved(_) => panic!("symbol mismatch must fail closed"),
+        }
+
+        // Quote symbol mismatch must also fail closed!
+        let mut bad_quote = sample_quote(10_000);
+        bad_quote.symbol = "USDJPY".into();
+        let dec2 = RiskGate::evaluate(
+            &sample_intent(),
+            xau,
+            &bad_quote,
+            10_000,
+            &sample_account(),
+            &limits,
+            policies.get("LOCAL-PAPER-01"),
+            false,
+        );
+        match dec2 {
+            RiskDecision::Vetoed(v) => {
+                assert!(v.iter().any(|x| x.code == "QUOTE_SYMBOL_MISMATCH"));
+            }
+            RiskDecision::Approved(_) => panic!("quote symbol mismatch must fail closed"),
+        }
+
+        // Renaming firm string cannot bypass BrokerFirm::TopstepX override
+        let mut pol = policies.get("TOPSTEPX-COMBINE-RO").unwrap().clone();
+        pol.firm = "RenamedPropDesk".into();
+        pol.terminal = "CustomBridge".into();
+        assert!(pol.is_topstep());
     }
 
     proptest! {

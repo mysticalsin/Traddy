@@ -92,7 +92,7 @@ fn sqlite_wal_crash_recovery_preserves_unknown_lock_idempotency_cash_audit_and_m
             .mark_unknown(&ord2.order_id, "Simulated process kill mid-flight", 1_793_623_005_000)
             .unwrap();
         locked_order_id = ord2.order_id;
-        cash_before_crash = engine.paper_broker.cash_usd;
+        cash_before_crash = engine.paper_broker.account_metrics().cash_usd;
 
         engine
             .audit
@@ -168,8 +168,8 @@ fn sqlite_wal_crash_recovery_preserves_unknown_lock_idempotency_cash_audit_and_m
         assert_eq!(recovered.imported_actual_fills[0].net_pnl_usd, dec!(198.40));
 
         // 1. Exact cash restored (starting 100,000 - seed 2.00 - ord1 3.00 = 99,995.00)
-        assert_eq!(recovered.paper_broker.cash_usd, cash_before_crash);
-        assert_eq!(recovered.paper_broker.cash_usd, dec!(99995.00));
+        assert_eq!(recovered.paper_broker.account_metrics().cash_usd, cash_before_crash);
+        assert_eq!(recovered.paper_broker.account_metrics().cash_usd, dec!(99995.00));
 
         // 2. UNKNOWN order lock still active after restart -> blocks new orders
         assert!(recovered.paper_broker.has_unknown_order("LOCAL-PAPER-01"));

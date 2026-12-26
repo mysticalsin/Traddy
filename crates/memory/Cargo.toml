@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+traddy-domain = { path = "../domain" }
+traddy-tenancy = { path = "../tenancy" }
 traddy-audit = { path = "../audit" }
 serde.workspace = true
 serde_json.workspace = true
@@ -14,3 +16,6 @@ sha2.workspace = true
 hex.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -13,9 +13,12 @@ use rusqlite::{params, Connection};
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use thiserror::Error;
-use traddy_domain::{Candle, InstrumentRegistry, InstrumentSpec, Quote, Side};
+use traddy_domain::{
+    Candle, InstrumentRegistry, InstrumentSpec, PositiveDecimal, Quote, Side, TenantId,
+};
+use traddy_tenancy::configure_sqlite_connection;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PaperBrokerError {
@@ -56,6 +59,57 @@ pub enum OrderType {
     Market,
     Limit,
     Stop,
+}
+
+/// Validated algebraic order specification making price-less Limit/Stop orders unrepresentable (ONT-05).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrderKind {
+    Market,
+    Limit { limit_price: PositiveDecimal },
+    Stop { stop_price: PositiveDecimal },
+}
+
+impl OrderKind {
+    pub fn from_parts(
+        order_type: OrderType,
+        price: Option<Decimal>,
+    ) -> Result<Self, PaperBrokerError> {
+        match order_type {
+            OrderType::Market => Ok(OrderKind::Market),
+            OrderType::Limit => {
+                let raw = price.ok_or_else(|| {
+                    PaperBrokerError::InvalidOrder("Limit order requires explicit positive price".into())
+                })?;
+                let p = PositiveDecimal::new(raw)
+                    .map_err(|e| PaperBrokerError::InvalidOrder(e.to_string()))?;
+                Ok(OrderKind::Limit { limit_price: p })
+            }
+            OrderType::Stop => {
+                let raw = price.ok_or_else(|| {
+                    PaperBrokerError::InvalidOrder("Stop order requires explicit positive price".into())
+                })?;
+                let p = PositiveDecimal::new(raw)
+                    .map_err(|e| PaperBrokerError::InvalidOrder(e.to_string()))?;
+                Ok(OrderKind::Stop { stop_price: p })
+            }
+        }
+    }
+
+    pub fn order_type(self) -> OrderType {
+        match self {
+            OrderKind::Market => OrderType::Market,
+            OrderKind::Limit { .. } => OrderType::Limit,
+            OrderKind::Stop { .. } => OrderType::Stop,
+        }
+    }
+
+    pub fn price(self) -> Option<Decimal> {
+        match self {
+            OrderKind::Market => None,
+            OrderKind::Limit { limit_price } => Some(limit_price.get()),
+            OrderKind::Stop { stop_price } => Some(stop_price.get()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,50 +264,58 @@ impl ManualLiveProposal {
 
 fn utc_date_from_ms(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
-    let days = secs.div_euclid(86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let yr = if m <= 2 { y + 1 } else { y };
-    format!("{yr:04}-{m:02}-{d:02}")
+    chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0)
+        .unwrap_or_else(|| chrono::DateTime::<chrono::Utc>::from_timestamp(0, 0).unwrap())
+        .format("%Y-%m-%d")
+        .to_string()
 }
 
 pub struct PaperBroker {
     conn: Connection,
+    tenant_id: TenantId,
     orders: HashMap<String, PaperOrder>,
     positions: HashMap<String, PaperPosition>,
     accounts: HashMap<String, PaperAccountMetrics>,
-    closed_trades: Vec<PaperClosedTrade>,
+    closed_trades: VecDeque<PaperClosedTrade>,
     idempotency_keys: HashSet<String>,
+    unknown_orders_by_account: HashMap<String, usize>,
     primary_account_id: String,
-    pub starting_cash_usd: Decimal,
-    pub cash_usd: Decimal,
-    pub realized_pnl_usd: Decimal,
-    pub peak_equity_usd: Decimal,
-    pub eod_high_water_mark_usd: Decimal,
-    pub daily_realized_pnl_usd: Decimal,
-    pub best_day_pnl_usd: Decimal,
-    pub winning_days_count: u32,
-    pub current_day_utc: String,
+    default_starting_cash_usd: Decimal,
+    in_tx: bool,
 }
 
 impl PaperBroker {
     pub fn open_in_memory(starting_cash_usd: Decimal) -> Result<Self, PaperBrokerError> {
+        Self::open_in_memory_for_tenant(TenantId::default_local(), starting_cash_usd)
+    }
+
+    pub fn open_in_memory_for_tenant(
+        tenant_id: TenantId,
+        starting_cash_usd: Decimal,
+    ) -> Result<Self, PaperBrokerError> {
         let conn = Connection::open_in_memory().map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        Self::init(conn, starting_cash_usd)
+        Self::init(conn, tenant_id, starting_cash_usd)
     }
 
     pub fn open_sqlite_wal(path: &str, starting_cash_usd: Decimal) -> Result<Self, PaperBrokerError> {
+        Self::open_sqlite_wal_for_tenant(TenantId::default_local(), path, starting_cash_usd)
+    }
+
+    pub fn open_sqlite_wal_for_tenant(
+        tenant_id: TenantId,
+        path: &str,
+        starting_cash_usd: Decimal,
+    ) -> Result<Self, PaperBrokerError> {
         let conn = Connection::open(path).map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        Self::init(conn, starting_cash_usd)
+        Self::init(conn, tenant_id, starting_cash_usd)
+    }
+
+    pub fn tenant_id(&self) -> &TenantId {
+        &self.tenant_id
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.conn
     }
 
     /// Flushes and truncates the SQLite WAL sidecar into the main `.db` file prior to snapshotting/backup.
@@ -266,10 +328,45 @@ impl PaperBroker {
             .map_err(|e| PaperBrokerError::Storage(format!("wal_checkpoint failed: {e}")))
     }
 
-    fn init(conn: Connection, starting_cash_usd: Decimal) -> Result<Self, PaperBrokerError> {
+    /// Executes `f` inside an atomic SQLite `BEGIN IMMEDIATE ... COMMIT` transaction (nesting-safe for `process_closed_bar`).
+    fn with_atomic_tx<T, F>(&mut self, f: F) -> Result<T, PaperBrokerError>
+    where
+        F: FnOnce(&mut Self) -> Result<T, PaperBrokerError>,
+    {
+        if self.in_tx {
+            return f(self);
+        }
+        self.conn
+            .execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
+        self.in_tx = true;
+        let res = f(self);
+        self.in_tx = false;
+        match res {
+            Ok(v) => {
+                self.conn
+                    .execute_batch("COMMIT;")
+                    .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
+    }
+
+    fn init(
+        conn: Connection,
+        tenant_id: TenantId,
+        starting_cash_usd: Decimal,
+    ) -> Result<Self, PaperBrokerError> {
+        configure_sqlite_connection(&conn)
+            .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS paper_orders (
                 order_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
                 idempotency_key TEXT UNIQUE NOT NULL,
                 account_id TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
@@ -277,21 +374,20 @@ impl PaperBroker {
             );
             CREATE TABLE IF NOT EXISTS paper_positions (
                 position_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
                 account_id TEXT NOT NULL,
                 symbol TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
                 updated_at_ms INTEGER NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS paper_account_metrics (
-                singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
-                payload_json TEXT NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS paper_account_metrics_v2 (
                 account_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
                 payload_json TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS paper_closed_trades (
                 trade_id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
                 account_id TEXT NOT NULL,
                 exit_time_ms INTEGER NOT NULL,
                 payload_json TEXT NOT NULL
@@ -299,15 +395,56 @@ impl PaperBroker {
         )
         .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
 
+        // Smooth idempotent migration for pre-enterprise databases
+        let _ = conn.execute(
+            "ALTER TABLE paper_orders ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE paper_positions ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE paper_account_metrics_v2 ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE paper_closed_trades ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'",
+            [],
+        );
+
+        // Composite enterprise indexes eliminating full table scans & TEMP B-TREE sorts
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_paper_orders_tenant_updated
+                ON paper_orders(tenant_id, updated_at_ms ASC);
+             CREATE INDEX IF NOT EXISTS idx_paper_orders_tenant_acct_updated
+                ON paper_orders(tenant_id, account_id, updated_at_ms DESC);
+             CREATE INDEX IF NOT EXISTS idx_paper_positions_tenant_updated
+                ON paper_positions(tenant_id, updated_at_ms ASC);
+             CREATE INDEX IF NOT EXISTS idx_paper_positions_tenant_acct_sym
+                ON paper_positions(tenant_id, account_id, symbol);
+             CREATE INDEX IF NOT EXISTS idx_paper_metrics_tenant_acct
+                ON paper_account_metrics_v2(tenant_id, account_id);
+             CREATE INDEX IF NOT EXISTS idx_paper_closed_trades_tenant_exit
+                ON paper_closed_trades(tenant_id, exit_time_ms DESC);
+             CREATE INDEX IF NOT EXISTS idx_paper_closed_trades_tenant_acct_exit
+                ON paper_closed_trades(tenant_id, account_id, exit_time_ms DESC);",
+        )
+        .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
+
+        let tid_str = tenant_id.as_str();
         let mut orders = HashMap::new();
         let mut idempotency_keys = HashSet::new();
+        let mut unknown_orders_by_account: HashMap<String, usize> = HashMap::new();
         let mut fallback_cash_by_acct: HashMap<String, Decimal> = HashMap::new();
         {
             let mut stmt = conn
-                .prepare("SELECT payload_json FROM paper_orders ORDER BY updated_at_ms ASC")
+                .prepare_cached(
+                    "SELECT payload_json FROM paper_orders WHERE tenant_id = ?1 ORDER BY updated_at_ms ASC",
+                )
                 .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
             let rows = stmt
-                .query_map([], |row| row.get::<_, String>(0))
+                .query_map(params![tid_str], |row| row.get::<_, String>(0))
                 .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
             for r in rows {
                 let json = r.map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
@@ -316,6 +453,11 @@ impl PaperBroker {
                         .entry(ord.account_id.clone())
                         .or_insert(starting_cash_usd);
                     *entry -= ord.commission_usd + ord.slippage_usd;
+                    if ord.state == PaperOrderState::Unknown {
+                        *unknown_orders_by_account
+                            .entry(ord.account_id.clone())
+                            .or_insert(0) += 1;
+                    }
                     idempotency_keys.insert(ord.idempotency_key.clone());
                     orders.insert(ord.order_id.clone(), ord);
                 }
@@ -325,10 +467,12 @@ impl PaperBroker {
         let mut positions = HashMap::new();
         {
             let mut stmt = conn
-                .prepare("SELECT payload_json FROM paper_positions ORDER BY updated_at_ms ASC")
+                .prepare_cached(
+                    "SELECT payload_json FROM paper_positions WHERE tenant_id = ?1 ORDER BY updated_at_ms ASC",
+                )
                 .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
             let rows = stmt
-                .query_map([], |row| row.get::<_, String>(0))
+                .query_map(params![tid_str], |row| row.get::<_, String>(0))
                 .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
             for r in rows {
                 let json = r.map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
@@ -338,30 +482,35 @@ impl PaperBroker {
             }
         }
 
-        let mut closed_trades = Vec::new();
+        let mut closed_trades = VecDeque::new();
         {
             let mut stmt = conn
-                .prepare("SELECT payload_json FROM paper_closed_trades ORDER BY exit_time_ms DESC")
+                .prepare_cached(
+                    "SELECT payload_json FROM paper_closed_trades WHERE tenant_id = ?1 ORDER BY exit_time_ms DESC",
+                )
                 .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
             let rows = stmt
-                .query_map([], |row| row.get::<_, String>(0))
+                .query_map(params![tid_str], |row| row.get::<_, String>(0))
                 .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
             for r in rows {
                 let json = r.map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
                 if let Ok(t) = serde_json::from_str::<PaperClosedTrade>(&json) {
-                    closed_trades.push(t);
+                    closed_trades.push_back(t);
                 }
             }
         }
 
-        // Load isolated per-account metrics from paper_account_metrics_v2 (migrating legacy singleton if v2 empty)
         let mut accounts: HashMap<String, PaperAccountMetrics> = HashMap::new();
         {
             let mut stmt = conn
-                .prepare("SELECT account_id, payload_json FROM paper_account_metrics_v2")
+                .prepare_cached(
+                    "SELECT account_id, payload_json FROM paper_account_metrics_v2 WHERE tenant_id = ?1",
+                )
                 .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
             let rows = stmt
-                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+                .query_map(params![tid_str], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
                 .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
             for r in rows {
                 let (acct_id, json) = r.map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
@@ -371,29 +520,12 @@ impl PaperBroker {
             }
         }
         if accounts.is_empty() {
-            if let Some(legacy) = conn
-                .query_row(
-                    "SELECT payload_json FROM paper_account_metrics WHERE singleton_id = 1",
-                    [],
-                    |row| row.get::<_, String>(0),
-                )
-                .ok()
-                .and_then(|json| serde_json::from_str::<PaperAccountMetrics>(&json).ok())
-            {
-                let primary = orders
-                    .values()
-                    .next()
-                    .map(|o| o.account_id.clone())
-                    .unwrap_or_else(|| "LOCAL-PAPER-01".into());
-                accounts.insert(primary, legacy);
-            } else {
-                for (acct_id, cash) in fallback_cash_by_acct {
-                    let mut m = PaperAccountMetrics::fresh(starting_cash_usd);
-                    m.cash_usd = cash;
-                    m.peak_equity_usd = cash.max(starting_cash_usd);
-                    m.eod_high_water_mark_usd = cash.max(starting_cash_usd);
-                    accounts.insert(acct_id, m);
-                }
+            for (acct_id, cash) in fallback_cash_by_acct {
+                let mut m = PaperAccountMetrics::fresh(starting_cash_usd);
+                m.cash_usd = cash;
+                m.peak_equity_usd = cash.max(starting_cash_usd);
+                m.eod_high_water_mark_usd = cash.max(starting_cash_usd);
+                accounts.insert(acct_id, m);
             }
         }
 
@@ -406,116 +538,120 @@ impl PaperBroker {
                 .cloned()
                 .unwrap_or_else(|| "LOCAL-PAPER-01".to_string())
         };
-        let primary_metrics = accounts
-            .get(&primary_account_id)
-            .cloned()
-            .unwrap_or_else(|| PaperAccountMetrics::fresh(starting_cash_usd));
 
         Ok(Self {
             conn,
+            tenant_id,
             orders,
             positions,
             accounts,
             closed_trades,
             idempotency_keys,
+            unknown_orders_by_account,
             primary_account_id,
-            starting_cash_usd: primary_metrics.starting_cash_usd,
-            cash_usd: primary_metrics.cash_usd,
-            realized_pnl_usd: primary_metrics.realized_pnl_usd,
-            peak_equity_usd: primary_metrics.peak_equity_usd,
-            eod_high_water_mark_usd: primary_metrics.eod_high_water_mark_usd,
-            daily_realized_pnl_usd: primary_metrics.daily_realized_pnl_usd,
-            best_day_pnl_usd: primary_metrics.best_day_pnl_usd,
-            winning_days_count: primary_metrics.winning_days_count,
-            current_day_utc: primary_metrics.current_day_utc,
+            default_starting_cash_usd: starting_cash_usd,
+            in_tx: false,
         })
     }
 
     fn ensure_account_mut(&mut self, account_id: &str) -> &mut PaperAccountMetrics {
-        let start = self.starting_cash_usd;
+        let start = self.default_starting_cash_usd;
         self.accounts
             .entry(account_id.to_string())
             .or_insert_with(|| PaperAccountMetrics::fresh(start))
     }
 
-    fn sync_legacy_fields(&mut self, touched_account_id: &str) {
-        // Keep legacy top-level fields synced to primary account ("LOCAL-PAPER-01" if present, else touched)
-        let key = if self.accounts.contains_key(&self.primary_account_id) {
-            self.primary_account_id.clone()
-        } else {
-            self.primary_account_id = touched_account_id.to_string();
-            touched_account_id.to_string()
-        };
-        if let Some(m) = self.accounts.get(&key) {
-            self.cash_usd = m.cash_usd.round_dp(2);
-            self.realized_pnl_usd = m.realized_pnl_usd.round_dp(2);
-            self.peak_equity_usd = m.peak_equity_usd.round_dp(2);
-            self.eod_high_water_mark_usd = m.eod_high_water_mark_usd.round_dp(2);
-            self.daily_realized_pnl_usd = m.daily_realized_pnl_usd.round_dp(2);
-            self.best_day_pnl_usd = m.best_day_pnl_usd.round_dp(2);
-            self.winning_days_count = m.winning_days_count;
-            self.current_day_utc = m.current_day_utc.clone();
-        }
-    }
-
     fn persist_order(&self, order: &PaperOrder) -> Result<(), PaperBrokerError> {
         let json = serde_json::to_string(order).map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        self.conn
-            .execute(
-                "INSERT INTO paper_orders (order_id, idempotency_key, account_id, payload_json, updated_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "INSERT INTO paper_orders (order_id, tenant_id, idempotency_key, account_id, payload_json, updated_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(order_id) DO UPDATE SET payload_json = excluded.payload_json, updated_at_ms = excluded.updated_at_ms",
-                params![order.order_id, order.idempotency_key, order.account_id, json, order.updated_at_ms],
             )
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
+        stmt.execute(params![
+            order.order_id,
+            self.tenant_id.as_str(),
+            order.idempotency_key,
+            order.account_id,
+            json,
+            order.updated_at_ms
+        ])
+        .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         Ok(())
     }
 
     fn persist_position(&self, pos: &PaperPosition) -> Result<(), PaperBrokerError> {
         let json = serde_json::to_string(pos).map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        self.conn
-            .execute(
-                "INSERT INTO paper_positions (position_id, account_id, symbol, payload_json, updated_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "INSERT INTO paper_positions (position_id, tenant_id, account_id, symbol, payload_json, updated_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(position_id) DO UPDATE SET payload_json = excluded.payload_json, updated_at_ms = excluded.updated_at_ms",
-                params![pos.position_id, pos.account_id, pos.symbol, json, pos.updated_at_ms],
             )
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
+        stmt.execute(params![
+            pos.position_id,
+            self.tenant_id.as_str(),
+            pos.account_id,
+            pos.symbol,
+            json,
+            pos.updated_at_ms
+        ])
+        .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         Ok(())
     }
 
     fn delete_position(&self, position_id: &str) -> Result<(), PaperBrokerError> {
-        self.conn
-            .execute("DELETE FROM paper_positions WHERE position_id = ?1", params![position_id])
+        let mut stmt = self
+            .conn
+            .prepare_cached("DELETE FROM paper_positions WHERE position_id = ?1 AND tenant_id = ?2")
+            .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
+        stmt.execute(params![position_id, self.tenant_id.as_str()])
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         Ok(())
     }
 
     fn record_closed_trade(&mut self, trade: PaperClosedTrade) -> Result<(), PaperBrokerError> {
         let json = serde_json::to_string(&trade).map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        self.conn
-            .execute(
-                "INSERT INTO paper_closed_trades (trade_id, account_id, exit_time_ms, payload_json)
-                 VALUES (?1, ?2, ?3, ?4)
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "INSERT INTO paper_closed_trades (trade_id, tenant_id, account_id, exit_time_ms, payload_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(trade_id) DO UPDATE SET payload_json = excluded.payload_json",
-                params![trade.trade_id, trade.account_id, trade.exit_time_ms, json],
             )
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        self.closed_trades.insert(0, trade);
+        stmt.execute(params![
+            trade.trade_id,
+            self.tenant_id.as_str(),
+            trade.account_id,
+            trade.exit_time_ms,
+            json
+        ])
+        .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
+        self.closed_trades.push_front(trade);
         Ok(())
     }
 
     fn persist_metrics_for(&mut self, account_id: &str) -> Result<(), PaperBrokerError> {
-        self.sync_legacy_fields(account_id);
+        if !self.accounts.contains_key(&self.primary_account_id) {
+            self.primary_account_id = account_id.to_string();
+        }
         let metrics = self.account_metrics_for(account_id);
         let json = serde_json::to_string(&metrics).map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        self.conn
-            .execute(
-                "INSERT INTO paper_account_metrics_v2 (account_id, payload_json)
-                 VALUES (?1, ?2)
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "INSERT INTO paper_account_metrics_v2 (account_id, tenant_id, payload_json)
+                 VALUES (?1, ?2, ?3)
                  ON CONFLICT(account_id) DO UPDATE SET payload_json = excluded.payload_json",
-                params![account_id, json],
             )
+            .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
+        stmt.execute(params![account_id, self.tenant_id.as_str(), json])
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         Ok(())
     }
@@ -526,7 +662,7 @@ impl PaperBroker {
             .accounts
             .get(account_id)
             .cloned()
-            .unwrap_or_else(|| PaperAccountMetrics::fresh(self.starting_cash_usd));
+            .unwrap_or_else(|| PaperAccountMetrics::fresh(self.default_starting_cash_usd));
         PaperAccountMetrics {
             starting_cash_usd: m.starting_cash_usd,
             cash_usd: m.cash_usd.round_dp(2),
@@ -542,6 +678,23 @@ impl PaperBroker {
 
     pub fn account_metrics(&self) -> PaperAccountMetrics {
         self.account_metrics_for(&self.primary_account_id)
+    }
+
+    /// O(1) order count (replaces `list_orders().len()` O(N log N) clone in WS hot paths).
+    pub fn order_count(&self) -> usize {
+        self.orders.len()
+    }
+
+    pub fn position_count(&self) -> usize {
+        self.positions.len()
+    }
+
+    pub fn get_order(&self, order_id: &str) -> Option<&PaperOrder> {
+        self.orders.get(order_id)
+    }
+
+    pub fn get_position(&self, position_id: &str) -> Option<&PaperPosition> {
+        self.positions.get(position_id)
     }
 
     fn roll_day_if_needed(&mut self, account_id: &str, timestamp_ms: i64) {
@@ -567,13 +720,17 @@ impl PaperBroker {
         }
     }
 
+    /// O(1) check for any order in `Unknown` state on `account_id`.
     pub fn has_unknown_order(&self, account_id: &str) -> bool {
-        self.orders
-            .values()
-            .any(|o| o.account_id == account_id && o.state == PaperOrderState::Unknown)
+        self.unknown_orders_by_account
+            .get(account_id)
+            .copied()
+            .unwrap_or(0)
+            > 0
     }
 
     /// Records a RiskGate-vetoed order with explicit `Proposed -> Rejected` FSM transition history.
+    /// Preserves strict idempotency (never mutates duplicate idempotency keys — ONT-05).
     #[allow(clippy::too_many_arguments)]
     pub fn record_rejected_order(
         &mut self,
@@ -588,15 +745,14 @@ impl PaperBroker {
         reason: &str,
         now_ms: i64,
     ) -> Result<PaperOrder, PaperBrokerError> {
-        let key = if self.idempotency_keys.contains(idempotency_key) {
-            format!("{idempotency_key}-rej-{now_ms}")
-        } else {
-            idempotency_key.to_string()
-        };
-        self.idempotency_keys.insert(key.clone());
+        if self.idempotency_keys.contains(idempotency_key) {
+            return Err(PaperBrokerError::DuplicateIdempotencyKey(
+                idempotency_key.into(),
+            ));
+        }
         let order = PaperOrder {
             order_id: format!("PORD-REJ-{}", uuid::Uuid::new_v4().simple()),
-            idempotency_key: key,
+            idempotency_key: idempotency_key.to_string(),
             account_id: account_id.into(),
             symbol: symbol.trim().to_uppercase(),
             side,
@@ -628,12 +784,13 @@ impl PaperBroker {
             note: format!("Rejected by RiskGate: {reason}"),
         };
         self.persist_order(&order)?;
+        self.idempotency_keys.insert(idempotency_key.to_string());
         self.orders.insert(order.order_id.clone(), order.clone());
         Ok(order)
     }
 
-    /// Submits a RiskGate-validated paper order (Market, Limit, or Stop) with strict idempotency
-    /// and complete `Proposed -> Validated -> Accepted` FSM transition history.
+    /// Submits a RiskGate-validated paper order (Market, Limit, or Stop) with strict idempotency,
+    /// positive price/quantity boundary validation (`OrderKind`), and `Proposed -> Validated -> Accepted` FSM history.
     #[allow(clippy::too_many_arguments)]
     pub fn submit_resting_order(
         &mut self,
@@ -652,24 +809,26 @@ impl PaperBroker {
         if self.has_unknown_order(account_id) {
             return Err(PaperBrokerError::UnknownOrderLock(account_id.into()));
         }
-        if matches!(order_type, OrderType::Limit | OrderType::Stop) && limit_or_stop_price.is_none() {
-            return Err(PaperBrokerError::InvalidOrder(
-                "Limit and Stop orders require an explicit limit_or_stop_price".into(),
-            ));
-        }
-        if !self.idempotency_keys.insert(idempotency_key.to_string()) {
+        let validated_kind = OrderKind::from_parts(order_type, limit_or_stop_price)?;
+        PositiveDecimal::new(qty)
+            .map_err(|_| PaperBrokerError::InvalidOrder("order quantity must be > 0".into()))?;
+        PositiveDecimal::new(stop_loss)
+            .map_err(|_| PaperBrokerError::InvalidOrder("stop_loss must be > 0".into()))?;
+        PositiveDecimal::new(take_profit)
+            .map_err(|_| PaperBrokerError::InvalidOrder("take_profit must be > 0".into()))?;
+        if self.idempotency_keys.contains(idempotency_key) {
             return Err(PaperBrokerError::DuplicateIdempotencyKey(idempotency_key.into()));
         }
 
-        let accept_note = match order_type {
-            OrderType::Market => "Validated by RiskGate -> Accepted into paper simulator".into(),
-            OrderType::Limit => format!(
+        let accept_note = match validated_kind {
+            OrderKind::Market => "Validated by RiskGate -> Accepted into paper simulator".into(),
+            OrderKind::Limit { limit_price } => format!(
                 "Working LIMIT order @ {} awaiting bar touch",
-                limit_or_stop_price.unwrap_or_default()
+                limit_price.get()
             ),
-            OrderType::Stop => format!(
+            OrderKind::Stop { stop_price } => format!(
                 "Working STOP order @ {} awaiting breakout trigger",
-                limit_or_stop_price.unwrap_or_default()
+                stop_price.get()
             ),
         };
         let order = PaperOrder {
@@ -678,8 +837,8 @@ impl PaperBroker {
             account_id: account_id.into(),
             symbol: symbol.trim().to_uppercase(),
             side,
-            order_type,
-            limit_or_stop_price,
+            order_type: validated_kind.order_type(),
+            limit_or_stop_price: validated_kind.price(),
             requested_qty: qty,
             filled_qty: Decimal::ZERO,
             avg_fill_price: None,
@@ -711,6 +870,7 @@ impl PaperBroker {
             note: accept_note,
         };
         self.persist_order(&order)?;
+        self.idempotency_keys.insert(idempotency_key.to_string());
         self.orders.insert(order.order_id.clone(), order.clone());
         Ok(order)
     }
@@ -745,7 +905,7 @@ impl PaperBroker {
         )
     }
 
-    /// Applies a simulated partial or complete fill with explicit commission and slippage accounting.
+    /// Applies a simulated partial or complete fill atomically with explicit commission and slippage accounting.
     pub fn apply_fill(
         &mut self,
         order_id: &str,
@@ -755,59 +915,76 @@ impl PaperBroker {
         slippage_usd: Decimal,
         now_ms: i64,
     ) -> Result<PaperOrder, PaperBrokerError> {
-        let account_id = self
-            .orders
-            .get(order_id)
-            .ok_or_else(|| PaperBrokerError::OrderNotFound(order_id.into()))?
-            .account_id
-            .clone();
-        self.roll_day_if_needed(&account_id, now_ms);
-        let ord = self
-            .orders
-            .get_mut(order_id)
-            .ok_or_else(|| PaperBrokerError::OrderNotFound(order_id.into()))?;
-        if !matches!(
-            ord.state,
-            PaperOrderState::Accepted | PaperOrderState::Partial | PaperOrderState::Unknown
-        ) {
-            return Err(PaperBrokerError::InvalidTransition(ord.state, PaperOrderState::Filled));
-        }
+        self.with_atomic_tx(|this| {
+            let (account_id, was_unknown) = {
+                let existing = this
+                    .orders
+                    .get(order_id)
+                    .ok_or_else(|| PaperBrokerError::OrderNotFound(order_id.into()))?;
+                (
+                    existing.account_id.clone(),
+                    existing.state == PaperOrderState::Unknown,
+                )
+            };
+            this.roll_day_if_needed(&account_id, now_ms);
+            let ord = this
+                .orders
+                .get_mut(order_id)
+                .ok_or_else(|| PaperBrokerError::OrderNotFound(order_id.into()))?;
+            if !matches!(
+                ord.state,
+                PaperOrderState::Accepted | PaperOrderState::Partial | PaperOrderState::Unknown
+            ) {
+                return Err(PaperBrokerError::InvalidTransition(
+                    ord.state,
+                    PaperOrderState::Filled,
+                ));
+            }
 
-        let actual_fill = fill_qty.min((ord.requested_qty - ord.filled_qty).max(Decimal::ZERO));
-        let prev_val = ord.avg_fill_price.unwrap_or(Decimal::ZERO) * ord.filled_qty;
-        let new_qty = ord.filled_qty + actual_fill;
-        let new_avg = if new_qty > Decimal::ZERO {
-            (prev_val + fill_price * actual_fill) / new_qty
-        } else {
-            fill_price
-        };
-        ord.filled_qty = new_qty;
-        ord.avg_fill_price = Some(new_avg.round_dp(4));
-        ord.commission_usd += commission_usd;
-        ord.slippage_usd += slippage_usd;
-        ord.updated_at_ms = now_ms;
-        ord.state = if ord.filled_qty >= ord.requested_qty {
-            PaperOrderState::Filled
-        } else {
-            PaperOrderState::Partial
-        };
-        ord.transitions.push(OrderStateTransition {
-            state: ord.state,
-            timestamp_ms: now_ms,
-            note: format!("Filled {actual_fill} @ {fill_price} (total {}/{})", ord.filled_qty, ord.requested_qty),
-        });
+            let actual_fill = fill_qty.min((ord.requested_qty - ord.filled_qty).max(Decimal::ZERO));
+            let prev_val = ord.avg_fill_price.unwrap_or(Decimal::ZERO) * ord.filled_qty;
+            let new_qty = ord.filled_qty + actual_fill;
+            let new_avg = if new_qty > Decimal::ZERO {
+                (prev_val + fill_price * actual_fill) / new_qty
+            } else {
+                fill_price
+            };
+            ord.filled_qty = new_qty;
+            ord.avg_fill_price = Some(new_avg.round_dp(4));
+            ord.commission_usd += commission_usd;
+            ord.slippage_usd += slippage_usd;
+            ord.updated_at_ms = now_ms;
+            ord.state = if ord.filled_qty >= ord.requested_qty {
+                PaperOrderState::Filled
+            } else {
+                PaperOrderState::Partial
+            };
+            ord.transitions.push(OrderStateTransition {
+                state: ord.state,
+                timestamp_ms: now_ms,
+                note: format!(
+                    "Filled {actual_fill} @ {fill_price} (total {}/{})",
+                    ord.filled_qty, ord.requested_qty
+                ),
+            });
 
-        let snapshot = ord.clone();
-        let m = self.ensure_account_mut(&account_id);
-        m.cash_usd -= commission_usd + slippage_usd;
-        m.daily_realized_pnl_usd -= commission_usd + slippage_usd;
-        m.realized_pnl_usd -= commission_usd + slippage_usd;
-        self.persist_order(&snapshot)?;
-        self.persist_metrics_for(&account_id)?;
-        Ok(snapshot)
+            let snapshot = ord.clone();
+            if was_unknown {
+                if let Some(c) = this.unknown_orders_by_account.get_mut(&account_id) {
+                    *c = c.saturating_sub(1);
+                }
+            }
+            let m = this.ensure_account_mut(&account_id);
+            m.cash_usd -= commission_usd + slippage_usd;
+            m.daily_realized_pnl_usd -= commission_usd + slippage_usd;
+            m.realized_pnl_usd -= commission_usd + slippage_usd;
+            this.persist_order(&snapshot)?;
+            this.persist_metrics_for(&account_id)?;
+            Ok(snapshot)
+        })
     }
 
-    /// Applies a fill AND opens/updates a live WAL-persisted `PaperPosition` with ICC TP1 (1.5R) & TP2 targets.
+    /// Atomically applies a fill AND opens/updates a live WAL-persisted `PaperPosition` with ICC TP1 (1.5R) & TP2 targets.
     pub fn apply_fill_and_open_position(
         &mut self,
         order_id: &str,
@@ -817,60 +994,63 @@ impl PaperBroker {
         slippage_usd: Decimal,
         now_ms: i64,
     ) -> Result<(PaperOrder, PaperPosition), PaperBrokerError> {
-        let filled = self.apply_fill(
-            order_id,
-            fill_qty,
-            fill_price,
-            commission_usd,
-            slippage_usd,
-            now_ms,
-        )?;
-        let pos_id = format!("POS-{}", filled.order_id);
-        let risk_dist = (fill_price - filled.stop_loss).abs().max(dec!(0.01));
-        let tp1_price = match filled.side {
-            Side::Buy => (fill_price + risk_dist * dec!(1.5)).min(filled.take_profit),
-            Side::Sell => (fill_price - risk_dist * dec!(1.5)).max(filled.take_profit),
-        };
+        self.with_atomic_tx(|this| {
+            let filled = this.apply_fill(
+                order_id,
+                fill_qty,
+                fill_price,
+                commission_usd,
+                slippage_usd,
+                now_ms,
+            )?;
+            let pos_id = format!("POS-{}", filled.order_id);
+            let risk_dist = (fill_price - filled.stop_loss).abs().max(dec!(0.01));
+            let tp1_price = match filled.side {
+                Side::Buy => (fill_price + risk_dist * dec!(1.5)).min(filled.take_profit),
+                Side::Sell => (fill_price - risk_dist * dec!(1.5)).max(filled.take_profit),
+            };
 
-        let pos = if let Some(existing) = self.positions.get_mut(&pos_id) {
-            let total_q = existing.quantity + fill_qty;
-            let avg = if total_q > Decimal::ZERO {
-                ((existing.avg_entry_price * existing.quantity) + (fill_price * fill_qty)) / total_q
+            let pos = if let Some(existing) = this.positions.get_mut(&pos_id) {
+                let total_q = existing.quantity + fill_qty;
+                let avg = if total_q > Decimal::ZERO {
+                    ((existing.avg_entry_price * existing.quantity) + (fill_price * fill_qty))
+                        / total_q
+                } else {
+                    fill_price
+                };
+                existing.initial_quantity += fill_qty;
+                existing.quantity = total_q;
+                existing.avg_entry_price = avg.round_dp(4);
+                existing.mark_price = fill_price;
+                existing.updated_at_ms = now_ms;
+                existing.clone()
             } else {
-                fill_price
+                let p = PaperPosition {
+                    position_id: pos_id.clone(),
+                    account_id: filled.account_id.clone(),
+                    symbol: filled.symbol.clone(),
+                    side: filled.side,
+                    initial_quantity: fill_qty,
+                    quantity: fill_qty,
+                    avg_entry_price: fill_price.round_dp(4),
+                    initial_stop_loss: filled.stop_loss,
+                    stop_loss: filled.stop_loss,
+                    tp1_price: tp1_price.round_dp(4),
+                    take_profit: filled.take_profit,
+                    tp1_hit: false,
+                    mark_price: fill_price,
+                    realized_partial_pnl_usd: Decimal::ZERO,
+                    unrealized_pnl_usd: Decimal::ZERO,
+                    entry_time_ms: now_ms,
+                    updated_at_ms: now_ms,
+                    source_order_id: filled.order_id.clone(),
+                };
+                this.positions.insert(pos_id, p.clone());
+                p
             };
-            existing.initial_quantity += fill_qty;
-            existing.quantity = total_q;
-            existing.avg_entry_price = avg.round_dp(4);
-            existing.mark_price = fill_price;
-            existing.updated_at_ms = now_ms;
-            existing.clone()
-        } else {
-            let p = PaperPosition {
-                position_id: pos_id.clone(),
-                account_id: filled.account_id.clone(),
-                symbol: filled.symbol.clone(),
-                side: filled.side,
-                initial_quantity: fill_qty,
-                quantity: fill_qty,
-                avg_entry_price: fill_price.round_dp(4),
-                initial_stop_loss: filled.stop_loss,
-                stop_loss: filled.stop_loss,
-                tp1_price: tp1_price.round_dp(4),
-                take_profit: filled.take_profit,
-                tp1_hit: false,
-                mark_price: fill_price,
-                realized_partial_pnl_usd: Decimal::ZERO,
-                unrealized_pnl_usd: Decimal::ZERO,
-                entry_time_ms: now_ms,
-                updated_at_ms: now_ms,
-                source_order_id: filled.order_id.clone(),
-            };
-            self.positions.insert(pos_id, p.clone());
-            p
-        };
-        self.persist_position(&pos)?;
-        Ok((filled, pos))
+            this.persist_position(&pos)?;
+            Ok((filled, pos))
+        })
     }
 
     /// Cancels a resting (`Accepted` / `Partial`) working order.
@@ -961,9 +1141,35 @@ impl PaperBroker {
         Ok(snap)
     }
 
-    /// Partially closes an open paper position (e.g., 50% / 60% manual scale-out) with optional Break-Even stop shift.
+    /// Atomically partially closes an open paper position (e.g., 50% / 60% manual scale-out) with optional Break-Even stop shift.
     #[allow(clippy::too_many_arguments)]
     pub fn close_position_partial(
+        &mut self,
+        position_id: &str,
+        close_fraction: Decimal,
+        move_sl_to_be: bool,
+        quote: &Quote,
+        inst: &InstrumentSpec,
+        commission_bps: Decimal,
+        slippage_ticks: i64,
+        now_ms: i64,
+    ) -> Result<(PaperExecutionEvent, Option<PaperPosition>), PaperBrokerError> {
+        self.with_atomic_tx(|this| {
+            this.close_position_partial_inner(
+                position_id,
+                close_fraction,
+                move_sl_to_be,
+                quote,
+                inst,
+                commission_bps,
+                slippage_ticks,
+                now_ms,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn close_position_partial_inner(
         &mut self,
         position_id: &str,
         close_fraction: Decimal,
@@ -1094,9 +1300,31 @@ impl PaperBroker {
         Ok((ev, Some(updated_pos)))
     }
 
-    /// Closes an open paper position at the current market quote with slippage & exit commission.
+    /// Atomically closes an open paper position at the current market quote with slippage & exit commission.
     #[allow(clippy::too_many_arguments)]
     pub fn close_position_market(
+        &mut self,
+        position_id: &str,
+        quote: &Quote,
+        inst: &InstrumentSpec,
+        commission_bps: Decimal,
+        slippage_ticks: i64,
+        now_ms: i64,
+    ) -> Result<PaperExecutionEvent, PaperBrokerError> {
+        self.with_atomic_tx(|this| {
+            this.close_position_market_inner(
+                position_id,
+                quote,
+                inst,
+                commission_bps,
+                slippage_ticks,
+                now_ms,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn close_position_market_inner(
         &mut self,
         position_id: &str,
         quote: &Quote,
@@ -1178,11 +1406,30 @@ impl PaperBroker {
         })
     }
 
-    /// Processes a newly revealed closed Digital Twin bar:
+    /// Atomically processes a newly revealed closed Digital Twin bar:
     /// 1. Matches resting `Limit` / `Stop` / `Market` orders (including limit non-fills, partial liquidity fills, and stop gap-through slippage).
     /// 2. Updates live MTM unrealized PnL on every open `PaperPosition` for `bar.symbol`.
     /// 3. Evaluates Stop-Loss (with gap-through slippage & conservative SL-before-TP tie-break), ICC TP1 60% partial close + Break-Even shift, and TP2 runner target.
     pub fn process_closed_bar(
+        &mut self,
+        bar: &Candle,
+        inst: &InstrumentSpec,
+        commission_bps: Decimal,
+        slippage_ticks: i64,
+        conservative_stop_first: bool,
+    ) -> Result<Vec<PaperExecutionEvent>, PaperBrokerError> {
+        self.with_atomic_tx(|this| {
+            this.process_closed_bar_inner(
+                bar,
+                inst,
+                commission_bps,
+                slippage_ticks,
+                conservative_stop_first,
+            )
+        })
+    }
+
+    fn process_closed_bar_inner(
         &mut self,
         bar: &Candle,
         inst: &InstrumentSpec,
@@ -1563,6 +1810,8 @@ impl PaperBroker {
             .orders
             .get_mut(order_id)
             .ok_or_else(|| PaperBrokerError::OrderNotFound(order_id.into()))?;
+        let was_unknown = ord.state == PaperOrderState::Unknown;
+        let acct_id = ord.account_id.clone();
         ord.state = PaperOrderState::Unknown;
         ord.note = format!("UNKNOWN_LOCK: {reason}");
         ord.updated_at_ms = now_ms;
@@ -1573,11 +1822,15 @@ impl PaperBroker {
         });
         let snap = ord.clone();
         self.persist_order(&snap)?;
+        if !was_unknown {
+            *self.unknown_orders_by_account.entry(acct_id).or_insert(0) += 1;
+        }
         Ok(snap)
     }
 
     /// Explicit reconciliation resolving an UNKNOWN order to Canceled or Filled so normal paper trading may resume.
-    /// When resolved to `Filled`, also reconciles remaining unfilled quantity into an active `PaperPosition` and account cash!
+    /// When resolved to `Filled`, NEVER fabricates a synthetic `(stop_loss + take_profit) / 2` price (ONT-05):
+    /// requires a verified `reconciled_fill_price`, `avg_fill_price`, or `limit_or_stop_price`.
     pub fn reconcile_unknown(
         &mut self,
         order_id: &str,
@@ -1585,55 +1838,88 @@ impl PaperBroker {
         note: &str,
         now_ms: i64,
     ) -> Result<PaperOrder, PaperBrokerError> {
-        let existing = self
-            .orders
-            .get(order_id)
-            .ok_or_else(|| PaperBrokerError::OrderNotFound(order_id.into()))?
-            .clone();
-        if existing.state != PaperOrderState::Unknown {
-            return Err(PaperBrokerError::InvalidTransition(existing.state, resolved_state));
-        }
-        if resolved_state == PaperOrderState::Unknown {
-            return Err(PaperBrokerError::InvalidTransition(existing.state, resolved_state));
-        }
+        self.reconcile_unknown_with_price(order_id, resolved_state, None, note, now_ms)
+    }
 
-        if resolved_state == PaperOrderState::Filled {
-            let remaining = (existing.requested_qty - existing.filled_qty).max(Decimal::ZERO);
-            if remaining > Decimal::ZERO {
-                let ref_px = existing
-                    .avg_fill_price
-                    .or(existing.limit_or_stop_price)
-                    .unwrap_or_else(|| ((existing.stop_loss + existing.take_profit) / dec!(2)).round_dp(4));
-                let (mut filled, _pos) = self.apply_fill_and_open_position(
-                    order_id,
-                    remaining,
-                    ref_px,
-                    Decimal::ZERO,
-                    Decimal::ZERO,
-                    now_ms,
-                )?;
-                filled.note = format!("RECONCILED_FILL: {note}");
-                self.persist_order(&filled)?;
-                self.orders.insert(filled.order_id.clone(), filled.clone());
-                return Ok(filled);
+    /// Explicit atomic reconciliation allowing an operator/broker-verified `reconciled_fill_price`.
+    pub fn reconcile_unknown_with_price(
+        &mut self,
+        order_id: &str,
+        resolved_state: PaperOrderState,
+        reconciled_fill_price: Option<Decimal>,
+        note: &str,
+        now_ms: i64,
+    ) -> Result<PaperOrder, PaperBrokerError> {
+        self.with_atomic_tx(|this| {
+            let existing = this
+                .orders
+                .get(order_id)
+                .ok_or_else(|| PaperBrokerError::OrderNotFound(order_id.into()))?
+                .clone();
+            if existing.state != PaperOrderState::Unknown {
+                return Err(PaperBrokerError::InvalidTransition(
+                    existing.state,
+                    resolved_state,
+                ));
             }
-        }
+            if resolved_state == PaperOrderState::Unknown {
+                return Err(PaperBrokerError::InvalidTransition(
+                    existing.state,
+                    resolved_state,
+                ));
+            }
 
-        let ord = self
-            .orders
-            .get_mut(order_id)
-            .ok_or_else(|| PaperBrokerError::OrderNotFound(order_id.into()))?;
-        ord.state = resolved_state;
-        ord.note = format!("RECONCILED: {note}");
-        ord.updated_at_ms = now_ms;
-        ord.transitions.push(OrderStateTransition {
-            state: resolved_state,
-            timestamp_ms: now_ms,
-            note: format!("RECONCILED: {note}"),
-        });
-        let snap = ord.clone();
-        self.persist_order(&snap)?;
-        Ok(snap)
+            if resolved_state == PaperOrderState::Filled {
+                let remaining = (existing.requested_qty - existing.filled_qty).max(Decimal::ZERO);
+                if remaining > Decimal::ZERO {
+                    let verified_px = reconciled_fill_price
+                        .or(existing.avg_fill_price)
+                        .or(existing.limit_or_stop_price)
+                        .ok_or_else(|| {
+                            PaperBrokerError::InvalidOrder(
+                                "reconciling an UNKNOWN market order to Filled requires an explicit positive reconciled_fill_price (synthetic SL/TP midpoint forbidden)".into(),
+                            )
+                        })?;
+                    PositiveDecimal::new(verified_px).map_err(|_| {
+                        PaperBrokerError::InvalidOrder(
+                            "reconciled_fill_price must be strictly positive".into(),
+                        )
+                    })?;
+                    let (mut filled, _pos) = this.apply_fill_and_open_position(
+                        order_id,
+                        remaining,
+                        verified_px,
+                        Decimal::ZERO,
+                        Decimal::ZERO,
+                        now_ms,
+                    )?;
+                    filled.note = format!("RECONCILED_FILL: {note}");
+                    this.persist_order(&filled)?;
+                    this.orders.insert(filled.order_id.clone(), filled.clone());
+                    return Ok(filled);
+                }
+            }
+
+            let acct_id = existing.account_id.clone();
+            let ord = this
+                .orders
+                .get_mut(order_id)
+                .ok_or_else(|| PaperBrokerError::OrderNotFound(order_id.into()))?;
+            ord.state = resolved_state;
+            ord.note = format!("RECONCILED: {note}");
+            ord.updated_at_ms = now_ms;
+            ord.transitions.push(OrderStateTransition {
+                state: resolved_state,
+                timestamp_ms: now_ms,
+                note: format!("RECONCILED: {note}"),
+            });
+            let snap = ord.clone();
+            this.persist_order(&snap)?;
+            if let Some(c) = this.unknown_orders_by_account.get_mut(&acct_id) {
+                *c = c.saturating_sub(1);
+            }
+            Ok(snap)
+        })
     }
 
     pub fn list_orders(&self) -> Vec<PaperOrder> {
@@ -1649,7 +1935,7 @@ impl PaperBroker {
     }
 
     pub fn list_closed_trades(&self) -> Vec<PaperClosedTrade> {
-        self.closed_trades.clone()
+        self.closed_trades.iter().cloned().collect()
     }
 
     pub fn total_unrealized_pnl_usd(&self, account_id: &str) -> Decimal {
@@ -1661,18 +1947,28 @@ impl PaperBroker {
             .round_dp(2)
     }
 
+    /// Strict fail-closed notional exposure calculation rejecting unknown symbols (ONT-05: never falls back to unmultiplied `mark_price * qty`).
+    pub fn open_exposure_usd_checked(
+        &self,
+        account_id: &str,
+        instruments: &InstrumentRegistry,
+    ) -> Result<Decimal, PaperBrokerError> {
+        let mut total = Decimal::ZERO;
+        for p in self.positions.values().filter(|p| p.account_id == account_id) {
+            let inst = instruments.resolve(&p.symbol).map_err(|e| {
+                PaperBrokerError::InvalidOrder(format!(
+                    "cannot compute notional exposure for unknown symbol '{}': {e}",
+                    p.symbol
+                ))
+            })?;
+            total += inst.notional_usd(p.mark_price, p.quantity);
+        }
+        Ok(total.round_dp(2))
+    }
+
     pub fn open_exposure_usd(&self, account_id: &str, instruments: &InstrumentRegistry) -> Decimal {
-        self.positions
-            .values()
-            .filter(|p| p.account_id == account_id)
-            .map(|p| {
-                instruments
-                    .resolve(&p.symbol)
-                    .map(|i| i.notional_usd(p.mark_price, p.quantity))
-                    .unwrap_or(p.mark_price * p.quantity)
-            })
-            .sum::<Decimal>()
-            .round_dp(2)
+        self.open_exposure_usd_checked(account_id, instruments)
+            .unwrap_or(Decimal::MAX)
     }
 
     /// Builds an expiring manually-reviewed live proposal ticket (NEVER auto-executes!).
@@ -1915,8 +2211,8 @@ mod tests {
             assert_eq!(pos.stop_loss, dec!(2650.00)); // Break-Even shift verified!
             assert_eq!(ord.order_id, pos.source_order_id);
 
-            saved_cash = broker.cash_usd;
-            saved_realized = broker.realized_pnl_usd;
+            saved_cash = broker.account_metrics().cash_usd;
+            saved_realized = broker.account_metrics().realized_pnl_usd;
             // Gross TP1 (0.60 lots * 750 ticks * $1 = $450.00) - entry comm ($39.75) - TP1 exit comm ($23.92) = $386.33
             assert_eq!(saved_realized.round_dp(2), dec!(386.33));
         }
@@ -1924,8 +2220,8 @@ mod tests {
         // Simulate abrupt restart: reopen SQLite WAL and assert bit-identical cash, realized PnL & open runner position!
         {
             let mut reopened = PaperBroker::open_sqlite_wal(db_str, dec!(100000)).unwrap();
-            assert_eq!(reopened.cash_usd.round_dp(2), saved_cash.round_dp(2));
-            assert_eq!(reopened.realized_pnl_usd.round_dp(2), saved_realized.round_dp(2));
+            assert_eq!(reopened.account_metrics().cash_usd.round_dp(2), saved_cash.round_dp(2));
+            assert_eq!(reopened.account_metrics().realized_pnl_usd.round_dp(2), saved_realized.round_dp(2));
             assert_eq!(reopened.list_positions().len(), 1);
             assert_eq!(reopened.list_positions()[0].quantity, dec!(0.40));
             assert!(reopened.list_positions()[0].tp1_hit);
@@ -2285,5 +2581,65 @@ mod tests {
             .unwrap();
         assert_eq!(close_stp.realized_pnl_usd, dec!(-2.00));
         assert_eq!(broker.account_metrics_for("SLIP-STP-ACCT").cash_usd, dec!(99998.00));
+    }
+
+    #[test]
+    fn ont05_reconcile_requires_verified_price_and_reject_preserves_idempotency() {
+        let mut broker = PaperBroker::open_in_memory(dec!(100000)).unwrap();
+        let ord = broker
+            .submit_validated_paper_order(
+                "mkt-unk-key",
+                "ACC-RECON",
+                "XAUUSD",
+                Side::Buy,
+                OrderType::Market,
+                dec!(0.50),
+                dec!(2640.00),
+                dec!(2680.00),
+                "EV-R",
+                1_700_000_000_000,
+            )
+            .unwrap();
+        broker
+            .mark_unknown(&ord.order_id, "Drop", 1_700_000_001_000)
+            .unwrap();
+        assert!(broker.has_unknown_order("ACC-RECON"));
+
+        // Reconciling an UNKNOWN Market order to Filled WITHOUT verified fill price MUST fail closed (no synthetic (SL+TP)/2!)
+        assert!(matches!(
+            broker.reconcile_unknown(&ord.order_id, PaperOrderState::Filled, "no price", 1_700_000_002_000),
+            Err(PaperBrokerError::InvalidOrder(_))
+        ));
+        assert!(broker.has_unknown_order("ACC-RECON"));
+
+        // Supplying an explicit verified fill price succeeds atomically & unlocks account!
+        let filled = broker
+            .reconcile_unknown_with_price(
+                &ord.order_id,
+                PaperOrderState::Filled,
+                Some(dec!(2652.25)),
+                "Broker fill ticket #991",
+                1_700_000_003_000,
+            )
+            .unwrap();
+        assert_eq!(filled.avg_fill_price, Some(dec!(2652.25)));
+        assert!(!broker.has_unknown_order("ACC-RECON"));
+
+        // Duplicate idempotency key on record_rejected_order MUST reject (never mutate with -rej-ts!)
+        let err = broker
+            .record_rejected_order(
+                "mkt-unk-key",
+                "ACC-RECON",
+                "XAUUSD",
+                Side::Buy,
+                OrderType::Market,
+                None,
+                dec!(2640),
+                dec!(2680),
+                "DUP",
+                1_700_000_004_000,
+            )
+            .unwrap_err();
+        assert!(matches!(err, PaperBrokerError::DuplicateIdempotencyKey(_)));
     }
 }

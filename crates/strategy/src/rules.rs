@@ -52,6 +52,19 @@ pub struct RuleCard {
     pub instrument_scope: Vec<String>,
 }
 
+impl RuleCard {
+    /// Derived single source of truth for rule executability:
+    /// requires explicit `ApprovedVerified` status, non-empty SHA-256 provenance, AND `executable == true`.
+    pub fn is_executable(&self) -> bool {
+        self.status == RuleApprovalStatus::ApprovedVerified
+            && self.executable
+            && self
+                .source_sha256
+                .as_deref()
+                .is_some_and(|sha| !sha.trim().is_empty())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuleRegistry {
     pub rules: Vec<RuleCard>,
@@ -255,20 +268,13 @@ impl RuleRegistry {
     pub fn has_approved_wave_rules(&self) -> bool {
         ["ICC-R03-15M-BODY-BOS", "ICC-R04-FVG-CORRECTION", "ICC-R05-5M-CHOCH-SESSION"]
             .iter()
-            .all(|req| {
-                self.rules.iter().any(|r| {
-                    r.id == *req
-                        && r.status == RuleApprovalStatus::ApprovedVerified
-                        && r.executable
-                        && r.source_sha256.is_some()
-                })
-            })
+            .all(|req| self.rules.iter().any(|r| r.id == *req && r.is_executable()))
     }
 
     pub fn approved_for(&self, ns: InstructorNamespace) -> Vec<&RuleCard> {
         self.rules
             .iter()
-            .filter(|r| r.namespace == ns && r.status == RuleApprovalStatus::ApprovedVerified && r.executable)
+            .filter(|r| r.namespace == ns && r.is_executable())
             .collect()
     }
 

@@ -6,10 +6,15 @@ license.workspace = true
 
 [dependencies]
 traddy-domain = { path = "../domain" }
+traddy-tenancy = { path = "../tenancy" }
 serde.workspace = true
 serde_json.workspace = true
 rust_decimal.workspace = true
 rust_decimal_macros.workspace = true
+chrono.workspace = true
 thiserror.workspace = true
 rusqlite.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

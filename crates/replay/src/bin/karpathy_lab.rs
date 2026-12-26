@@ -224,7 +224,7 @@ fn main() {
             net_expectancy_r: base_trend.expectancy_r,
             max_drawdown_pct: base_trend.max_drawdown_pct,
             sample_size: base_trend.total_trades,
-            status: "CANDIDATE".into(),
+            status: "CHALLENGER".into(),
         },
         TrialRecord {
             trial_id: "EXP-004-NO-SESSION".into(),
@@ -239,7 +239,7 @@ fn main() {
             net_expectancy_r: exp_no_sess.expectancy_r,
             max_drawdown_pct: exp_no_sess.max_drawdown_pct,
             sample_size: exp_no_sess.total_trades,
-            status: "CANDIDATE".into(),
+            status: "CHALLENGER".into(),
         },
         TrialRecord {
             trial_id: "EXP-006-PARTIAL-70".into(),
@@ -254,7 +254,7 @@ fn main() {
             net_expectancy_r: exp_partial70.expectancy_r,
             max_drawdown_pct: exp_partial70.max_drawdown_pct,
             sample_size: exp_partial70.total_trades,
-            status: "CANDIDATE".into(),
+            status: "CHALLENGER".into(),
         },
         TrialRecord {
             trial_id: "EXP-007-PARTIAL-90-KILL-RUNNER".into(),

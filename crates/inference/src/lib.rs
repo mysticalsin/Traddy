@@ -286,9 +286,64 @@ pub struct ModelRouter {
     pub allow_paid_api: bool,
     pub block_course_exfiltration: bool,
     pub providers: HashMap<String, CliProviderInfo>,
+    /// Per-tenant incremental API spend ceilings (defaults to $0.00 when unset; zero cross-tenant bleed).
+    #[serde(default)]
+    pub tenant_budgets_usd: HashMap<String, Decimal>,
+    /// Per-tenant cumulative spend today (strictly isolated by `tenant_id`).
+    #[serde(default)]
+    pub tenant_spent_today_usd: HashMap<String, Decimal>,
 }
 
 impl ModelRouter {
+    /// Sets a tenant-specific incremental paid API budget ceiling (defaults to `$0.00`).
+    pub fn set_tenant_budget_usd(&mut self, tenant_id: &str, budget_usd: Decimal) {
+        self.tenant_budgets_usd
+            .insert(tenant_id.to_string(), budget_usd.max(Decimal::ZERO));
+    }
+
+    pub fn tenant_budget_usd(&self, tenant_id: &str) -> Decimal {
+        self.tenant_budgets_usd
+            .get(tenant_id)
+            .copied()
+            .unwrap_or(self.incremental_api_budget_usd)
+    }
+
+    pub fn tenant_spent_usd(&self, tenant_id: &str) -> Decimal {
+        self.tenant_spent_today_usd
+            .get(tenant_id)
+            .copied()
+            .unwrap_or(Decimal::ZERO)
+    }
+
+    /// Selects a provider enforcing per-tenant budget ceilings so Tenant A spend can NEVER starve or leak into Tenant B.
+    pub fn select_provider_for_tenant(
+        &self,
+        tenant_id: &str,
+        privacy: PrivacyClass,
+        estimated_paid_cost_usd: Decimal,
+        workload: WorkloadKind,
+    ) -> Result<RoutingDecision, InferenceError> {
+        let tenant_budget = self.tenant_budget_usd(tenant_id);
+        let tenant_spent = self.tenant_spent_usd(tenant_id);
+        if estimated_paid_cost_usd > Decimal::ZERO
+            && (!self.allow_paid_api || (tenant_spent + estimated_paid_cost_usd) > tenant_budget)
+        {
+            return Err(InferenceError::BudgetCeilingReached);
+        }
+        self.select_provider_for_workload(privacy, estimated_paid_cost_usd, workload)
+    }
+
+    pub fn record_tenant_spend(&mut self, tenant_id: &str, cost_usd: Decimal) -> Result<Decimal, InferenceError> {
+        let cost = cost_usd.max(Decimal::ZERO);
+        let budget = self.tenant_budget_usd(tenant_id);
+        let current = self.tenant_spent_usd(tenant_id);
+        if cost > Decimal::ZERO && (!self.allow_paid_api || current + cost > budget) {
+            return Err(InferenceError::BudgetCeilingReached);
+        }
+        let next = current + cost;
+        self.tenant_spent_today_usd.insert(tenant_id.to_string(), next);
+        Ok(next)
+    }
     pub fn discover_local_environment(mode: ModelRoutingMode) -> Self {
         let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
         let candidates = vec![
@@ -429,6 +484,8 @@ impl ModelRouter {
             allow_paid_api: false,
             block_course_exfiltration: true,
             providers,
+            tenant_budgets_usd: HashMap::new(),
+            tenant_spent_today_usd: HashMap::new(),
         }
     }
 

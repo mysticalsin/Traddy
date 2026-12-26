@@ -14,11 +14,13 @@ use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use thiserror::Error;
 use traddy_audit::redact_secrets;
+use traddy_domain::{MarketRegime, TenantId, Timeframe};
+use traddy_tenancy::configure_sqlite_connection;
 
 #[derive(Debug, Error)]
 pub enum MemoryError {
@@ -242,8 +244,65 @@ pub struct MemoryTelemetry {
     pub bank_counts: HashMap<String, usize>,
 }
 
+#[derive(Clone)]
+struct ScoredHit {
+    score_bits: u64,
+    idx: usize,
+    hit: RecallHit,
+}
+
+impl PartialEq for ScoredHit {
+    fn eq(&self, other: &Self) -> bool {
+        self.score_bits == other.score_bits && self.idx == other.idx
+    }
+}
+impl Eq for ScoredHit {}
+impl PartialOrd for ScoredHit {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for ScoredHit {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Min-heap order by score so pop() evicts lowest-scoring candidate cleanly
+        other
+            .score_bits
+            .cmp(&self.score_bits)
+            .then_with(|| other.idx.cmp(&self.idx))
+    }
+}
+
+fn canonical_timeframe_matches(record_tf: Option<&str>, query_tf: &str) -> bool {
+    let Some(rec_raw) = record_tf else {
+        return false;
+    };
+    if rec_raw.eq_ignore_ascii_case(query_tf) {
+        return true;
+    }
+    match (
+        Timeframe::parse_flexible(rec_raw),
+        Timeframe::parse_flexible(query_tf),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn canonical_regime_matches(record_reg: Option<&str>, query_reg: &str) -> bool {
+    let Some(rec_raw) = record_reg else {
+        return false;
+    };
+    if rec_raw.eq_ignore_ascii_case(query_reg) {
+        return true;
+    }
+    let a = MarketRegime::parse_flexible(rec_raw);
+    let b = MarketRegime::parse_flexible(query_reg);
+    a != MarketRegime::Unknown && a == b
+}
+
 pub struct HindsightMemory {
     conn: Connection,
+    tenant_id: TenantId,
     pub upstream_endpoint: String,
     pub upstream_contract: HindsightUpstreamContract,
     pub local_fallback_active: bool,
@@ -253,19 +312,42 @@ pub struct HindsightMemory {
     total_recall_us: AtomicU64,
     /// EXP-002 optimization: bank-partitioned storage + pre-lowercased docs (zero query-time String allocs)
     by_bank: HashMap<MemoryBank, Vec<IndexedRecord>>,
+    /// O(1) lookup eliminating bank-move RAM desync (ONT-10) and O(N) `export_all().find()` scans!
+    id_index: HashMap<String, (MemoryBank, usize)>,
 }
 
 impl HindsightMemory {
     pub fn open_in_memory(upstream_endpoint: &str) -> Result<Self, MemoryError> {
+        Self::open_in_memory_for_tenant(TenantId::default_local(), upstream_endpoint)
+    }
+
+    pub fn open_in_memory_for_tenant(
+        tenant_id: TenantId,
+        upstream_endpoint: &str,
+    ) -> Result<Self, MemoryError> {
         let conn = Connection::open_in_memory().map_err(|e| MemoryError::Storage(e.to_string()))?;
-        Self::init(conn, upstream_endpoint)
+        Self::init(conn, tenant_id, upstream_endpoint)
     }
 
     pub fn open_sqlite_wal(path: &str, upstream_endpoint: &str) -> Result<Self, MemoryError> {
+        Self::open_sqlite_wal_for_tenant(TenantId::default_local(), path, upstream_endpoint)
+    }
+
+    pub fn open_sqlite_wal_for_tenant(
+        tenant_id: TenantId,
+        path: &str,
+        upstream_endpoint: &str,
+    ) -> Result<Self, MemoryError> {
         let conn = Connection::open(path).map_err(|e| MemoryError::Storage(e.to_string()))?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| MemoryError::Storage(e.to_string()))?;
-        Self::init(conn, upstream_endpoint)
+        Self::init(conn, tenant_id, upstream_endpoint)
+    }
+
+    pub fn tenant_id(&self) -> &TenantId {
+        &self.tenant_id
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.conn
     }
 
     /// Flushes and truncates the SQLite WAL sidecar into the main `.db` file prior to snapshotting/backup.
@@ -278,7 +360,12 @@ impl HindsightMemory {
             .map_err(|e| MemoryError::Storage(format!("wal_checkpoint failed: {e}")))
     }
 
-    fn init(conn: Connection, upstream_endpoint: &str) -> Result<Self, MemoryError> {
+    fn init(
+        conn: Connection,
+        tenant_id: TenantId,
+        upstream_endpoint: &str,
+    ) -> Result<Self, MemoryError> {
+        configure_sqlite_connection(&conn).map_err(|e| MemoryError::Storage(e.to_string()))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS memory_meta (
                 key TEXT PRIMARY KEY,
@@ -286,30 +373,46 @@ impl HindsightMemory {
             );
             CREATE TABLE IF NOT EXISTS hindsight_memories (
                 id TEXT PRIMARY KEY,
+                tenant_id TEXT NOT NULL DEFAULT 'default',
                 bank TEXT NOT NULL,
                 event_time_ms INTEGER NOT NULL,
                 outcome_available_at_ms INTEGER NOT NULL,
                 payload_json TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_hindsight_bank_time
-                ON hindsight_memories(bank, event_time_ms);",
+            );",
+        )
+        .map_err(|e| MemoryError::Storage(e.to_string()))?;
+
+        // Smooth idempotent migration + drop unused dead index `idx_hindsight_bank_time`
+        let _ = conn.execute(
+            "ALTER TABLE hindsight_memories ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'",
+            [],
+        );
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS idx_hindsight_bank_time;
+             CREATE INDEX IF NOT EXISTS idx_hindsight_tenant_time
+                ON hindsight_memories(tenant_id, event_time_ms ASC);
+             CREATE INDEX IF NOT EXISTS idx_hindsight_tenant_bank_time
+                ON hindsight_memories(tenant_id, bank, event_time_ms ASC);",
         )
         .map_err(|e| MemoryError::Storage(e.to_string()))?;
 
         let schema_version = "2.0.0".to_string();
         conn.execute(
-            "INSERT OR REPLACE INTO memory_meta (key, value) VALUES ('schema_version', ?1)",
+            "INSERT INTO memory_meta (key, value) VALUES ('schema_version', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![&schema_version],
         )
         .map_err(|e| MemoryError::Storage(e.to_string()))?;
         conn.execute(
-            "INSERT OR REPLACE INTO memory_meta (key, value) VALUES ('embedding_dim', '128')",
+            "INSERT INTO memory_meta (key, value) VALUES ('embedding_dim', '128')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [],
         )
         .map_err(|e| MemoryError::Storage(e.to_string()))?;
 
         let mut mem = Self {
             conn,
+            tenant_id,
             upstream_endpoint: upstream_endpoint.into(),
             upstream_contract: HindsightUpstreamContract::new(upstream_endpoint),
             local_fallback_active: true,
@@ -318,14 +421,17 @@ impl HindsightMemory {
             recall_queries_served: AtomicU64::new(0),
             total_recall_us: AtomicU64::new(0),
             by_bank: HashMap::new(),
+            id_index: HashMap::new(),
         };
         let _ = mem.rebuild_index()?;
         Ok(mem)
     }
 
-    /// Rebuilds the in-memory bank-partitioned hybrid lexical/vector index directly from SQLite WAL.
+    /// Rebuilds the in-memory tenant-scoped bank-partitioned hybrid lexical/vector index directly from SQLite WAL
+    /// using composite index `idx_hindsight_tenant_time(tenant_id, event_time_ms ASC)`.
     pub fn rebuild_index(&mut self) -> Result<usize, MemoryError> {
         self.by_bank.clear();
+        self.id_index.clear();
         for &b in MemoryBank::all() {
             self.by_bank.insert(b, Vec::new());
         }
@@ -333,21 +439,30 @@ impl HindsightMemory {
         {
             let mut stmt = self
                 .conn
-                .prepare("SELECT payload_json FROM hindsight_memories ORDER BY event_time_ms ASC")
+                .prepare_cached(
+                    "SELECT payload_json FROM hindsight_memories
+                     WHERE tenant_id = ?1
+                     ORDER BY event_time_ms ASC",
+                )
                 .map_err(|e| MemoryError::Storage(e.to_string()))?;
             let rows = stmt
-                .query_map([], |r| r.get::<_, String>(0))
+                .query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0))
                 .map_err(|e| MemoryError::Storage(e.to_string()))?;
             for r in rows {
                 let json = r.map_err(|e| MemoryError::Storage(e.to_string()))?;
                 if let Ok(rec) = serde_json::from_str::<MemoryRecord>(&json) {
                     let lower = rec.content.to_lowercase();
                     let emb = local_embed_128_lower(&lower);
-                    self.by_bank.entry(rec.bank).or_default().push(IndexedRecord {
+                    let bank = rec.bank;
+                    let id = rec.id.clone();
+                    let bucket = self.by_bank.entry(bank).or_default();
+                    let pos = bucket.len();
+                    bucket.push(IndexedRecord {
                         record: rec,
                         content_lower: lower,
                         embedding: emb,
                     });
+                    self.id_index.insert(id, (bank, pos));
                     count += 1;
                 }
             }
@@ -357,6 +472,52 @@ impl HindsightMemory {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         Ok(count)
+    }
+
+    /// O(1) lookup of any retained record by `id` (replaces O(N) `export_all().find()`).
+    pub fn get_record(&self, id: &str) -> Option<&MemoryRecord> {
+        let (bank, idx) = self.id_index.get(id)?;
+        self.by_bank.get(bank)?.get(*idx).map(|ir| &ir.record)
+    }
+
+    fn insert_in_memory_indexed(&mut self, record: MemoryRecord) {
+        let lower = record.content.to_lowercase();
+        let emb = local_embed_128_lower(&lower);
+        let new_bank = record.bank;
+        let id = record.id.clone();
+
+        // Remove from prior bank if `id` already existed (fixes ONT-10 bank-move RAM desync!)
+        if let Some((old_bank, old_idx)) = self.id_index.get(&id).copied() {
+            if old_bank == new_bank {
+                if let Some(bucket) = self.by_bank.get_mut(&new_bank) {
+                    if old_idx < bucket.len() && bucket[old_idx].record.id == id {
+                        bucket[old_idx] = IndexedRecord {
+                            record,
+                            content_lower: lower,
+                            embedding: emb,
+                        };
+                        return;
+                    }
+                }
+            } else if let Some(old_bucket) = self.by_bank.get_mut(&old_bank) {
+                if old_idx < old_bucket.len() && old_bucket[old_idx].record.id == id {
+                    old_bucket.swap_remove(old_idx);
+                    if let Some(moved) = old_bucket.get(old_idx) {
+                        self.id_index
+                            .insert(moved.record.id.clone(), (old_bank, old_idx));
+                    }
+                }
+            }
+        }
+
+        let bucket = self.by_bank.entry(new_bank).or_default();
+        let pos = bucket.len();
+        bucket.push(IndexedRecord {
+            record,
+            content_lower: lower,
+            embedding: emb,
+        });
+        self.id_index.insert(id, (new_bank, pos));
     }
 
     pub fn telemetry(&self) -> MemoryTelemetry {
@@ -380,44 +541,105 @@ impl HindsightMemory {
         }
     }
 
-    /// Hindsight verb 1: `retain` — stores a redacted, provenance-tagged record in an explicit bank.
+    /// Hindsight verb 1: `retain` — stores a redacted, tenant-scoped, provenance-tagged record in an explicit bank.
     pub fn retain(&mut self, mut record: MemoryRecord) -> Result<MemoryRecord, MemoryError> {
         record.content = redact_secrets(&record.content);
         for t in &mut record.tags {
             *t = redact_secrets(t);
         }
         let json = serde_json::to_string(&record).map_err(|e| MemoryError::Storage(e.to_string()))?;
+        {
+            let mut stmt = self
+                .conn
+                .prepare_cached(
+                    "INSERT INTO hindsight_memories (id, tenant_id, bank, event_time_ms, outcome_available_at_ms, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(id) DO UPDATE SET
+                        tenant_id = excluded.tenant_id,
+                        bank = excluded.bank,
+                        event_time_ms = excluded.event_time_ms,
+                        outcome_available_at_ms = excluded.outcome_available_at_ms,
+                        payload_json = excluded.payload_json",
+                )
+                .map_err(|e| MemoryError::Storage(e.to_string()))?;
+            stmt.execute(params![
+                record.id,
+                self.tenant_id.as_str(),
+                record.bank.as_str(),
+                record.event_time_ms,
+                record.outcome_available_at_ms,
+                json
+            ])
+            .map_err(|e| MemoryError::Storage(e.to_string()))?;
+        }
+
+        self.insert_in_memory_indexed(record.clone());
+        Ok(record)
+    }
+
+    /// Batched transactional retain (`BEGIN IMMEDIATE ... COMMIT`) eliminating N+1 autocommit stalls on bulk ingest.
+    pub fn retain_batch(
+        &mut self,
+        records: Vec<MemoryRecord>,
+    ) -> Result<Vec<MemoryRecord>, MemoryError> {
+        if records.is_empty() {
+            return Ok(Vec::new());
+        }
         self.conn
-            .execute(
-                "INSERT OR REPLACE INTO hindsight_memories (id, bank, event_time_ms, outcome_available_at_ms, payload_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
+            .execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| MemoryError::Storage(e.to_string()))?;
+
+        let mut cleaned = Vec::with_capacity(records.len());
+        let tx_res = (|| -> Result<(), MemoryError> {
+            let mut stmt = self
+                .conn
+                .prepare_cached(
+                    "INSERT INTO hindsight_memories (id, tenant_id, bank, event_time_ms, outcome_available_at_ms, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(id) DO UPDATE SET
+                        tenant_id = excluded.tenant_id,
+                        bank = excluded.bank,
+                        event_time_ms = excluded.event_time_ms,
+                        outcome_available_at_ms = excluded.outcome_available_at_ms,
+                        payload_json = excluded.payload_json",
+                )
+                .map_err(|e| MemoryError::Storage(e.to_string()))?;
+            for mut record in records {
+                record.content = redact_secrets(&record.content);
+                for t in &mut record.tags {
+                    *t = redact_secrets(t);
+                }
+                let json = serde_json::to_string(&record)
+                    .map_err(|e| MemoryError::Storage(e.to_string()))?;
+                stmt.execute(params![
                     record.id,
+                    self.tenant_id.as_str(),
                     record.bank.as_str(),
                     record.event_time_ms,
                     record.outcome_available_at_ms,
                     json
-                ],
-            )
-            .map_err(|e| MemoryError::Storage(e.to_string()))?;
+                ])
+                .map_err(|e| MemoryError::Storage(e.to_string()))?;
+                cleaned.push(record);
+            }
+            Ok(())
+        })();
 
-        let lower = record.content.to_lowercase();
-        let emb = local_embed_128_lower(&lower);
-        let bucket = self.by_bank.entry(record.bank).or_default();
-        if let Some(pos) = bucket.iter().position(|ir| ir.record.id == record.id) {
-            bucket[pos] = IndexedRecord {
-                record: record.clone(),
-                content_lower: lower,
-                embedding: emb,
-            };
-        } else {
-            bucket.push(IndexedRecord {
-                record: record.clone(),
-                content_lower: lower,
-                embedding: emb,
-            });
+        match tx_res {
+            Ok(()) => {
+                self.conn
+                    .execute_batch("COMMIT;")
+                    .map_err(|e| MemoryError::Storage(e.to_string()))?;
+                for rec in &cleaned {
+                    self.insert_in_memory_indexed(rec.clone());
+                }
+                Ok(cleaned)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
         }
-        Ok(record)
     }
 
     /// Hindsight verb 2: `recall` — bank-partitioned hybrid lexical + local vector search with STRICT `as_of_ms` cutoff.
@@ -425,8 +647,8 @@ impl HindsightMemory {
         self.recall_with_receipt(query).0
     }
 
-    /// Runs `recall` and returns both ranked `RecallHit`s and an auditable `RecallReceipt`
-    /// quantifying candidates scanned, future records blocked, and retrieval latency.
+    /// Runs `recall` using canonical Timeframe/MarketRegime normalization and a bounded top-K `BinaryHeap`,
+    /// returning both ranked `RecallHit`s and an auditable `RecallReceipt`.
     pub fn recall_with_receipt(&self, query: &RecallQuery) -> (Vec<RecallHit>, RecallReceipt) {
         let t0 = Instant::now();
         let q_lower = query.text.to_lowercase();
@@ -444,7 +666,7 @@ impl HindsightMemory {
         };
 
         let top_k = query.top_k.max(1);
-        let mut hits: Vec<RecallHit> = Vec::with_capacity(top_k * 2);
+        let mut heap: BinaryHeap<ScoredHit> = BinaryHeap::with_capacity(top_k + 1);
         let mut candidates_scanned = 0usize;
         let mut future_records_blocked = 0usize;
 
@@ -461,17 +683,21 @@ impl HindsightMemory {
                     continue;
                 }
                 if let Some(ref inst) = query.instrument {
-                    if rec.instrument.as_deref() != Some(inst.as_str()) {
+                    if !rec
+                        .instrument
+                        .as_deref()
+                        .is_some_and(|ri| ri.eq_ignore_ascii_case(inst))
+                    {
                         continue;
                     }
                 }
                 if let Some(ref tf) = query.timeframe {
-                    if rec.timeframe.as_deref() != Some(tf.as_str()) {
+                    if !canonical_timeframe_matches(rec.timeframe.as_deref(), tf) {
                         continue;
                     }
                 }
                 if let Some(ref reg) = query.regime {
-                    if rec.regime.as_deref() != Some(reg.as_str()) {
+                    if !canonical_regime_matches(rec.regime.as_deref(), reg) {
                         continue;
                     }
                 }
@@ -480,29 +706,47 @@ impl HindsightMemory {
                 let vec_s = cosine_128(&q_emb, &idx_rec.embedding);
                 let age_days = ((query.as_of_ms - rec.event_time_ms).max(0) as f64) / 86_400_000.0;
                 let fresh = 1.0 / (1.0 + age_days * 0.05);
-                let combined = (0.50 * lex + 0.35 * vec_s + 0.15 * fresh) * rec.confidence.clamp(0.1, 1.0);
+                let combined =
+                    (0.50 * lex + 0.35 * vec_s + 0.15 * fresh) * rec.confidence.clamp(0.1, 1.0);
+                let rounded = (combined * 1000.0).round() / 1000.0;
+                let score_bits = rounded.max(0.0).to_bits();
 
-                hits.push(RecallHit {
-                    record: rec.clone(),
-                    lexical_score: (lex * 1000.0).round() / 1000.0,
-                    vector_score: (vec_s * 1000.0).round() / 1000.0,
-                    freshness_score: (fresh * 1000.0).round() / 1000.0,
-                    combined_score: (combined * 1000.0).round() / 1000.0,
-                    comparability_reason: format!(
-                        "bank={} inst={} as_of_verified=true",
-                        rec.bank.as_str(),
-                        rec.instrument.as_deref().unwrap_or("ANY")
-                    ),
+                if heap.len() == top_k {
+                    if let Some(min_top) = heap.peek() {
+                        if score_bits <= min_top.score_bits {
+                            continue;
+                        }
+                    }
+                }
+
+                heap.push(ScoredHit {
+                    score_bits,
+                    idx: candidates_scanned,
+                    hit: RecallHit {
+                        record: rec.clone(),
+                        lexical_score: (lex * 1000.0).round() / 1000.0,
+                        vector_score: (vec_s * 1000.0).round() / 1000.0,
+                        freshness_score: (fresh * 1000.0).round() / 1000.0,
+                        combined_score: rounded,
+                        comparability_reason: format!(
+                            "bank={} inst={} as_of_verified=true",
+                            rec.bank.as_str(),
+                            rec.instrument.as_deref().unwrap_or("ANY")
+                        ),
+                    },
                 });
+                if heap.len() > top_k {
+                    heap.pop();
+                }
             }
         }
 
+        let mut hits: Vec<RecallHit> = heap.into_iter().map(|s| s.hit).collect();
         hits.sort_by(|a, b| {
             b.combined_score
                 .partial_cmp(&a.combined_score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        hits.truncate(top_k);
         let latency_us = t0.elapsed().as_micros() as u64;
         self.recall_queries_served.fetch_add(1, Ordering::Relaxed);
         self.total_recall_us.fetch_add(latency_us, Ordering::Relaxed);
@@ -642,10 +886,21 @@ impl HindsightMemory {
     pub fn delete_record(&mut self, id: &str) -> Result<bool, MemoryError> {
         let affected = self
             .conn
-            .execute("DELETE FROM hindsight_memories WHERE id = ?1", params![id])
+            .execute(
+                "DELETE FROM hindsight_memories WHERE id = ?1 AND tenant_id = ?2",
+                params![id, self.tenant_id.as_str()],
+            )
             .map_err(|e| MemoryError::Storage(e.to_string()))?;
-        for list in self.by_bank.values_mut() {
-            list.retain(|ir| ir.record.id != id);
+        if let Some((bank, idx)) = self.id_index.remove(id) {
+            if let Some(bucket) = self.by_bank.get_mut(&bank) {
+                if idx < bucket.len() && bucket[idx].record.id == id {
+                    bucket.swap_remove(idx);
+                    if let Some(moved) = bucket.get(idx) {
+                        self.id_index
+                            .insert(moved.record.id.clone(), (bank, idx));
+                    }
+                }
+            }
         }
         Ok(affected > 0)
     }
@@ -1451,6 +1706,61 @@ mod tests {
         kg.link_memory_record(&hits[0].record);
         let dyn_q = kg.query_graph(Some("FailureMode"), None, Some(&hits[0].record.id), true);
         assert_eq!(dyn_q.nodes.len(), 1);
+    }
+
+    #[test]
+    fn ont10_bank_move_evicts_old_bank_and_canonical_timeframe_regime_match() {
+        let mut mem = HindsightMemory::open_in_memory("http://127.0.0.1:8888").unwrap();
+        mem.retain(MemoryRecord {
+            id: "MOV-1".into(),
+            bank: MemoryBank::RejectedSetups,
+            instrument: Some("XAUUSD".into()),
+            timeframe: Some("15m/5m".into()),
+            regime: Some("HIGH_VOL_EVENT".into()),
+            strategy_version: "1.0.0".into(),
+            source_hash: "s1".into(),
+            event_time_ms: 1000,
+            outcome_available_at_ms: 1000,
+            confidence: 0.9,
+            content: "XAUUSD London BOS rejected initially".into(),
+            tags: vec![],
+        })
+        .unwrap();
+        assert_eq!(mem.bank_counts()["REJECTED_SETUPS"], 1);
+        assert_eq!(mem.bank_counts()["WAVE_EXAMPLES"], 0);
+
+        // Move same ID to WaveExamples -> MUST evict from RejectedSetups so total stays 1!
+        mem.retain(MemoryRecord {
+            id: "MOV-1".into(),
+            bank: MemoryBank::WaveExamples,
+            instrument: Some("XAUUSD".into()),
+            timeframe: Some("15m/5m".into()),
+            regime: Some("HIGH_VOL_EVENT".into()),
+            strategy_version: "1.0.0".into(),
+            source_hash: "s1".into(),
+            event_time_ms: 1000,
+            outcome_available_at_ms: 1000,
+            confidence: 0.95,
+            content: "XAUUSD London BOS confirmed wave".into(),
+            tags: vec![],
+        })
+        .unwrap();
+        assert_eq!(mem.bank_counts()["REJECTED_SETUPS"], 0);
+        assert_eq!(mem.bank_counts()["WAVE_EXAMPLES"], 1);
+        assert_eq!(mem.get_record("MOV-1").unwrap().bank, MemoryBank::WaveExamples);
+
+        // Canonical timeframe ("M15" matches "15m/5m") AND canonical regime ("HIGH_VOL_NEWS_SHOCK" matches "HIGH_VOL_EVENT")!
+        let hits = mem.recall(&RecallQuery {
+            text: "London BOS".into(),
+            banks: vec![MemoryBank::WaveExamples],
+            instrument: Some("XAUUSD".into()),
+            timeframe: Some("M15".into()),
+            regime: Some("HIGH_VOL_NEWS_SHOCK".into()),
+            as_of_ms: 2000,
+            top_k: 5,
+        });
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].record.id, "MOV-1");
     }
 }
 

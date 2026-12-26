@@ -216,7 +216,7 @@ fn evaluate_single_twin(
         net_expectancy_r: rep.expectancy_r,
         max_drawdown_pct: rep.max_drawdown_pct,
         sample_size: rep.total_trades,
-        status: "CROSS_ASSET_EVAL".into(),
+        status: "CHALLENGER".into(),
     };
     Some((sym.to_string(), is_syn, research_slice.len(), rep, trial))
 }

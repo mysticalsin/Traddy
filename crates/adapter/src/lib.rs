@@ -794,7 +794,7 @@ impl ForwardPaperLedger {
                 "only closed-bar alerts accepted by default".into(),
             ));
         }
-        if !self.seen_event_ids.insert(alert.event_id.clone()) {
+        if self.seen_event_ids.contains(&alert.event_id) {
             self.rejected
                 .push((alert.event_id.clone(), "DUPLICATE_ALERT".into()));
             return Err(AdapterError::DuplicateAlert(alert.event_id));
@@ -808,6 +808,7 @@ impl ForwardPaperLedger {
                 max_ms: max_delay_ms,
             });
         }
+        self.seen_event_ids.insert(alert.event_id.clone());
         self.accepted.push(alert);
         Ok(())
     }
@@ -1201,5 +1202,44 @@ mod tests {
         assert_eq!(rep.parity_rate, 1.0);
         assert_eq!(rep.mean_abs_timing_diff_ms, 500.0);
         assert_eq!(rep.mean_price_diff_bps, 10.0);
+    }
+
+    #[test]
+    fn ont09_stale_alert_does_not_poison_dedupe_cache() {
+        let mut ledger = ForwardPaperLedger::default();
+        let stale = TradingViewPaperAlert {
+            event_id: "TV-RETRY-1".into(),
+            bar_time_ms: 1_000_000,
+            arrival_time_ms: 1_050_000, // 50s stale > 10s
+            strategy_hash: "h1".into(),
+            symbol: "XAUUSD".into(),
+            feed: "OANDA".into(),
+            side: Side::Buy,
+            signal_price: dec!(2650.00),
+            stop_loss: dec!(2645.00),
+            take_profit: dec!(2665.00),
+            evidence_id: "ICC-R05".into(),
+            is_closed_bar: true,
+        };
+        assert!(matches!(
+            ledger.ingest_alert(stale, 10_000),
+            Err(AdapterError::StaleAlert { .. })
+        ));
+        // Corrected arrival timestamp with same event_id MUST NOT fail as DuplicateAlert!
+        let fresh = TradingViewPaperAlert {
+            event_id: "TV-RETRY-1".into(),
+            bar_time_ms: 1_000_000,
+            arrival_time_ms: 1_001_000,
+            strategy_hash: "h1".into(),
+            symbol: "XAUUSD".into(),
+            feed: "OANDA".into(),
+            side: Side::Buy,
+            signal_price: dec!(2650.00),
+            stop_loss: dec!(2645.00),
+            take_profit: dec!(2665.00),
+            evidence_id: "ICC-R05".into(),
+            is_closed_bar: true,
+        };
+        assert!(ledger.ingest_alert(fresh, 10_000).is_ok());
     }
 }

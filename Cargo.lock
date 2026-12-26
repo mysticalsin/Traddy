@@ -2597,12 +2597,15 @@ version = "0.8.0"
 dependencies = [
  "hex",
  "petgraph",
+ "proptest",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.24",
  "traddy-audit",
+ "traddy-domain",
+ "traddy-tenancy",
  "uuid",
 ]
 
@@ -2621,6 +2624,8 @@ dependencies = [
 name = "traddy-paper-broker"
 version = "0.8.0"
 dependencies = [
+ "chrono",
+ "proptest",
  "rusqlite",
  "rust_decimal",
  "rust_decimal_macros",
@@ -2628,6 +2633,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "traddy-domain",
+ "traddy-tenancy",
  "uuid",
 ]
 

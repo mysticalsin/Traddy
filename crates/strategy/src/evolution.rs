@@ -100,6 +100,11 @@ pub enum LifecycleError {
     FailedMultipleTestingGate(String),
     #[error("no previous champion available for rollback")]
     NoRollbackTarget,
+    #[error("invalid lifecycle state transition: {from:?} -> {to:?}")]
+    InvalidStateTransition {
+        from: StrategyLifecycleState,
+        to: StrategyLifecycleState,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,12 +154,11 @@ impl ChampionRegistry {
         apply_multiple_testing_correction(&mut self.trials);
     }
 
-    fn parse_state(s: &str) -> StrategyLifecycleState {
-        match s {
+    pub fn parse_state(s: &str) -> StrategyLifecycleState {
+        match s.trim().to_ascii_uppercase().as_str() {
             "CHAMPION" => StrategyLifecycleState::Champion,
-            "CHALLENGER" | "BASELINE_CHALLENGER" | "SYNTHETIC_CANDIDATE_UNPROMOTED" => {
-                StrategyLifecycleState::Challenger
-            }
+            "CHALLENGER" | "BASELINE_CHALLENGER" | "SYNTHETIC_CANDIDATE_UNPROMOTED"
+            | "CANDIDATE" | "CROSS_ASSET_EVAL" => StrategyLifecycleState::Challenger,
             "RETIRED" => StrategyLifecycleState::Retired,
             "REJECTED" | "ABSTAIN_CONTEXT_ONLY" => StrategyLifecycleState::Rejected,
             _ => StrategyLifecycleState::Preregistered,
@@ -162,7 +166,7 @@ impl ChampionRegistry {
     }
 
     /// Promotes a validated Challenger to Champion ONLY with explicit operator approval,
-    /// an independent reproduction hash, and statistical / sample-size compliance.
+    /// an independent reproduction hash, valid lifecycle state, and statistical / sample-size compliance.
     #[allow(clippy::too_many_arguments)]
     pub fn promote_to_champion(
         &mut self,
@@ -186,6 +190,17 @@ impl ChampionRegistry {
             .iter()
             .position(|t| t.trial_id == trial_id)
             .ok_or_else(|| LifecycleError::NotFound(trial_id.into()))?;
+
+        let from = Self::parse_state(&self.trials[idx].status);
+        if matches!(
+            from,
+            StrategyLifecycleState::Rejected | StrategyLifecycleState::Retired
+        ) {
+            return Err(LifecycleError::InvalidStateTransition {
+                from,
+                to: StrategyLifecycleState::Champion,
+            });
+        }
 
         let sample = self.trials[idx].sample_size;
         let survives_fdr = self.trials[idx].survives_fdr_05;
@@ -216,7 +231,6 @@ impl ChampionRegistry {
             }
         }
 
-        let from = Self::parse_state(&self.trials[idx].status);
         self.trials[idx].status = "CHAMPION".into();
         self.current_champion_id = Some(trial_id.into());
         self.history.push(LifecycleAuditEntry {

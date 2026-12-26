@@ -1054,29 +1054,42 @@ impl MarketDigitalTwin {
     }
 
     /// STRICT HIDDEN-FUTURE VIEW: returns ONLY closed bars with `close_time_ms <= virtual_clock_ms`.
+    /// Never misrepresents M5 bars as M1 when `m1_bars` is absent (ONT-04).
+    /// Uses O(log N) `partition_point` over monotonically ordered bars.
     pub fn visible_bars(&self, tf: Timeframe) -> Vec<Candle> {
-        if tf == Timeframe::M1 {
-            if let Some(ref m1) = self.m1_bars {
-                return m1
-                    .iter()
-                    .filter(|b| b.is_closed && b.close_time_ms <= self.virtual_clock_ms)
-                    .cloned()
-                    .collect();
-            }
-        }
-        let source = match tf {
-            Timeframe::M1 | Timeframe::M5 => &self.m5_bars,
+        let source: &[Candle] = match tf {
+            Timeframe::M1 => match self.m1_bars.as_deref() {
+                Some(m1) => m1,
+                None => return Vec::new(),
+            },
+            Timeframe::M5 => &self.m5_bars,
             Timeframe::M15 => &self.m15_bars,
             Timeframe::M30 => &self.m30_bars,
             Timeframe::H1 => &self.h1_bars,
             Timeframe::H4 => &self.h4_bars,
             Timeframe::D1 => &self.d1_bars,
         };
-        source
+        let end = source.partition_point(|b| b.close_time_ms <= self.virtual_clock_ms);
+        source[..end]
             .iter()
-            .filter(|b| b.is_closed && b.close_time_ms <= self.virtual_clock_ms)
+            .filter(|b| b.is_closed)
             .cloned()
             .collect()
+    }
+
+    /// O(log N) zero-allocation accessor for the latest closed visible bar (replaces `.visible_bars().last()` clones in WS hot loops).
+    pub fn latest_visible_bar(&self, tf: Timeframe) -> Option<&Candle> {
+        let source: &[Candle] = match tf {
+            Timeframe::M1 => self.m1_bars.as_deref()?,
+            Timeframe::M5 => &self.m5_bars,
+            Timeframe::M15 => &self.m15_bars,
+            Timeframe::M30 => &self.m30_bars,
+            Timeframe::H1 => &self.h1_bars,
+            Timeframe::H4 => &self.h4_bars,
+            Timeframe::D1 => &self.d1_bars,
+        };
+        let end = source.partition_point(|b| b.close_time_ms <= self.virtual_clock_ms);
+        source[..end].iter().rev().find(|b| b.is_closed)
     }
 
     /// Computes an instrument-aware bid/ask quote directly from `bar.spread_ticks * tick_size / 2`.
@@ -2027,6 +2040,14 @@ fn validate_readonly_select_sql(sql: &str) -> Result<String, MarketDataError> {
                     | "duckdb_extensions"
                     | "duckdb_databases"
                     | "load_extension"
+                    | "recursive"
+                    | "zeroblob"
+                    | "randomblob"
+                    | "sqlite_master"
+                    | "sqlite_schema"
+                    | "sqlite_temp_master"
+                    | "sqlite_temp_schema"
+                    | "likely"
             )
         {
             return Err(MarketDataError::Integrity(format!(
@@ -2038,11 +2059,58 @@ fn validate_readonly_select_sql(sql: &str) -> Result<String, MarketDataError> {
 }
 
 static DUCKDB_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DUCKDB_AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn is_duckdb_cli_available() -> bool {
+    *DUCKDB_AVAILABLE.get_or_init(|| {
+        std::process::Command::new("duckdb")
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    })
+}
+
+/// RAII private `0700` temp directory guaranteeing automatic cleanup of tenant Parquet query artifacts even on error/panic.
+struct PrivateTempDir {
+    path: std::path::PathBuf,
+}
+
+impl PrivateTempDir {
+    fn create(prefix: &str) -> Result<Self, MarketDataError> {
+        let seq = DUCKDB_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "{prefix}_{}_{}_{}",
+            std::process::id(),
+            seq,
+            nanos
+        ));
+        std::fs::create_dir_all(&path)
+            .map_err(|e| MarketDataError::Integrity(format!("private temp dir create failed: {e}")))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(Self { path })
+    }
+}
+
+impl Drop for PrivateTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
 
 /// Executes read-only analytical SQL over a Parquet/Arrow-backed `ColumnarBars` dataset.
-/// Uses native `duckdb` CLI directly over exported Snappy Parquet when installed on host
-/// (materializing `bars` then locking `enable_external_access = false` before user SQL),
-/// otherwise uses an embedded in-memory SQLite SQL engine hydrated directly from decoded Parquet bytes.
+/// Uses native `duckdb` CLI in a private `0700` RAII temp dir with bounded memory/threads/timeout
+/// (`enable_external_access = false`, `memory_limit = '256MB'`, `threads = 1`),
+/// otherwise uses an embedded in-memory SQLite engine with single-transaction bulk load,
+/// post-insert indexing, and a hard 2-second `progress_handler` abort guard.
 pub fn run_historical_sql_query(
     bars: &ColumnarBars,
     sql: &str,
@@ -2052,42 +2120,48 @@ pub fn run_historical_sql_query(
     let max_rows = max_rows.clamp(1, 500);
     let t0 = std::time::Instant::now();
 
-    // Always verify round-trip Parquet materialization so SQL queries run against genuine Parquet artifacts.
-    let parquet_bytes = bars.to_parquet_bytes()?;
-    let duckdb_cli = std::process::Command::new("duckdb")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-
-    if duckdb_cli {
+    if is_duckdb_cli_available() {
         let duckdb_pq_bytes = bars.to_duckdb_sql_parquet_bytes()?;
-        let seq = DUCKDB_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let tmp_pq = std::env::temp_dir().join(format!(
-            "traddy_duckdb_{}_{}_{}.parquet",
-            std::process::id(),
-            seq,
-            nanos
-        ));
+        let tmp_dir = PrivateTempDir::create("traddy_duckdb")?;
+        let tmp_pq = tmp_dir.path.join("bars.parquet");
         if std::fs::write(&tmp_pq, &duckdb_pq_bytes).is_ok() {
             let escaped_path = tmp_pq.to_string_lossy().replace('\'', "''");
             let setup_sql = format!(
-                "CREATE TEMP TABLE bars AS SELECT '{}' AS symbol, '{:?}' AS timeframe, open_time_ms, close_time_ms, open, high, low, close, volume, session, (high - low) AS bar_range, ABS(close - open) AS body_abs, (close >= open) AS is_bullish FROM read_parquet('{}'); SET enable_external_access = false; SET lock_configuration = true; SELECT * FROM ({}) AS _q LIMIT {};",
+                "SET memory_limit = '256MB'; SET threads = 1; CREATE TEMP TABLE bars AS SELECT '{}' AS symbol, '{:?}' AS timeframe, open_time_ms, close_time_ms, open, high, low, close, volume, session, (high - low) AS bar_range, ABS(close - open) AS body_abs, (close >= open) AS is_bullish FROM read_parquet('{}'); SET enable_external_access = false; SET lock_configuration = true; SELECT * FROM ({}) AS _q LIMIT {};",
                 bars.symbol.replace('\'', "''"),
                 bars.timeframe,
                 escaped_path,
                 clean_sql,
                 max_rows
             );
-            let out = std::process::Command::new("duckdb")
+            let mut child = std::process::Command::new("duckdb")
                 .args(["-json", "-c", &setup_sql])
-                .output();
-            let _ = std::fs::remove_file(&tmp_pq);
-            if let Ok(o) = out {
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| MarketDataError::Integrity(format!("DuckDB spawn failed: {e}")))?;
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let timed_out = loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break false,
+                    Ok(None) => {
+                        if std::time::Instant::now() >= deadline {
+                            let _ = child.kill();
+                            break true;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => break true,
+                }
+            };
+            if timed_out {
+                let _ = child.wait();
+                return Err(MarketDataError::Integrity(
+                    "DuckDB analytical query exceeded 5000ms sandbox timeout".into(),
+                ));
+            }
+            if let Ok(o) = child.wait_with_output() {
                 if o.status.success() {
                     if let Ok(rows) = serde_json::from_slice::<Vec<serde_json::Value>>(&o.stdout) {
                         let columns: Vec<String> = rows
@@ -2115,12 +2189,13 @@ pub fn run_historical_sql_query(
         }
     }
 
-    // Embedded in-memory SQL engine hydrated from decoded Apache Parquet batches.
-    let decoded = ColumnarBars::from_parquet_bytes(&parquet_bytes)?;
+    // Embedded in-memory SQL engine hydrated directly from Arrow-backed `ColumnarBars` inside a single transaction
+    // (eliminating redundant Parquet encode/decode and per-row autocommit N+1 stalls).
     let conn = rusqlite::Connection::open_in_memory()
         .map_err(|e| MarketDataError::Integrity(format!("SQL engine init: {e}")))?;
     conn.execute_batch(
-        "CREATE TABLE bars (
+        "PRAGMA temp_store = MEMORY;
+         CREATE TABLE bars (
             symbol TEXT NOT NULL,
             timeframe TEXT NOT NULL,
             open_time_ms INTEGER NOT NULL,
@@ -2134,11 +2209,12 @@ pub fn run_historical_sql_query(
             bar_range REAL NOT NULL,
             body_abs REAL NOT NULL,
             is_bullish INTEGER NOT NULL
-        );
-        CREATE INDEX idx_bars_time ON bars(open_time_ms);",
+        );",
     )
     .map_err(|e| MarketDataError::Integrity(format!("SQL schema init: {e}")))?;
 
+    conn.execute_batch("BEGIN IMMEDIATE;")
+        .map_err(|e| MarketDataError::Integrity(format!("SQL tx begin: {e}")))?;
     {
         let mut ins = conn
             .prepare_cached(
@@ -2146,22 +2222,22 @@ pub fn run_historical_sql_query(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             )
             .map_err(|e| MarketDataError::Integrity(format!("SQL insert prep: {e}")))?;
-        let tf_str = format!("{:?}", decoded.timeframe);
-        for i in 0..decoded.len() {
-            let sess = format!("{:?}", traddy_domain::classify_session(decoded.close_times_ms[i]));
-            let range = decoded.highs[i] - decoded.lows[i];
-            let body = (decoded.closes[i] - decoded.opens[i]).abs();
-            let bull = i64::from(decoded.closes[i] >= decoded.opens[i]);
+        let tf_str = format!("{:?}", bars.timeframe);
+        for i in 0..bars.len() {
+            let sess = format!("{:?}", traddy_domain::classify_session(bars.close_times_ms[i]));
+            let range = bars.highs[i] - bars.lows[i];
+            let body = (bars.closes[i] - bars.opens[i]).abs();
+            let bull = i64::from(bars.closes[i] >= bars.opens[i]);
             ins.execute(rusqlite::params![
-                decoded.symbol,
+                bars.symbol,
                 tf_str,
-                decoded.open_times_ms[i],
-                decoded.close_times_ms[i],
-                decoded.opens[i],
-                decoded.highs[i],
-                decoded.lows[i],
-                decoded.closes[i],
-                decoded.volumes[i],
+                bars.open_times_ms[i],
+                bars.close_times_ms[i],
+                bars.opens[i],
+                bars.highs[i],
+                bars.lows[i],
+                bars.closes[i],
+                bars.volumes[i],
                 sess,
                 range,
                 body,
@@ -2170,6 +2246,16 @@ pub fn run_historical_sql_query(
             .map_err(|e| MarketDataError::Integrity(format!("SQL insert row {i}: {e}")))?;
         }
     }
+    conn.execute_batch(
+        "COMMIT;
+         CREATE INDEX idx_bars_time ON bars(open_time_ms);
+         CREATE INDEX idx_bars_session ON bars(session);",
+    )
+    .map_err(|e| MarketDataError::Integrity(format!("SQL tx commit/index: {e}")))?;
+
+    // Hard 2-second execution ceiling via SQLite progress_handler preventing DoS on malicious SQL expressions
+    let query_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    conn.progress_handler(10_000, Some(move || std::time::Instant::now() >= query_deadline));
 
     let wrapped_sql = format!("SELECT * FROM ({clean_sql}) LIMIT {max_rows}");
     let mut stmt = conn
@@ -2204,7 +2290,7 @@ pub fn run_historical_sql_query(
 
     Ok(HistoricalSqlQueryResult {
         engine_used: "embedded_sql_over_parquet_batches".into(),
-        duckdb_cli_detected: duckdb_cli,
+        duckdb_cli_detected: is_duckdb_cli_available(),
         query: clean_sql,
         columns,
         row_count: rows_out.len(),
