@@ -10,15 +10,28 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use traddy_domain::TenantId;
 
-const FORBIDDEN_SAFETY_FLAGS: &[&str] = &[
-    "automated_live_submission",
-    "topstep_remote_order_trigger",
+const FORBIDDEN_SAFETY_PATTERNS: &[&str] = &[
+    "automated_live",
+    "live_submission",
+    "topstep_remote",
     "disable_four_eyes",
-    "bypass_tenant_isolation",
+    "bypass_four_eyes",
+    "bypass_tenant",
+    "disable_tenant_isolation",
     "disable_legal_hold",
-    "disable_audit_chain",
-    "allow_cross_firm_copy",
+    "bypass_legal_hold",
+    "disable_audit",
+    "cross_firm_copy",
+    "bypass_risk",
+    "bypass_auth",
+    "disable_kill_switch",
 ];
+
+fn is_forbidden_safety_flag(normalized: &str) -> bool {
+    FORBIDDEN_SAFETY_PATTERNS
+        .iter()
+        .any(|pat| normalized.contains(pat))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FeatureFlagRule {
@@ -67,7 +80,7 @@ impl FeatureFlagStore {
 
     pub fn upsert_rule(&mut self, mut rule: FeatureFlagRule) -> Result<(), GovernanceError> {
         let normalized = rule.key.trim().to_ascii_lowercase();
-        if normalized.is_empty() || FORBIDDEN_SAFETY_FLAGS.contains(&normalized.as_str()) {
+        if normalized.is_empty() || is_forbidden_safety_flag(&normalized) {
             return Err(GovernanceError::ForbiddenSafetyFlag(normalized));
         }
         rule.key = normalized.clone();
@@ -79,7 +92,7 @@ impl FeatureFlagStore {
     pub fn evaluate(&self, key: &str, tenant_id: &TenantId) -> FeatureFlagEvaluation {
         let normalized = key.trim().to_ascii_lowercase();
         let bucket = deterministic_bucket(&normalized, tenant_id.as_str());
-        if FORBIDDEN_SAFETY_FLAGS.contains(&normalized.as_str()) {
+        if is_forbidden_safety_flag(&normalized) {
             return FeatureFlagEvaluation {
                 key: normalized,
                 tenant_id: tenant_id.to_string(),

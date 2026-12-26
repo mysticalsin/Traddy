@@ -5,11 +5,14 @@
 //! -> 8+1 Adversarial Panel -> Authoritative RiskGate -> Idempotent PaperBroker
 //! -> Hash-Chained AuditLedger -> HindsightMemory & KnowledgeGraph -> 12-Workspace UI.
 
+pub mod enterprise;
 pub mod ralph;
+
+pub use enterprise::{EnterpriseContext, EnterpriseRuntime, TenantState};
 
 use axum::{
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         Query, State,
     },
     http::{HeaderValue, StatusCode},
@@ -39,15 +42,16 @@ use traddy_adapter::{
     MtReadOnlySnapshot, RustReplaySignalRef, TradingViewPaperAlert,
 };
 use traddy_audit::{
-    constant_time_eq, create_encrypted_wal_backup, verify_and_decrypt_wal_backup, AuditLedger,
+    create_tenant_encrypted_wal_backup, verify_and_decrypt_tenant_wal_backup, AuditLedger,
     EnvAndKeyringSecretStore, SecretStore,
 };
 use traddy_desktop::{desktop_capabilities, DesktopShellCapabilities};
 use traddy_domain::{
     classify_session, is_us_dst_utc, CliConfig, ExecutionConfig, ExecutionMode,
     FundedAccountsConfig, InstrumentRegistry, MemoryConfig, ModelRoutingMode, PlatformConfig,
-    RenderingConfig, RiskLimitsConfig, SessionKind, Side, Timeframe, WaveConfig,
+    RenderingConfig, RiskLimitsConfig, SessionKind, Side, TenantId, Timeframe, WaveConfig,
 };
+use traddy_tenancy::{AuthMethod, KmsProvider, RequestContext};
 use traddy_indicators::{
     compute_wave_quality, default_tolerance, swing_to_level, CausalSwingDetector, IncrementalAtr,
     LevelMap, LevelReactionKind,
@@ -837,7 +841,7 @@ struct RuntimeSettingsSnapshot {
 }
 
 /// Poison-safe lock acquisition for `SharedSupervisor` so a single panic can never permanently crash all endpoints.
-fn lock_state(st: &SharedSupervisor) -> std::sync::MutexGuard<'_, SupervisorEngine> {
+pub(crate) fn lock_state(st: &SharedSupervisor) -> std::sync::MutexGuard<'_, SupervisorEngine> {
     st.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -960,13 +964,14 @@ pub struct ActualFillsSummary {
 }
 
 pub struct SupervisorEngine {
+    pub tenant_id: TenantId,
     pub workspace_root: String,
     pub data_dir_path: Option<String>,
     pub storage_mode: String,
     pub config_source: String,
     pub started_at: Instant,
     pub kill_switch_engaged: bool,
-    state_store: SupervisorStateStore,
+    pub(crate) state_store: SupervisorStateStore,
     pub active_symbol: String,
     pub active_account_id: String,
     pub instruments: InstrumentRegistry,
@@ -1085,6 +1090,7 @@ pub struct WatchdogStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SupervisorBusEvent {
+    pub tenant_id: String,
     pub event_type: String,
     pub symbol: String,
     pub virtual_clock_ms: i64,
@@ -1113,24 +1119,53 @@ impl SupervisorEngine {
         Self::bootstrap_with_storage(workspace_root, None)
     }
 
-    /// Initializes the full Neon Swarm V8 supervisor.
-    /// Loads optional `TRADDY_CONFIG` (or `<workspace>/config.toml`) and strictly enforces
-    /// non-negotiable `PlatformConfig` safety invariants at boot (failing closed on violation).
-    /// When `data_dir` is `Some(dir)`, opens disk-backed SQLite WAL databases in `dir` and preserves
-    /// existing state (orders, audit, Hindsight, kill switch, actual fills, Ralph checkpoints,
-    /// forward TV alerts, and read-only MT4/MT5 snapshots) across restarts.
+    /// Initializes the full Neon Swarm V8 supervisor for the default local tenant.
     pub fn bootstrap_with_storage(
         workspace_root: &str,
         data_dir: Option<&str>,
     ) -> Result<Self, String> {
         let explicit_cfg = std::env::var("TRADDY_CONFIG").ok();
-        Self::bootstrap_with_config_file(workspace_root, data_dir, explicit_cfg.as_deref())
+        Self::bootstrap_with_config_file_for_tenant(
+            workspace_root,
+            data_dir,
+            explicit_cfg.as_deref(),
+            TenantId::default_local(),
+        )
+    }
+
+    /// Initializes an isolated per-tenant Neon Swarm V8 supervisor with strictly tenant-scoped stores.
+    pub fn bootstrap_for_tenant(
+        workspace_root: &str,
+        data_dir: Option<&str>,
+        tenant_id: TenantId,
+    ) -> Result<Self, String> {
+        let explicit_cfg = std::env::var("TRADDY_CONFIG").ok();
+        Self::bootstrap_with_config_file_for_tenant(
+            workspace_root,
+            data_dir,
+            explicit_cfg.as_deref(),
+            tenant_id,
+        )
     }
 
     pub fn bootstrap_with_config_file(
         workspace_root: &str,
         data_dir: Option<&str>,
         explicit_cfg_path: Option<&str>,
+    ) -> Result<Self, String> {
+        Self::bootstrap_with_config_file_for_tenant(
+            workspace_root,
+            data_dir,
+            explicit_cfg_path,
+            TenantId::default_local(),
+        )
+    }
+
+    pub fn bootstrap_with_config_file_for_tenant(
+        workspace_root: &str,
+        data_dir: Option<&str>,
+        explicit_cfg_path: Option<&str>,
+        tenant_id: TenantId,
     ) -> Result<Self, String> {
         let default_cfg_path = Path::new(workspace_root).join("config.toml");
         let (platform_cfg, config_source) = if let Some(p) = explicit_cfg_path {
@@ -1185,7 +1220,8 @@ impl SupervisorEngine {
                 std::fs::create_dir_all(dir)
                     .map_err(|e| format!("failed to create data_dir '{dir}': {e}"))?;
                 let base = Path::new(dir);
-                let pb = PaperBroker::open_sqlite_wal(
+                let pb = PaperBroker::open_sqlite_wal_for_tenant(
+                    tenant_id.clone(),
                     base.join("paper_broker.db").to_str().unwrap_or("paper_broker.db"),
                     dec!(100000),
                 )
@@ -1194,23 +1230,29 @@ impl SupervisorEngine {
                     base.join("audit_ledger.db").to_str().unwrap_or("audit_ledger.db"),
                 )
                 .map_err(|e| e.to_string())?;
-                let hm = HindsightMemory::open_sqlite_wal(
+                let hm = HindsightMemory::open_sqlite_wal_for_tenant(
+                    tenant_id.clone(),
                     base.join("hindsight_memory.db").to_str().unwrap_or("hindsight_memory.db"),
                     &upstream_hindsight_url,
                 )
                 .map_err(|e| e.to_string())?;
-                let ss = SupervisorStateStore::open_sqlite_wal(
+                let ss = SupervisorStateStore::open_sqlite_wal_for_tenant(
                     base.join("supervisor_state.db")
                         .to_str()
                         .unwrap_or("supervisor_state.db"),
+                    tenant_id.clone(),
                 )?;
                 (pb, al, hm, ss, format!("SQLITE_WAL:{dir}"))
             } else {
-                let pb = PaperBroker::open_in_memory(dec!(100000)).map_err(|e| e.to_string())?;
-                let al = AuditLedger::open_in_memory().map_err(|e| e.to_string())?;
-                let hm = HindsightMemory::open_in_memory(&upstream_hindsight_url)
+                let pb = PaperBroker::open_in_memory_for_tenant(tenant_id.clone(), dec!(100000))
                     .map_err(|e| e.to_string())?;
-                let ss = SupervisorStateStore::open_in_memory()?;
+                let al = AuditLedger::open_in_memory().map_err(|e| e.to_string())?;
+                let hm = HindsightMemory::open_in_memory_for_tenant(
+                    tenant_id.clone(),
+                    &upstream_hindsight_url,
+                )
+                .map_err(|e| e.to_string())?;
+                let ss = SupervisorStateStore::open_in_memory_for_tenant(tenant_id.clone())?;
                 (pb, al, hm, ss, "IN_MEMORY".to_string())
             };
 
@@ -1480,6 +1522,7 @@ impl SupervisorEngine {
         }
 
         Ok(Self {
+            tenant_id,
             workspace_root: workspace_root.to_string(),
             data_dir_path: data_dir.map(str::to_string),
             storage_mode,
@@ -2089,6 +2132,7 @@ impl SupervisorEngine {
         self.bus_published_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let _ = self.event_bus.send(SupervisorBusEvent {
+            tenant_id: self.tenant_id.to_string(),
             event_type: event_type.to_string(),
             symbol: symbol.to_string(),
             virtual_clock_ms,
@@ -2151,7 +2195,8 @@ impl SupervisorEngine {
             .or_else(|| self.twins.get("XAUUSD"))
             .expect("at least one twin loaded");
         let cache_key = format!(
-            "{}:{}:{}:{}:{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+            self.tenant_id,
             twin.dataset_sha256,
             twin.cursor_index,
             self.rules.rules.len(),
@@ -2642,9 +2687,14 @@ struct HealthResponse {
     watchdog: WatchdogStatus,
 }
 
-async fn get_health(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_health(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
-    let audit_ok = guard.audit.verify_chain().unwrap_or(0);
+    let head = guard.audit.head_state();
+    let audit_ok = if head.last_verified_ok {
+        head.total_events
+    } else {
+        0
+    };
     let exec_mode_label = match guard.execution_config.mode {
         ExecutionMode::Paper => "PAPER_SIMULATOR_DEFAULT",
         ExecutionMode::ReadOnly => "READ_ONLY",
@@ -2669,7 +2719,7 @@ async fn get_health(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     })
 }
 
-async fn get_supervisor_watchdog(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_supervisor_watchdog(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     Json(guard.watchdog_status())
 }
@@ -2681,7 +2731,7 @@ struct KillSwitchReq {
 }
 
 async fn post_kill_switch(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<KillSwitchReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -2773,7 +2823,7 @@ fn build_live_account_state(guard: &SupervisorEngine, account_id: &str, now_ms: 
 }
 
 async fn get_overview(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -2833,7 +2883,7 @@ async fn get_overview(
 }
 
 async fn get_market(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -2907,7 +2957,7 @@ struct ReplayControlReq {
 }
 
 async fn post_replay_control(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<ReplayControlReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -3084,7 +3134,7 @@ struct PaperOrderReq {
 }
 
 async fn post_paper_order(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<PaperOrderReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -3329,7 +3379,7 @@ struct CancelOrderReq {
 }
 
 async fn post_paper_order_cancel(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<CancelOrderReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -3366,7 +3416,7 @@ struct ClosePositionReq {
 }
 
 async fn post_paper_position_close(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<ClosePositionReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -3446,7 +3496,7 @@ struct ActiveAccountReq {
 }
 
 async fn post_active_account(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<ActiveAccountReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -3496,7 +3546,7 @@ struct PartialClosePositionReq {
 }
 
 async fn post_paper_position_partial_close(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<PartialClosePositionReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -3584,7 +3634,7 @@ struct ModifyPositionReq {
 }
 
 async fn post_paper_position_modify(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<ModifyPositionReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -3627,7 +3677,7 @@ async fn post_paper_position_modify(
     }
 }
 
-async fn get_journal_paper_trades(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_journal_paper_trades(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     let trades = guard.paper_broker.list_closed_trades();
     let total_net: Decimal = trades.iter().map(|t| t.net_pnl_usd).sum();
@@ -3663,7 +3713,7 @@ struct BacktestBundle {
 }
 
 async fn get_backtest(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -3812,7 +3862,7 @@ async fn get_backtest(
 }
 
 async fn post_backtest_sweep(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<ParameterSweepRequest>,
 ) -> impl IntoResponse {
     let (sym, bars, wave_cfg) = {
@@ -3839,7 +3889,7 @@ async fn post_backtest_sweep(
 }
 
 async fn get_coach_report(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
     let (sym, research_bars, wave_cfg, paper_records, actual_records, ann_count, breaches, mistake_tags) = {
@@ -3931,7 +3981,7 @@ struct NewsQuery {
 }
 
 async fn get_news(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<NewsQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -4005,7 +4055,7 @@ struct ImportVintagesReq {
 }
 
 async fn post_news_import_vintages(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<ImportVintagesReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -4062,7 +4112,7 @@ struct IdeCompileResponse {
     ir_diff: StrategyIrDiff,
 }
 
-async fn get_strategy_ide(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_strategy_ide(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     let ir = guard.strategy_ir.clone();
     let prev = guard.prev_strategy_ir.clone();
@@ -4096,7 +4146,7 @@ async fn get_strategy_ide(State(st): State<SharedSupervisor>) -> impl IntoRespon
 }
 
 async fn post_strategy_ide_compile(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(ir): Json<StrategyIr>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -4139,7 +4189,7 @@ struct NlDraftReq {
 }
 
 async fn post_strategy_ide_nl_draft(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<NlDraftReq>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -4150,7 +4200,7 @@ async fn post_strategy_ide_nl_draft(
 }
 
 async fn post_strategy_ide_backtest(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(ir): Json<StrategyIr>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -4199,7 +4249,7 @@ struct EvolutionRunReq {
 }
 
 async fn get_evolution(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -4231,7 +4281,7 @@ async fn get_evolution(
 }
 
 async fn post_evolution_run(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<EvolutionRunReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -4313,7 +4363,7 @@ struct EvolutionLifecycleReq {
 }
 
 async fn post_evolution_lifecycle(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<EvolutionLifecycleReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -4383,7 +4433,102 @@ async fn post_evolution_lifecycle(
     }
 }
 
-async fn get_swarm_calibration(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+/// Pure, strictly causal pre-entry calibration evaluator for replay trades (ONT-03 fix).
+/// Computes the adversarial verdict using ONLY information available at `t.entry_time_ms`
+/// (never inspecting `t.r_multiple`, `t.net_pnl_usd`, or any post-entry outcome).
+pub fn evaluate_causal_replay_calibration_verdict(
+    t: &traddy_replay::SimulatedTrade,
+    memory: &HindsightMemory,
+    prior_trades_count: usize,
+    prior_expectancy_r: f64,
+) -> AdversarialVerdict {
+    let pol = if t.side == Side::Buy {
+        Polarity::Bullish
+    } else {
+        Polarity::Bearish
+    };
+    let risk_dist = (t.entry_price - t.stop_loss).abs().max(dec!(0.0001));
+    let reward_tp2 = (t.tp2_price - t.entry_price).abs();
+    let rr_tp2 = (reward_tp2 / risk_dist).round_dp(2);
+
+    let prop = WaveSetupProposal {
+        id: t.trade_id.clone(),
+        symbol: t.symbol.clone(),
+        timestamp_ms: t.entry_time_ms,
+        side: t.side,
+        entry_price: t.entry_price,
+        structural_stop_loss: t.stop_loss,
+        tp1_price: t.tp1_price,
+        tp2_runner_target: t.tp2_price,
+        rr_ratio_tp2: rr_tp2,
+        indication_bos_level: t.entry_price,
+        original_creator_level: t.stop_loss,
+        local_creator_level: t.stop_loss,
+        fvg_id: None,
+        source_rule_ids: t.source_rule_ids.clone(),
+    };
+    let sigs = vec![
+        RawSignal {
+            id: "W".into(),
+            group: EvidenceGroupKind::WaveConfirmation,
+            correlation_bucket: "wave".into(),
+            polarity: pol,
+            strength: if t.source_rule_ids.len() >= 3 { 0.88 } else { 0.72 },
+            mandatory: true,
+            source_rule_id: "ICC-R05".into(),
+            explanation: "Replay wave".into(),
+        },
+        RawSignal {
+            id: "H".into(),
+            group: EvidenceGroupKind::HigherTfStructure,
+            correlation_bucket: "htf".into(),
+            polarity: pol,
+            strength: if rr_tp2 >= dec!(2.5) { 0.80 } else { 0.65 },
+            mandatory: false,
+            source_rule_id: "ICC-R01".into(),
+            explanation: "HTF aligned".into(),
+        },
+    ];
+    let conf = ConfluenceEngine::evaluate(&sigs, AblationMode::ConfluenceFull, Some(&prop), true);
+    // Strict causal Hindsight recall bounded strictly by `as_of_ms = t.entry_time_ms` (zero future leakage!)
+    let analogues = memory
+        .recall(&RecallQuery {
+            text: format!("{} genuine wave", t.symbol),
+            instrument: Some(t.symbol.clone()),
+            timeframe: None,
+            regime: None,
+            as_of_ms: t.entry_time_ms,
+            banks: vec![MemoryBank::WaveExamples],
+            top_k: 5,
+        })
+        .len();
+    let counterexamples = memory
+        .recall(&RecallQuery {
+            text: format!("{} counterexample sweep", t.symbol),
+            instrument: Some(t.symbol.clone()),
+            timeframe: None,
+            regime: None,
+            as_of_ms: t.entry_time_ms,
+            banks: vec![MemoryBank::Counterexamples],
+            top_k: 5,
+        })
+        .len();
+    run_adversarial_panel_with_evidence(&AdversarialEvidenceBundle {
+        proposal: Some(&prop),
+        confluence: &conf,
+        wave_quality: None,
+        level_reactions: &[],
+        news_context: &[],
+        has_high_impact_news_within_15m: false,
+        hindsight_analogues_count: analogues,
+        hindsight_counterexamples_count: counterexamples,
+        historical_sample_size: prior_trades_count,
+        historical_expectancy_r: prior_expectancy_r,
+        external_context_text: "Strictly causal pre-entry replay evaluation",
+    })
+}
+
+async fn get_swarm_calibration(TenantState(st): TenantState) -> impl IntoResponse {
     let canonical = run_adversarial_calibration_suite();
     let (sym, bars, wave_cfg) = {
         let guard = lock_state(&st);
@@ -4405,66 +4550,26 @@ async fn get_swarm_calibration(State(st): State<SharedSupervisor>) -> impl IntoR
         wave_cfg,
     );
     let mut replay_samples: Vec<(bool, bool, AdversarialVerdict)> = Vec::new();
-    for t in replay_rep.trades.iter().take(16) {
-        let is_pos = t.r_multiple > 0.0;
-        let pol = if t.side == Side::Buy {
-            Polarity::Bullish
-        } else {
-            Polarity::Bearish
-        };
-        let prop = WaveSetupProposal {
-            id: t.trade_id.clone(),
-            symbol: t.symbol.clone(),
-            timestamp_ms: t.entry_time_ms,
-            side: t.side,
-            entry_price: t.entry_price,
-            structural_stop_loss: t.stop_loss,
-            tp1_price: t.tp1_price,
-            tp2_runner_target: t.tp2_price,
-            rr_ratio_tp2: dec!(3.0),
-            indication_bos_level: t.entry_price,
-            original_creator_level: t.stop_loss,
-            local_creator_level: t.stop_loss,
-            fvg_id: None,
-            source_rule_ids: t.source_rule_ids.clone(),
-        };
-        let sigs = vec![
-            RawSignal {
-                id: "W".into(),
-                group: EvidenceGroupKind::WaveConfirmation,
-                correlation_bucket: "wave".into(),
-                polarity: pol,
-                strength: 0.88,
-                mandatory: true,
-                source_rule_id: "ICC-R05".into(),
-                explanation: "Replay wave".into(),
-            },
-            RawSignal {
-                id: "H".into(),
-                group: EvidenceGroupKind::HigherTfStructure,
-                correlation_bucket: "htf".into(),
-                polarity: pol,
-                strength: 0.78,
-                mandatory: false,
-                source_rule_id: "ICC-R01".into(),
-                explanation: "HTF aligned".into(),
-            },
-        ];
-        let conf = ConfluenceEngine::evaluate(&sigs, AblationMode::ConfluenceFull, Some(&prop), true);
-        let verdict = run_adversarial_panel_with_evidence(&AdversarialEvidenceBundle {
-            proposal: Some(&prop),
-            confluence: &conf,
-            wave_quality: None,
-            level_reactions: &[],
-            news_context: &[],
-            has_high_impact_news_within_15m: false,
-            hindsight_analogues_count: 3,
-            hindsight_counterexamples_count: usize::from(!is_pos) * 2,
-            historical_sample_size: replay_rep.total_trades,
-            historical_expectancy_r: replay_rep.expectancy_r,
-            external_context_text: "Replay-derived trade evaluation",
-        });
-        replay_samples.push((is_pos, true, verdict));
+    {
+        let guard = lock_state(&st);
+        let mut prior_r_sum = 0.0f64;
+        for (prior_count, t) in replay_rep.trades.iter().take(16).enumerate() {
+            let prior_exp = if prior_count > 0 {
+                prior_r_sum / prior_count as f64
+            } else {
+                0.0
+            };
+            let verdict = evaluate_causal_replay_calibration_verdict(
+                t,
+                &guard.memory,
+                prior_count,
+                prior_exp,
+            );
+            let is_pos = t.r_multiple > 0.0;
+            replay_samples.push((is_pos, true, verdict));
+            // Update causal running prior ONLY AFTER evaluating trade `t`!
+            prior_r_sum += t.r_multiple;
+        }
     }
     // Include negative trap/abstention verdicts matching rejected setups so calibration spans both classes
     for k in 0..replay_rep.rejected_setup_count.min(8) {
@@ -4504,7 +4609,7 @@ struct CliTestReq {
 }
 
 async fn post_swarm_cli_test(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<CliTestReq>,
 ) -> impl IntoResponse {
     // Snapshot router before awaiting so MutexGuard is NEVER held across .await!
@@ -4574,7 +4679,7 @@ async fn post_swarm_cli_test(
     }
 }
 
-async fn get_funded_accounts(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_funded_accounts(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     let now_ms = guard
         .twins
@@ -4605,7 +4710,7 @@ async fn get_funded_accounts(State(st): State<SharedSupervisor>) -> impl IntoRes
 }
 
 async fn post_funded_account_policy(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(mut policy): Json<ProviderPolicy>,
 ) -> impl IntoResponse {
     if policy.account_id.trim().is_empty() {
@@ -4660,7 +4765,7 @@ async fn post_funded_account_policy(
 }
 
 async fn post_funded_account_simulate(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<FundedWhatIfRequest>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -4683,7 +4788,7 @@ async fn post_funded_account_simulate(
     )
 }
 
-async fn get_library(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_library(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     Json(serde_json::json!({
         "rules": guard.rules.rules,
@@ -4691,7 +4796,7 @@ async fn get_library(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     }))
 }
 
-async fn get_swarm(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_swarm(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     let pipe = guard.evaluate_current_pipeline(&guard.active_symbol);
     Json(serde_json::json!({
@@ -4714,7 +4819,7 @@ async fn get_swarm(State(st): State<SharedSupervisor>) -> impl IntoResponse {
     }))
 }
 
-async fn get_memory(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_memory(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     let kg: KnowledgeGraphSnapshot = guard.knowledge_graph.snapshot();
     let contract = &guard.memory.upstream_contract;
@@ -4751,7 +4856,7 @@ struct RecallReq {
 }
 
 async fn post_memory_recall(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<RecallReq>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -4783,7 +4888,7 @@ struct ReflectReq {
 }
 
 async fn post_memory_reflect(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<ReflectReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -4794,12 +4899,7 @@ async fn post_memory_reflect(
         .unwrap_or(0);
     match guard.memory.reflect(&req.topic, now_ms) {
         Ok(hyp) => {
-            if let Some(rec) = guard
-                .memory
-                .export_all()
-                .into_iter()
-                .find(|r| r.id == hyp.hypothesis_id)
-            {
+            if let Some(rec) = guard.memory.get_record(&hyp.hypothesis_id).cloned() {
                 guard.knowledge_graph.link_memory_record(&rec);
             }
             (StatusCode::OK, Json(serde_json::json!(hyp)))
@@ -4817,7 +4917,7 @@ struct DeleteMemoryReq {
 }
 
 async fn post_memory_delete(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<DeleteMemoryReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -4847,7 +4947,7 @@ async fn post_memory_delete(
     }
 }
 
-async fn post_memory_rebuild(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn post_memory_rebuild(TenantState(st): TenantState) -> impl IntoResponse {
     let mut guard = lock_state(&st);
     match guard.memory.rebuild_index() {
         Ok(reindexed) => (
@@ -4874,11 +4974,12 @@ struct GraphQueryParams {
 }
 
 async fn get_memory_graph_query(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<GraphQueryParams>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
-    let allow_private = q.include_private.unwrap_or(true);
+    // Fail-closed private ACL default (ONT-11): callers must explicitly opt in to include_private=true.
+    let allow_private = q.include_private.unwrap_or(false);
     let subgraph = guard.knowledge_graph.query_graph(
         q.entity_type.as_deref(),
         q.namespace.as_deref(),
@@ -4897,7 +4998,7 @@ async fn get_memory_graph_query(
     }))
 }
 
-async fn get_benchmarks(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_benchmarks(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     if let Some(ref b) = guard.benchmarks_json {
         Json(b.clone())
@@ -4907,7 +5008,7 @@ async fn get_benchmarks(State(st): State<SharedSupervisor>) -> impl IntoResponse
     }
 }
 
-async fn get_experiments(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_experiments(TenantState(st): TenantState) -> impl IntoResponse {
     let root = {
         let guard = lock_state(&st);
         guard.workspace_root.clone()
@@ -4955,7 +5056,7 @@ struct CsvImportReq {
 }
 
 async fn post_journal_import_csv(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<CsvImportReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -4976,12 +5077,12 @@ async fn post_journal_import_csv(
     )
 }
 
-async fn get_journal_actual_fills(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_journal_actual_fills(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     Json(guard.summarize_actual_fills())
 }
 
-fn is_allowed_loopback_origin(origin: &str) -> bool {
+pub(crate) fn is_allowed_loopback_origin(origin: &str) -> bool {
     let o = origin.trim();
     if matches!(
         o,
@@ -5011,7 +5112,9 @@ fn is_allowed_loopback_origin(origin: &str) -> bool {
 async fn ws_stream(
     headers: axum::http::HeaderMap,
     ws: WebSocketUpgrade,
-    State(st): State<SharedSupervisor>,
+    State(rt): State<Arc<EnterpriseRuntime>>,
+    EnterpriseContext(ctx): EnterpriseContext,
+    TenantState(st): TenantState,
 ) -> axum::response::Response {
     if let Some(origin) = headers.get(axum::http::header::ORIGIN) {
         let origin_str = origin.to_str().unwrap_or("");
@@ -5025,22 +5128,73 @@ async fn ws_stream(
                 .into_response();
         }
     }
-    ws.on_upgrade(move |socket| handle_ws_stream(socket, st))
+    ws.on_upgrade(move |socket| handle_ws_stream(socket, st, rt, ctx))
         .into_response()
 }
 
-async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
+async fn handle_ws_stream(
+    mut socket: WebSocket,
+    state: SharedSupervisor,
+    rt: Arc<EnterpriseRuntime>,
+    ctx: RequestContext,
+) {
+    rt.metrics
+        .ws_connections_active
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut last_revocation_epoch = rt.auth.current_revocation_epoch();
     let mut bus_rx = {
         let guard = lock_state(&state);
         guard.subscribe_bus()
     };
-    let mut interval = tokio::time::interval(Duration::from_secs(2));
+    let mut telemetry_interval = tokio::time::interval(Duration::from_secs(2));
+    let mut revocation_poll = tokio::time::interval(Duration::from_millis(200));
+
+    let is_session_revoked = |epoch_tracker: &mut u64| -> bool {
+        let current = rt.auth.current_revocation_epoch();
+        if current != *epoch_tracker {
+            *epoch_tracker = current;
+            if let Some(ref tid) = ctx.token_id {
+                if rt.auth.is_token_revoked(tid) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
     loop {
         tokio::select! {
+            _ = revocation_poll.tick() => {
+                if is_session_revoked(&mut last_revocation_epoch) {
+                    rt.metrics
+                        .ws_revocation_kicks_total
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let _ = socket.send(Message::Close(Some(CloseFrame {
+                        code: 4401,
+                        reason: "credential revoked".into(),
+                    }))).await;
+                    break;
+                }
+            }
             bus_msg = bus_rx.recv() => {
+                if is_session_revoked(&mut last_revocation_epoch) {
+                    rt.metrics
+                        .ws_revocation_kicks_total
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let _ = socket.send(Message::Close(Some(CloseFrame {
+                        code: 4401,
+                        reason: "credential revoked".into(),
+                    }))).await;
+                    break;
+                }
                 if let Ok(ev) = bus_msg {
+                    // Hard tenant filter defense-in-depth: never emit cross-tenant events
+                    if ev.tenant_id != ctx.tenant_id.as_str() {
+                        continue;
+                    }
                     let payload = serde_json::json!({
                         "event": "SUPERVISOR_EVENT",
+                        "tenant_id": ev.tenant_id,
                         "event_type": ev.event_type,
                         "symbol": ev.symbol,
                         "virtual_clock_ms": ev.virtual_clock_ms,
@@ -5052,22 +5206,34 @@ async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
                     }
                 }
             }
-            _ = interval.tick() => {
+            _ = telemetry_interval.tick() => {
+                if is_session_revoked(&mut last_revocation_epoch) {
+                    rt.metrics
+                        .ws_revocation_kicks_total
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let _ = socket.send(Message::Close(Some(CloseFrame {
+                        code: 4401,
+                        reason: "credential revoked".into(),
+                    }))).await;
+                    break;
+                }
                 let payload = {
                     let guard = lock_state(&state);
                     let sym = guard.active_symbol.clone();
                     let twin = guard.twins.get(&sym).or_else(|| guard.twins.get("XAUUSD"));
                     let (virtual_clock_ms, cursor_index, total_bars, last_price) = if let Some(t) = twin {
-                        let px = t.visible_bars(Timeframe::M5).last().map(|b| b.close.to_string()).unwrap_or_default();
+                        let px = t.latest_visible_bar(Timeframe::M5).map(|b| b.close.to_string()).unwrap_or_default();
                         (t.virtual_clock_ms, t.cursor_index, t.total_bars(), px)
                     } else {
                         (0, 0, 0, String::new())
                     };
-                    let audit_count = guard.audit.verify_chain().unwrap_or(0);
+                    let head = guard.audit.head_state();
+                    let audit_count = if head.last_verified_ok { head.total_events } else { 0 };
                     let active_metrics = guard.paper_broker.account_metrics_for(&guard.active_account_id);
                     let wd = guard.watchdog_status();
                     serde_json::json!({
                         "event": "TELEMETRY_TICK",
+                        "tenant_id": ctx.tenant_id,
                         "active_symbol": sym,
                         "active_account_id": guard.active_account_id,
                         "last_price": last_price,
@@ -5077,7 +5243,7 @@ async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
                         "kill_switch_engaged": guard.kill_switch_engaged,
                         "execution_mode": "PAPER_ONLY",
                         "paper_cash_usd": active_metrics.cash_usd.to_string(),
-                        "paper_order_count": guard.paper_broker.list_orders().len(),
+                        "paper_order_count": guard.paper_broker.order_count(),
                         "actual_imported_fills": guard.imported_actual_fills.len(),
                         "audit_chain_verified_count": audit_count,
                         "storage_mode": guard.storage_mode,
@@ -5106,6 +5272,9 @@ async fn handle_ws_stream(mut socket: WebSocket, state: SharedSupervisor) {
             }
         }
     }
+    rt.metrics
+        .ws_connections_active
+        .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[derive(Deserialize)]
@@ -5117,7 +5286,7 @@ struct MarketCsvImportReq {
 }
 
 async fn post_market_import_csv(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<MarketCsvImportReq>,
 ) -> impl IntoResponse {
     let tf = match req.timeframe.as_deref().unwrap_or("M5").to_uppercase().as_str() {
@@ -5156,7 +5325,7 @@ struct ExportQuery {
 }
 
 async fn get_market_export_columnar(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -5198,7 +5367,7 @@ async fn get_market_export_columnar(
 }
 
 async fn get_market_export_arrow(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<ExportQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -5268,7 +5437,7 @@ async fn get_market_export_arrow(
 }
 
 async fn get_market_export_parquet(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<ExportQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -5339,7 +5508,7 @@ async fn get_market_export_parquet(
 }
 
 async fn get_market_data_quality(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
     let guard = lock_state(&st);
@@ -5387,7 +5556,7 @@ async fn get_market_data_quality(
 }
 
 async fn post_adapter_tv_alert(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(alert): Json<TradingViewPaperAlert>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -5414,7 +5583,7 @@ async fn post_adapter_tv_alert(
 }
 
 async fn post_adapter_mt_snapshot(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(snap): Json<MtReadOnlySnapshot>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -5437,7 +5606,7 @@ async fn post_adapter_mt_snapshot(
     }
 }
 
-async fn get_adapter_status(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_adapter_status(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     let sym = &guard.active_symbol;
     let q = guard
@@ -5523,7 +5692,7 @@ async fn get_adapter_status(State(st): State<SharedSupervisor>) -> impl IntoResp
     }))
 }
 
-async fn get_observation_status(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_observation_status(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     Json(serde_json::json!({
         "manifests": guard.observation_manifests,
@@ -5541,10 +5710,12 @@ struct ObservationVerifyReq {
     observed_at_ms: Option<i64>,
     now_ms: Option<i64>,
     aria_tree: Option<AriaNode>,
+    #[serde(default)]
+    use_synthetic_demo_fixture: bool,
 }
 
 async fn post_observation_verify(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<ObservationVerifyReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -5561,14 +5732,27 @@ async fn post_observation_verify(
     let obs_ms = req.observed_at_ms.unwrap_or(q.event_time_ms);
     let now_ms = req.now_ms.unwrap_or(obs_ms + 30);
     let max_age_ms = req.max_age_ms.unwrap_or(5_000);
-    let tree = req.aria_tree.unwrap_or_else(|| {
-        synthetic_broker_aria_fixture(
-            &expected,
-            &sym,
-            &q.bid.to_string(),
-            &q.ask.to_string(),
-        )
-    });
+    let (tree, synthetic_fixture) = match req.aria_tree {
+        Some(t) => (t, false),
+        None if req.use_synthetic_demo_fixture => (
+            synthetic_broker_aria_fixture(
+                &expected,
+                &sym,
+                &q.bid.to_string(),
+                &q.ask.to_string(),
+            ),
+            true,
+        ),
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error_code": "MISSING_ARIA_TREE",
+                    "error": "aria_tree is required (ONT-04 fail-closed: pass explicit use_synthetic_demo_fixture: true only for offline synthetic probe)"
+                })),
+            );
+        }
+    };
 
     match parse_broker_aria_tree(&tree, ObservationBackend::BrowserAccessibilityTree, obs_ms)
         .and_then(|snap| validate_observation(&snap, &expected, now_ms, max_age_ms).map(|()| snap))
@@ -5580,13 +5764,23 @@ async fn post_observation_verify(
                 now_ms,
                 "observation-aria",
                 "OBSERVATION_VERIFIED",
-                &format!("Read-only ARIA snapshot verified for {} ({})", snap.account_alias, snap.symbol),
-                &serde_json::json!({"bid": snap.bid, "ask": snap.ask, "semantic_corroborated": snap.semantic_corroborated}),
+                &format!(
+                    "Read-only ARIA snapshot verified for {} ({}, synthetic={})",
+                    snap.account_alias, snap.symbol, synthetic_fixture
+                ),
+                &serde_json::json!({
+                    "bid": snap.bid,
+                    "ask": snap.ask,
+                    "semantic_corroborated": snap.semantic_corroborated,
+                    "synthetic_fixture": synthetic_fixture,
+                }),
             );
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
                     "status": "VERIFIED_READONLY",
+                    "provenance": if synthetic_fixture { "SYNTHETIC_DEMO_FIXTURE" } else { "LIVE_ARIA_TREE" },
+                    "synthetic_fixture": synthetic_fixture,
                     "snapshot": snap,
                     "live_submit_click_allowed": false
                 })),
@@ -5614,12 +5808,12 @@ async fn post_observation_verify(
     }
 }
 
-async fn get_orchestrator(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_orchestrator(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     Json(guard.orchestrator_snapshot())
 }
 
-async fn post_orchestrator_run_iteration(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn post_orchestrator_run_iteration(TenantState(st): TenantState) -> impl IntoResponse {
     let mut guard = lock_state(&st);
     let rec = guard.run_ralph_iteration();
     let snap = guard.orchestrator_snapshot();
@@ -5629,13 +5823,13 @@ async fn post_orchestrator_run_iteration(State(st): State<SharedSupervisor>) -> 
     }))
 }
 
-async fn post_memory_sync_upstream(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn post_memory_sync_upstream(TenantState(st): TenantState) -> impl IntoResponse {
     let mut guard = lock_state(&st);
     let report = guard.memory.probe_upstream_stats(MemoryBank::WaveExamples);
     Json(report)
 }
 
-async fn get_memory_export(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_memory_export(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     let records = guard.memory.export_all();
     Json(serde_json::json!({
@@ -5646,7 +5840,7 @@ async fn get_memory_export(State(st): State<SharedSupervisor>) -> impl IntoRespo
     }))
 }
 
-async fn get_journal_annotations(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_journal_annotations(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     let list: Vec<TradeAnnotation> = guard.journal_annotations.values().cloned().collect();
     Json(serde_json::json!({
@@ -5666,7 +5860,7 @@ struct SaveAnnotationReq {
 }
 
 async fn post_journal_annotations(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<SaveAnnotationReq>,
 ) -> impl IntoResponse {
     if req.trade_id.trim().is_empty() {
@@ -5702,7 +5896,7 @@ async fn post_journal_annotations(
     )
 }
 
-async fn get_journal_playbooks(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_journal_playbooks(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     Json(serde_json::json!({
         "playbooks": guard.playbooks,
@@ -5718,7 +5912,7 @@ struct SavePlaybookReq {
 }
 
 async fn post_journal_playbooks(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<SavePlaybookReq>,
 ) -> impl IntoResponse {
     if req.name.trim().is_empty() {
@@ -5917,7 +6111,7 @@ fn select_blind_cursor_for_category(
 }
 
 async fn get_blind_practice(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Query(q): Query<BlindDrillQuery>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -6037,7 +6231,7 @@ struct StepBlindDrillReq {
 }
 
 async fn post_blind_practice_step(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<StepBlindDrillReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -6111,7 +6305,7 @@ struct SubmitBlindDrillReq {
 }
 
 async fn post_blind_practice_submit(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<SubmitBlindDrillReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -6340,7 +6534,7 @@ async fn post_blind_practice_submit(
     )
 }
 
-async fn get_settings(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_settings(TenantState(st): TenantState) -> impl IntoResponse {
     let guard = lock_state(&st);
     Json(serde_json::json!({
         "model_routing_mode": guard.model_router.mode,
@@ -6365,7 +6559,7 @@ struct UpdateSettingsReq {
 }
 
 async fn post_settings(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<UpdateSettingsReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -6518,7 +6712,7 @@ fn ingest_columnar_into_supervisor(
 }
 
 async fn post_market_import_parquet(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<BinaryMarketImportReq>,
 ) -> impl IntoResponse {
     let raw = match hex::decode(req.bytes_hex.trim()) {
@@ -6551,7 +6745,7 @@ async fn post_market_import_parquet(
 }
 
 async fn post_market_import_arrow(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<BinaryMarketImportReq>,
 ) -> impl IntoResponse {
     let raw = match hex::decode(req.bytes_hex.trim()) {
@@ -6592,7 +6786,7 @@ struct MarketSqlQueryReq {
 }
 
 async fn post_market_query(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<MarketSqlQueryReq>,
 ) -> impl IntoResponse {
     let col = {
@@ -6643,7 +6837,7 @@ struct LibraryIngestReq {
 }
 
 async fn post_library_ingest(
-    State(st): State<SharedSupervisor>,
+    TenantState(st): TenantState,
     Json(req): Json<LibraryIngestReq>,
 ) -> impl IntoResponse {
     let ns = match req
@@ -6706,30 +6900,43 @@ struct LibraryRuleReviewReq {
 }
 
 async fn post_library_rule_review(
-    State(st): State<SharedSupervisor>,
+    EnterpriseContext(ctx): EnterpriseContext,
+    TenantState(st): TenantState,
     Json(req): Json<LibraryRuleReviewReq>,
 ) -> impl IntoResponse {
+    // When authenticated via enterprise JWT/API Key, derive reviewer strictly from server-verified principal_id
+    // (never trusting client-spoofed reviewer_id for Four-Eyes dual review!).
+    let effective_reviewer = if ctx.auth_method == AuthMethod::LocalDesktopLoopback {
+        req.reviewer_id.clone()
+    } else {
+        ctx.principal_id.clone()
+    };
     let mut guard = lock_state(&st);
-    match guard
-        .rules
-        .review_rule_card(&req.rule_id, &req.reviewer_id, req.approve, req.note.as_deref())
-    {
+    match guard.rules.review_rule_card(
+        &req.rule_id,
+        &effective_reviewer,
+        req.approve,
+        req.note.as_deref(),
+    ) {
         Ok(updated) => {
             guard.state_store.save_rule_card(&updated);
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 chrono::Utc::now().timestamp_millis(),
-                &req.reviewer_id,
+                &effective_reviewer,
                 "RULE_REVIEWED",
                 &format!(
                     "Rule {} reviewed by {} (approve={}, status={:?}, executable={})",
-                    updated.id, req.reviewer_id, req.approve, updated.status, updated.executable
+                    updated.id, effective_reviewer, req.approve, updated.status, updated.executable
                 ),
                 &serde_json::json!({"reviewers": updated.reviewers}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
                     "status": "REVIEW_RECORDED",
+                    "effective_reviewer": effective_reviewer,
                     "rule": updated,
                     "rules": guard.rules.rules,
                 })),
@@ -6748,7 +6955,8 @@ struct OpsBackupReq {
 }
 
 async fn post_ops_backup(
-    State(st): State<SharedSupervisor>,
+    EnterpriseContext(ctx): EnterpriseContext,
+    TenantState(st): TenantState,
     Json(req): Json<OpsBackupReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
@@ -6778,6 +6986,7 @@ async fn post_ops_backup(
         );
     }
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    // Strictly read ONLY the calling tenant's isolated data_dir_path (never traversing parent or sibling tenant dirs)
     if let Some(ref dir) = guard.data_dir_path {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for ent in entries.flatten() {
@@ -6798,6 +7007,7 @@ async fn post_ops_backup(
     }
     if files.is_empty() {
         let mem_snap = serde_json::json!({
+            "tenant_id": ctx.tenant_id,
             "storage_mode": guard.storage_mode,
             "active_symbol": guard.active_symbol,
             "active_account_id": guard.active_account_id,
@@ -6811,21 +7021,30 @@ async fn post_ops_backup(
         ));
     }
     let now_ms = chrono::Utc::now().timestamp_millis();
-    match create_encrypted_wal_backup(&files, &req.passphrase, now_ms) {
+    match create_tenant_encrypted_wal_backup(&ctx.tenant_id, &files, &req.passphrase, now_ms) {
         Ok(blob) => {
             let blob_hex = hex::encode(&blob);
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "ops-backup",
+                &ctx.principal_id,
                 "AEAD_BACKUP_CREATED",
-                &format!("Created RFC8439 ChaCha20-Poly1305 encrypted backup ({} files, {} bytes)", files.len(), blob.len()),
-                &serde_json::json!({"file_count": files.len(), "encrypted_bytes": blob.len()}),
+                &format!(
+                    "Created Argon2id+ChaCha20-Poly1305 tenant-bound backup ({} files, {} bytes)",
+                    files.len(),
+                    blob.len()
+                ),
+                &serde_json::json!({"file_count": files.len(), "encrypted_bytes": blob.len(), "tenant_aad_bound": true}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
                     "status": "ENCRYPTED_BACKUP_READY",
+                    "tenant_id": ctx.tenant_id,
                     "aead_algorithm": "RFC8439-ChaCha20-Poly1305",
+                    "kdf": "Argon2id",
+                    "tenant_aad_bound": true,
                     "file_count": files.len(),
                     "encrypted_bytes": blob.len(),
                     "backup_hex": blob_hex,
@@ -6846,7 +7065,8 @@ struct OpsRestoreVerifyReq {
 }
 
 async fn post_ops_restore_verify(
-    State(st): State<SharedSupervisor>,
+    EnterpriseContext(ctx): EnterpriseContext,
+    TenantState(st): TenantState,
     Json(req): Json<OpsRestoreVerifyReq>,
 ) -> impl IntoResponse {
     let raw = match hex::decode(req.backup_hex.trim()) {
@@ -6859,19 +7079,25 @@ async fn post_ops_restore_verify(
         }
     };
     let mut guard = lock_state(&st);
-    match verify_and_decrypt_wal_backup(&raw, &req.passphrase) {
+    match verify_and_decrypt_tenant_wal_backup(&ctx.tenant_id, &raw, &req.passphrase) {
         Ok((summary, _payload)) => {
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 chrono::Utc::now().timestamp_millis(),
-                "ops-backup",
+                &ctx.principal_id,
                 "AEAD_RESTORE_VERIFIED",
-                &format!("Verified AEAD backup ({} files, {} bytes)", summary.verified_files, summary.total_bytes),
+                &format!(
+                    "Verified tenant-bound AEAD backup ({} files, {} bytes)",
+                    summary.verified_files, summary.total_bytes
+                ),
                 &serde_json::json!({"verified_files": summary.verified_files}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
                     "status": "VERIFIED_AUTHENTICATED",
+                    "tenant_id": ctx.tenant_id,
                     "summary": summary,
                 })),
             )
@@ -6893,16 +7119,20 @@ struct OpsPruneAuditReq {
 }
 
 async fn post_ops_prune_audit(
-    State(st): State<SharedSupervisor>,
+    EnterpriseContext(ctx): EnterpriseContext,
+    TenantState(st): TenantState,
     Json(req): Json<OpsPruneAuditReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
     let max_rows = req.max_rows.unwrap_or(5_000).max(10);
     let max_age_ms = req.max_age_days.unwrap_or(90).max(1) * 86_400_000;
     let now_ms = chrono::Utc::now().timestamp_millis();
-    match guard.audit.prune_retention(max_rows, max_age_ms, now_ms) {
+    match guard
+        .audit
+        .prune_retention_for_tenant(&ctx.tenant_id, max_rows, max_age_ms, now_ms)
+    {
         Ok(rep) => {
-            let chain_ok = guard.audit.verify_chain().is_ok();
+            let chain_ok = guard.audit.verify_chain_and_refresh_cache().is_ok();
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
@@ -6912,6 +7142,13 @@ async fn post_ops_prune_audit(
                 })),
             )
         }
+        Err(traddy_audit::AuditError::LegalHoldActive { tenant_id, hold_id }) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error_code": "LEGAL_HOLD_ACTIVE",
+                "error": format!("SEC 17a-4 Legal Hold '{hold_id}' active on tenant '{tenant_id}'; audit pruning blocked"),
+            })),
+        ),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"error": e.to_string()})),
@@ -6919,9 +7156,13 @@ async fn post_ops_prune_audit(
     }
 }
 
-async fn post_ops_reconcile(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn post_ops_reconcile(
+    EnterpriseContext(ctx): EnterpriseContext,
+    TenantState(st): TenantState,
+) -> impl IntoResponse {
     let mut guard = lock_state(&st);
     let acct = guard.active_account_id.clone();
+    let active_sym = guard.active_symbol.clone();
     let internal_positions: Vec<_> = guard
         .paper_broker
         .list_positions()
@@ -6943,15 +7184,23 @@ async fn post_ops_reconcile(State(st): State<SharedSupervisor>) -> impl IntoResp
             }
         }
     }
-    if let Some(mt) = guard.mt_snapshots.last() {
+    // Filter MT snapshot to matching symbol/account scope instead of blindly taking global last snapshot
+    if let Some(mt) = guard
+        .mt_snapshots
+        .iter()
+        .rev()
+        .find(|s| s.symbol.eq_ignore_ascii_case(&active_sym))
+    {
         compared_source = format!("MT_READONLY:{}", mt.adapter);
+        let sym_internal_count = internal_positions
+            .iter()
+            .filter(|p| p.symbol.eq_ignore_ascii_case(&mt.symbol))
+            .count();
         let mt_open = mt.open_orders as usize;
-        if mt_open != internal_positions.len() {
+        if mt_open != sym_internal_count {
             mismatches.push(format!(
-                "Open position count drift on {}: internal={} vs MT snapshot={}",
-                acct,
-                internal_positions.len(),
-                mt_open
+                "Open position count drift on {} ({}): internal={} vs MT snapshot={}",
+                acct, mt.symbol, sym_internal_count, mt_open
             ));
         }
     }
@@ -6961,15 +7210,18 @@ async fn post_ops_reconcile(State(st): State<SharedSupervisor>) -> impl IntoResp
     } else {
         "DRIFT_DETECTED_REVIEW_REQUIRED"
     };
-    let _ = guard.audit.append(
+    let _ = guard.audit.append_for_tenant(
+        &ctx.tenant_id,
         chrono::Utc::now().timestamp_millis(),
-        "reconciliation-engine",
+        &ctx.principal_id,
         status,
         &format!("Broker reconciliation on {} against {} -> {}", acct, compared_source, status),
         &serde_json::json!({"mismatches": mismatches}),
+        &ctx.traceparent,
     );
 
     Json(serde_json::json!({
+        "tenant_id": ctx.tenant_id,
         "account_id": acct,
         "status": status,
         "compared_source": compared_source,
@@ -6980,17 +7232,36 @@ async fn post_ops_reconcile(State(st): State<SharedSupervisor>) -> impl IntoResp
     }))
 }
 
-async fn get_ops_security_status(State(st): State<SharedSupervisor>) -> impl IntoResponse {
+async fn get_ops_security_status(
+    State(rt): State<Arc<EnterpriseRuntime>>,
+    EnterpriseContext(ctx): EnterpriseContext,
+    TenantState(st): TenantState,
+) -> impl IntoResponse {
     let guard = lock_state(&st);
     let store = EnvAndKeyringSecretStore::new("traddy-v8");
-    let auth_cfg = LoopbackAuthConfig::from_env();
-    let chain_verified_entries = guard.audit.verify_chain().ok();
+    let head = guard.audit.head_state();
+    let chain_verified_entries = if head.last_verified_ok {
+        Some(head.total_events)
+    } else {
+        None
+    };
+    let active_holds = guard
+        .audit
+        .active_legal_holds(&ctx.tenant_id)
+        .unwrap_or_default()
+        .len();
     Json(serde_json::json!({
+        "tenant_id": ctx.tenant_id,
+        "deployment_mode": rt.deployment_mode,
         "secret_store_backend": store.backend_name(),
-        "loopback_auth_enabled": auth_cfg.is_enforced(),
-        "revoked_token_count": auth_cfg.revoked_tokens.len(),
+        "loopback_auth_enabled": rt.legacy_auth.is_enforced() || rt.auth.is_configured(),
+        "revoked_token_count": rt.legacy_auth.revoked_tokens.len(),
+        "revocation_epoch": rt.auth.current_revocation_epoch(),
         "aead_backup_algorithm": "RFC8439-ChaCha20-Poly1305",
+        "aead_kdf": "Argon2id",
+        "kms_provider": rt.kms.provider_name(),
         "audit_chain_verified_entries": chain_verified_entries,
+        "active_legal_holds": active_holds,
         "storage_mode": guard.storage_mode,
         "wal_persisted_manifests": guard.ingest_manifests.len(),
         "allow_automated_live_submission": false,
@@ -7034,7 +7305,7 @@ impl LoopbackAuthConfig {
     }
 }
 
-fn extract_query_param(query: Option<&str>, key: &str) -> Option<String> {
+pub(crate) fn extract_query_param(query: Option<&str>, key: &str) -> Option<String> {
     let q = query?;
     for pair in q.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
@@ -7046,95 +7317,21 @@ fn extract_query_param(query: Option<&str>, key: &str) -> Option<String> {
     None
 }
 
-async fn scoped_loopback_auth_middleware(
-    axum::extract::State(cfg): axum::extract::State<Arc<LoopbackAuthConfig>>,
-    req: axum::http::Request<axum::body::Body>,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    let path = req.uri().path();
-    let is_ws = path.starts_with("/ws/");
-    let is_api = path.starts_with("/api/");
-
-    // Unconditionally block Cross-Site WebSocket Hijacking (CSWSH) from non-loopback origins.
-    if is_ws {
-        if let Some(origin) = req.headers().get(axum::http::header::ORIGIN) {
-            let origin_str = origin.to_str().unwrap_or("");
-            if !is_allowed_loopback_origin(origin_str) {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({
-                        "error": "WebSocket Origin rejected: only loopback/Tauri origins are permitted"
-                    })),
-                )
-                    .into_response();
-            }
-        }
-    }
-
-    if !cfg.is_enforced() || (!is_api && !is_ws) || path == "/api/health" {
-        return next.run(req).await;
-    }
-
-    let auth_header = req
-        .headers()
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let header_token = auth_header.strip_prefix("Bearer ").map(|s| s.trim().to_string());
-    let ws_query_token = if is_ws {
-        extract_query_param(req.uri().query(), "token")
-    } else {
-        None
-    };
-    let Some(token) = header_token.or(ws_query_token) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error": "missing Bearer token for protected loopback endpoint"})),
-        )
-            .into_response();
-    };
-    if cfg
-        .revoked_tokens
-        .iter()
-        .any(|rev| constant_time_eq(rev.as_bytes(), token.as_bytes()))
-    {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error": "token has been revoked"})),
-        )
-            .into_response();
-    }
-    let is_admin = cfg
-        .admin_token
-        .as_deref()
-        .is_some_and(|adm| constant_time_eq(adm.as_bytes(), token.as_bytes()));
-    let is_readonly = cfg
-        .readonly_token
-        .as_deref()
-        .is_some_and(|ro| constant_time_eq(ro.as_bytes(), token.as_bytes()));
-
-    if !is_admin && !is_readonly {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error": "invalid Bearer token"})),
-        )
-            .into_response();
-    }
-    if is_readonly && !is_admin && req.method() != axum::http::Method::GET {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error": "read-only token cannot invoke mutating API endpoint"})),
-        )
-            .into_response();
-    }
-    next.run(req).await
-}
-
 pub fn build_router(state: SharedSupervisor) -> Router {
     build_router_with_auth_config(state, LoopbackAuthConfig::from_env())
 }
 
 pub fn build_router_with_auth_config(state: SharedSupervisor, auth_cfg: LoopbackAuthConfig) -> Router {
+    let runtime = Arc::new(
+        EnterpriseRuntime::for_desktop_local(state, auth_cfg)
+            .expect("initialize local desktop EnterpriseRuntime"),
+    );
+    build_enterprise_router(runtime)
+}
+
+/// Builds the full Enterprise Multi-Tenant HTTP + WebSocket router backed by `EnterpriseRuntime`.
+/// Supports SaaS Pooled, SaaS Silo, On-Premises Air-Gapped, and Local Desktop topologies cleanly.
+pub fn build_enterprise_router(runtime: Arc<EnterpriseRuntime>) -> Router {
     let allowed_origins = [
         HeaderValue::from_static("http://127.0.0.1:8787"),
         HeaderValue::from_static("http://localhost:8787"),
@@ -7148,15 +7345,62 @@ pub fn build_router_with_auth_config(state: SharedSupervisor, auth_cfg: Loopback
         .allow_methods(Any)
         .allow_headers(Any);
 
-    let root = {
-        let guard = lock_state(&state);
-        guard.workspace_root.clone()
-    };
-    let dist_dir = format!("{root}/apps/workstation/dist");
+    let dist_dir = format!("{}/apps/workstation/dist", runtime.workspace_root);
     let index_html = format!("{dist_dir}/index.html");
     let static_ui = ServeDir::new(dist_dir).not_found_service(ServeFile::new(index_html));
 
     Router::new()
+        // SRE O(1) Probes & Prometheus OpenMetrics
+        .route("/api/livez", get(enterprise::get_livez))
+        .route("/api/readyz", get(enterprise::get_readyz))
+        .route("/metrics", get(enterprise::get_metrics))
+        // Enterprise Multi-Tenant Identity, KMS, Four-Eyes Governance, Legal Hold & Compliance APIs
+        .route("/api/v1/tenants/me", get(enterprise::get_tenant_me))
+        .route("/api/v1/tenants/crypto-shred", post(enterprise::post_tenant_crypto_shred))
+        .route("/api/v1/auth/api-keys", get(enterprise::get_api_keys).post(enterprise::post_api_key))
+        .route("/api/v1/auth/revoke", post(enterprise::post_auth_revoke))
+        .route("/api/v1/auth/ws-ticket", post(enterprise::post_auth_ws_ticket))
+        .route(
+            "/api/v1/governance/proposals",
+            get(enterprise::get_governance_proposals).post(enterprise::post_governance_proposal),
+        )
+        .route(
+            "/api/v1/governance/proposals/:id/approve",
+            post(enterprise::post_governance_proposal_approve),
+        )
+        .route(
+            "/api/v1/governance/proposals/:id/reject",
+            post(enterprise::post_governance_proposal_reject),
+        )
+        .route(
+            "/api/v1/governance/proposals/:id/execute",
+            post(enterprise::post_governance_proposal_execute),
+        )
+        .route(
+            "/api/v1/governance/legal-holds",
+            get(enterprise::get_legal_holds).post(enterprise::post_legal_hold),
+        )
+        .route(
+            "/api/v1/governance/legal-holds/:id/release",
+            post(enterprise::post_legal_hold_release),
+        )
+        .route(
+            "/api/v1/compliance/audit/verify",
+            post(enterprise::post_compliance_audit_verify),
+        )
+        .route(
+            "/api/v1/compliance/siem/export",
+            get(enterprise::get_compliance_siem_export),
+        )
+        .route(
+            "/api/v1/compliance/attestation-pack",
+            get(enterprise::get_compliance_attestation_pack),
+        )
+        .route(
+            "/api/v1/flags",
+            get(enterprise::get_feature_flags).post(enterprise::post_feature_flag),
+        )
+        // Core Trading Intelligence V8 Workstation APIs (automatically tenant-isolated via TenantState)
         .route("/api/health", get(get_health))
         .route("/api/supervisor/watchdog", get(get_supervisor_watchdog))
         .route("/api/kill-switch", post(post_kill_switch))
@@ -7233,11 +7477,11 @@ pub fn build_router_with_auth_config(state: SharedSupervisor, auth_cfg: Loopback
         .route("/ws/stream", get(ws_stream))
         .fallback_service(static_ui)
         .layer(axum::middleware::from_fn_with_state(
-            Arc::new(auth_cfg),
-            scoped_loopback_auth_middleware,
+            Arc::clone(&runtime),
+            enterprise::enterprise_security_middleware,
         ))
         .layer(cors)
-        .with_state(state)
+        .with_state(runtime)
 }
 
 /// Bootstraps the paper-only supervisor and serves HTTP + WebSocket exclusively on `127.0.0.1:<port>`.

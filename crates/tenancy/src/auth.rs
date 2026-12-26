@@ -56,7 +56,7 @@ pub struct ApiKeyMetadata {
 }
 
 /// Single-use short-lived WebSocket connection ticket replacing insecure `?token=` query params.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WsTicketGrant {
     pub ticket: String,
     pub expires_at_ms: i64,

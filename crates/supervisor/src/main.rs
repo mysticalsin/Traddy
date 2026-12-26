@@ -1,6 +1,36 @@
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use traddy_supervisor::{build_router, SupervisorEngine};
+use std::sync::Arc;
+use traddy_supervisor::{build_enterprise_router, EnterpriseRuntime};
+
+async fn shutdown_signal(runtime: Arc<EnterpriseRuntime>) {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
+            sigterm.recv().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => tracing::info!("Received SIGINT — initiating graceful drain and SQLite WAL checkpoint"),
+        _ = terminate => tracing::info!("Received SIGTERM — initiating graceful drain and SQLite WAL checkpoint"),
+    }
+
+    match runtime.begin_graceful_shutdown() {
+        Ok(n) => tracing::info!(
+            checkpointed_tenants = n,
+            "Marked /api/readyz DRAINING (503) and checkpointed all SQLite WAL stores"
+        ),
+        Err(e) => tracing::error!(error = %e, "Graceful shutdown WAL checkpoint encountered error"),
+    }
+}
 
 #[tokio::main]
 async fn main() {
@@ -18,6 +48,7 @@ async fn main() {
             .with_env_filter(env_filter)
             .init();
     }
+
     let workspace_root = std::env::var("TRADDY_ROOT").unwrap_or_else(|_| ".".to_string());
     let data_dir = std::env::var("TRADDY_DATA_DIR").ok();
     let port: u16 = std::env::var("TRADDY_PORT")
@@ -25,18 +56,34 @@ async fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(8787);
 
-    let engine = SupervisorEngine::bootstrap_with_storage(&workspace_root, data_dir.as_deref())
-        .expect("bootstrap Neon Swarm V8 supervisor");
-    let shared = Arc::new(Mutex::new(engine));
-    let app = build_router(shared);
+    let bind_addr: SocketAddr = if let Ok(raw) = std::env::var("TRADDY_BIND_ADDR") {
+        raw.parse()
+            .unwrap_or_else(|e| panic!("invalid TRADDY_BIND_ADDR '{raw}': {e}"))
+    } else {
+        SocketAddr::from(([127, 0, 0, 1], port))
+    };
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let runtime = match EnterpriseRuntime::from_env(bind_addr, &workspace_root, data_dir.as_deref()) {
+        Ok(rt) => Arc::new(rt),
+        Err(e) => {
+            eprintln!("FATAL: {e}");
+            std::process::exit(2);
+        }
+    };
+
+    let app = build_enterprise_router(Arc::clone(&runtime));
     tracing::info!(
-        "Neon Swarm V8 Supervisor API listening on http://{addr} (PAPER-ONLY DEFAULT, storage={})",
-        data_dir.as_deref().unwrap_or("in-memory")
+        deployment_mode = ?runtime.deployment_mode,
+        bind_addr = %bind_addr,
+        storage = data_dir.as_deref().unwrap_or("in-memory"),
+        "Traddy Enterprise Supervisor API listening (PAPER-ONLY DEFAULT, fail-closed guards active)"
     );
-    let listener = tokio::net::TcpListener::bind(addr)
+
+    let listener = tokio::net::TcpListener::bind(bind_addr)
         .await
         .expect("bind supervisor TCP listener");
-    axum::serve(listener, app).await.expect("serve supervisor API");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal(Arc::clone(&runtime)))
+        .await
+        .expect("serve supervisor API");
 }
