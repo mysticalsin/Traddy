@@ -129,6 +129,10 @@ impl PaperBroker {
     pub fn orders(&self) -> &[Order] {
         &self.orders
     }
+    /// Entry orders that can still fill, oldest first, however many orders came after them.
+    pub fn waiting(&self) -> impl Iterator<Item = &Order> {
+        self.work.iter().map(|w| &self.orders[w.order]).filter(|o| o.role == OrderRole::Entry)
+    }
     pub fn fills(&self) -> &[Fill] {
         &self.fills
     }

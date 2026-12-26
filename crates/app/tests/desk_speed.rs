@@ -23,7 +23,9 @@ fn steps_and_looks_are_fast() {
     let id = t.session(&d, json!({ "auto_paper": true })).meta.id;
     t.step(&id, 20_000);
     time("1,000 bars", 60.0, || _ = t.step(&id, 1_000));
-    time("session.get", 5.0, || _ = t.get(&id));
+    let ask = json!({ "method": "session.get", "params": { "id": id } }).to_string();
+    let size = traddy_app::rpc::respond(&mut t.app, &t.ctx, &ask).len();
+    time(&format!("session.get, {} kB", size / 1000), 5.0, || _ = traddy_app::rpc::respond(&mut t.app, &t.ctx, &ask));
     let far = t.get(&id).meta.clock;
     time("back by 300 bars", 1_000.0, || {
         t.view("session.seek", json!({ "id": id, "to": far - 300 * MINUTE }));

@@ -310,10 +310,70 @@ fn bench_counts_its_work_and_latency_reports_what_was_measured() {
 }
 
 #[test]
+fn a_refusal_does_not_repeat_a_megabyte() {
+    let mut t = new();
+    for (id, end) in [("x".repeat(1 << 20), "xxx\"."), ("é".repeat(100_000), "ééé\".")] {
+        let e = t.no("session.get", json!({ "id": id }));
+        assert!(e.message.starts_with("There is no session with the id \"") && e.message.ends_with(end), "{}", e.message);
+        assert_eq!(e.message.chars().count(), 605);
+    }
+    assert_eq!(t.no("session.get", json!({ "id": "s-1" })).message, "There is no session with the id \"s-1\".");
+}
+
+#[test]
 fn unknown_methods_and_broken_requests_get_an_answer() {
     let mut t = new();
     assert_eq!(t.no("system.nothing", json!({})).code, "unknown_method");
     assert_eq!(t.no("system.kill", json!({ "engage": "yes" })).code, "invalid");
     let a = traddy_app::rpc::respond(&mut t.app, &t.ctx, "{{{");
     assert!(a.contains("\"ok\":false"));
+}
+
+#[test]
+fn a_running_session_shows_in_the_status_and_survives_a_backup() {
+    let mut t = new();
+    t.ok("settings.set", json!({ "limits": limits() }));
+    for c in t.ok("library.cards", json!({})).as_array().unwrap() {
+        t.ok("library.decide", json!({ "id": c["id"], "approve": true, "note": "Checked." }));
+    }
+    let d = t.generate("XAUUSD", 60);
+    let config = SessionConfig::default();
+    let s = t.ok("session.create", json!({ "name": "Kept", "kind": "replay", "dataset_id": d.id, "start_at": null, "end_at": null, "config": config }));
+    let id = s["meta"]["id"].clone();
+    let mut now = Value::Null;
+    for _ in 0..40 {
+        now = t.ok("session.step", json!({ "id": id, "bars": 5_000, "stop_on": "proposal" }));
+        if now["proposals"].to_string().contains("\"pending\"") {
+            break;
+        }
+    }
+    let status = t.ok("system.status", json!({}));
+    assert_eq!(status["active_session"]["id"], id);
+    assert_eq!(status["active_session"]["clock"], now["meta"]["clock"]);
+    assert_eq!(status["pending_proposals"], 1, "{}", now["meta"]);
+    assert_eq!(status["ready"], true);
+
+    let file = t.ok("system.backup", json!({}))["json"].clone();
+    let mut u = new();
+    u.ok("system.restore", json!({ "json": file }));
+    assert_eq!(u.ok("session.get", json!({ "id": id }))["meta"], now["meta"]);
+    assert_eq!(u.ok("session.prove", json!({ "id": id }))["equal"], true);
+    assert_eq!(u.ok("system.status", json!({}))["pending_proposals"], 1);
+    // The kill switch takes the waiting proposal away before anybody can approve it.
+    let p = now["proposals"].as_array().unwrap().iter().find(|p| p["status"] == "pending").unwrap()["id"].clone();
+    u.ok("system.kill", json!({ "engage": true, "reason": null }));
+    u.answer("session.decide", json!({ "id": id, "proposal_id": p, "approve": true, "reason": null }));
+    let after = u.ok("session.step", json!({ "id": id, "bars": 500, "stop_on": null }));
+    assert_eq!((after["positions"].clone(), after["fills"].clone()), (json!([]), json!([])));
+}
+
+#[test]
+fn a_restored_file_never_releases_the_kill_switch() {
+    let mut t = new();
+    let file = t.ok("system.backup", json!({}))["json"].clone();
+    t.ok("system.kill", json!({ "engage": true, "reason": "Stop now." }));
+    let r = t.ok("system.restore", json!({ "json": file }));
+    assert!(r["notes"].to_string().contains("stays on"), "{}", r["notes"]);
+    let kill = t.ok("system.status", json!({}))["kill"].clone();
+    assert_eq!((&kill["engaged"], &kill["reason"]), (&json!(true), &json!("Stop now.")));
 }

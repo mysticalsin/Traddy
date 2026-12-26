@@ -6,16 +6,26 @@ use traddy_domain::*;
 /// A release this close leaves the trade no time to work.
 const SOON: Ms = HOUR;
 
+/// "45 minutes", "5 hours", "3 days": as exact as the distance deserves.
+fn distance(ms: Ms) -> String {
+    let (n, unit) = match ms.max(0) {
+        t if t < 2 * HOUR => (t / MINUTE, "minute"),
+        t if t < 2 * DAY => (t / HOUR, "hour"),
+        t => (t / DAY, "day"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
 pub fn review(case: &Case) -> Opinion {
     let role = ReviewerRole::Fundamental;
     let news = &case.market.news;
     let mut evidence = Vec::new();
     let mut counter = Vec::new();
     if let Some(e) = &news.next {
-        evidence.push(format!("Next: {} ({}, {:?} impact) in {} minutes.", e.title, e.currency, e.impact, (e.at - case.at) / MINUTE));
+        evidence.push(format!("Next: {} ({}, {:?} impact) in {}.", e.title, e.currency, e.impact, distance(e.at - case.at)));
     }
     if let Some(e) = &news.last {
-        evidence.push(format!("Last: {} ({}, {:?} impact) {} minutes ago.", e.title, e.currency, e.impact, (case.at - e.at) / MINUTE));
+        evidence.push(format!("Last: {} ({}, {:?} impact) {} ago.", e.title, e.currency, e.impact, distance(case.at - e.at)));
     }
     let near: Vec<String> = [&news.next, &news.last].into_iter().flatten().filter(|e| (e.at - case.at).abs() <= DAY).map(|e| e.title.to_lowercase()).collect();
     for b in case.beliefs.iter().filter(|b| b.instrument_id == case.instrument.id || b.instrument_id == case.instrument.underlying) {

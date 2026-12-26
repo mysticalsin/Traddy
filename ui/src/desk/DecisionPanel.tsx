@@ -6,7 +6,7 @@ import { cx } from "@/lib/cx";
 import { formatDuration, formatRelative, formatTime, zoneName } from "@/lib/format";
 import { isHidden } from "@/lib/session";
 import { go, type Place } from "@/shell/router";
-import { useDisplayZone } from "@/shell/status";
+import { calm } from "./calm";
 import s from "./DecisionPanel.module.css";
 import { EvidenceLedger } from "./EvidenceLedger";
 import type { Desk } from "./types";
@@ -14,9 +14,9 @@ import { afterWord, capital, REGIME, SESSION } from "./words";
 
 /** What the desk says to do and why: the decision, the wave, the evidence, the case against, and how fresh it all is.
  *  A narrow screen shows it in two parts, "head" above the chart and "rest" below it. */
-export function DecisionPanel({ desk, part }: { desk: Desk; part?: "head" | "rest" }) {
+export const DecisionPanel = calm(function DecisionPanel({ desk, part }: { desk: Desk; part?: "head" | "rest" }) {
   const { view } = desk;
-  const zone = useDisplayZone();
+  const { zone } = desk;
   if (!view)
     return (
       <div className={s.root} aria-busy="true">
@@ -37,7 +37,7 @@ export function DecisionPanel({ desk, part }: { desk: Desk; part?: "head" | "res
       )}
     </div>
   );
-}
+});
 
 const Decision = memo(function Decision({
   market,

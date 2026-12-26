@@ -18,7 +18,7 @@ fn only_its_own_pages_get_an_answer() {
         }
         let (status, head, body) = s.send("POST", "/api/rpc", &h, body);
         assert!(!head.contains("access-control"), "no website is ever given permission");
-        assert!(head.contains("content-security-policy") && head.contains("nosniff"), "{head}");
+        assert!(head.contains("content-security-policy") && head.contains("nosniff") && head.contains("cache-control: no-store"), "{head}");
         if status != 200 {
             assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["ok"], false, "{body}");
         }
@@ -48,6 +48,10 @@ fn only_its_own_pages_get_an_answer() {
     let ask = [("host", own.as_str()), ("origin", "http://localhost:3000"), ("access-control-request-method", "POST"), ("access-control-request-headers", "x-traddy")];
     let (status, head, _) = s.send("OPTIONS", "/api/rpc", &ask, b"");
     assert!(status >= 400 && !head.contains("access-control-allow"), "{head}");
+    // A tunnel that passes on our own name still says that it is one.
+    for name in ["x-forwarded-for", "x-forwarded-host", "forwarded"] {
+        assert_eq!(try_with(name, "203.0.113.7"), 403, "{name}");
+    }
     // Reading pages is protected against rebinding too.
     for path in ["/", "/api/health"] {
         assert_eq!(s.send("GET", path, &[("host", "evil.example")], b"").0, 403);
@@ -86,15 +90,18 @@ fn health_pages_and_sizes() {
     assert!(head.contains("immutable") && head.contains("content-type: application/wasm"), "{head}");
     assert_eq!(s.get("/../traddy.db").0, 404);
     assert_eq!(s.get("/%2e%2e/traddy.db").0, 404);
-    assert_eq!(s.get("/api/nothing").0, 404);
-    assert_eq!(s.get("/api/rpc").0, 405);
+    for (path, code) in [("/api/nothing", 404), ("/api/rpc", 405), ("/nothing", 404), ("/api/alerts/x", 405)] {
+        let (status, head, _) = s.get(path);
+        assert!(status == code && head.contains("cache-control: no-store"), "{path}: {head}");
+    }
 
     let own = format!("127.0.0.1:{}", s.port);
     let big = [("host", own.as_str()), ("x-traddy", "1"), ("content-type", "application/json")];
     let mut body = b"{\"method\":\"data.preview\",\"params\":{\"file_name\":\"a.csv\",\"content\":\"".to_vec();
-    body.resize((96 << 20) + 1, b'x');
+    body.resize((320 << 20) + 1, b'x');
     assert_eq!(s.send("POST", "/api/rpc", &big, &body).0, 413);
-    let almost = json!({ "method": "no.such", "params": { "x": "y".repeat(40 << 20) } }).to_string();
+    // As large as a backup with twenty screenshots of 5 MB.
+    let almost = json!({ "method": "no.such", "params": { "x": "y".repeat(140 << 20) } }).to_string();
     assert_eq!(s.send("POST", "/api/rpc", &big, almost.as_bytes()).0, 200);
     assert_eq!(s.send("POST", "/api/rpc", &big, b"\xff\xfe").0, 400);
 }
@@ -133,6 +140,20 @@ fn alerts_never_say_whether_the_secret_was_right_and_are_limited() {
     assert_eq!(report["malformed"], 1, "{report}");
     let codes: Vec<u16> = (0..60).map(|_| s.send("POST", "/api/alerts/wrong", &outside, b"{}").0).collect();
     assert_eq!((codes.iter().filter(|c| **c == 202).count(), codes.last()), (58, Some(&429)));
+}
+
+#[test]
+fn an_alert_that_never_ends_is_hung_up_on() {
+    use std::io::{Read, Write};
+    let d = TempDir::new();
+    let s = Server::start(&d.0);
+    let mut c = std::net::TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+    c.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
+    // Through the tunnel, with a proxy's header: the path for alerts stays open.
+    write!(c, "POST /api/alerts/wrong HTTP/1.1\r\nhost: tunnel.example\r\nx-forwarded-for: 203.0.113.7\r\ncontent-length: 100\r\n\r\n{{").unwrap();
+    let mut answer = String::new();
+    let end = c.read_to_string(&mut answer);
+    assert!(end.is_ok() && answer.starts_with("HTTP/1.1 408"), "{end:?} {answer}");
 }
 
 #[test]

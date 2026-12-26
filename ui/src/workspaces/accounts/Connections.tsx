@@ -35,7 +35,8 @@ export function Connections() {
   const all = list.data ?? [];
   const working = all.filter((a) => a.status === "working").length;
   return (
-    <>
+    // Nothing here takes focus by itself, so the page does: arrow keys can then scroll it.
+    <div role="region" aria-label="Connections" tabIndex={0}>
       <Panel>
         <StatusWord word={`${working} of ${all.length} work`} reason="None of them can send an order to a broker. You place real trades yourself, in your own platform." />
       </Panel>
@@ -58,6 +59,6 @@ export function Connections() {
           );
         })}
       </Panel>
-    </>
+    </div>
   );
 }

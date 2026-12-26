@@ -6,7 +6,6 @@ import { Button, Checkbox, EmptyState, ErrorState, Popover, ProvenanceTag, Segme
 import { formatTime, zoneName } from "@/lib/format";
 import { isHidden } from "@/lib/session";
 import { useStored } from "@/lib/storage";
-import { useDisplayZone } from "@/shell/status";
 import s from "./DeskChart.module.css";
 import { layersOf, type Lines, linesOf, nearest, tradeMarks } from "./marks";
 import { useFollowClock } from "./pace";
@@ -18,7 +17,7 @@ import { snap, TF_LONG, TF_MIN, TF_ORDER, TF_SHORT } from "./words";
 const LAYERS: { id: LayerId; label: string }[] = [
   { id: "levels", label: "Levels, the 3 nearest on each side" },
   { id: "swings", label: "Swings" },
-  { id: "waves", label: "Waves" },
+  { id: "waves", label: "Waves, the newest 3, up to 1-hour bars" },
   { id: "sessions", label: "Sessions" },
   { id: "news", label: "News" },
   { id: "trades", label: "Trades" },
@@ -48,15 +47,18 @@ export interface DeskChartProps {
 }
 
 /** One chart of the session, with everything known at the session clock drawn on it. */
-export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: which = compact ? "the second chart" : "the chart", lead, actions }: DeskChartProps) {
+export function DeskChart({ desk, tf: wanted, onTf, datasetId, syncId, compact, name: which = compact ? "the second chart" : "the chart", lead, actions }: DeskChartProps) {
   const { view, id, ticket, focus } = desk;
-  const zone = useDisplayZone();
+  const { zone } = desk;
   const clock = view?.meta.clock;
   const main = !datasetId || datasetId === view?.meta.dataset_id;
-  const data = useBars(id, tf, main ? undefined : datasetId, clock);
   const datasets = useQuery("data.list", {}, { enabled: !main, live: false });
-  const instruments = useQuery("instruments.list", {}, { enabled: !main, live: false });
   const other = datasets.data?.find((d) => d.id === datasetId);
+  // Data with longer bars than asked for shows its own.
+  const base = TF_ORDER.indexOf(other?.base_tf ?? desk.baseTf ?? "M1");
+  const tf = TF_ORDER.indexOf(wanted) < base ? TF_ORDER[base]! : wanted;
+  const data = useBars(id, tf, main ? undefined : datasetId, clock);
+  const instruments = useQuery("instruments.list", {}, { enabled: !main, live: false });
   const instrument = main ? view?.instrument : instruments.data?.find((i) => i.id === other?.instrument_id);
 
   const [layers, setLayers] = useStored<Partial<Record<LayerId, boolean>>>(compact ? "desk:layers-small" : "desk:layers", compact ? { levels: false, swings: false, news: false, volume: false } : {});
@@ -71,7 +73,7 @@ export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: wh
   const price = view?.market.price ?? null;
   // Which levels are nearest changes slowly, so the layers are not built again for every tick.
   const near = useMemo(() => nearest(kept.current?.levels ?? [], price).map((l) => l.id).join(), [kept.current, price]);
-  const drawn = useMemo(() => (known.data ? layersOf(known.data, price) : undefined), [kept.current, known.data === undefined, near]);
+  const drawn = useMemo(() => (known.data ? layersOf(known.data, { price, tf }) : undefined), [kept.current, known.data === undefined, near, tf]);
 
   const marks = useMemo(
     () => (main && view ? tradeMarks(view.trades, view.positions, view.fills, view.account.currency) : undefined),
@@ -125,15 +127,11 @@ export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: wh
     chart.current?.showRange(trade.entry_at - pad, trade.exit_at + pad);
   }, [trade?.id, tf]);
 
-  if (!view || !instrument) return <div className={s.wait}>{desk.error ? null : <SkeletonLines lines={5} />}</div>;
-
-  const base = TF_ORDER.indexOf(other?.base_tf ?? desk.baseTf ?? "M1");
-  const choices = TF_ORDER.filter((_, i) => i >= base).map((t) => ({ value: t, label: TF_SHORT[t] }));
-  const name = isHidden(view.meta) ? "Hidden market" : instrument.symbol;
-  const aiming = main && ticket && desk.aim;
-
-  return (
-    <div className={s.root} data-compact={compact || undefined} data-aim={aiming || undefined}>
+  const aim = main && ticket ? desk.aim : null;
+  // The controls stay as they are while bars arrive, so a running replay does not draw them again.
+  const bar = useMemo(() => {
+    const choices = TF_ORDER.filter((_, i) => i >= base).map((t) => ({ value: t, label: TF_SHORT[t] }));
+    return (
       <div className={s.bar}>
         {lead}
         {onTf ? (
@@ -148,9 +146,9 @@ export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: wh
           <span className={s.tf}>{TF_LONG[tf]}</span>
         )}
         {!compact && data.provenance && <ProvenanceTag kind={data.provenance} />}
-        {aiming && !compact && (
+        {aim && !compact && (
           <span className={s.aim} role="status">
-            Click to set the {desk.aim}
+            Click to set the {aim}
           </span>
         )}
         <span className={s.spacer} />
@@ -178,6 +176,21 @@ export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: wh
         </Popover>
         {actions}
       </div>
+    );
+  }, [lead, actions, tf, onTf, base, compact, which, data.provenance, data.loadOlder, aim, layers, known.data, zone]);
+
+  // The companions of a blind session have no name to look up; their prices show how fine they are.
+  const blind = isHidden(view?.meta);
+  const decimals = instrument?.price_decimals ?? (blind && data.bars ? decimalsOf(data.bars.c) : undefined);
+
+  if (!view || (decimals === undefined && !(blind && !data.bars)))
+    return <div className={s.wait}>{desk.error ? null : <SkeletonLines lines={5} />}</div>;
+
+  const name = blind || !instrument ? (main ? "Hidden market" : "Hidden companion") : instrument.symbol;
+
+  return (
+    <div className={s.root} data-compact={compact || undefined} data-aim={aim ?? undefined}>
+      {bar}
       {known.error && (
         <p className={s.note} role="alert">
           The chart layers could not be read. {known.error.message}
@@ -196,7 +209,7 @@ export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: wh
               fill
               label={`${name}, ${TF_LONG[tf]}`}
               bars={data.bars}
-              decimals={instrument.price_decimals}
+              decimals={decimals ?? 2}
               timezone={zone}
               initialBars={compact ? 70 : 150}
               overlays={overlays}
@@ -218,3 +231,5 @@ export function DeskChart({ desk, tf, onTf, datasetId, syncId, compact, name: wh
     </div>
   );
 }
+
+const decimalsOf = (prices: ArrayLike<number>) => Math.max(0, ...Array.from(prices).slice(-200).map((p) => String(p).split(".")[1]?.length ?? 0));

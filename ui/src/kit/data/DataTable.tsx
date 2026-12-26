@@ -220,7 +220,14 @@ export function DataTable<T>({ label, columns, rows, rowKey, onSelect, selected,
           })}
         </div>
         {sorted.length === 0 ? (
-          <div className={s.empty}>{empty}</div>
+          // A grid may hold rows and nothing else, so the note about having none is one.
+          empty && (
+            <div role="row">
+              <div role="gridcell" aria-colspan={columns.length} className={s.empty}>
+                {empty}
+              </div>
+            </div>
+          )
         ) : (
           <>
             <div style={{ height: from * rowHeight }} aria-hidden />

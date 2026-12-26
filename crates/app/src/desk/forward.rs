@@ -7,15 +7,26 @@ use traddy_domain::*;
 const LARGEST: usize = 16 * 1024;
 const SHOWN: usize = 200;
 
+/// Where the secret lies in `state`. It stays out of backups.
+pub(crate) const SECRET: &str = "forward_secret";
+
 fn secret(app: &App) -> ApiResult<Option<String>> {
-    app.load("state", "forward_secret")
+    app.load("state", SECRET)
 }
 
-pub(crate) fn rotate(app: &mut App, ctx: &Ctx) -> ApiResult<String> {
-    let counter = app.new_id("secret")?;
-    let new = sha256(format!("{}|{}|{counter}", ctx.now, app.chain.head()).as_bytes());
-    app.save("state", "forward_secret", &new)?;
+/// The host draws the new one. Worked out from the time and the log, anyone shown the log could work it out again.
+fn renew(app: &mut App) -> ApiResult<Option<String>> {
+    let new = app.services.random_key();
+    if let Some(new) = &new {
+        app.save("state", SECRET, new)?;
+    }
     Ok(new)
+}
+
+pub(crate) fn rotate(app: &mut App) -> ApiResult<()> {
+    renew(app)?.map(drop).ok_or_else(|| {
+        ApiError::unavailable("Alerts can only arrive at the Traddy server on your own computer.").hint("Start the server and open Traddy there.")
+    })
 }
 
 /// Compares digests of the same length without stopping at the first difference, so timing tells nothing.
@@ -140,10 +151,9 @@ fn judge(app: &mut App, ctx: &Ctx, a: &mut ForwardAlert) -> ApiResult<()> {
     Ok(())
 }
 
-pub(crate) fn report(app: &mut App, ctx: &Ctx) -> ApiResult<ForwardReport> {
-    // Without a server nothing can arrive, so no secret is made there.
+pub(crate) fn report(app: &mut App) -> ApiResult<ForwardReport> {
     let secret = match secret(app)? {
-        None if ctx.host == Host::Server => Some(rotate(app, ctx)?),
+        None => renew(app)?,
         s => s,
     };
     let endpoint = secret.and_then(|s| app.services.alert_endpoint(&s));

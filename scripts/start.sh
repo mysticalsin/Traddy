@@ -16,6 +16,12 @@ for d in "$HOME/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
   case ":$PATH:" in *":$d:"*) ;; *) [ -d "$d" ] && PATH="$PATH:$d" ;; esac
 done
 
+failed() {
+  say ""
+  say "$1 The lines above say why. Nothing you had before was changed."
+  exit 1
+}
+
 missing=0
 need() { # name, how to get it
   [ "$missing" = 0 ] && say "Traddy needs a few free tools that are not on this computer yet:" && say ""
@@ -60,25 +66,14 @@ older() {
 
 if older ui/node_modules/.package-lock.json ui/package-lock.json; then
   say "Fetching the interface's libraries into this folder..."
-  (cd ui && npm ci --no-audit --no-fund --loglevel=error)
+  (cd ui && npm ci --no-audit --no-fund --loglevel=error) || failed "The interface's libraries could not be fetched. This needs the internet once."
   touch ui/node_modules/.package-lock.json
-fi
-
-# The pages can also carry their own copy of the engine, for use without this server. It is optional here, needs
-# one more part of Rust, and is left out when that part is not installed.
-engine=ui/src/api/engine/engine.wasm
-if [ -f scripts/build-engine.sh ] && rustc --print target-libdir --target wasm32-unknown-unknown 2>/dev/null | { read -r d && [ -d "$d" ]; }; then
-  # shellcheck disable=SC2046 # folder names here have no spaces
-  if older "$engine" Cargo.lock $(ls -d crates/* | grep -v /server); then
-    say "Building the engine for the pages..."
-    bash scripts/build-engine.sh || say "That did not work. Traddy does not need it to run on this computer, so this goes on."
-  fi
 fi
 
 if older ui/dist/index.html ui/src ui/public ui/index.html ui/package-lock.json ui/vite.config.ts ui/tsconfig.json; then
   say "Building the interface..."
   # Built beside the old one, so a failed build never leaves half an interface.
-  (cd ui && npx vite build --logLevel warn --outDir dist.new --emptyOutDir)
+  (cd ui && npx vite build --logLevel warn --outDir dist.new --emptyOutDir) || failed "The interface could not be built."
   rm -rf ui/dist
   mv ui/dist.new ui/dist
 fi
@@ -86,7 +81,7 @@ fi
 bin=${CARGO_TARGET_DIR:-target}/release/traddy
 if older "$bin" crates Cargo.toml Cargo.lock ui/dist; then
   say "Building Traddy. The first time takes a few minutes..."
-  cargo build --release --locked --quiet -p traddy
+  cargo build --release --locked -p traddy || failed "Traddy could not be built."
   touch "$bin"
 fi
 

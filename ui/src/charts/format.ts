@@ -1,5 +1,6 @@
 const MINUS = "\u2212";
 const cache = new Map<string, Intl.DateTimeFormat>();
+const names = new Map<string, string>();
 
 function dtf(tz: string, key: string, opts: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const k = `${tz}|${key}`;
@@ -29,12 +30,17 @@ export const fmtDateTime = (ms: number, tz = "UTC") =>
 
 /** Last part of an IANA name, or "UTC" when the name is not one this browser knows. */
 export function zoneName(tz: string): string {
-  try {
-    new Intl.DateTimeFormat("en-GB", { timeZone: tz });
-    return tz.split("/").pop()!.replace(/_/g, " ");
-  } catch {
-    return "UTC";
+  let name = names.get(tz);
+  if (name === undefined) {
+    try {
+      new Intl.DateTimeFormat("en-GB", { timeZone: tz });
+      name = tz.split("/").pop()!.replace(/_/g, " ");
+    } catch {
+      name = "UTC";
+    }
+    names.set(tz, name);
   }
+  return name;
 }
 
 /** Minutes since local midnight, with fractions. */

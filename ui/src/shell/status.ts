@@ -24,7 +24,10 @@ export function useShellStatus(): ShellStatus {
 }
 
 /** The zone times are shown in: the one from Preferences, or this computer's own. */
+// Asking the browser is slow, and the answer does not change while a page is open.
+const COMPUTER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
 export function useDisplayZone(): string {
   const { data } = useQuery("settings.get", {});
-  return data?.display_zone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  return data?.display_zone || COMPUTER_ZONE;
 }

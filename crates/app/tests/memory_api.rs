@@ -41,6 +41,19 @@ fn tools_write_ideas_and_people_write_all_but_experience() {
 }
 
 #[test]
+fn a_key_in_a_tools_note_is_not_stored() {
+    let mut t = start(|_| ());
+    let key = format!("sk-{}", "Zq7Xw9Rt2Lm5Vb8Nc3Hd6Kf1Pj4");
+    let words = format!("The feed answered with {key} before noon");
+    let p = json!({ "bank": "model_errors", "text": words, "tags": [key], "source_ref": key });
+    let i = t.as_tool(|t| t.ok("memory.retain", p.clone()));
+    assert!(!i.to_string().contains(&key), "{i}");
+    let text = i["text"].as_str().unwrap();
+    assert!(text.starts_with("The feed answered with ") && text.ends_with(" before noon"), "{text}");
+    assert_eq!(t.ok("memory.retain", p)["text"], words.as_str(), "what the trader types stays as typed");
+}
+
+#[test]
 fn recall_never_returns_what_was_not_known_yet() {
     let mut t = start(|_| ());
     for (days, text) in [(30, "Deep correction on gold in London"), (1, "Deep correction on gold in New York")] {

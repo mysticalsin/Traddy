@@ -51,6 +51,10 @@ pub struct Header {
 pub struct Section {
     pub header: Header,
     pub rows: Vec<Row>,
+    /// Lines inside the table with too few cells for a trade: totals, or damaged rows.
+    pub short: Vec<u32>,
+    /// A line of text that ended the table, and how many rows with figures followed it without a header of their own.
+    pub cut: Option<(u32, u32)>,
 }
 
 impl Header {
@@ -215,22 +219,29 @@ pub fn sections(content: &str) -> Result<Vec<Section>, Vec<&'static str>> {
         for row in split(content, delimiter) {
             match header(&row) {
                 Ok(h) => {
-                    found.push(Section { header: h, rows: Vec::new() });
+                    found.push(Section { header: h, rows: Vec::new(), short: Vec::new(), cut: None });
                     open = true;
                     continue;
                 }
                 Err(cols) if cols.len() > closest.len() => closest = cols,
                 Err(_) => {}
             }
+            let Some(s) = found.last_mut() else { continue };
+            let filled = row.cells.iter().filter(|c| !c.trim().is_empty()).count();
             if ends_section(&row) {
+                // The header of another kind of table explains the rows below it. A lone title does not yet.
+                s.cut = if filled > 1 { None } else if open { Some((row.line, 0)) } else { s.cut };
                 open = false;
-            }
-            // Totals and blank lines have only a few cells.
-            if open
-                && row.cells.iter().filter(|c| !c.trim().is_empty()).count() >= 4
-                && let Some(s) = found.last_mut()
+            } else if open {
+                match filled {
+                    0 => {}
+                    1..=3 => s.short.push(row.line),
+                    _ => s.rows.push(row),
+                }
+            } else if filled >= 4
+                && let Some((_, rows)) = &mut s.cut
             {
-                s.rows.push(row);
+                *rows += 1;
             }
         }
         let rows = found.iter().map(|s| s.rows.len() + 1).sum::<usize>();

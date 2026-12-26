@@ -186,15 +186,15 @@ pub fn delete(app: &mut App, ctx: &Ctx, p: IdParams) -> ApiResult<Empty> {
 }
 
 /// `forward.report`: TradingView alerts received for paper observation.
-pub fn forward_report(app: &mut App, ctx: &Ctx, _p: Empty) -> ApiResult<ForwardReport> {
-    forward::report(app, ctx)
+pub fn forward_report(app: &mut App, _ctx: &Ctx, _p: Empty) -> ApiResult<ForwardReport> {
+    forward::report(app)
 }
 
 /// `forward.rotate_secret`: Issues a new alert secret.
 pub fn forward_rotate(app: &mut App, ctx: &Ctx, _p: Empty) -> ApiResult<ForwardReport> {
-    forward::rotate(app, ctx)?;
+    forward::rotate(app)?;
     app.audit(ctx, "system", "forward", "Issued a new secret for incoming alerts. The old one no longer works.", None)?;
-    forward::report(app, ctx)
+    forward::report(app)
 }
 
 /// `forward.ingest`: Records one alert in the paper ledger.

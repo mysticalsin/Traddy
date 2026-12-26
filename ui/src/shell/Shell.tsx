@@ -11,6 +11,7 @@ import { type Hotkey, useHotkeys } from "@/lib/hotkeys";
 import { useStored } from "@/lib/storage";
 import { setTheme, useTheme } from "@/lib/theme";
 import { ROUTES } from "@/routes";
+import { Tour } from "@/tour";
 import { type Command, useCommands } from "./commands";
 import { DialMark, ROUTE_ICONS } from "./icons";
 import { Dock, Rail } from "./Nav";
@@ -96,20 +97,21 @@ export function Shell() {
       >
         Skip to the workspace
       </a>
-      <div className={s.brand}>
+      <div className={s.brand} aria-hidden>
         <DialMark />
         {!collapsed && "Traddy"}
       </div>
       <TopBar core={core} openPalette={() => setPalette(true)} releaseOpen={release} setReleaseOpen={setRelease} />
       <Rail place={place} collapsed={collapsed} onToggle={() => setNarrowed(!collapsed)} />
       <Alerts core={core} onRelease={() => setRelease(true)} />
-      <main ref={main} className={s.main} tabIndex={-1}>
+      <main ref={main} id="main" className={s.main} tabIndex={-1}>
         <WorkspaceHost place={place} />
       </main>
       <Dock place={place} />
       <Palette open={palette} onClose={() => setPalette(false)} />
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
       <Toaster />
+      <Tour />
     </div>
   );
 }

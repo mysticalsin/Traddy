@@ -12,7 +12,7 @@ import { formatDate, formatPercent, formatR } from "@/lib/format";
 import { isFiltered } from "./model";
 import s from "./Playbooks.module.css";
 import { domain, Interval, Money, R, useJournal, useKept } from "./shared";
-import { trades } from "./words";
+import { trades, whole } from "./words";
 
 const BLANK: Playbook = { id: "", name: "", setup: "", rules: [""], notes: "", updated_at: 0 };
 
@@ -172,7 +172,7 @@ function Reader({ book, result, onEdit }: { book: Playbook; result: Bucket | und
                 </div>
               </dl>
               <p className={cx(s.dim, "num")}>
-                {trades(result.n)}. {e ? `95% interval ${formatR(e.low)} to ${formatR(e.high)}, n = ${e.n}.` : "No stop on record, so no R."} {result.n < 30 && "Too few to rely on."}
+                {trades(result.n)}. {e ? `95% interval ${formatR(e.low)} to ${formatR(e.high)}, n = ${whole(e.n)}.` : "No stop on record, so no R."} {result.n < 30 && "Too few to rely on."}
               </p>
               <div style={{ marginTop: 12 }}>
                 <Button onClick={() => showTrades({ playbooks: [book.id] })}>Show its trades</Button>

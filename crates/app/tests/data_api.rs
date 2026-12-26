@@ -236,17 +236,43 @@ fn an_active_replay_is_the_present_for_its_markets() {
     assert_eq!(t.ok("market.state", json!({ "dataset_id": gold.id, "at": null }))["event_time"].as_i64().map(|x| x <= clock - DAY), Some(true));
     t.put_session("s2", &gold, clock - DAY, |m| m.status = SessionStatus::Finished);
     assert_eq!(t.ok("market.state", json!({ "dataset_id": gold.id, "at": null }))["event_time"], clock);
-    // Blind: the market is not listed at all.
-    t.put_session("s1", &gold, clock, |m| {
-        m.config.blind = true;
-        m.config.companions = vec![silver.id.clone()];
-    });
-    let rows = t.ok("market.watch", json!({}));
-    assert_eq!(rows.as_array().unwrap().len(), 1);
-    assert_eq!(rows[0]["dataset_id"], dow.id.as_str());
-    let m = t.ok("market.state", json!({ "dataset_id": dow.id, "at": null }));
-    assert_eq!(m["correlations"], json!([]), "hidden markets are not named elsewhere either");
+    // Trouble with its orders does not end a replay.
+    t.put_session("s1", &gold, clock, |m| m.status = SessionStatus::Halted);
+    assert_eq!(t.ok("market.state", json!({ "dataset_id": gold.id, "at": null }))["event_time"], clock);
+    // Blind: no market is shown, because the hidden one would stand out by being absent or by where it stops.
+    t.put_session("s1", &gold, clock, |m| m.config.blind = true);
+    let mut said = std::collections::BTreeSet::new();
+    said.insert(t.no("market.watch", json!({})).message);
+    for d in [&gold, &silver, &dow] {
+        said.insert(t.no("market.state", json!({ "dataset_id": d.id, "at": null })).message);
+        said.insert(t.no("market.overlays", json!({ "dataset_id": d.id, "tf": "M15", "from": 0, "at": d.from + DAY })).message);
+        said.insert(t.no("data.bars", json!({ "dataset_id": d.id, "tf": "M15", "after": null, "before": null, "limit": 10 })).message);
+    }
+    assert_eq!(said.len(), 1, "every market gets the same answer: {said:?}");
+    let gone: std::collections::BTreeSet<String> = [&gold, &silver, &dow].iter().map(|d| t.no("data.delete", json!({ "id": d.id })).message).collect();
+    assert_eq!(gone.len(), 1, "{gone:?}");
+    t.put_session("s1", &gold, clock, |m| (m.config.blind, m.status) = (true, SessionStatus::Finished));
+    assert_eq!(t.ok("market.watch", json!({})).as_array().unwrap().len(), 3);
     drop(early.ok("market.watch", json!({})));
+}
+
+/// Two recordings of one market hold the same future, so a replay on one covers the other as well.
+#[test]
+fn a_second_recording_of_a_replayed_market_stops_at_the_same_clock() {
+    let mut t = new();
+    let start = utc(2026, 6, 15, 0, 0);
+    let read = |t: &mut T, name: &str, n: i64| -> DatasetMeta { serde_json::from_value(t.ok("data.import", import(name, &csv(start, n)))["meta"].clone()).unwrap() };
+    let (mine, other) = (read(&mut t, "Mine", 600), read(&mut t, "Another source", 610));
+    let clock = start + 300 * MINUTE;
+    t.put_session("s1", &mine, clock, |_| {});
+    for d in [&mine, &other] {
+        assert_eq!(t.ok("market.state", json!({ "dataset_id": d.id, "at": null }))["event_time"], clock);
+        let b = t.ok("data.bars", json!({ "dataset_id": d.id, "tf": "M1", "after": null, "before": null, "limit": 10 }));
+        assert_eq!(*b["t"].as_array().unwrap().last().unwrap(), clock - MINUTE);
+    }
+    // Generated prices of the same instrument tell nothing about the recorded ones.
+    let made = t.generate("XAUUSD", 12);
+    assert_eq!(t.ok("market.state", json!({ "dataset_id": made.id, "at": null }))["event_time"], made.to);
 }
 
 #[test]

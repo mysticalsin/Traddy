@@ -91,27 +91,28 @@ fn warnings(set: &[Trade]) -> Vec<String> {
     if n == 0 {
         return w;
     }
+    let were = |n: usize| if n == 1 { "was" } else { "were" };
     let reported = set.iter().filter(|t| t.source == TradeSource::Reported).count();
     if reported > 0 && reported < n {
         w.push(format!(
-            "This mixes {reported} trades reported by a broker statement with {} simulated ones. Filter by source before drawing conclusions.",
+            "This mixes trades reported by a broker statement ({reported}) with simulated ones ({}). Filter by source before drawing conclusions.",
             n - reported
         ));
     }
     let backtest = set.iter().filter(|t| t.source == TradeSource::Backtest).count();
     if backtest > 0 && backtest + reported < n {
-        w.push(format!("{backtest} of these trades were made by a strategy test, not by you."));
+        w.push(format!("{backtest} of these trades {} made by a strategy test, not by you.", were(backtest)));
     }
     if n < SMALL_SAMPLE {
         w.push(format!("Only {n} {}. With fewer than {SMALL_SAMPLE}, luck decides most of these figures.", if n == 1 { "trade" } else { "trades" }));
     }
     let no_r = set.iter().filter(|t| t.r.is_none()).count();
     if no_r > 0 {
-        w.push(format!("{no_r} of {n} trades have no stop on record, so they have no R and are left out of every R figure."));
+        w.push(format!("No stop on record for {no_r} of {n} trades. Without one there is no R, so every R figure leaves them out."));
     }
     let synthetic = set.iter().filter(|t| t.provenance == Provenance::Synthetic).count();
     if synthetic > 0 {
-        w.push(format!("{synthetic} of {n} trades were made on synthetic data. They say nothing about a real market."));
+        w.push(format!("{synthetic} of {n} trades {} made on synthetic data, which says nothing about a real market.", were(synthetic)));
     }
     w
 }
@@ -184,7 +185,7 @@ mod tests {
         ts[2].r = None;
         let r = report(&ts, &no_filter(), &[], &[], 0);
         let w = r.warnings.join("\n");
-        for part in ["1 trades reported by a broker", "Only 10 trades", "1 of 10 trades have no stop", "synthetic"] {
+        for part in ["reported by a broker statement (1) with simulated ones (9)", "Only 10 trades", "No stop on record for 1 of 10 trades", "1 of 10 trades was made on synthetic"] {
             assert!(w.contains(part), "{part} missing in {w}");
         }
         assert_eq!(r.sources.iter().map(|b| b.n).sum::<u32>(), 10);

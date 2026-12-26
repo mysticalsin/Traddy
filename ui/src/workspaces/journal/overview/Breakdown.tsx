@@ -8,6 +8,7 @@ import { formatPercent } from "@/lib/format";
 import { useStored } from "@/lib/storage";
 import type { View } from "../model";
 import { domain, Interval, Money, R, useJournal } from "../shared";
+import { whole } from "../words";
 import s from "./Overview.module.css";
 
 type By = "session" | "setup" | "weekday" | "hour" | "instrument" | "tag" | "mistake" | "playbook" | "source";
@@ -42,7 +43,7 @@ export function Breakdown({ report }: { report: JournalReport }) {
     const [from, to] = domain(rows.map((r) => r.expectancy_r));
     return [
       { key: "label", header: cut.head, width: 132, cell: (b) => <span className={s.name}>{b.label}</span>, value: (b) => (cut.sort ? b.label : b.key) },
-      { key: "n", header: "Trades", numeric: true, width: 74, cell: (b) => b.n, value: (b) => b.n },
+      { key: "n", header: "Trades", numeric: true, width: 74, cell: (b) => whole(b.n), value: (b) => b.n },
       { key: "win", header: "Win rate", numeric: true, width: 84, cell: (b) => (b.win_rate_pct === null || b.win_rate_pct === undefined ? "–" : formatPercent(b.win_rate_pct / 100, 0)), value: (b) => b.win_rate_pct ?? null },
       { key: "net", header: "Net", numeric: true, width: 104, cell: (b) => <Money micros={b.net_micros} decimals={0} />, value: (b) => b.net_micros },
       { key: "r", header: "Average R", numeric: true, width: 92, cell: (b) => <R value={b.expectancy_r?.value} />, value: (b) => b.expectancy_r?.value ?? null },

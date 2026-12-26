@@ -17,15 +17,17 @@ const TIMES: [&str; 32] = [
     "reviewed_at",
 ];
 
-/// Whole weeks to move times by, 1 to 10 years ahead, so that New York and London are on the same clock before and
-/// after wherever the replay is likely to go.
+/// Whole weeks to move times by, 1 to 10 years ahead. New York and London are on the same clock at the start, and in
+/// most of the 12 weeks after it. Asking for more would leave a single answer for half of the year, and whoever has
+/// seen one blind session end could then read the date of the next.
 pub(crate) fn shift(id: &str, content: &str, start: Ms) -> Ms {
     let digest = sha256(format!("{id}|{content}").as_bytes());
     let seed = u64::from_str_radix(digest.get(..16).unwrap_or("0"), 16).unwrap_or(0);
-    let first = Rng::new(seed).below(468) as i64;
     let clocks = |t: Ms| [Zone::NewYork.offset(t), Zone::London.offset(t)];
-    let agree = |weeks: i64| (-2..=26).filter(|w| clocks(start + w * WEEK) == clocks(start + (w + weeks) * WEEK)).count();
-    (0..468).map(|k| 52 + (first + k) % 468).max_by_key(|w| (agree(*w), std::cmp::Reverse((w - 52 - first).rem_euclid(468)))).unwrap_or(52) * WEEK
+    let agree = |week: i64, by: i64| clocks(start + week * WEEK) == clocks(start + (week + by) * WEEK);
+    let fit: Vec<i64> = (52..520).filter(|by| agree(0, *by) && (1..=12).filter(|w| agree(*w, *by)).count() >= 10).collect();
+    let pick = Rng::new(seed).below(fit.len().max(1) as u64) as usize;
+    fit.get(pick).copied().unwrap_or(52) * WEEK
 }
 
 pub(crate) fn companion(n: usize) -> String {

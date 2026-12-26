@@ -6,20 +6,23 @@ use traddy_domain::*;
 use traddy_signals::{SignalConfig, SignalEngine};
 
 /// The instant the calendar may know about. While a replay is shown, results after its clock stay hidden, so the
-/// calendar cannot tell what the replay is supposed to hide.
+/// calendar cannot tell what the replay is supposed to hide. An agent looks at no screen and may ask about any
+/// instant, so for it every unfinished replay counts.
 fn as_of(app: &App, ctx: &Ctx) -> ApiResult<Ms> {
-    let active = match app.active_session_id()? {
-        Some(id) => app.load::<SessionMeta>("sessions", &id)?,
-        None => None,
+    let sessions: Vec<SessionMeta> = match app.active_session_id()? {
+        _ if ctx.actor == Actor::Tool => app.all("sessions")?,
+        Some(id) => app.load("sessions", &id)?.into_iter().collect(),
+        None => Vec::new(),
     };
-    let replay = active.filter(|s| s.kind == SessionKind::Replay && s.status == SessionStatus::Active);
+    let replays = sessions.iter().filter(|s| s.kind == SessionKind::Replay && s.status != SessionStatus::Finished);
     // In a blind replay the last release with a result would give the hidden date away, so no results are shown.
-    Ok(replay.map_or(ctx.now, |s| if s.config.blind { 0 } else { s.clock.min(ctx.now) }))
+    Ok(replays.map(|s| if s.config.blind { 0 } else { s.clock }).fold(ctx.now, Ms::min))
 }
 
 /// `news.calendar`: Releases with first-published values.
 pub fn calendar(app: &mut App, ctx: &Ctx, p: NewsFilter) -> ApiResult<NewsCalendar> {
-    let known = as_of(app, ctx)?;
+    let limit = as_of(app, ctx)?;
+    let known = p.as_of.map_or(limit, |t| t.min(limit));
     Ok(traddy_news::query(&app.news()?, &p, Some(known)))
 }
 
@@ -45,6 +48,10 @@ pub fn import(app: &mut App, ctx: &Ctx, mut p: NewsImportParams) -> ApiResult<Im
     if p.source.is_empty() || p.source.chars().count() > 80 {
         return Err(ApiError::invalid("The calendar needs the name of its source, at most 80 characters long.")
             .hint("Write where the file came from, so its releases can be recognised and removed later."));
+    }
+    p.source_url = p.source_url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+    if p.source_url.as_ref().is_some_and(|u| !(u.starts_with("https://") || u.starts_with("http://")) || u.len() > 2_000) {
+        return Err(ApiError::invalid("The address of the calendar is not a web address.").hint("Start it with https://, or leave it empty."));
     }
     let (events, read) = traddy_news::import(&p, ctx.now)?;
     let before = app.news()?;
@@ -120,7 +127,9 @@ pub fn study(app: &mut App, _ctx: &Ctx, mut p: ImpactParams) -> ApiResult<Impact
     let dataset = app.dataset(&p.dataset_id)?;
     let instrument = app.instrument(&dataset.meta.instrument_id)?;
     // A running replay hides what came after its clock, here as everywhere.
-    if let Some(clock) = crate::market::curtain(&app.session_metas()?, &dataset.meta.id).clock {
+    let sessions = app.session_metas()?;
+    crate::market::nothing_blind(&sessions)?;
+    if let Some(clock) = crate::market::curtain(&sessions, &dataset.meta) {
         p.as_of = Some(p.as_of.map_or(clock, |t| t.min(clock)));
     }
     let config = app.signal_config()?;
@@ -162,7 +171,7 @@ pub fn import_beliefs(app: &mut App, ctx: &Ctx, p: BeliefsParams) -> ApiResult<I
             .hint("Beliefs of different authors are kept apart."));
     }
     if p.text.trim().is_empty() {
-        return Err(ApiError::invalid("The notes are empty.").hint("Paste lines such as \"XAU/USD: good CPI pushes gold down\"."));
+        return Err(ApiError::invalid("The notes are empty.").hint("Name the market on one line and write a belief below it, such as \"XAU/USD:\" and then \"- CPI m/m: good news bearish, bad news bullish\"."));
     }
     let (imported, duplicates, unread) = add_beliefs(app, &p.text, &namespace)?;
     let mut notes = Vec::new();

@@ -75,7 +75,7 @@ export function EventDetail({ event: e, zone, now, onStudy }: { event: NewsEvent
         items={[
           { label: "Source", value: e.source },
           ...(e.provider_color ? [{ label: "Provider's colour", value: e.provider_color === "green" ? "Green" : e.provider_color === "red" ? "Red" : e.provider_color }] : []),
-          ...(e.source_url
+          ...(e.source_url && /^https?:\/\//.test(e.source_url)
             ? [{ label: "Page", value: <a href={e.source_url} target="_blank" rel="noreferrer">Open the source</a> }]
             : []),
         ]}

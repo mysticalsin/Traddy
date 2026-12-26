@@ -31,7 +31,7 @@ export function Running({ e, run }: { e: Experiment; run: Run | undefined }) {
   const driving = run?.driving ?? false;
   useHotkeys([
     { combo: "x", label: "Cancel this run", group: "Run", run: () => setAsking(true) },
-    ...(driving ? [] : [{ combo: "enter", label: "Continue this run", group: "Run", run: () => void drive(e.id, e.config.name) }]),
+    ...(driving ? [] : [{ combo: "r", label: "Continue this run", group: "Run", run: () => void drive(e.id, e.config.name) }]),
   ]);
   const { done, total, label } = e.progress;
   const started = run?.steps[0]?.at;

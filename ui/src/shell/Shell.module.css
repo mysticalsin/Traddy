@@ -203,6 +203,7 @@
 .alert > span {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .alertStop {
   background: var(--danger-bg);

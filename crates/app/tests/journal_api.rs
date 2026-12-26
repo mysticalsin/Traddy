@@ -333,29 +333,3 @@ fn a_trade_opens_two_hours_before_its_entry() {
     assert!(t.no("journal.replay", json!({ "id": "reported" })).contains("Import bars"));
     t.as_tool(|t| assert!(t.no("journal.replay", json!({ "id": "own" })).contains("needs a person")));
 }
-
-#[test]
-fn trades_of_a_running_blind_session_stay_out_of_sight() {
-    let mut set = trades(3);
-    set[0].session_id = Some("session-000001".into());
-    let mut s = replay("d", "XAUUSD", set[0].exit_at);
-    s.config.blind = true;
-    let note = json!({ "id": "m", "bank": "paper_trades", "text": "Paper trade: long gold", "known_at": 5, "created_at": 5, "confidence": 1.0, "source_ref": set[0].id, "tags": [] });
-    let open = |s: &SessionMeta| {
-        start(|m| {
-            with_trades(&set)(m);
-            put(m, "sessions", &s.id, s);
-            m.preload("memory", "m", &note.to_string());
-        })
-    };
-    let mut t = open(&s);
-    assert_eq!(t.ok("journal.list", json!({}))["total"], 2);
-    assert_eq!(t.ok("journal.report", json!({}))["stats"]["n"], 2);
-    let no = t.no("journal.get", json!({ "id": set[0].id }));
-    assert!(no.contains("blind session") && !no.contains("XAU"));
-    assert_eq!((t.ok("memory.list", json!({})), t.ok("memory.recall", json!({ "query": "gold" }))["hits"].clone()), (json!([]), json!([])));
-    s.status = SessionStatus::Finished;
-    let mut t = open(&s);
-    assert_eq!(t.ok("journal.list", json!({}))["total"], 3);
-    assert_eq!(t.ok("memory.list", json!({})).as_array().unwrap().len(), 1);
-}

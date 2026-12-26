@@ -58,6 +58,16 @@ fn generic_any_order_quotes_and_decimal_comma() {
 }
 
 #[test]
+fn an_offset_may_carry_the_name_of_its_zone() {
+    let text = "Local time,Open,High,Low,Close,Volume\n02.01.2024 04:04:00.000 GMT+0100,1,3,1,2,5\n02.01.2024 04:05:00.000 GMT+0100,2,3,1,2,5\n";
+    let first = |text: &str| parse(text, &ins("XAUUSD"), Zone::Tokyo, None).map(|p| p.bars[0].t);
+    assert_eq!(first(text).unwrap(), T);
+    assert_eq!(first(&text.replace("GMT+0100", "UTC-05:30")).unwrap(), T + 6 * HOUR + 30 * MINUTE);
+    assert!(first(&text.replace("GMT+0100", "GMTx")).is_err());
+    assert!(gold("time,open,high,low,close\n").unwrap_err().message.contains("no rows"));
+}
+
+#[test]
 fn slashed_dates_are_never_guessed() {
     let row = |d: &str| format!("{d} 00:00,1,2,1,2,0\n");
     let file = |days: &[&str]| format!("date,open,high,low,close,volume\n{}", days.iter().map(|d| row(d)).collect::<String>());

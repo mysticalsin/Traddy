@@ -13,6 +13,7 @@ import { Calendar, type Place, START } from "./Calendar";
 import { Impact } from "./Impact";
 import { ImportCalendar } from "./ImportCalendar";
 import s from "./news.module.css";
+import { useJudged } from "./useJudged";
 import { Notice } from "./parts";
 
 type Tab = "calendar" | "impact" | "beliefs";
@@ -30,6 +31,7 @@ export default function News() {
   const [place, setPlace] = useState<Place>(START);
   const [study, setStudy] = useState<{ event: string | null; dataset: string | null }>({ event: null, dataset: null });
   const beliefs = useQuery("news.beliefs", {});
+  const judged = useJudged(beliefs.data, tab === "beliefs");
 
   const frame = useRef<HTMLDivElement>(null);
   // Each view starts at its top, not where the last one was left.
@@ -104,7 +106,7 @@ export default function News() {
             onImport={() => setImporting(true)}
           />
         )}
-        {tab === "beliefs" && <Beliefs query={beliefs} onStudy={openStudy} />}
+        {tab === "beliefs" && <Beliefs query={{ ...beliefs, data: judged.beliefs }} progress={judged.progress} onStudy={openStudy} />}
       </div>
       <ImportCalendar
         open={importing}

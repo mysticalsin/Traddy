@@ -32,13 +32,13 @@ function ImportNotes({ onDone }: { onDone: () => void }) {
   return (
     <div className={s.wizard}>
       <p className={s.quiet}>
-        Write a heading for each market, then the releases below it and which way price should go, for example: <i>CPI m/m: good news bullish, bad news bearish</i>. What cannot be read is listed, never guessed.
+        Write a heading for each market. Below it, write one belief per line, for example: <i>- CPI m/m: good news bullish, bad news bearish</i>. A direction that is not clear stays empty, never guessed.
       </p>
       <Field label="Whose beliefs are these?" hint="A name for this set of notes. It lets you remove them together.">
         <TextInput value={name} onChange={setName} data-autofocus />
       </Field>
       <Field label="Notes">
-        <TextArea rows={9} value={text} onChange={setText} placeholder={"## US30\nCPI m/m: good news bullish, bad news bearish"} />
+        <TextArea rows={9} value={text} onChange={setText} placeholder={"## US30\n- CPI m/m: good news bullish, bad news bearish"} />
       </Field>
       <FileDrop label="Or drop a text file" accept={[".md", ".txt"]} maxBytes={1_000_000} onFiles={([f]) => f && setText(f.content)} />
       <Failure error={importing.error} />
@@ -60,7 +60,7 @@ function ImportNotes({ onDone }: { onDone: () => void }) {
 }
 
 /** Stated beliefs beside measured evidence. Nothing on this screen reaches a signal or an order. */
-export function Beliefs({ query, onStudy }: { query: Query<NewsHypothesis[]>; onStudy: (event: string, dataset?: string) => void }) {
+export function Beliefs({ query, progress, onStudy }: { query: Query<NewsHypothesis[]>; progress: { done: number; of: number } | null; onStudy: (event: string, dataset?: string) => void }) {
   const [adding, setAdding] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
   const [market, setMarket] = useState("all");
@@ -103,9 +103,11 @@ export function Beliefs({ query, onStudy }: { query: Query<NewsHypothesis[]>; on
         <header className={s.lead}>
           <StatusWord
             size="lg"
-            word={settled === 0 ? "Nothing settled yet" : `${count("agrees")} of ${settled} hold up`}
+            word={progress ? `Testing ${Math.min(progress.done + 1, progress.of)} of ${progress.of}` : settled === 0 ? "Nothing settled yet" : `${count("agrees")} of ${settled} hold up`}
             reason={
-              settled === 0
+              progress
+                ? "Each belief is held against the releases and prices on file. Beliefs never create a trade."
+                : settled === 0
                 ? "None of these beliefs has enough releases behind it to agree or disagree with. They are kept as written, and they never create a trade."
                 : `The data agrees with ${count("agrees")} and disagrees with ${count("disagrees")}. The other ${all.length - settled} are open. Beliefs never create a trade.`
             }
@@ -141,7 +143,7 @@ export function Beliefs({ query, onStudy }: { query: Query<NewsHypothesis[]>; on
           <ul className={s.beliefs}>
             {rows.map((b) => {
               const d = data.data?.find((x) => x.instrument_id === b.instrument_id);
-              return <BeliefRow key={b.id} belief={b} market={symbol(b.instrument_id)} onStudy={d && b.verdict !== "not_tested" ? () => onStudy(b.event, d.id) : undefined} />;
+              return <BeliefRow key={b.id} belief={b} market={symbol(b.instrument_id)} onStudy={d ? () => onStudy(b.event, d.id) : undefined} />;
             })}
           </ul>
         ) : (

@@ -13,6 +13,9 @@ import { FORMAT, KIND, ZONE, ZONE_HINT, ZONES } from "./words";
 
 type Clock = Zone | "fixed";
 
+/** The form can be taller than the screen, so a refusal comes into view by itself. */
+const show = (el: HTMLElement | null) => el?.scrollIntoView({ block: "center" });
+
 function Sample({ preview: p }: { preview: ImportPreview }) {
   return (
     <div className={s.scroll} role="region" aria-label="First rows of the file" tabIndex={0}>
@@ -147,7 +150,11 @@ export function Import({ instruments, zone, onClose, onOpen }: { instruments: re
             </Field>
           </div>
           {!preview.base_tf && <p className={s.loss}>The bar length was not recognised, so this file cannot be imported as it is.</p>}
-          {load.error && <ErrorState title="It was not imported" detail={errorText(load.error)} />}
+          {load.error && (
+            <div ref={show}>
+              <ErrorState title="Nothing was imported" detail={errorText(load.error)} />
+            </div>
+          )}
           <div className={s.flowActions}>
             <Button type="submit" variant="primary" busy={load.busy} disabled={!ready}>
               {load.busy ? "Importing" : "Import"}

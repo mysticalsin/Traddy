@@ -10,6 +10,9 @@ import { Failure, Lead } from "./parts";
 import s from "./preferences.module.css";
 import { SaveDialog } from "./SaveDialog";
 
+/** A backup comes back in one request of at most 320 MB, in which every quote takes two characters. */
+const MOST = 256 * 1024 * 1024;
+
 const count = (n: number, one: string, many = `${one}s`) => `${formatQuantity(n)} ${n === 1 ? one : many}`;
 
 function BackUp() {
@@ -39,7 +42,7 @@ function BackUp() {
               { label: "Made", value: formatDateTime(made.created_at, zone, true) },
               { label: "Holds", value: `${formatQuantity(made.items)} items, ${formatBytes(made.size)}` },
               {
-                label: "SHA-256",
+                label: "Fingerprint",
                 value: (
                   <span className={s.hashRow}>
                     <span className={s.hash}>{made.sha256}</span>
@@ -49,7 +52,12 @@ function BackUp() {
               },
             ]}
           />
-          <p className={s.quiet}>SHA-256 is the fingerprint of the content. Traddy checks it when you restore, so a damaged file is refused.</p>
+          <p className={s.quiet}>This is the SHA-256 of the content. Traddy checks it when you restore, so a damaged file is refused.</p>
+          {made.size > MOST && (
+            <p className={s.failure} role="alert">
+              <b>This file is too large to be restored here.</b> The limit is {formatBytes(MOST)}. Delete market data or screenshots you no longer need, then make another backup.
+            </p>
+          )}
           <Button size="sm" onClick={() => setOpen(true)}>
             Save the file again
           </Button>
@@ -59,9 +67,6 @@ function BackUp() {
     </Panel>
   );
 }
-
-/** The engine takes at most 96 MB in one request. */
-const MOST = 96 * 1024 * 1024;
 
 function Restore() {
   const zone = useDisplayZone();
@@ -243,7 +248,7 @@ export function DataBackup() {
     <>
       <Lead
         section="Data and backup"
-        word={!d ? "Checking storage" : d.storage_ok ? (browser ? "Saved in this browser" : "Saved on this computer") : "Changes are not being saved"}
+        word={!d ? (status.error ? "Storage is not known" : "Checking storage") : d.storage_ok ? (browser ? "Saved in this browser" : "Saved on this computer") : "Changes are not being saved"}
         tone={d && !d.storage_ok ? "warn" : undefined}
         reason={
           browser

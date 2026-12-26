@@ -148,6 +148,49 @@ fn the_feed_survives_what_files_do() {
 }
 
 #[test]
+fn a_file_that_is_written_anew_each_time_is_followed() {
+    // Many platforms do not append: they write their last 600 bars again and again, so the file keeps its length.
+    // The market rose by a third in that time, which does not make its old prices another instrument's.
+    let settled = |n: i64| if n < 0 { 2_000.0 + n as f64 } else { 2_004.0 };
+    let file = |last: i64, now: f64| -> String {
+        "time,open,high,low,close,volume\n".to_string() + &(last - 599..=last).map(|n| row(n, if n == last { now } else { settled(n) })).collect::<String>()
+    };
+    let mut t = open(Default::default(), Host1::default(), T0 + 2 * SECOND);
+    t.limits();
+    let text = file(-1, settled(-1));
+    let size = text.len();
+    t.file.0.lock().unwrap().text = text;
+    let f = t.ok("feed.configure", json!({ "enabled": true, "path": "/data/gold.csv", "instrument_id": "XAUUSD", "zone": "utc" }));
+    let d = f["dataset_id"].as_str().unwrap().to_string();
+    assert_eq!(f["bars_read"], 600, "{f}");
+    for n in 0..3 {
+        // The bar that is still open changes where it stands.
+        for (second, now) in [(10, 2_001.0), (40, settled(n))] {
+            let text = file(n, now);
+            assert_eq!(text.len(), size);
+            t.file.0.lock().unwrap().text = text;
+            t.at(n, second);
+        }
+    }
+    let f = t.at(3, 3);
+    let b = t.bars(&d);
+    assert_eq!((f.last_bar, b.t.len()), (Some(T0 + 2 * MINUTE), 603));
+    assert_eq!(b.c[600..], [2_004.1; 3], "the last version of each bar counts");
+    assert_eq!(f.message, "The live file is up to date.");
+}
+
+#[test]
+fn a_long_history_in_pieces_keeps_every_bar() {
+    let mut t = open(Default::default(), Host1::default(), T0 + 2 * SECOND);
+    t.limits();
+    // From 1,400 to 2,000: the end is far from the first price, but every step is small.
+    *t.file.0.lock().unwrap() = File { text: (-600..0).map(|n| row(n, 2_000.0 + n as f64)).collect(), piece: 4_000, ..Default::default() };
+    let f = t.ok("feed.configure", json!({ "enabled": true, "path": "/data/gold.csv", "instrument_id": "XAUUSD", "zone": "utc" }));
+    assert_eq!(f["bars_read"], 600, "{f}");
+    assert_eq!(f["message"], "The live file is up to date.");
+}
+
+#[test]
 fn a_file_that_starts_empty_and_a_wrong_one() {
     let mut t = open(Default::default(), Host1::default(), T0);
     t.limits();
@@ -229,4 +272,28 @@ fn alerts_are_written_down_with_their_status_and_never_trade() {
     t.no("forward.ingest", json!({ "secret": secret, "body": "{}" }));
     let log = serde_json::to_string(&t.log()).unwrap();
     assert!(!log.contains(&secret) && !log.contains(&new));
+}
+
+#[test]
+fn the_alert_secret_leads_nowhere_and_stays_out_of_backups() {
+    let secret = |t: &mut T| t.ok("forward.report", json!({}))["endpoint"].as_str().unwrap().rsplit('/').next().unwrap().to_string();
+    let (mut a, mut b) = (new(), new());
+    let (own, other) = (secret(&mut a), secret(&mut b));
+    assert_ne!(own, other, "the same time and the same log must not give the same secret");
+
+    let backup = a.ok("system.backup", json!({}))["json"].as_str().unwrap().to_string();
+    assert!(!backup.contains(&own));
+    // Restoring keeps this computer's address, so alerts already set up go on arriving.
+    a.ok("system.restore", json!({ "json": backup }));
+    assert_eq!(secret(&mut a), own);
+    // Not even a file that brings a secret along can replace it.
+    let content = &backup[backup.find("\"content\":").unwrap() + 10..backup.len() - 1];
+    let planted = content.replacen("\"state\":{", "\"state\":{\"forward_secret\":\"planted\",", 1);
+    assert_ne!(planted, content);
+    let file = format!("{{\"kind\":\"traddy-backup\",\"format\":1,\"version\":\"0.1.0\",\"created_at\":0,\"sha256\":\"{}\",\"content\":{planted}}}", sha256(planted.as_bytes()));
+    b.ok("system.restore", json!({ "json": file }));
+    assert_eq!(secret(&mut b), other);
+    let mut fresh = new();
+    fresh.ok("system.restore", json!({ "json": file }));
+    assert_ne!(secret(&mut fresh), "planted");
 }

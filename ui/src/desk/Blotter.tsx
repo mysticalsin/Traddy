@@ -5,7 +5,7 @@ import { cx } from "@/lib/cx";
 import { formatDate, formatDuration, formatMoney, formatPrice, formatQuantity, formatR, formatTime } from "@/lib/format";
 import { isHidden } from "@/lib/session";
 import { useStored } from "@/lib/storage";
-import { useDisplayZone } from "@/shell/status";
+import { calm } from "./calm";
 import s from "./Blotter.module.css";
 import { useDeskKeys } from "./keys";
 import type { Desk } from "./types";
@@ -18,9 +18,9 @@ type Editing = { kind: "close" | "edit"; position: Position } | { kind: "edit"; 
 const SIGN: Record<SessionEvent["severity"], string> = { info: "", good: "", warn: "Note", bad: "Problem" };
 
 /** Positions, orders, fills, trades and events of the session, with the actions that belong to each. */
-export function Blotter({ desk }: { desk: Desk }) {
+export const Blotter = calm(function Blotter({ desk }: { desk: Desk }) {
   const { view, readOnly, picked, pick } = desk;
-  const zone = useDisplayZone();
+  const { zone } = desk;
   const [tab, setTab] = useStored<Tab>("desk:blotter", "positions");
   const [editing, setEdit] = useState<Editing | null>(null);
   const [flattening, setFlat] = useState(false);
@@ -53,6 +53,7 @@ export function Blotter({ desk }: { desk: Desk }) {
 
   return (
     <div className={s.root}>
+      <h2 className="visually-hidden">Session record</h2>
       <div className={s.head}>
         <Tabs<Tab>
           label="Session record"
@@ -100,7 +101,7 @@ export function Blotter({ desk }: { desk: Desk }) {
       </ConfirmDialog>
     </div>
   );
-}
+});
 
 const Failure = ({ desk }: { desk: Desk }) =>
   desk.actionError ? (
@@ -121,18 +122,19 @@ const EMPTY: Record<Tab, [string, string]> = {
 const Table = memo(
   function Table({ tab, view, columns, picked, pick }: { tab: Tab; view: SessionView; columns: Columns; picked: string | null; pick: (id: string) => void }) {
     const empty = <EmptyState title={EMPTY[tab][0]} reason={view.meta.status !== "active" ? "The session ended without one." : EMPTY[tab][1]} />;
-    const common = { fill: true, empty, selected: picked } as const;
+    if (view[tab].length === 0) return <div className={s.none}>{empty}</div>;
+    const common = { fill: true, selected: picked } as const;
     switch (tab) {
       case "positions":
         return <DataTable key={tab} label="Open positions" columns={columns.positions} rows={view.positions} rowKey={(r) => r.id} onSelect={(r) => pick(r.id)} {...common} />;
       case "orders":
         return <DataTable key={tab} label="Orders" columns={columns.orders} rows={view.orders} rowKey={(r) => r.id} onSelect={(r) => pick(r.id)} {...common} />;
       case "fills":
-        return <DataTable key={tab} label="Fills" columns={columns.fills} rows={view.fills} rowKey={(r) => r.id} initialSort={{ key: "at", dir: "desc" }} fill empty={empty} />;
+        return <DataTable key={tab} label="Fills" columns={columns.fills} rows={view.fills} rowKey={(r) => r.id} initialSort={{ key: "at", dir: "desc" }} fill />;
       case "trades":
         return <DataTable key={tab} label="Finished trades" columns={columns.trades} rows={view.trades} rowKey={(r) => r.id} initialSort={{ key: "at", dir: "desc" }} onSelect={(r) => pick(r.id)} {...common} />;
       case "events":
-        return <DataTable key={tab} label="Events" columns={columns.events} rows={view.events} rowKey={(r) => r.seq} fill empty={empty} />;
+        return <DataTable key={tab} label="Events" columns={columns.events} rows={view.events} rowKey={(r) => r.seq} fill />;
     }
   },
   (a, b) => a.tab === b.tab && a.columns === b.columns && a.picked === b.picked && a.pick === b.pick && a.view.meta.status === b.view.meta.status && a.view[b.tab] === b.view[b.tab],

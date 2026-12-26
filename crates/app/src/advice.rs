@@ -1,7 +1,7 @@
 //! Asking a command-line model for a second opinion. A model can take a minute to answer, so the host makes the
 //! call between these two steps without holding the application.
 use crate::handlers::news::clip;
-use crate::handlers::swarm::{Record, facts_of, provider, shown};
+use crate::handlers::swarm::{Record, facts_of, provider};
 use crate::params::AskParams;
 use crate::{App, Ctx};
 use traddy_domain::*;
@@ -29,7 +29,7 @@ impl App {
                 });
             }
             let review: SwarmReview = app.need("reviews", "review", &p.review_id)?;
-            let prompt = traddy_swarm::advice_prompt(&facts_of(app, ctx, review)?.case());
+            let prompt = traddy_swarm::advice_prompt(&facts_of(app, ctx, &review)?.case());
             let data = serde_json::to_string(&serde_json::json!({ "provider": p.provider, "prompt_sha256": sha256(prompt.as_bytes()), "characters": prompt.chars().count() })).ok();
             app.audit(ctx, "model", &p.review_id, format!("Asked {} for advice on a review.", model.name), data)?;
             Ok(prompt)
@@ -77,7 +77,7 @@ impl App {
             traddy_swarm::attach_advice(&mut review, opinion);
             app.save("providers", &p.provider, &record)?;
             app.save("reviews", &review.id, &review)?;
-            shown(app, ctx, review)?.ok_or_else(|| ApiError::unavailable("This proposal of a blind session is not shown any more, so the advice was not kept."))
+            Ok(review)
         })
     }
 }

@@ -3,8 +3,9 @@
 //! Rules, repeated in every report's notes so nobody has to read the code:
 //! * Rejected: fewer than 50 bars, or less than 70 percent of the expected bars.
 //! * Degraded: less than 98 percent of the expected bars, a hole of a trading day or more, more than 1 spike
-//!   per 2,000 bars, more than 1 percent invalid rows, or more than 2 percent of bars outside trading hours
-//!   (usually a wrong time zone).
+//!   per 2,000 bars, more than 1 percent invalid rows, more than 2 percent of bars outside trading hours
+//!   (usually a wrong time zone), or more than 2 percent that open between two full steps of the clock (usually
+//!   a file that names each bar by its closing time).
 //! * Usable: everything else. Missing volume or spread is reported but does not lower the verdict.
 use crate::{calendar, resample::period_end};
 use traddy_domain::*;
@@ -15,7 +16,7 @@ const SPIKE: f64 = 20.0;
 const AROUND: usize = 50;
 const RULES: &str = "Verdict rules: rejected below 50 bars or 70% coverage; degraded below 98% coverage, with a hole of \
 a trading day or more, more than 1 spike per 2,000 bars, more than 1% invalid rows, or more than 2% of bars outside \
-trading hours; otherwise usable.";
+trading hours or off the clock; otherwise usable.";
 
 pub fn report(id: &str, bars: &[Bar], tf: Tf, instrument: &Instrument, dups: u32, ooo: u32, invalid: u32) -> QualityReport {
     let hours = &instrument.hours;
@@ -57,6 +58,8 @@ pub fn report(id: &str, bars: &[Bar], tf: Tf, instrument: &Instrument, dups: u32
     } else {
         0
     };
+    // Hours that open at half past are real: some markets open then. Longer bars follow each platform's own day.
+    let off_clock = if tf.minutes() <= 60 { bars.iter().filter(|b| b.t % step.min(30 * MINUTE) != 0).count() } else { 0 };
     let has_volume = bars.iter().any(|b| b.v > 0);
     let has_spread = bars.iter().any(|b| b.s > 0);
     let n = bars.len();
@@ -80,6 +83,9 @@ pub fn report(id: &str, bars: &[Bar], tf: Tf, instrument: &Instrument, dups: u32
             "{outside} bars fall outside the trading hours of {}. Check the time zone chosen for the file.",
             instrument.symbol
         ));
+    }
+    if off_clock * 50 > n {
+        lower.push(format!("{off_clock} bars open at odd times such as {} UTC. The file may name each bar by its closing time, and then every bar is one step late.", clock_time(bars, step)));
     }
     let verdict = if n < 50 {
         lower.insert(0, format!("Only {n} bars. At least 50 are needed to say anything."));
@@ -133,6 +139,12 @@ const REFERENCE_WEEK: Ms = 1_767_484_800_000;
 /// Long bars are compared by the trading day they belong to; shorter ones by their own open.
 fn aligned(tf: Tf, t: Ms) -> Ms {
     tf.open_of(t.clamp(0, calendar::LAST_MS))
+}
+
+/// The time of day, with seconds, of the first bar that is off the clock.
+fn clock_time(bars: &[Bar], step: Ms) -> String {
+    let t = bars.iter().map(|b| b.t).find(|t| t % step.min(30 * MINUTE) != 0).unwrap_or(0).rem_euclid(DAY) / SECOND;
+    format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)
 }
 
 /// Two decimals are enough to read, and short numbers survive JSON exactly.
@@ -228,6 +240,17 @@ mod tests {
         let r = judge(&shifted, Tf::M1);
         assert_eq!(r.verdict, QualityVerdict::Degraded);
         assert!(r.notes.iter().any(|n| n.contains("time zone")) && !r.has_volume && !r.has_spread);
+    }
+
+    #[test]
+    fn bars_named_by_their_last_second_are_pointed_out() {
+        let half_past = |shift: Ms| -> Vec<Bar> { steady(3).iter().step_by(60).map(|b| Bar { t: b.t + shift, ..*b }).collect() };
+        assert_eq!(judge(&half_past(30 * MINUTE), Tf::H1).verdict, QualityVerdict::Usable);
+        for (bars, tf) in [(half_past(59 * MINUTE + 59 * SECOND), Tf::H1), (steady(1).iter().map(|b| Bar { t: b.t + 59 * SECOND, ..*b }).collect(), Tf::M1)] {
+            let r = judge(&bars, tf);
+            assert_eq!(r.verdict, QualityVerdict::Degraded);
+            assert!(r.notes[0].contains(":59 UTC. The file may name each bar by its closing time"), "{:?}", r.notes);
+        }
     }
 
     #[test]

@@ -148,19 +148,22 @@ function correction(p: Numbers): Scene[] {
   const leg = top - origin;
   const at = (share: number) => top - leg * share;
   const scene = (key: string, name: string, depth: number, after: number, note: string, short: string, says: string, tone?: Tone): Scene => {
+    const low = at(depth);
+    // A very small pullback leaves less room under the furthest price than the usual gap of three.
+    const roof = Math.max(top - 3, low + (top - low) * 0.8);
     const bars = walk(
       [
         [0, 30],
         [5, 17],
         [13, 48],
         [16, 44],
-        [23, 82],
+        [23, Math.max(82, (low + top) / 2)],
         [26, at(depth * 0.45)],
-        [33, at(depth) + 3],
+        [33, low + Math.min(3, (roof - low) / 2)],
         [40, after],
       ],
       34,
-      (i) => (i > 23 ? [at(depth), i > 34 && after > top ? 98 : i > 34 ? 92 : top - 3] : [origin, i === 23 ? top : top - 4]),
+      (i) => (i > 23 ? [low, i > 34 && after > top ? 98 : i > 34 ? 92 : roof] : [origin, i === 23 ? top : top - 4]),
     );
     place(bars, 5, { l: origin });
     place(bars, 23, { h: top });
@@ -175,7 +178,8 @@ function correction(p: Numbers): Scene[] {
         { t: "level", y: top, from: 23, to: 40, dash: true },
         { t: "level", y: origin, from: 5, to: 40, dash: true, label: "Origin swing", at: "start", below: true },
         { t: "note", i: 23, place: "above", label: "Furthest price", ring: false },
-        { t: "note", i: 33, place: "below", label: note, short, ring: true, tone },
+        // A pullback that nearly erases the leg ends on the origin line, so its words stand beside the candle.
+        { t: "note", i: 33, place: tone ? "lower" : "below", label: note, short, ring: true, tone, anchor: tone ? "end" : undefined },
         {
           t: "ruler",
           top,
@@ -233,7 +237,7 @@ function continuation(): Scene[] {
     );
   const swingAndEnd: Item[] = [
     { t: "level", y: 63, from: 16, to: 43, label: "Last lower high", at: "start" },
-    { t: "level", y: 24, from: 24, to: 43, dash: true, label: "End of the correction", at: "end", below: true },
+    { t: "level", y: 24, from: 24, to: 43, dash: true, label: "End of the correction", at: "start", below: true },
   ];
   const fix = (bars: Bar[], bar: Partial<Bar>) => {
     place(bars, 16, { h: 63 });
@@ -288,7 +292,7 @@ function continuation(): Scene[] {
       name: "Not closed beyond",
       candle: "5-minute candles",
       bars: wick,
-      items: [...swingAndEnd, { t: "note", i: 33, place: "upper", label: "Trades beyond, closes inside", short: "Closes inside", ring: true }],
+      items: [...swingAndEnd, { t: "note", i: 33, place: "upper", label: "Trades beyond, closes inside", short: "Closes inside", ring: true, anchor: "end" }],
       says: "The candle trades beyond the last lower high but closes below it. Nothing is confirmed and the engine keeps waiting.",
     },
     {

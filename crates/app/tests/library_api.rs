@@ -3,7 +3,6 @@
 mod kit;
 use kit::*;
 use serde_json::{Value, json};
-use traddy_domain::*;
 
 const GATING: [&str; 7] = ["icc.swing", "icc.indication", "icc.correction", "icc.continuation", "icc.invalidation", "icc.expiry", "icc.bearish"];
 

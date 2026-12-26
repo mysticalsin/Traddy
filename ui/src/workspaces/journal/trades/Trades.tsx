@@ -14,6 +14,21 @@ import { Detail } from "./Detail";
 import { Picked } from "./picked";
 import s from "./Trades.module.css";
 
+/** The id once the cursor rests. Holding an arrow key runs through the list without drawing every page and chart on the way. */
+function useRested(id: string | null): string | null {
+  const [rested, setRested] = useState(id);
+  const changed = useRef(0);
+  useEffect(() => {
+    const now = performance.now();
+    const quick = now - changed.current < 250;
+    changed.current = now;
+    if (!quick) return setRested(id);
+    const timer = window.setTimeout(() => setRested(id), 160);
+    return () => window.clearTimeout(timer);
+  }, [id]);
+  return rested;
+}
+
 const byClose = { key: "closed", dir: "desc" } as const;
 
 export function Trades({ trades, selected, onSelect, empty }: { trades: Trade[]; selected: string | null; onSelect: (id: string | null) => void; empty: ReactNode }) {
@@ -37,6 +52,8 @@ export function Trades({ trades, selected, onSelect, empty }: { trades: Trade[];
   const boxes = useMemo(() => ({ ids, toggle }), [ids, toggle]);
 
   const trade = trades.find((t) => t.id === selected) ?? null;
+  const rested = useRested(selected);
+  const read = trade && (trades.find((t) => t.id === rested) ?? trade);
   // On a wide screen the page beside the table is never blank. Not while a new list is on its way: it may hold the trade asked for.
   useEffect(() => {
     if (!narrow && !trade && !list.waiting && trades[0]) onSelect(trades[0].id);
@@ -50,10 +67,18 @@ export function Trades({ trades, selected, onSelect, empty }: { trades: Trade[];
       const id = row?.querySelector<HTMLElement>("[data-trade]")?.dataset.trade;
       if (id) onSelect(id);
     });
+  const refocus = useRef<string | null>(null);
+  // The page of the next trade is a new one, so the button that asked for it is gone and its twin takes the focus.
+  useEffect(() => {
+    if (refocus.current) document.querySelector<HTMLElement>(`[data-move="${refocus.current}"] button`)?.focus();
+    refocus.current = null;
+  }, [read?.id]);
   const step = (key: "ArrowDown" | "ArrowUp") => {
     const el = grid();
     if (!el) return;
-    el.focus();
+    // Beside the table the keys go on working in it. Over the table they stay in the drawer.
+    if (narrow) refocus.current = key;
+    else el.focus();
     requestAnimationFrame(() => el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
   };
   useHotkeys([
@@ -65,8 +90,12 @@ export function Trades({ trades, selected, onSelect, empty }: { trades: Trade[];
   const total = trades.reduce((sum, t) => sum + t.net_micros, 0);
   const move = (
     <span className={s.move}>
-      <IconButton size="sm" label="Previous trade" shortcut="k" icon={<CaretLeft weight="light" size={16} />} onClick={() => step("ArrowUp")} />
-      <IconButton size="sm" label="Next trade" shortcut="j" icon={<CaretRight weight="light" size={16} />} onClick={() => step("ArrowDown")} />
+      <span data-move="ArrowUp">
+        <IconButton size="sm" label="Previous trade" shortcut="k" icon={<CaretLeft weight="light" size={16} />} onClick={() => step("ArrowUp")} />
+      </span>
+      <span data-move="ArrowDown">
+        <IconButton size="sm" label="Next trade" shortcut="j" icon={<CaretRight weight="light" size={16} />} onClick={() => step("ArrowDown")} />
+      </span>
     </span>
   );
   const drop = (id: string) => {
@@ -123,15 +152,15 @@ export function Trades({ trades, selected, onSelect, empty }: { trades: Trade[];
         <>
           {pane}
           <Drawer open={trade !== null} onClose={() => onSelect(null)} title={trade ? `Trade in ${instrument(trade.instrument_id)?.symbol ?? trade.instrument_id}` : "Trade"} width={520}>
-            {trade && <Detail key={trade.id} trade={trade} move={move} onGone={() => drop(trade.id)} />}
+            {read && <Detail key={read.id} trade={read} move={move} onGone={() => drop(read.id)} />}
           </Drawer>
         </>
       ) : (
         <Split id="journal-trades" label="trade list" initial={60} min={35} max={72}>
           {pane}
-          {trade ? (
+          {read ? (
             <Panel flush>
-              <Detail key={trade.id} trade={trade} move={move} onGone={() => drop(trade.id)} />
+              <Detail key={read.id} trade={read} move={move} onGone={() => drop(read.id)} />
             </Panel>
           ) : (
             <Panel>

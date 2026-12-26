@@ -1,9 +1,9 @@
 use super::news::clip;
 use crate::params::*;
 use crate::{App, Ctx};
-use std::collections::HashSet;
 use traddy_domain::*;
 use traddy_knowledge::memory::{GraphInput, graph as draw};
+use traddy_knowledge::redact;
 
 /// `memory.recall`: Searches memory as of an instant.
 pub fn recall(app: &mut App, ctx: &Ctx, mut p: RecallParams) -> ApiResult<RecallResult> {
@@ -12,15 +12,7 @@ pub fn recall(app: &mut App, ctx: &Ctx, mut p: RecallParams) -> ApiResult<Recall
     p.as_of = Some(p.as_of.map_or(ctx.now, |t| t.min(ctx.now)));
     // The same question gives the same id. Reading must not change what is stored.
     let id = format!("recall-{}", &hash_json(&(&p, ctx.now))[..16]);
-    let veiled = super::journal::veiled(app)?;
-    let mut out = app.memory()?.recall(&p, &id, ctx.now);
-    out.hits.retain(|h| !from(&h.item, &veiled));
-    Ok(out)
-}
-
-/// Whether an item was written from one of these trades.
-fn from(i: &MemoryItem, trades: &HashSet<String>) -> bool {
-    i.source_ref.as_ref().is_some_and(|r| trades.contains(r))
+    Ok(app.memory()?.recall(&p, &id, ctx.now))
 }
 
 /// `memory.retain`: Stores an observation or an idea. Never a rule.
@@ -49,9 +41,11 @@ pub fn retain(app: &mut App, ctx: &Ctx, p: RetainParams) -> ApiResult<MemoryItem
     if let Some(i) = &instrument_id {
         app.instrument(i)?;
     }
+    // A program may pass on a key it came across, and notes are backed up and exported. The trader's own words stay.
+    let clean = |t: &str| if tool { redact(t).0 } else { t.to_string() };
     let mut tags: Vec<String> = Vec::new();
     for t in p.tags.unwrap_or_default().into_iter().take(20) {
-        let t = clip(t.trim(), 60);
+        let t = clip(clean(&t).trim(), 60);
         // These prefixes carry the bookkeeping of the engine's own hypotheses.
         if !t.is_empty() && !tags.contains(&t) && !["group:", "cases:", "written by"].iter().any(|x| t.starts_with(x)) {
             tags.push(t);
@@ -61,7 +55,7 @@ pub fn retain(app: &mut App, ctx: &Ctx, p: RetainParams) -> ApiResult<MemoryItem
     let item = MemoryItem {
         id: app.new_id("note")?,
         bank: p.bank,
-        text: text.into(),
+        text: clean(text),
         known_at,
         created_at: ctx.now,
         instrument_id,
@@ -70,7 +64,7 @@ pub fn retain(app: &mut App, ctx: &Ctx, p: RetainParams) -> ApiResult<MemoryItem
         regime: None,
         direction: None,
         rule: None,
-        source_ref: p.source_ref.map(|s| clip(s.trim(), 200)).filter(|s| !s.is_empty()),
+        source_ref: p.source_ref.map(|s| clip(clean(&s).trim(), 200)).filter(|s| !s.is_empty()),
         confidence: if tool { 0.3 } else { 0.5 },
         outcome_r: None,
         outcome_known_at: None,
@@ -97,8 +91,7 @@ fn bank_name(b: Bank) -> &'static str {
 
 /// `memory.list`: Items, newest first.
 pub fn list(app: &mut App, _ctx: &Ctx, p: MemoryListParams) -> ApiResult<Vec<MemoryItem>> {
-    let veiled = super::journal::veiled(app)?;
-    let mut all: Vec<&MemoryItem> = app.memory()?.items().iter().filter(|i| p.bank.is_none_or(|b| b == i.bank) && !from(i, &veiled)).collect();
+    let mut all: Vec<&MemoryItem> = app.memory()?.items().iter().filter(|i| p.bank.is_none_or(|b| b == i.bank)).collect();
     all.sort_by(|a, b| (b.known_at, b.created_at, &b.id).cmp(&(a.known_at, a.created_at, &a.id)));
     Ok(all.into_iter().take(p.limit.unwrap_or(200).min(5_000) as usize).cloned().collect())
 }

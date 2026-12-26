@@ -228,13 +228,18 @@ fn policy(input: &RiskInput, trade: Option<i64>) -> Found {
     if let Some(b) = s.breaches.iter().find(|b| b.rule == "daily_loss" || b.rule == "max_loss") {
         wrong.push(format!("the account already broke a loss limit ({}: {})", b.rule, b.detail.trim_end_matches('.')));
     }
+    // What is left counts closed trades only, and open risk starts at the present price, so the loss the open
+    // positions already show lies between the two.
+    let floating = input.positions.iter().fold(0i64, |n, x| n.saturating_add(x.realized_micros).saturating_add(x.unrealized_micros)).saturating_neg().max(0);
     // What is open now and waiting now can be lost on top of this trade, on the firm's count as well.
     let staked = account_with_pending(input.instrument, input.account, input.open_entry_orders, input.ref_price)
         .filter(|_| input.positions.iter().all(|x| x.stop_loss.is_some()))
         .zip(trade)
-        .map(|(a, t)| a.open_risk_micros.max(0).saturating_add(t));
+        .map(|(a, t)| a.open_risk_micros.max(0).saturating_add(floating).saturating_add(t));
     for (name, limit, left) in [("daily loss", p.daily_loss_micros, s.daily.left_micros), ("total loss", p.max_loss_micros, s.total.left_micros)] {
         match (limit, left, staked) {
+            // 0 was entered on purpose: this firm has no daily limit. An overall one always exists.
+            (Some(0), ..) if name == "daily loss" => {}
             (None, ..) | (_, None, _) => unknown.push(format!("the {name} limit")),
             (_, Some(left), Some(t)) if t > left => wrong.push(format!("{} could be lost but only {} of the {name} limit is left", dollars(t), dollars(left))),
             (_, Some(_), None) => wrong.push(format!("the possible loss cannot be compared with the {name} limit")),
@@ -243,6 +248,8 @@ fn policy(input: &RiskInput, trade: Option<i64>) -> Found {
     }
     match p.max_qty {
         None => unknown.push("the largest size".into()),
+        // 0 was entered on purpose: this firm does not limit the size.
+        Some(0.0) => {}
         Some(m) => {
             let held = |q: f64| if q.is_finite() { q } else { f64::INFINITY };
             let waiting: f64 = input.open_entry_orders.iter().filter(|o| o.role == OrderRole::Entry && o.state.is_open()).map(|o| o.qty - o.filled_qty).sum();

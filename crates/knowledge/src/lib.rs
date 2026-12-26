@@ -14,3 +14,5 @@ mod reflect;
 mod split;
 mod text;
 mod vector;
+
+pub use redact::redact;

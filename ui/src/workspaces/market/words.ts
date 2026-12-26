@@ -9,7 +9,7 @@ import { formatDate } from "@/lib/format";
 
 /* The engine's fixed names, as a trader reads them. Names the desk already has come from there. */
 
-export const TREND: Record<Trend, string> = { up: "Up", down: "Down", range: "Range", unknown: "Not known yet" };
+export const TREND: Record<Trend, string> = { up: "Up", down: "Down", range: "Range", unknown: "Not known" };
 export const VERDICT: Record<QualityVerdict, string> = { usable: "Usable", degraded: "Degraded", rejected: "Rejected" };
 export const KIND: Record<InstrumentKind, string> = { cfd: "CFD", spot: "Spot", future: "Future", etf: "ETF" };
 export const FORMAT: Record<BarFormat, string> = { mt4: "MetaTrader 4", mt5: "MetaTrader 5", trading_view: "TradingView", generic: "Plain columns" };

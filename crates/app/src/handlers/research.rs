@@ -336,11 +336,45 @@ pub fn open_holdout(app: &mut App, ctx: &Ctx, p: ReasonParams) -> ApiResult<Expe
     Ok(e)
 }
 
+/// A finished experiment about to be run a second time, with everything that takes.
+pub struct SecondRun {
+    run: RunContext,
+    experiment: Experiment,
+}
+
+impl SecondRun {
+    /// The long part. It needs nothing from the application, so other requests can be answered meanwhile.
+    pub fn run(&mut self, now: Ms) -> ApiResult<()> {
+        traddy_research::reproduce(&self.run, &mut self.experiment, now)
+    }
+}
+
+impl App {
+    /// `research.reproduce` in three steps, for a host that must keep answering: this, `SecondRun::run`, then
+    /// `reproduce_finish`.
+    pub fn reproduce_start(&mut self, p: &IdParams) -> ApiResult<SecondRun> {
+        let experiment = find(self, &p.id)?;
+        Ok(SecondRun { run: original_context(self, &experiment)?, experiment })
+    }
+
+    pub fn reproduce_finish(&mut self, ctx: &Ctx, second: SecondRun) -> ApiResult<Experiment> {
+        self.transaction(ctx, |app| record_second_run(app, ctx, second.experiment))
+    }
+}
+
 /// `research.reproduce`: Runs it all again and compares hashes.
 pub fn reproduce(app: &mut App, ctx: &Ctx, p: IdParams) -> ApiResult<Experiment> {
-    let mut e = find(app, &p.id)?;
-    let run = original_context(app, &e)?;
-    traddy_research::reproduce(&run, &mut e, ctx.now)?;
+    let mut second = app.reproduce_start(&p)?;
+    second.run(ctx.now)?;
+    record_second_run(app, ctx, second.experiment)
+}
+
+fn record_second_run(app: &mut App, ctx: &Ctx, second: Experiment) -> ApiResult<Experiment> {
+    let mut e = find(app, &second.id)?;
+    if (&e.result_hash, e.holdout.sealed) != (&second.result_hash, second.holdout.sealed) {
+        return Err(ApiError::refused("This experiment changed while it was being run again, so there is nothing to compare.").hint("Run it again once more."));
+    }
+    e.reproduction = second.reproduction;
     refresh_gate(app, &mut e)?;
     keep(app, &e)?;
     let equal = e.reproduction.as_ref().is_some_and(|r| r.equal);

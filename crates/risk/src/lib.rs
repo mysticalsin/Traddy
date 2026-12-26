@@ -8,7 +8,7 @@ pub mod policy;
 mod size;
 
 pub use breaker::Breaker;
-pub use exposure::{account_with_pending, loss_at_stop};
+pub use exposure::{account_with_pending, day_loss, drawdown, loss_at_stop};
 pub use gate::evaluate;
 pub use size::suggest_size;
 
@@ -24,7 +24,8 @@ pub struct RiskInput<'a> {
     pub positions: &'a [Position],
     pub open_entry_orders: &'a [Order],
     pub order: &'a OrderRequest,
-    /// Expected entry: the last price for market orders, else the order's own price.
+    /// The last price, where market orders are expected to enter: this one and those that wait. An order with a
+    /// price of its own is judged at that price.
     pub ref_price: Option<f64>,
     pub spread_ticks: Option<i64>,
     pub slippage_ticks: i64,

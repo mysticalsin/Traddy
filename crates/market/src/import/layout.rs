@@ -188,6 +188,9 @@ impl Layout {
                 .hint("Export dates as 2024-04-03, or include a day after the 12th in the first 400 rows."));
         }
         self.day_first = day_first;
+        if self.rows(content).next().is_none() {
+            return Err(ApiError::invalid("The file has column names but no rows of prices.").hint("Export the price history again and check that the file is not empty."));
+        }
         // A second look with the settled style, so a file of dates nobody can read fails with a clear reason.
         let readable = self.rows(content).take(HEAD).any(|(_, line)| {
             split(line, self.delim, &mut cells);

@@ -136,11 +136,9 @@ fn known_documents(app: &App) -> ApiResult<Vec<(String, String, String)>> {
 pub fn import(app: &mut App, ctx: &Ctx, mut p: DocumentImportParams) -> ApiResult<DocumentSummary> {
     p.source_id = p.source_id.filter(|s| !s.is_empty());
     let source: Option<Source> = p.source_id.as_deref().map(|id| app.need("sources", "source", id)).transpose()?;
-    if let Some(s) = &source {
-        if s.namespace != p.namespace.trim() {
-            return Err(ApiError::refused(format!("The source belongs to \"{}\", the document to \"{}\".", s.namespace, clip(p.namespace.trim(), 80)))
-                .hint("Teachings of different authors are never mixed. Choose the same author, or another source."));
-        }
+    if let Some(s) = source.as_ref().filter(|s| s.namespace != p.namespace.trim()) {
+        return Err(ApiError::refused(format!("The source belongs to \"{}\", the document to \"{}\".", s.namespace, clip(p.namespace.trim(), 80)))
+            .hint("Teachings of different authors are never mixed. Choose the same author, or another source."));
     }
     let mut known = known_documents(app)?;
     let (mut d, new) = add_document(app, ctx, &p, &mut known)?;
@@ -445,6 +443,10 @@ fn add_firm_notes(app: &mut App, ctx: &Ctx, texts: &[String]) -> ApiResult<(u32,
     Ok((changed, same))
 }
 
+fn examples(lines: &[String]) -> String {
+    lines.iter().take(5).map(|t| format!("\"{}\"", clip(t, 80))).collect::<Vec<_>>().join(", ")
+}
+
 /// `library.import_pack`: Loads a specification pack from the trader's disk.
 pub fn import_pack(app: &mut App, ctx: &Ctx, p: PackParams) -> ApiResult<PackImport> {
     if p.files.is_empty() {
@@ -455,10 +457,10 @@ pub fn import_pack(app: &mut App, ctx: &Ctx, p: PackParams) -> ApiResult<PackImp
     }
     let pack = lib::read_pack(&p.files, ctx.now);
     let mut out = PackImport { sources: 0, hypotheses: 0, documents: 0, policies: 0, notes: Vec::new(), ignored: pack.ignored.clone() };
-    let told = |out: &mut PackImport, what: &str, known: u32| {
-        if known > 0 {
-            out.notes.push(format!("{known} {what} were already here and stayed as they are."));
-        }
+    let told = |out: &mut PackImport, one: &str, many: &str, known: u32| match known {
+        0 => {}
+        1 => out.notes.push(format!("1 {one} was already here and stayed as it was.")),
+        n => out.notes.push(format!("{n} {many} were already here and stayed as they were.")),
     };
 
     let mut known = 0;
@@ -470,7 +472,7 @@ pub fn import_pack(app: &mut App, ctx: &Ctx, p: PackParams) -> ApiResult<PackImp
             out.sources += 1;
         }
     }
-    told(&mut out, "sources", known);
+    told(&mut out, "source", "sources", known);
 
     // News and firm notes are kept as documents too, so that everything in the pack can be searched and quoted.
     let author = pack.news_notes.as_deref().map(|n| notes_author(&pack.sources, n));
@@ -496,27 +498,32 @@ pub fn import_pack(app: &mut App, ctx: &Ctx, p: PackParams) -> ApiResult<PackImp
             Err(e) => out.ignored.push(format!("{} ({})", d.file_name, e.message)),
         }
     }
-    told(&mut out, "documents", known);
+    told(&mut out, "document", "documents", known);
 
     if let (Some(text), Some(author)) = (&pack.news_notes, &author) {
         let (new, known, unread) = add_beliefs(app, text, author)?;
         out.hypotheses = new;
-        told(&mut out, "beliefs about news", known);
+        told(&mut out, "belief about news", "beliefs about news", known);
         if !unread.is_empty() {
-            let some: Vec<String> = unread.iter().take(5).map(|t| format!("\"{}\"", clip(t, 80))).collect();
-            out.notes.push(format!("{} lines of the news notes state no direction that could be read, for example {}.", unread.len(), some.join(", ")));
+            let lines = if unread.len() == 1 { "1 line of the news notes states".into() } else { format!("{} lines of the news notes state", unread.len()) };
+            out.notes.push(format!("{lines} no direction that could be read, for example {}.", examples(&unread)));
         }
     }
 
     let (changed, same) = add_firm_notes(app, ctx, &pack.policy_notes)?;
     out.policies = changed;
-    told(&mut out, "firm notes", same);
+    told(&mut out, "firm note", "firm notes", same);
     if changed > 0 {
         out.notes.push("Firm notes were added without any number. Copy the limits from each firm's own page and sign them.".into());
     }
-    let missing = pack.sources.iter().filter(|s| s.status != SourceStatus::Imported).count();
-    if missing > 0 {
-        out.notes.push(format!("{missing} sources are only named or linked. Export them yourself and import the text to use them."));
+    match pack.sources.iter().filter(|s| s.status != SourceStatus::Imported).count() {
+        0 => {}
+        1 => out.notes.push("1 source is only named or linked. Export it yourself and import the text to use it.".into()),
+        n => out.notes.push(format!("{n} sources are only named or linked. Export them yourself and import the text to use them.")),
+    }
+    if !pack.unread.is_empty() {
+        let lines = if pack.unread.len() == 1 { "1 line of the source list names".into() } else { format!("{} lines of the source list name", pack.unread.len()) };
+        out.notes.push(format!("{lines} neither a link nor a missing original, so no source was made, for example {}.", examples(&pack.unread)));
     }
     if out.sources + out.documents + out.hypotheses + out.policies > 0 {
         app.audit(

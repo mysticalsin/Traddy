@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Method, refreshAll, rpc, RpcError, type RpcMap, type SessionView, type StopOn, useQuery } from "@/api";
+import { isHidden } from "@/lib/session";
 import { useStored } from "@/lib/storage";
+import { useDisplayZone } from "@/shell/status";
+import { useBaseTf } from "./baseTf";
 import { share } from "./share";
 import type { Aim, Desk, Ticket } from "./types";
 
@@ -219,14 +222,8 @@ export function useDesk(sessionId: string | undefined): Desk {
     };
   }, [id, accept, reread, act, inLine, pause, refreshSoon]);
 
-  // The data a session runs on never changes, so the list is only read again when a session needs one that is not on it.
-  const datasets = useQuery("data.list", {}, { live: false, enabled: view !== undefined });
-  const dataset = datasets.data?.find((d) => d.id === view?.meta.dataset_id);
-  const unknown = datasets.data && !dataset ? view?.meta.dataset_id : undefined;
-  useEffect(() => {
-    if (unknown) datasets.refetch();
-  }, [unknown]);
-  const baseTf = dataset?.base_tf;
+  const zone = useDisplayZone();
+  const baseTf = useBaseTf(view?.meta.id, view?.meta.dataset_id, isHidden(view?.meta));
 
   const focus = useMemo<Desk["focus"]>(() => {
     if (!view) return {};
@@ -252,6 +249,7 @@ export function useDesk(sessionId: string | undefined): Desk {
     nextEvent: () => void start(true),
     stopOn,
     setStopOn,
+    zone,
     baseTf,
     readOnly: !view || view.meta.status !== "active",
     atEnd: view ? finished(view) : false,

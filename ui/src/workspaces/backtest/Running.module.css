@@ -87,6 +87,9 @@
 .quiet {
   color: var(--ink-2);
 }
+.now .error {
+  margin-top: var(--sp-2);
+}
 .error {
   max-width: 68ch;
   color: var(--danger);

@@ -4,7 +4,7 @@ import { Panel } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatDuration, formatMoney, formatPercent, formatQuantity, formatR, MISSING } from "@/lib/format";
 import { domain, Interval } from "../shared";
-import { shortDay, trades } from "../words";
+import { shortDay, trades, whole } from "../words";
 import s from "./Overview.module.css";
 
 function Figure({ name, value, loss, children }: { name: string; value: string; loss?: boolean; children?: React.ReactNode }) {
@@ -51,25 +51,25 @@ export function Headline({ report }: { report: JournalReport }) {
             </div>
           )}
           <p className={cx(s.small, "num")}>
-            {exp && `95% interval ${formatR(exp.low)} to ${formatR(exp.high)}, n = ${exp.n}. `}
+            {exp && `95% interval ${formatR(exp.low)} to ${formatR(exp.high)}, n = ${whole(exp.n)}. `}
             {verdict}
           </p>
         </div>
         <dl className={s.figures}>
           <Figure name="Win rate" value={stats.win_rate_pct === null || stats.win_rate_pct === undefined ? MISSING : formatPercent(stats.win_rate_pct / 100)}>
-            {stats.wins} of {stats.n}
+            {whole(stats.wins)} of {whole(stats.n)}
           </Figure>
           <Figure name="Profit factor" value={formatQuantity(stats.profit_factor)}>
-            {stats.profit_factor ? `n = ${stats.n}` : "No losses to divide by"}
+            {stats.profit_factor ? `n = ${whole(stats.n)}` : "No losses to divide by"}
           </Figure>
           <Figure name="Deepest drawdown" value={formatMoney(-stats.max_drawdown_micros, { decimals: 0 })} loss={stats.max_drawdown_micros > 0}>
             {formatPercent(-stats.max_drawdown_pct / 100)} from the peak
           </Figure>
           <Figure name="Average win" value={formatMoney(stats.avg_win_micros, { decimals: 0, plus: true })}>
-            n = {stats.wins}
+            n = {whole(stats.wins)}
           </Figure>
           <Figure name="Average loss" value={formatMoney(stats.avg_loss_micros, { decimals: 0 })} loss={stats.losses > 0}>
-            n = {stats.losses}
+            n = {whole(stats.losses)}
           </Figure>
           <Figure name="Losses in a row" value={String(stats.max_consecutive_losses)}>
             Trades last {formatDuration(stats.avg_hold_ms)}

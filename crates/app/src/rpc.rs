@@ -238,8 +238,18 @@ pub fn respond(app: &mut App, ctx: &Ctx, request: &str) -> String {
         .and_then(|r| call(app, ctx, &r.method, r.params.map_or("{}", |p| p.get())));
     match result {
         Ok(json) => format!("{{\"ok\":true,\"result\":{json}}}"),
-        Err(e) => format!("{{\"ok\":false,\"error\":{}}}", serde_json::to_string(&e).unwrap_or_default()),
+        Err(e) => format!("{{\"ok\":false,\"error\":{}}}", serde_json::to_string(&shortened(e)).unwrap_or_default()),
     }
+}
+
+/// A refusal repeats the value it refused, which can be a megabyte long. Both ends are enough to recognise it.
+fn shortened(mut e: ApiError) -> ApiError {
+    let at = |n: usize| e.message.char_indices().nth(n).map(|(i, _)| i);
+    let end = e.message.char_indices().nth_back(199).map(|(i, _)| i);
+    if let (Some(start), Some(end), Some(_)) = (at(400), end, at(1_000)) {
+        e.message = format!("{} ... {}", &e.message[..start], &e.message[end..]);
+    }
+    e
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ const quiet = (text: string) => <span className={s.dim}>{text}</span>;
 const NAME: Column<WatchRow> = {
   key: "name",
   header: "Market",
-  width: 160,
+  width: 148,
   cell: (r) => (
     <span className={s.market} title={r.name}>
       <strong>{r.instrument_id}</strong>
@@ -42,7 +42,8 @@ const LINE: Column<WatchRow> = {
 const WAVE: Column<WatchRow> = {
   key: "wave",
   header: "Wave",
-  width: 300,
+  // The rail, and beside it the longest state with its direction: "Continuation pending, Down".
+  width: 312,
   cell: (r) => (
     <div className={s.wave}>
       <WaveRail size="compact" label={`Wave state of ${r.instrument_id}`} state={r.state} direction={r.direction ?? null} />

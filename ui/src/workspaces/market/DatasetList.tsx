@@ -9,7 +9,7 @@ import { Verdict } from "./Verdict";
 import { count, period } from "./words";
 
 /** Every stored market. Up and down move through the list. */
-export function DatasetList({ query, selected, zone, onSelect, onImport }: { query: Query<DatasetMeta[]>; selected?: string; zone: string; onSelect: (id: string) => void; onImport: () => void }) {
+export function DatasetList({ query, selected, zone, onSelect, onImport }: { query: Query<DatasetMeta[]>; selected?: string; zone: string; onSelect: (id: string) => void; onImport?: () => void }) {
   const list = useRef<HTMLUListElement>(null);
   const onKeyDown = (e: KeyboardEvent) => {
     const rows = [...(list.current?.querySelectorAll("button") ?? [])];
@@ -28,7 +28,7 @@ export function DatasetList({ query, selected, zone, onSelect, onImport }: { que
         failed: "The stored markets could not be read",
         lines: 8,
         isEmpty: (d) => d.length === 0,
-        empty: { title: "Nothing stored yet", reason: "Imported price files and generated markets are kept here, each with its source and quality.", action: <Button onClick={onImport}>Import a price file</Button> },
+        empty: { title: "Nothing stored yet", reason: "Imported price files and generated markets are kept here, each with its source and quality.", action: onImport && <Button onClick={onImport}>Import a price file</Button> },
       })}
     >
       <ul ref={list} className={s.sets} onKeyDown={onKeyDown}>

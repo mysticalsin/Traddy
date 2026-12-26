@@ -23,6 +23,11 @@
   flex: 1;
   min-height: 150px;
 }
+.none {
+  height: 100%;
+  overflow: auto;
+  padding: 0 var(--sp-4);
+}
 .rowActs {
   display: flex;
   justify-content: flex-end;

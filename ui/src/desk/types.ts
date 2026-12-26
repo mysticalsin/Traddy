@@ -40,6 +40,8 @@ export interface Desk {
   seek: (to: number) => void;
   stopOn: StopOn;
   setStopOn: (s: StopOn) => void;
+  /** The zone times are shown in. */
+  zone: string;
   /** Bar length of the stored data, once known. */
   baseTf: Tf | undefined;
   /** Finished and halted sessions can be read, not traded. */

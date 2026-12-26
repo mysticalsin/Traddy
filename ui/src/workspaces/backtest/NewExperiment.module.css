@@ -233,6 +233,7 @@
 }
 @container workspace (max-width: 760px) {
   .layout {
+    align-content: start;
     grid-template-columns: minmax(0, 1fr);
   }
   .sticky {

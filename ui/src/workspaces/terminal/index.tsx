@@ -1,8 +1,8 @@
 import { CaretDown } from "@phosphor-icons/react/CaretDown";
 import { useEffect, useMemo, useState } from "react";
-import { useAction, useQuery } from "@/api";
+import { type SessionKind, useAction, useQuery } from "@/api";
 import { SessionForm, Transport, useDesk } from "@/desk";
-import { Button, ConfirmDialog, ErrorState, errorText, Menu, Panel, Panels, ProvenanceTag, Select, SkeletonLines, Tag, Workspace } from "@/kit";
+import { Button, ConfirmDialog, ErrorState, errorText, Menu, Panel, Panels, ProvenanceTag, Segmented, Select, SkeletonLines, Tag, Workspace } from "@/kit";
 import { openWith, useHandoff } from "@/lib/handoff";
 import { isHidden } from "@/lib/session";
 import { useCommands } from "@/shell/commands";
@@ -18,6 +18,7 @@ export default function Terminal() {
   const [openId, setOpenId] = useState<string>();
   const [starting, setStarting] = useState(false);
   const [finishing, setFinish] = useState(false);
+  const [kind, setKind] = useState<SessionKind>("replay");
   const [wanted, setWanted] = useState<string>();
 
   // The active session is taken over once. After that this screen keeps what the trader opened, also when it ends.
@@ -66,7 +67,8 @@ export default function Terminal() {
     return list.map((m) => ({ value: m.id, label: `${m.name || "Unnamed session"}${word[m.status]}` }));
   }, [sessions.data]);
 
-  const actions = (
+  // A running clock changes neither the controls nor the title, so neither is drawn again for it.
+  const actions = useMemo(() => (
     <>
       {list.length > 0 && !starting && (
         <span className={s.pick}>
@@ -94,14 +96,43 @@ export default function Terminal() {
         />
       ) : null}
     </>
+  ), [sessions.data, openId, starting, canFinish, active, options]);
+
+  const meta = view?.meta;
+  const what = useMemo(
+    () =>
+        view && (
+          <span className={s.what}>
+            <b>{isHidden(view.meta) ? "Hidden market" : view.instrument.symbol}</b>
+            {!isHidden(view.meta) && <span className={s.long}>{view.instrument.name}</span>}
+            <ProvenanceTag kind={view.meta.provenance} />
+            <Tag>{view.meta.kind === "live" ? "Live file session" : "Replay, future hidden"}</Tag>
+            {view.meta.status !== "active" && <Tag tone={view.meta.status === "halted" ? "danger" : "strong"}>{view.meta.status === "halted" ? "Halted, read only" : "Finished, read only"}</Tag>}
+          </span>
+        ),
+    [view?.instrument, meta?.config, meta?.provenance, meta?.kind, meta?.status],
   );
 
   if (starting || (!openId && status.data && !active)) {
     return (
       <Workspace title="Terminal" subtitle={list.length > 0 ? "Start a session, or open one you have" : "Start your first paper session"} actions={actions}>
         <Panels columns="minmax(0, 1.6fr) minmax(0, 1fr)">
-          <Panel title="New session">
-            <SessionForm kind="replay" onCreated={open} />
+          <Panel
+            title="New session"
+            actions={
+              <Segmented<SessionKind>
+                label="What the session runs on"
+                size="sm"
+                value={kind}
+                onChange={setKind}
+                options={[
+                  { value: "replay", label: "Stored data" },
+                  { value: "live", label: "Live file" },
+                ]}
+              />
+            }
+          >
+            <SessionForm key={kind} kind={kind} onCreated={open} />
           </Panel>
           <Panel title="Your sessions" count={list.length || undefined} flush>
             <Sessions query={sessions} onOpen={open} />
@@ -126,17 +157,7 @@ export default function Terminal() {
   return (
     <Workspace
       title="Terminal"
-      subtitle={
-        view && (
-          <span className={s.what}>
-            <b>{isHidden(view.meta) ? "Hidden market" : view.instrument.symbol}</b>
-            {!isHidden(view.meta) && <span className={s.long}>{view.instrument.name}</span>}
-            <ProvenanceTag kind={view.meta.provenance} />
-            <Tag>{view.meta.kind === "live" ? "Live file session" : "Replay, future hidden"}</Tag>
-            {view.meta.status !== "active" && <Tag tone={view.meta.status === "halted" ? "danger" : "strong"}>{view.meta.status === "halted" ? "Halted, read only" : "Finished, read only"}</Tag>}
-          </span>
-        )
-      }
+      subtitle={what}
       actions={actions}
       toolbar={<Transport desk={desk} />}
     >

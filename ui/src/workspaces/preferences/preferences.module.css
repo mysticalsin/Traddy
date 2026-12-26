@@ -431,6 +431,11 @@
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
+.inline {
+  font-family: var(--font-code);
+  font-size: 0.92em;
+  white-space: nowrap;
+}
 .tools {
   display: grid;
 }
@@ -561,6 +566,14 @@
   }
   .list {
     display: none;
+  }
+}
+@container workspace (max-width: 900px) {
+  .audit {
+    grid-template-columns: minmax(0, 1fr) 296px;
+  }
+  .auditFilter {
+    grid-template-columns: 124px 150px;
   }
 }
 @container workspace (max-width: 760px) {

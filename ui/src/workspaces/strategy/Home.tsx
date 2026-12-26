@@ -18,12 +18,12 @@ interface Row {
   now: number;
 }
 const COLUMNS: Column<Row>[] = [
-  { key: "name", header: "Strategy", width: 220, grow: 3, value: (r) => r.spec.name, cell: (r) => <span className={s.name}>{r.spec.name}</span> },
-  { key: "status", header: "Status", width: 150, grow: 0, value: (r) => r.spec.status, cell: (r) => <span className={s.status}><Tag tone={r.spec.status === "champion" ? "strong" : undefined}>{STATUS[r.spec.status].word}</Tag>{r.edited && <span className={s.quiet}>Edited</span>}</span> },
-  { key: "version", header: "Version", numeric: true, width: 74, value: (r) => r.spec.version, cell: (r) => r.spec.version },
-  { key: "tf", header: "Bars", width: 74, grow: 0, value: (r) => r.spec.base_tf, cell: (r) => TF_LABEL[r.spec.base_tf] },
-  { key: "tested", header: "Tested", width: 132, grow: 1, value: (r) => r.tests?.length ?? null, cell: (r) => (r.tests === null ? "–" : r.tests.length === 0 ? <span className={s.quiet}>Not yet</span> : r.tests.length === 1 ? "1 experiment" : `${r.tests.length} experiments`) },
-  { key: "changed", header: "Last change", width: 112, grow: 0, value: (r) => r.spec.updated_at, cell: (r) => formatRelative(r.spec.updated_at, Math.max(r.now, r.spec.updated_at)) },
+  { key: "name", header: "Strategy", width: 180, grow: 3, value: (r) => r.spec.name, cell: (r) => <span className={s.name}>{r.spec.name}</span> },
+  { key: "status", header: "Status", width: 118, grow: 0, value: (r) => r.spec.status, cell: (r) => <span className={s.status}><Tag tone={r.spec.status === "champion" ? "strong" : undefined}>{STATUS[r.spec.status].word}</Tag>{r.edited && <span className={s.quiet}>Edited</span>}</span> },
+  { key: "version", header: "Version", numeric: true, width: 80, value: (r) => r.spec.version, cell: (r) => r.spec.version },
+  { key: "tf", header: "Bars", width: 62, grow: 0, value: (r) => r.spec.base_tf, cell: (r) => TF_LABEL[r.spec.base_tf] },
+  { key: "tested", header: "Tested", width: 98, grow: 1, value: (r) => r.tests?.length ?? null, cell: (r) => (r.tests === null ? "–" : r.tests.length === 0 ? <span className={s.quiet}>Not yet</span> : r.tests.length === 1 ? "1 experiment" : `${r.tests.length} experiments`) },
+  { key: "changed", header: "Last change", width: 106, grow: 0, value: (r) => r.spec.updated_at, cell: (r) => formatRelative(r.spec.updated_at, Math.max(r.now, r.spec.updated_at)) },
 ];
 
 /** Every strategy, and four ways to begin one. */

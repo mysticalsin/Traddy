@@ -29,6 +29,8 @@
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.012em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .subtitle {
   color: var(--ink-2);

@@ -4,15 +4,15 @@ import { type BarColumns, PriceChart } from "@/charts";
 import { Button, type Column, DataTable, KeyValue, Panel, panelState, Stat } from "@/kit";
 import { formatDateTime, formatQuantity } from "@/lib/format";
 import { useDisplayZone } from "@/shell/status";
-import { collectFrames, formatMicros, type Frames, lateFrames, refreshNote, summarise } from "./frames";
+import { collectFrames, formatMicros, type Frames, lateFrames, refreshNote, refreshRate, summarise } from "./frames";
 import { Lead, why } from "./parts";
 import s from "./preferences.module.css";
 import { grower, testPattern } from "./testBars";
 
 const STAGES: Record<string, [string, string]> = {
-  features: ["Features", "Indicators, swings and levels"],
+  features: ["Features", "Swings and levels"],
   wave: ["Wave", "Where the wave stands"],
-  evidence: ["Evidence", "What speaks for and against"],
+  evidence: ["Evidence", "For and against"],
   review: ["Review", "The eight reviewers"],
   risk: ["Risk", "Every limit, checked"],
   execution: ["Execution", "Simulated orders and fills"],
@@ -50,7 +50,9 @@ interface Measured {
   tripMs: number;
   still: Frames;
   moving: Frames;
-  late: number;
+  /** Refreshes a second of the display, when it could be read. */
+  hz: number | null;
+  late: number | null;
 }
 
 /** The last measurement of this visit. It is not stored, because it describes this moment only. */
@@ -121,7 +123,8 @@ export function Performance() {
       const gaps = await collectFrames(3000, chart.current?.start());
       const moving = summarise(gaps);
       if (!still || !moving) throw new Error("The browser drew too few frames to measure. Close other heavy pages and try again.");
-      last = { at: Date.now(), ...engine, still, moving, late: lateFrames(gaps, still.refresh) };
+      const hz = refreshRate(still, moving);
+      last = { at: Date.now(), ...engine, still, moving, hz, late: hz && lateFrames(gaps, 1000 / hz) };
       setResult(last);
       latency.refetch();
     } catch (e) {
@@ -132,7 +135,6 @@ export function Performance() {
   };
 
   const engineMs = result ? (result.bench.elapsed_ms ?? result.tripMs) : 0;
-  const hz = result ? 1000 / result.still.refresh : 0;
 
   return (
     <>
@@ -141,14 +143,14 @@ export function Performance() {
         word={result ? `${formatMicros((engineMs * 1000) / result.bench.bars)} per bar` : "Not measured yet"}
         reason={
           result
-            ? `What the engine needed for one bar on this computer, over ${formatQuantity(result.bench.bars)} made-up bars. ${refreshNote(hz)}`
+            ? `What the engine needed for one bar on this computer, over ${formatQuantity(result.bench.bars)} made-up bars. ${refreshNote(result.hz)}`
             : "Measuring shows how fast this computer runs the engine and how smoothly this display draws a moving chart. No number appears here that was not measured."
         }
       >
         <Button variant="primary" busy={step !== null} onClick={() => void measure()}>
           {step ? STEP_WORDS[step] : result ? "Measure again" : "Measure this computer"}
         </Button>
-        <span className={s.quiet}>Takes about six seconds and draws a moving chart.</span>
+        <span className={s.quiet}>About six seconds, longer on a busy computer.</span>
       </Lead>
       <p className="visually-hidden" role="status">
         {step ? STEP_WORDS[step] : result ? "Measurement finished" : ""}
@@ -197,15 +199,15 @@ export function Performance() {
               <>
                 <div className={s.stats}>
                   <Stat label="Engine, bars a second" value={formatQuantity(Math.round((result.bench.bars / engineMs) * 1000))} note={`${formatQuantity(result.bench.bars)} bars in ${formatQuantity(engineMs, 1)} ms`} />
-                  <Stat label="Moving chart, frames a second" value={formatQuantity(result.moving.rate, 1)} note={refreshNote(hz)} />
+                  <Stat label="Moving chart, frames a second" value={formatQuantity(result.moving.rate, 1)} note={`${result.late === null ? "" : `${formatQuantity(result.late)} of `}${formatQuantity(result.moving.count)} frames${result.late === null ? "" : " came late,"} in ${result.moving.seconds.toFixed(1)} s`} />
                 </div>
                 <KeyValue
                   items={[
                     { label: "Workload", value: result.bench.label },
                     { label: "Timed by", value: result.bench.elapsed_ms != null ? `the engine's own clock; ${formatQuantity(result.tripMs, 1)} ms seen from this page` : "this page, including the way to the engine" },
-                    { label: "Display, page at rest", value: `${formatQuantity(result.still.rate, 1)} frames a second, n = ${formatQuantity(result.still.count)}` },
+                    { label: "Display", value: result.hz === null ? "Could not be read" : `${formatQuantity(Math.round(result.hz))} refreshes a second` },
+                    { label: "Page at rest", value: `${formatQuantity(result.still.rate, 1)} frames a second, n = ${formatQuantity(result.still.count)}` },
                     { label: "Time between frames, chart moving", value: `${result.moving.typical.toFixed(1)} ms typical, ${result.moving.slow.toFixed(1)} ms at p95, ${result.moving.longest.toFixed(1)} ms longest` },
-                    { label: "Late frames", value: `${formatQuantity(result.late)} of ${formatQuantity(result.moving.count)} in ${result.moving.seconds.toFixed(1)} s` },
                   ]}
                 />
               </>

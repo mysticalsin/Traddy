@@ -41,7 +41,7 @@ export function HeadroomScale({ status: st }: { status: AccountStatus }) {
   };
   const spoken = [
     `The account stands at ${money(now)}.`,
-    today !== null ? `Today ends at ${money(today)}.` : "The daily floor is unknown.",
+    today !== null ? `Today ends at ${money(today)}.` : st.policy.daily_loss_micros === 0 ? "There is no daily limit." : "The daily floor is unknown.",
     floor !== null ? `The account ends at ${money(floor)}.` : "The overall floor is unknown.",
     goal !== null ? `The target is ${money(goal)}.` : "",
   ].join(" ");

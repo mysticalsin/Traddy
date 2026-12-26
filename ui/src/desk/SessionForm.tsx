@@ -90,16 +90,18 @@ function Form({
   const [datasetId, setDatasetId] = useState(datasets.some((d) => d.id === first) ? first! : datasets[0]!.id);
   const [name, setName] = useState("");
   const [startAt, setStartAt] = useState<number | null>(null);
+  const [endAt, setEndAt] = useState<number | null>(null);
   const [c, setConfig] = useState(defaults);
   const set = (part: Partial<SessionConfig>) => setConfig({ ...c, ...part });
   const broker = (part: Partial<SessionConfig["broker"]>) => set({ broker: { ...c.broker, ...part } });
   const data = datasets.find((d) => d.id === datasetId) ?? datasets[0]!;
   const outside = startAt !== null && (startAt < data.from || startAt >= data.to);
+  const endsWrong = endAt !== null && (endAt <= (startAt ?? data.from) || endAt > data.to);
   const balance = c.starting_balance_micros / 1e6;
 
   const start = async () => {
-    if (outside) return;
-    const view = await create.run({ name: name.trim() || null, kind, dataset_id: data.id, start_at: startAt, end_at: null, config: { ...c, companions: c.companions.filter((x) => x !== data.id) } });
+    if (outside || endsWrong) return;
+    const view = await create.run({ name: name.trim() || null, kind, dataset_id: data.id, start_at: startAt, end_at: kind === "replay" ? endAt : null, config: { ...c, blind: kind === "replay" && c.blind, companions: c.companions.filter((x) => x !== data.id) } });
     if (view) onCreated(view.meta.id);
   };
 
@@ -114,7 +116,7 @@ function Form({
     >
       <div className={s.grid}>
         <Field label="Market" hint={<span className={s.source}><ProvenanceTag kind={data.provenance} /> {TF_SHORT[data.base_tf]} bars, {formatDate(data.from, zone)} to {formatDate(data.to, zone)}</span>}>
-          <Select value={data.id} onChange={(v) => { setDatasetId(v); setStartAt(null); }} options={datasets.map((d) => ({ value: d.id, label: d.name }))} />
+          <Select value={data.id} onChange={(v) => { setDatasetId(v); setStartAt(null); setEndAt(null); }} options={datasets.map((d) => ({ value: d.id, label: d.name }))} />
         </Field>
         <Field label="Name" optional hint="Named after the market and the date when empty.">
           <TextInput value={name} onChange={setName} maxLength={80} />
@@ -122,6 +124,11 @@ function Form({
         {kind === "replay" && (
           <Field label="Start the clock at" optional error={outside ? `Pick a time between ${formatDate(data.from, zone)} and ${formatDate(data.to, zone)}.` : null} hint="Empty starts where enough history lies behind it.">
             <DateTimeInput value={startAt} onChange={setStartAt} zone={zone} min={data.from} max={data.to} />
+          </Field>
+        )}
+        {kind === "replay" && (
+          <Field label="End at" optional error={endsWrong ? `Pick a time after the start and before ${formatDate(data.to, zone)}.` : null} hint="Empty runs to the end of the data.">
+            <DateTimeInput value={endAt} onChange={setEndAt} zone={zone} min={data.from} max={data.to} />
           </Field>
         )}
         <Field label="Proposals from" hint="What may suggest a paper trade.">
@@ -147,7 +154,7 @@ function Form({
       </div>
 
       <div className={s.switches}>
-        <Switch label="Approve proposals without asking" hint="Paper only. The risk checks still apply." checked={c.auto_paper} onChange={(auto_paper) => set({ auto_paper })} />
+        <Switch label="Approve proposals without asking" hint="Paper only. The risk checks still apply, and one that a reviewer vetoes still waits for you." checked={c.auto_paper} onChange={(auto_paper) => set({ auto_paper })} />
         {kind === "replay" && <Switch label="Blind" hint="Hides the market, the dates and how much is left." checked={c.blind} onChange={(blind) => set({ blind })} />}
       </div>
 
@@ -191,7 +198,7 @@ function Form({
         </p>
       )}
       <div>
-        <Button type="submit" variant="primary" size="lg" busy={create.busy} disabled={outside}>
+        <Button type="submit" variant="primary" size="lg" busy={create.busy} disabled={outside || endsWrong}>
           {kind === "live" ? "Follow the live file" : "Start the replay"}
         </Button>
       </div>

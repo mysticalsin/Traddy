@@ -17,7 +17,7 @@ const envelope = <M extends Method>(method: M, params: RpcMap[M]["params"]) => J
 type Answer<M extends Method> = { ok: true; result: RpcMap[M]["result"] } | { ok: false; error: ApiError };
 const quiet = () => vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: 300_000 });
 afterEach(() => vi.restoreAllMocks());
 
 /** The smallest module with the engine's exports, where every call aborts. */
@@ -181,6 +181,27 @@ function firstDifference(a: string, b: string): string | null {
 
 type Ask = <M extends Method>(method: M, params: RpcMap[M]["params"]) => RpcMap[M]["result"];
 
+/** One session from its start to its end, with everything that can trade switched on and one step back in the middle. */
+function wholeSession(ask: Ask, dataset: string, companion: string): void {
+  const { instrument_id } = ask("data.quality", { id: dataset }) && (ask("data.list", {}).find((d) => d.id === dataset) ?? { instrument_id: "" });
+  const limits = { max_position_qty: 50, max_trade_loss_micros: 5e9, max_daily_loss_micros: 5e10, max_drawdown_micros: 9e10, max_leverage: 50, max_open_positions: 5 };
+  ask("settings.set", { limits: { ...limits, max_trades_per_day: 50, max_spread_ticks: 200, max_slippage_ticks: 50, max_quote_age_ms: 180_000, news_blackout_min: 5, allowed_instruments: [instrument_id], updated_at: null } });
+  for (const c of ask("library.cards", {})) ask("library.decide", { id: c.id, approve: true, note: "Checked for this comparison." });
+  const config = { ...ask("settings.get", {}).default_config, auto_paper: true, companions: [companion] };
+  let view = ask("session.create", { kind: "replay", dataset_id: dataset, config });
+  const { id, start_at, bars_total } = view.meta;
+  const step = () => (view = ask("session.step", { id, bars: 5_000 }));
+  step();
+  step();
+  ask("session.seek", { id, to: start_at + 2 * 86_400_000 });
+  do step();
+  while (view.meta.bars_done < (bars_total ?? 0));
+  if (view.trades.length < 3) throw new Error("The session hardly traded, so it compares little.");
+  if (!ask("session.prove", { id }).equal) throw new Error("A second run of the session gave another state.");
+  ask("session.finish", { id });
+  ask("journal.list", {});
+}
+
 /** Touches every engine: generated markets, signals, a replay, an experiment, and a backup of everything they stored. */
 function workday(ask: Ask): void {
   const { datasets } = ask("system.load_sample", {});
@@ -198,6 +219,7 @@ function workday(ask: Ask): void {
   const { id } = session.meta;
   for (let i = 0; i < 5; i++) ask("session.step", { id, bars: 60 });
   ask("session.prove", { id });
+  wholeSession(ask, data.id, datasets[1]?.id ?? "");
   // Statistics print all their digits, so they show a difference that prices, rounded to ticks, would hide.
   let experiment = ask("research.create", {
     name: "Parity",

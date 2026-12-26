@@ -97,6 +97,7 @@ impl Host {
         let answer = |r: ApiResult<String>| r.unwrap_or_else(|e| envelope(&Err(e)));
         match method {
             "swarm.ask" => envelope(&self.ask(params)),
+            "research.reproduce" => envelope(&self.reproduce(params)),
             "system.bench" => {
                 let start = Instant::now();
                 let r = self.with(Actor::Person, method, |app, ctx| rpc::call(app, ctx, method, params));
@@ -111,6 +112,18 @@ impl Host {
                 answer(self.with(Actor::Person, doing, |app, ctx| Ok(rpc::respond(app, ctx, body))))
             }
         }
+    }
+
+    /// Runs an experiment a second time. A large one takes a minute, and the kill switch must not wait for it.
+    fn reproduce(&self, params: &str) -> ApiResult<Value> {
+        const DOING: &str = "research.reproduce";
+        let p: traddy_app::params::IdParams =
+            serde_json::from_str(params).map_err(|e| ApiError::invalid(format!("The request for \"{DOING}\" is not in the expected form: {e}.")))?;
+        let (mut second, now) = self.with(Actor::Person, DOING, |app, ctx| Ok((app.reproduce_start(&p)?, ctx.now)))?;
+        catch_unwind(AssertUnwindSafe(|| second.run(now)))
+            .unwrap_or_else(|_| Err(ApiError::internal("Something went wrong while the experiment was run again. Nothing was saved.")))?;
+        let e = self.with(Actor::Person, DOING, |app, ctx| app.reproduce_finish(ctx, second))?;
+        to_value(&e)
     }
 
     /// Asks a command-line model. It may think for a minute, so the application is not held while it does.

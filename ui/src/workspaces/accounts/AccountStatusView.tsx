@@ -168,7 +168,13 @@ export function AccountStatusView({
         ) : (
           <>
             <div className={s.rooms}>
-              <Room room={st.daily} when="today" missing="No daily loss limit is on file, so today has no safe amount." onRules={onRules} />
+              {p.daily_loss_micros === 0 ? (
+                <div className={s.room}>
+                  <StatusWord word="No daily limit" reason="The recorded rules have none. The overall limit still ends the account." />
+                </div>
+              ) : (
+                <Room room={st.daily} when="today" missing="No daily loss limit is on file, so today has no safe amount." onRules={onRules} />
+              )}
               <Room room={st.total} when="before the account ends" missing="The overall loss limit or the kind of drawdown is not on file." onRules={onRules} />
             </div>
             <HeadroomScale status={st} />

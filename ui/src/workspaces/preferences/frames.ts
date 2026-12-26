@@ -33,7 +33,11 @@ export function summarise(gaps: readonly number[]): Frames | null {
 /** Frames that came more than half a refresh late. */
 export const lateFrames = (gaps: readonly number[], refreshMs: number) => gaps.filter((g) => g > refreshMs * 1.5).length;
 
-/** Collects the gaps between frames for a while, calling `draw` in each one. Fails when the page is hidden, because
+/** Fewer gaps than this say little about a p95. */
+const ENOUGH = 30;
+
+/** Collects the gaps between frames for `ms`, calling `draw` in each one. A busy computer draws few frames, so it goes
+ *  on for up to four times as long until there are enough. Fails when the page is hidden, because
  *  browsers stop drawing then and the numbers would be meaningless. */
 export function collectFrames(ms: number, draw?: () => void): Promise<number[]> {
   return new Promise((resolve, reject) => {
@@ -45,7 +49,7 @@ export function collectFrames(ms: number, draw?: () => void): Promise<number[]> 
       if (last) gaps.push(now - last);
       else first = now;
       last = now;
-      if (now - first >= ms) return resolve(gaps);
+      if (now - first >= ms && (gaps.length >= ENOUGH || now - first >= ms * 4)) return resolve(gaps);
       draw?.();
       requestAnimationFrame(step);
     };
@@ -55,8 +59,16 @@ export function collectFrames(ms: number, draw?: () => void): Promise<number[]> 
   });
 }
 
+/** Refreshes a second, from the shortest step seen in any of the runs. Null when even that is slower than displays go:
+ *  then the computer skipped frames all the time and the display's own rate stayed hidden. */
+export function refreshRate(...runs: readonly Frames[]): number | null {
+  const hz = 1000 / Math.min(...runs.map((r) => r.refresh));
+  return hz >= 23 ? hz : null;
+}
+
 /** What the display allows, in words. */
-export function refreshNote(hz: number): string {
+export function refreshNote(hz: number | null): string {
+  if (hz === null) return "The computer was too busy to read how often this display refreshes.";
   const n = Math.round(hz);
   return n >= 235 ? `This display refreshes ${formatQuantity(n)} times a second.` : `This display refreshes ${formatQuantity(n)} times a second, so 240 cannot be shown here.`;
 }

@@ -5,7 +5,7 @@ import type { Instrument } from "@/api/types/Instrument";
 import type { Tf } from "@/api/types/Tf";
 import type { Trade } from "@/api/types/Trade";
 import { importProfile, type Overlays, PriceChart } from "@/charts";
-import { Button, EmptyState, ErrorState, errorText, ProvenanceTag, Select, SkeletonLines } from "@/kit";
+import { Button, ErrorState, errorText, ProvenanceTag, Select, SkeletonLines } from "@/kit";
 import { formatDate, formatR } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
 import { useJournal } from "../shared";
@@ -15,7 +15,7 @@ const MINUTES: Record<Tf, number> = { M1: 1, M5: 5, M15: 15, M30: 30, H1: 60, H4
 const NAMES: Record<Tf, string> = { M1: "1 minute", M5: "5 minutes", M15: "15 minutes", M30: "30 minutes", H1: "1 hour", H4: "4 hours", D1: "1 day" };
 const TFS = Object.keys(MINUTES) as Tf[];
 
-const HIDDEN = "Prices are missing here. A replay that still runs on this data hides everything after its clock.";
+const HIDDEN = "A replay that still runs on this data hides every price after its clock.";
 
 /** The data the trade was made on, or else real prices of the same market that cover it. Generated prices never stand in. */
 function dataFor(t: Trade, sets: DatasetMeta[]): DatasetMeta | null {
@@ -89,6 +89,19 @@ export function TradeChart({ trade: t, instrument }: { trade: Trade; instrument:
     );
   const last = bars.data?.t[bars.data.t.length - 1];
   const cutShort = data !== null && bars.data !== undefined && data.to >= t.exit_at && (last ?? 0) + step < t.exit_at;
+  if (bars.data?.t.length === 0)
+    return (
+      <div className={s.noChart}>
+        <p>
+          <b>No chart.</b> {cutShort ? HIDDEN : `${data?.name ?? "The data"} has a gap at the time of this trade.`}
+        </p>
+        {cutShort && (
+          <Button size="sm" onClick={() => openWith("replay", { tab: "sessions" })}>
+            Show replays
+          </Button>
+        )}
+      </div>
+    );
   return (
     <div className={s.chart}>
       <div className={s.chartHead}>
@@ -102,9 +115,7 @@ export function TradeChart({ trade: t, instrument }: { trade: Trade; instrument:
         <Select label="Bar length" value={tf} onChange={setChosen} options={options.map((o) => ({ value: o, label: NAMES[o] }))} />
       </div>
       <div className={s.chartBox}>
-        {bars.data && bars.data.t.length === 0 ? (
-          <EmptyState title="No bars around this trade" reason={cutShort ? HIDDEN : `${data?.name ?? "The data"} has a gap at that time.`} />
-        ) : bars.data ? (
+        {bars.data ? (
           <PriceChart
             key={tf}
             fill

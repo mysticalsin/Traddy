@@ -399,6 +399,7 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
         }
       }
     }
+    const words: { text: string; x: number; y: number; color: string; align: CanvasTextAlign }[] = [];
     for (const t of this.state.overlays.trades ?? []) {
       if (t.time < f.from || t.time > f.to) continue;
       const y = f.y(t.price);
@@ -423,11 +424,21 @@ export class OverlayPrimitive implements ISeriesPrimitive<Time> {
       ctx.strokeStyle = ink;
       ctx.stroke();
       if (f.sp < 1.5) continue;
-      if (t.type === "entry") this.label(f, t.side === "long" ? "Long" : "Short", x, y + (t.side === "long" ? 17 : -17), ink, "center");
+      if (t.type === "entry") words.push({ text: t.side === "long" ? "Long" : "Short", x, y: y + (t.side === "long" ? 17 : -17), color: ink, align: "center" });
       else if (t.result) {
         const flip = x + 16 + ctx.measureText(t.result).width > f.right;
-        this.label(f, t.result, x + (flip ? -11 : 11), y, /^[-\u2212]/.test(t.result) ? danger : ink, flip ? "right" : "left");
+        // Results come first: when there is no room for both, the triangle still says which way a trade went.
+        words.unshift({ text: t.result, x: x + (flip ? -11 : 11), y, color: /^[-\u2212]/.test(t.result) ? danger : ink, align: flip ? "right" : "left" });
       }
+    }
+    const taken: number[][] = [];
+    for (const w of words) {
+      const tw = ctx.measureText(w.text).width;
+      const left = w.align === "left" ? w.x : w.align === "right" ? w.x - tw : w.x - tw / 2;
+      // Words that would touch another are left out. The mark stays, and the table has every trade.
+      if (taken.some(([x0, x1, y]) => left < x1! + 4 && left + tw > x0! - 4 && Math.abs(w.y - y!) < 14)) continue;
+      taken.push([left, left + tw, w.y]);
+      this.label(f, w.text, w.x, w.y, w.color, w.align);
     }
   }
 

@@ -64,7 +64,8 @@ export function PackDialog({ open, onClose, onSources, onDocuments }: { open: bo
     setOver(false);
     // Entries have to be taken before the first await, or the browser empties the list.
     const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry()).filter((x) => x !== null);
-    const out: Chosen[] = [];
+    // Some programs hand over files without an entry. Those are plain files, never folders.
+    const out: Chosen[] = entries.length > 0 ? [] : [...e.dataTransfer.files].map((file) => ({ file, path: file.name }));
     try {
       for (const x of entries) await walkEntry(x, out);
       take(out);
@@ -92,7 +93,7 @@ export function PackDialog({ open, onClose, onSources, onDocuments }: { open: bo
         ["Sources listed", result.sources],
         ["Documents imported", result.documents],
         ["News ideas to test", result.hypotheses],
-        ["Firm pages", result.policies],
+        ["Firm notes updated", result.policies],
       ]
     : [];
 

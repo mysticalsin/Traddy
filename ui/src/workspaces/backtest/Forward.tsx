@@ -46,7 +46,7 @@ export function Forward({ instruments }: { instruments: readonly Instrument[] })
       { key: "price", header: "Price", numeric: true, width: 76, cell: (a) => price(a, a.price), value: (a) => a.price },
       { key: "fill", header: "Fill", numeric: true, width: 76, cell: (a) => price(a, a.hypothetical_fill), value: (a) => a.hypothetical_fill ?? null },
       { key: "late", header: "Delay", numeric: true, width: 68, cell: (a) => (known(a) ? formatDuration(a.latency_ms) : MISSING), value: (a) => a.latency_ms },
-      { key: "why", header: "Why", width: 140, grow: 2, cell: (a) => a.reason },
+      { key: "why", header: "Why", width: 128, grow: 2, cell: (a) => a.reason },
     ];
   }, [zone, instruments, strategies.data]);
 

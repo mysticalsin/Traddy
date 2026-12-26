@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { type AuditEvent, rpc, RpcError, useAction, useQuery } from "@/api";
 import { Button, CodeBlock, type Column, DataTable, EmptyState, KeyValue, Panel, panelState, SearchInput, Select } from "@/kit";
-import { formatDateTime, formatQuantity } from "@/lib/format";
+import { formatDate, formatDateTime, formatQuantity, formatTime } from "@/lib/format";
 import { useMedia } from "@/lib/hooks";
 import { useDisplayZone } from "@/shell/status";
 import { Failure, Lead, why } from "./parts";
@@ -19,9 +19,12 @@ const columns = (zone: string): Column<AuditEvent>[] => [
   { key: "summary", header: "What happened", width: 260, grow: 1, cell: (e) => e.summary },
   { key: "actor", header: "By", width: 64, grow: 0, cell: (e) => WHO[e.actor] },
 ];
-/** On a phone only what happened and when. The detail has the rest. */
-const NARROW = ["seq", "summary", "at"];
-const narrowColumns = (zone: string) => NARROW.flatMap((key) => columns(zone).filter((c) => c.key === key)).map((c) => (c.key === "seq" ? { ...c, width: 52 } : c));
+/** Without room for five columns, only what happened and when. The detail has the rest. */
+const narrowColumns = (zone: string): Column<AuditEvent>[] => [
+  { key: "seq", header: "No.", numeric: true, width: 48, cell: (e) => formatQuantity(e.seq) },
+  { key: "summary", header: "What happened", width: 180, grow: 1, cell: (e) => e.summary },
+  { key: "at", header: "Time", width: 132, grow: 0, cell: (e) => <span className="num">{`${formatDate(e.at, zone)} ${formatTime(e.at, zone)}`}</span> },
+];
 
 /** Entries of one filter, newest first. Pages are kept by number, so entries that arrive meanwhile leave no gap. */
 function useEntries(kind: string | null, text: string) {
@@ -95,7 +98,7 @@ export function Audit({ startKind = "all" }: { startKind?: string }) {
   const verify = useAction("system.verify_audit", { quiet: true });
   const [check, setCheck] = useState<{ ok: boolean; message: string; at: number; broken: number | null }>();
   const [file, setFile] = useState<{ busy: boolean; text?: string; count?: number; error?: RpcError }>({ busy: false });
-  const phone = useMedia("(max-width: 720px)");
+  const narrow = useMedia("(max-width: 1240px)");
   const detail = useRef<HTMLDivElement>(null);
   const page = first.data;
   const event = events.find((e) => e.seq === picked);
@@ -132,7 +135,7 @@ export function Audit({ startKind = "all" }: { startKind?: string }) {
     <>
       <Lead
         section="Audit log"
-        word={broken ? (check?.broken ? `Broken at entry ${check.broken}` : "The log was altered") : check ? "The chain is intact" : `${formatQuantity(status.data?.audit_events ?? null)} entries`}
+        word={broken ? (check?.broken ? `Broken at entry ${check.broken}` : "The log was altered") : check ? "The chain is intact" : status.data ? `${formatQuantity(status.data.audit_events)} entries` : "Audit log"}
         tone={broken ? "danger" : undefined}
         reason={
           check
@@ -207,7 +210,7 @@ export function Audit({ startKind = "all" }: { startKind?: string }) {
               : null)
           }
         >
-          <DataTable label="Audit entries, newest first" columns={phone ? narrowColumns(zone) : columns(zone)} rows={events} rowKey={(e) => e.seq} selected={picked} onSelect={(e) => setPicked(e.seq)} maxHeight={phone ? 420 : 560} />
+          <DataTable label="Audit entries, newest first" columns={narrow ? narrowColumns(zone) : columns(zone)} rows={events} rowKey={(e) => e.seq} selected={picked} onSelect={(e) => setPicked(e.seq)} maxHeight={narrow ? 420 : 560} />
         </Panel>
         <div ref={detail} className={s.stretch}>
           <Panel title={event ? `Entry ${event.seq}` : "Detail"}>

@@ -45,7 +45,7 @@ export function OnTheTable({ session, zone }: { session: SessionMeta | undefined
               { label: "Clock", value: blind ? "Hidden, blind session" : formatDateTime(session.clock, zone) },
               { label: "Price", value: blind ? "Hidden" : formatPrice(v.market.price, v.instrument.price_decimals) },
               { label: "Wave", value: WAVE_LABELS[v.market.wave.state] },
-              { label: "Direction", value: v.market.wave.direction ?? "none" },
+              { label: "Direction", value: v.market.wave.direction ? (v.market.wave.direction === "long" ? "Up" : "Down") : "None" },
               { label: "Desk says", value: WORD[v.market.decision.word] },
               { label: "Proposals waiting", value: String(pending) },
             ]}

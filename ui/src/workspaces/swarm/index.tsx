@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useAction, useQuery } from "@/api";
+import { type SwarmReview, useAction, useQuery } from "@/api";
 import { Button, errorText, Panel, panelState, Panels, Select, Tabs, Workspace } from "@/kit";
 import { openWith, useHandoff } from "@/lib/handoff";
 import { useHotkeys } from "@/lib/hotkeys";
@@ -22,7 +22,10 @@ export default function Swarm() {
   const instruments = useQuery("instruments.list", {});
   const review = useAction("swarm.review");
   const [reviewId, setReviewId] = useState<string | null>(null);
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  const status = useQuery("system.status", {});
+  const [picked, setSessionId] = useState<string | null>(null);
+  // Asking twice about one moment returns the first review, which can be older than the list.
+  const [answer, setAnswer] = useState<SwarmReview | null>(null);
   const [spoken, setSpoken] = useState("");
 
   useHandoff("swarm", (note) => {
@@ -33,11 +36,12 @@ export default function Swarm() {
 
   const list = history.data ?? [];
   const all = sessions.data ?? [];
-  // A session opened from elsewhere shows its own newest review, if it has one.
+  // Until something is picked, this is about the session in the top bar, and shows its newest review if it has one.
+  const sessionId = picked ?? (reviewId === null ? (status.data?.active_session?.id ?? null) : null);
   const asked = reviewId ?? (sessionId && list.find((r) => r.session_id === sessionId)?.id);
   const unheard = reviewId === null && sessionId !== null && !asked;
-  const current = unheard ? undefined : (list.find((r) => r.id === asked) ?? list[0]);
-  const missing = reviewId !== null && history.data !== undefined && !list.some((r) => r.id === reviewId);
+  const current = unheard ? undefined : (list.find((r) => r.id === asked) ?? (answer?.id === asked ? answer : list[0]));
+  const missing = reviewId !== null && history.data !== undefined && current?.id !== reviewId;
   const session = all.find((m) => m.id === sessionId) ?? all.find((m) => m.id === current?.session_id) ?? all.find((m) => m.status === "active") ?? all[0];
 
   const run = async () => {
@@ -45,6 +49,7 @@ export default function Swarm() {
     setTab("hearing");
     const r = await review.run({ session_id: session.id });
     if (!r) return;
+    setAnswer(r);
     setReviewId(r.id);
     setSessionId(session.id);
     setSpoken(`${OUTCOME[r.verdict.outcome]}. ${r.verdict.reasons.join(" ")}`);
@@ -70,7 +75,7 @@ export default function Swarm() {
     { id: "swarm-hearing", label: "Open the hearing", keywords: "verdict dissent", run: () => setTab("hearing") },
   ]);
 
-  const state = panelState(history, {
+  const state = panelState(status.loading ? { ...history, data: undefined, loading: true, error: undefined } : history, {
     failed: "Past reviews could not be read",
     lines: 8,
     isEmpty: (d) => d.length === 0,
@@ -152,7 +157,7 @@ export default function Swarm() {
               <Panel
                 state={{
                   kind: "empty",
-                  title: "This session has had no hearing",
+                  title: list.length < HISTORY ? "This session has had no hearing" : `No hearing among the newest ${HISTORY}`,
                   reason: "The reviewers judge the setup at the session's clock. Ask them now, or open an earlier review from the list.",
                   action: (
                     <Button busy={review.busy} onClick={() => void run()}>

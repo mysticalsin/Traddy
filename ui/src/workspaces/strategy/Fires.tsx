@@ -113,7 +113,10 @@ export function Fires({
   const showRef = useRef(show);
   showRef.current = show;
 
+  // Where the reader is now. Only `ask` moves it, so it is right even before the screen has caught up.
+  const asked = useRef(at);
   const ask = (time: number, scroll = true) => {
+    asked.current = time;
     onAt(time);
     onLower("why");
     if (scroll) show(time);
@@ -121,10 +124,12 @@ export function Fires({
   /** Moves `by` signals from the one asked about, or from the end of the bars on screen. */
   const jump = (by: number) => {
     if (!list || list.length === 0) return;
-    const from = at ?? (shown ? shown.t[shown.t.length - 1]! + step : dataset.to);
-    let i = current >= 0 ? current + by : by > 0 ? list.findIndex((x) => x.at > from) + by - 1 : list.findLastIndex((x) => x.at < from) + by + 1;
+    const here = asked.current;
+    const now = list.findIndex((x) => x.at === here);
+    const from = here ?? (shown ? shown.t[shown.t.length - 1]! + step : dataset.to);
+    let i = now >= 0 ? now + by : by > 0 ? list.findIndex((x) => x.at > from) + by - 1 : list.findLastIndex((x) => x.at < from) + by + 1;
     i = Math.min(Math.max(i, 0), list.length - 1);
-    if (i !== current) ask(list[i]!.at);
+    if (i !== now) ask(list[i]!.at);
   };
   // A held key can fire faster than the chart draws, so steps are added up and taken once per frame.
   const steps = useRef(0);
@@ -186,7 +191,14 @@ export function Fires({
         }
       />
     ) : runs.signals.error ? (
-      <StatusWord size="md" tone="danger" word="Did not run" reason={errorText(runs.signals.error)} />
+      <StatusWord size="md" tone="danger" word="Did not run" reason={
+          <>
+            {errorText(runs.signals.error)}{" "}
+            <button type="button" className={s.link} onClick={runs.signals.refetch}>
+              Try again
+            </button>
+          </>
+        } />
     ) : list === undefined ? (
       <StatusWord size="md" word="Running" reason={`Looking for signals in ${dataset.name}`} />
     ) : n === 0 ? (
@@ -206,7 +218,7 @@ export function Fires({
           <ProvenanceTag kind={dataset.provenance} />
         </div>
       </header>
-      <div className={s.chart} onKeyDown={onKeyDown} data-dim={errors > 0 || undefined}>
+      <div className={s.chart} onKeyDown={onKeyDown}>
         {bars.error && !shown ? (
           <Failed title="The bars could not be read" detail={errorText(bars.error)} onRetry={bars.refetch} />
         ) : !shown ? (

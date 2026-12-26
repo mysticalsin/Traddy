@@ -2,8 +2,9 @@ import { useState } from "react";
 import { type Query, useAction, useQuery } from "@/api";
 import type { AccountSimResult } from "@/api/types/AccountSimResult";
 import type { FirmPolicy } from "@/api/types/FirmPolicy";
+import type { Provenance } from "@/api/types/Provenance";
 import { type IntervalRow, IntervalPlot } from "@/charts";
-import { Button, EmptyState, Field, NumberInput, Panel, Panels, panelState, Select, StatusWord } from "@/kit";
+import { Button, EmptyState, Field, NumberInput, Panel, Panels, panelState, ProvenanceTag, Select, StatusWord } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatPercent } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
@@ -63,7 +64,7 @@ export function PassRate({ policies, onRules }: { policies: Query<FirmPolicy[]>;
   const [perDay, setPerDay] = useState<number | null>(null);
   const [runs, setRuns] = useState<number | null>(2000);
   const [days, setDays] = useState<number | null>(60);
-  const [latest, setLatest] = useState<{ result: AccountSimResult; source: string } | null>(null);
+  const [latest, setLatest] = useState<{ result: AccountSimResult; source: string; tag?: Provenance } | null>(null);
   const [past, setPast] = useState<IntervalRow[]>([]);
 
   const state = panelState(policies, {
@@ -88,7 +89,7 @@ export function PassRate({ policies, onRules }: { policies: Query<FirmPolicy[]>;
             if (!policy || !runs || !days || sim.busy) return;
             const result = await sim.run({ policy_id: policy.id, experiment_id: source === JOURNAL ? null : source, runs, max_days: days, trades_per_day: perDay, seed: 1 });
             if (!result) return;
-            setLatest({ result, source: from });
+            setLatest({ result, source: from, tag: experiments.find((e) => e.id === source)?.provenance });
             const label = `${policy.firm}, ${from}, ${days} days${perDay === null ? "" : `, ${perDay} a day`}`;
             setPast((rows) => [{ label, estimate: result.pass_pct.value, low: result.pass_pct.low, high: result.pass_pct.high, n: result.runs }, ...rows.filter((x) => x.label !== label)].slice(0, 8));
           }}
@@ -97,7 +98,7 @@ export function PassRate({ policies, onRules }: { policies: Query<FirmPolicy[]>;
             <Select value={policy?.id ?? null} options={all.map((p) => ({ value: p.id, label: policyName(p) }))} onChange={setPolicyId} />
           </Field>
           <Field label="Trades" hint={research.error ? "Experiments could not be read, so only the journal is offered." : undefined}>
-            <Select value={source} onChange={setSource} options={[{ value: JOURNAL, label: "All trades in my journal" }, ...experiments.map((e) => ({ value: e.id, label: `${e.name} (${e.n} trades)` }))]} />
+            <Select value={source} onChange={setSource} options={[{ value: JOURNAL, label: "All trades in my journal" }, ...experiments.map((e) => ({ value: e.id, label: e.name }))]} />
           </Field>
           <Field label="Trades a day" hint="Empty keeps each day as it was traded." optional>
             <NumberInput value={perDay} onChange={(v) => setPerDay(v === 0 ? null : v)} min={0} max={100} step={0.5} placeholder="As traded" />
@@ -121,9 +122,9 @@ export function PassRate({ policies, onRules }: { policies: Query<FirmPolicy[]>;
         </form>
       </Panel>
       <div className={cx(s.stackedPanels, sim.busy && s.dim)}>
-        <Panel title={latest ? "Latest run" : undefined}>
+        <Panel title={latest ? "Latest run" : undefined} tag={latest?.tag && <ProvenanceTag kind={latest.tag} />}>
           {latest ? (
-            <Result {...latest} />
+            <Result result={latest.result} source={latest.source} />
           ) : (
             <div className={s.blank}>
               <EmptyState

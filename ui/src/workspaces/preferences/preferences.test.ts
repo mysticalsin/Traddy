@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Instrument, RiskLimits } from "@/api";
 import { readBackup } from "./backupFile";
 import { readColours } from "./colours";
-import { formatMicros, lateFrames, refreshNote, summarise } from "./frames";
+import { formatMicros, lateFrames, refreshNote, refreshRate, summarise } from "./frames";
 import { ENGINE_PARTS, INTERFACE_PARTS } from "./licences";
 import { ALL_LIMITS, exampleMarket, fillFrom, limitChanges, LIMIT_COUNT, missingLimits, STARTING_POINTS } from "./limits";
 import { sectionFrom } from "./sections";
@@ -117,6 +117,11 @@ describe("frames", () => {
   it("reports the display as it is", () => {
     expect(refreshNote(59.94)).toContain("60 times a second, so 240 cannot be shown here");
     expect(refreshNote(240)).not.toContain("cannot");
+    const run = (gap: number) => summarise(Array<number>(30).fill(gap))!;
+    expect(refreshRate(run(100), run(16.7))).toBeCloseTo(59.9, 1);
+    // Ten frames a second is a busy computer, not a display.
+    expect(refreshRate(run(100), run(120))).toBeNull();
+    expect(refreshNote(null)).toContain("too busy");
     expect([formatMicros(0.84), formatMicros(812), formatMicros(2100)]).toEqual(["0.84 µs", "812 µs", "2.10 ms"]);
   });
 });
@@ -130,6 +135,13 @@ describe("lists that must match the rest of the repository", () => {
     for (const p of INTERFACE_PARTS) expect([p.name, JSON.parse(readFileSync(`node_modules/${p.name}/package.json`, "utf8")).version]).toEqual([p.name, p.version]);
     const lock = source("Cargo.lock");
     for (const p of ENGINE_PARTS) if (p.name !== "SQLite") expect(lock).toContain(`name = "${p.name}"\nversion = "${p.version}"`);
+  });
+  it("shows the same parts and licences as THIRD_PARTY.md, which is written from cargo and npm", () => {
+    const section = (title: string) => source("docs/research/THIRD_PARTY.md").split(`## ${title}\n`)[1]!.split(/\n## |\nA program built/)[0]!;
+    const listed = (title: string) => [...section(title).matchAll(/^\| (\S+) \| ([\d.]+) \| ([^|]+) \|/gm)].map((m) => [m[1], m[2], m[3]!.replace("/Apache", " OR Apache")]);
+    const shown = (parts: typeof ENGINE_PARTS) => parts.map((p) => [p.name, p.version, p.licence]).sort();
+    expect(shown(ENGINE_PARTS)).toEqual(listed("Shipped in the engine").sort());
+    expect(shown(INTERFACE_PARTS)).toEqual(listed("Shipped in the interface").sort());
   });
 });
 

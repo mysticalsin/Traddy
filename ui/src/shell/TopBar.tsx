@@ -112,10 +112,10 @@ export function TopBar({ core, openPalette, releaseOpen, setReleaseOpen }: { cor
       <Tag tone="strong">Paper</Tag>
       {status?.active_session ? <Session meta={status.active_session} /> : <NoSession status={status} error={error} />}
       <div className={s.tools}>
-        <button type="button" className={s.find} aria-label="Open the command palette" aria-keyshortcuts="Control+K Meta+K" onClick={openPalette}>
+        <button type="button" className={s.find} aria-label="Find, open the command palette" aria-keyshortcuts="Control+K Meta+K" onClick={openPalette}>
           <MagnifyingGlass weight="light" size={16} aria-hidden />
           <span>Find</span>
-          <span className={cx(s.wide, s.keep)}>
+          <span className={cx(s.wide, s.keep)} aria-hidden>
             <Kbd combo="mod+k" />
           </span>
         </button>
@@ -138,7 +138,8 @@ export function Alerts({ core, onRelease }: { core: ShellStatus; onRelease: () =
   const notes = [
     ...(error ? [`Nothing on screen is current. ${errorText(error)}`] : []),
     ...(status && !status.audit_ok ? ["The audit log failed its integrity check. Open Preferences to see where."] : []),
-    ...(status?.warnings ?? []),
+    // The strip above already says it, with the time, the reason and the button.
+    ...(status?.warnings ?? []).filter((w) => !(kill?.engaged && w.startsWith("The kill switch"))),
   ];
   return (
     <div className={s.alerts} role="status">

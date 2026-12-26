@@ -416,6 +416,23 @@ fn waiting_entries_and_open_positions_count() {
 }
 
 #[test]
+fn a_firms_loss_limit_counts_what_open_positions_already_lost() {
+    let mut c = good();
+    (c.policy, c.limits.max_daily_loss_micros) = (Some(funded()), Some(5000 * USD));
+    // 300 lost on paper and 100 more down to the stop. With 103 for this order that is 503 of the firm's 500.
+    (c.account.open_risk_micros, c.account.day_pnl_micros) = (100 * USD, -300 * USD);
+    c.positions = vec![Position { unrealized_micros: -299 * USD, realized_micros: -USD, ..position(Some(1960.0)) }];
+    let p = c.check("policy");
+    assert!(p.status == CheckStatus::Fail && p.message.contains("503.00 could be lost"), "{}", p.message);
+    c.positions[0].unrealized_micros = -295 * USD;
+    assert_eq!(c.check("policy").status, CheckStatus::Pass, "499 fit");
+    // A profit on paper can be gone before the stop is reached, so it buys nothing.
+    c.positions[0].unrealized_micros = 4000 * USD;
+    c.account.open_risk_micros = 450 * USD;
+    assert_eq!(c.check("policy").status, CheckStatus::Fail);
+}
+
+#[test]
 fn a_profitable_day_does_not_buy_more_risk() {
     let mut c = good();
     c.account.day_pnl_micros = 5000 * USD;
@@ -570,4 +587,15 @@ fn breaker_counts_start_again_each_day_across_a_clock_change() {
     let v = b.view(utc(2026, 3, 9, 20, 59));
     assert!(v.tripped && v.reason.unwrap().contains("the feed stopped"));
     assert_eq!(v.until, Some(utc(2026, 3, 9, 21, 0)));
+}
+
+#[test]
+fn a_firm_without_a_daily_or_a_size_limit_can_be_recorded_as_such() {
+    let mut c = good();
+    let free = AccountStatus { policy: FirmPolicy { daily_loss_micros: Some(0), max_qty: Some(0.0), ..funded().policy }, ..funded() };
+    c.policy = Some(AccountStatus { daily: Headroom { limit_micros: None, left_micros: None, ..free.daily.clone() }, ..free.clone() });
+    assert_eq!(c.check("policy").status, CheckStatus::Pass, "{:?}", c.check("policy"));
+    // The overall limit still counts.
+    c.policy = Some(AccountStatus { total: Headroom { left_micros: Some(1), ..free.total.clone() }, ..free });
+    assert_eq!(c.check("policy").status, CheckStatus::Fail);
 }

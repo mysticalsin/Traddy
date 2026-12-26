@@ -14,6 +14,8 @@ pub struct File {
     pub text: String,
     pub missing: bool,
     pub reads: u32,
+    /// Bytes handed over at a time. 0 means all of them.
+    pub piece: usize,
 }
 
 #[derive(Clone, Default)]
@@ -28,10 +30,15 @@ impl HostServices for Host1 {
             return Err(ApiError::unavailable("The live file cannot be read: it does not exist."));
         }
         let from = if offset as usize > f.text.len() { 0 } else { offset as usize };
-        Ok((f.text[from..].to_string(), f.text.len() as u64))
+        let to = if f.piece == 0 { f.text.len() } else { f.text.len().min(from + f.piece) };
+        Ok((f.text[from..to].to_string(), to as u64))
     }
     fn alert_endpoint(&self, secret: &str) -> Option<String> {
         Some(format!("http://127.0.0.1:1/api/alerts/{secret}"))
+    }
+    fn random_key(&self) -> Option<String> {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        Some(format!("{:064x}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
     }
 }
 

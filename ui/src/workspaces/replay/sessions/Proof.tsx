@@ -23,7 +23,7 @@ export function Proof({ proof }: { proof: ReplayProof }) {
       <p>
         {proof.equal
           ? `Running ${count(proof.bars, "bar")} and ${count(proof.actions, "action")} again from the log gave exactly this desk.`
-          : `Running ${count(proof.bars, "bar")} and ${count(proof.actions, "action")} again from the log gave a different desk. Do not rely on this session's results. Start a new replay on the same data.`}
+          : `Running ${count(proof.bars, "bar")} and ${count(proof.actions, "action")} again from the log gave a different desk. That can happen when Traddy was updated since the session began. Otherwise do not rely on its results, and start a new replay on the same data.`}
       </p>
       <dl className={s.hashes}>
         {row("This desk", proof.live_hash)}

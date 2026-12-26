@@ -1,5 +1,5 @@
 import { Columns } from "@phosphor-icons/react/Columns";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Tf } from "@/api";
 import { AccountStrip, Blotter, DecisionPanel, type Desk, DeskChart, OrderTicket, Proposals } from "@/desk";
 import { Button, errorText, IconButton, Split } from "@/kit";
@@ -27,15 +27,18 @@ export function Cockpit({ desk }: { desk: Desk }) {
   const pending = desk.view?.proposals.some((p) => p.status === "pending") ?? false;
   const past = (desk.view?.proposals.length ?? 0) > 0;
 
+  const wide = width > ONE_COLUMN;
+  const toggle = useMemo(
+    () => wide && <IconButton size="sm" label={two ? "Hide the second chart" : "Show a second chart"} aria-pressed={two} icon={<Columns weight="light" size={16} aria-hidden />} onClick={() => setSecond(!two)} />,
+    [wide, two],
+  );
   const main = (
     <DeskChart
       desk={desk}
       tf={tf}
       onTf={setTf}
       syncId="terminal"
-      actions={
-        width > ONE_COLUMN && <IconButton size="sm" label={two ? "Hide the second chart" : "Show a second chart"} aria-pressed={two} icon={<Columns weight="light" size={16} aria-hidden />} onClick={() => setSecond(!two)} />
-      }
+      actions={toggle}
     />
   );
   const small = <DeskChart desk={desk} tf={tf2} onTf={setTf2} syncId="terminal" compact />;

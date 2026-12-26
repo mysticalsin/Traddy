@@ -390,28 +390,32 @@ fn strengths(own: &[&Trade]) -> Vec<String> {
     s
 }
 
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 fn caveats(all: &[Trade], own: &[&Trade]) -> Vec<String> {
     let mut c = Vec::new();
     if own.len() < TOO_EARLY {
         c.push(format!(
-            "It is too early to judge: there are {} trades and at least {TOO_EARLY} are needed before a pattern means much.",
-            own.len()
+            "It is too early to judge: there {} and at least {TOO_EARLY} are needed before a pattern means much.",
+            if own.len() == 1 { "is 1 trade".into() } else { format!("are {} trades", own.len()) }
         ));
     }
     let backtest = all.len() - own.len();
     if backtest > 0 {
-        c.push(format!("{backtest} strategy test trades were left out, because no person made those decisions."));
+        c.push(format!("{} left out, because no person made those decisions.", counted(backtest, "strategy test trade was", "strategy test trades were")));
     }
     let reported = own.iter().filter(|t| t.source == TradeSource::Reported).count();
     if reported > 0 {
-        c.push(format!("{reported} trades come from a broker statement, which has no wave state, plan or news. Checks that need those skip them."));
+        c.push(format!("{} from a broker statement, which has no wave state, plan or news. Checks that need those skip them.", counted(reported, "trade comes", "trades come")));
     }
     if reported > 0 && reported < own.len() {
         c.push("Reported and simulated trades are looked at together. Simulated fills are not real ones.".into());
     }
     let synthetic = own.iter().filter(|t| t.provenance == Provenance::Synthetic).count();
     if synthetic > 0 {
-        c.push(format!("{synthetic} trades were made on synthetic data. They show habits, not how a real market would have paid."));
+        c.push(format!("{} made on synthetic data. That shows habits, not how a real market would have paid.", counted(synthetic, "trade was", "trades were")));
     }
     if !own.is_empty() {
         c.push("Several checks run on the same trades, so one of them can stand out by chance. None of this predicts future results.".into());

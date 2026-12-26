@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { type Bank, type MemoryItem, type MemoryStats, type Query, useAction, useQuery } from "@/api";
-import { Button, type Column, ConfirmDialog, DataTable, errorText, KeyValue, Panel, panelState, Panels, toast } from "@/kit";
+import { Button, type Column, ConfirmDialog, DataTable, errorText, KeyValue, Panel, panelState, Panels, Tag, toast } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatDate, formatDateTime, formatR } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
 import { useMedia } from "@/lib/hooks";
 import { ItemDetail } from "./ItemDetail";
-import { BANKS, bankName, FILLED_FOR_YOU, plural } from "./labels";
+import { BANKS, bankName, FILLED_FOR_YOU, fromTool, plural } from "./labels";
 import s from "./memory.module.css";
 
 const LIMIT = 1000;
@@ -46,7 +46,7 @@ export function Items({
   const columns: Column<MemoryItem>[] = [
     { key: "known", header: "Known since", width: tight ? 104 : 128, grow: 0, cell: (i) => <span className="num">{formatDate(i.known_at, zone)}</span>, value: (i) => i.known_at },
     ...(bank === null && !tight ? [{ key: "bank", header: "Bank", width: 124, grow: 0, cell: (i: MemoryItem) => bankName(i.bank), value: (i: MemoryItem) => bankName(i.bank) }] : []),
-    { key: "text", header: "Item", width: 170, grow: 1, cell: (i) => i.text },
+    { key: "text", header: "Item", width: 170, grow: 1, cell: (i) => (fromTool(i) ? <><Tag>From a tool</Tag> {i.text}</> : i.text) },
     ...(tight ? [] : [{ key: "market", header: "Market", width: 84, grow: 0, cell: (i: MemoryItem) => (i.instrument_id ? symbol(i.instrument_id) : "–"), value: (i: MemoryItem) => i.instrument_id ?? null }]),
     { key: "r", header: "Result", numeric: true, width: 76, cell: (i) => <span className={cx((i.outcome_r ?? 0) < 0 && s.loss)}>{formatR(i.outcome_r)}</span>, value: (i) => i.outcome_r ?? null },
   ];

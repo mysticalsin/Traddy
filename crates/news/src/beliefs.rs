@@ -36,6 +36,11 @@ fn heading<'a>(all: &[Instrument], line: &'a str) -> Option<&'a str> {
     instrument(all, plain).map(|_| plain)
 }
 
+/// "Jobless claims: good news bearish" stands on its own, even without a dash in front.
+fn is_statement(line: &str) -> bool {
+    line.split_once(": ").is_some_and(|(name, rest)| meanings(name).is_empty() && !names_nothing(name) && words(name).len() <= 8 && !meanings(rest).is_empty())
+}
+
 fn is_bullet(line: &str) -> bool {
     ["- ", "* ", "+ ", "\u{2022}"].iter().any(|b| line.trim_start().starts_with(b))
 }
@@ -162,16 +167,17 @@ pub fn parse(text: &str, namespace: &str) -> (Vec<NewsHypothesis>, Vec<String>) 
     let mut market: Option<String> = None;
     let mut default: Option<(Sides, String)> = None;
 
-    // Wrapped lines belong together; bullets, blank lines and headings start something new.
+    // Wrapped lines belong together; bullets, blank lines, headings and full statements start something new.
     let mut blocks: Vec<(bool, String)> = Vec::new();
     let mut joined = false;
+    let mut said_all = false;
     for line in text.lines() {
         if let Some(h) = heading(&all, line) {
             blocks.push((true, h.to_string()));
             joined = false;
         } else if line.trim().is_empty() {
             joined = false;
-        } else if joined && !is_bullet(line) {
+        } else if joined && !is_bullet(line) && !said_all && !is_statement(line) {
             if let Some(b) = blocks.last_mut() {
                 b.1.push(' ');
                 b.1.push_str(line.trim());
@@ -179,6 +185,7 @@ pub fn parse(text: &str, namespace: &str) -> (Vec<NewsHypothesis>, Vec<String>) 
         } else {
             let t = line.trim();
             let t = if is_bullet(line) { t.chars().skip(1).collect::<String>() } else { t.to_string() };
+            said_all = !is_bullet(line) && sides(&meanings(t.trim())).is_some_and(|s| s.better.is_some() && s.worse.is_some());
             blocks.push((false, t.trim().to_string()));
             joined = true;
         }
@@ -313,6 +320,16 @@ mod tests {
         let (b, _) = parse("US30:\n- Kite Index: bullish on good news, bearish on bad news\n* Ferry **\n", "Example");
         assert_eq!((b[0].if_better, b[0].if_worse), (Some(Up), Some(Down)));
         assert_eq!((b[1].event.as_str(), b[1].weight), ("Ferry", 2));
+    }
+
+    #[test]
+    fn a_list_without_dashes_is_read_line_by_line() {
+        let text = "## US30\nKite Index: good news bearish, bad news bullish\nFerry PMI: good news bullish, bad news bearish\nLantern Balance\nHarbor Notes: good news\nbullish, bad news bearish\n";
+        let (b, u) = parse(text, "Example");
+        let sides = |e: &str| (find(&b, "US30", e).if_better, find(&b, "US30", e).if_worse);
+        assert_eq!((b.len(), u.len()), (4, 0), "{b:?}");
+        assert_eq!((sides("Kite Index"), sides("Ferry PMI")), ((Some(Down), Some(Up)), (Some(Up), Some(Down))));
+        assert_eq!((sides("Lantern Balance"), sides("Harbor Notes")), ((None, None), (Some(Up), Some(Down))), "a wrapped line still belongs to its start");
     }
 
     #[test]

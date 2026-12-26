@@ -141,6 +141,8 @@ function Form({ desk, ticket, onSide }: { desk: Desk; ticket: Ticket; onSide: (s
   const from = market ? view.market.price : ticket.price;
   const reward = from != null && ticket.stop !== null && ticket.target !== null && ticket.stop !== from ? Math.abs(ticket.target - from) / Math.abs(from - ticket.stop) : null;
   const missing = !priced ? `Set the ${ticket.kind} price.` : ticket.qty === null ? (ticket.stop === null ? "Set a stop. The size follows from it." : null) : ticket.qty <= 0 ? "With no size there is nothing to send." : null;
+  // The list of checks may be scrolled away, so what stops the order is also said beside the button.
+  const stopper = draft && settled && decision && !decision.allowed ? (decision.checks.find((c) => c.status === "fail") ?? decision.checks.find((c) => c.status === "missing"))?.message : undefined;
   const allowed = draft !== null && settled && decision?.allowed === true;
 
   const priceField = (aim: Aim, label: string, value: number | null, change: (v: number | null) => void, optional?: boolean) => (
@@ -253,7 +255,12 @@ function Form({ desk, ticket, onSide }: { desk: Desk; ticket: Ticket; onSide: (s
       </div>
 
       <div className={s.foot}>
-        {decision && (
+        {stopper && (
+          <p className={s.bad} role="status">
+            {stopper}
+          </p>
+        )}
+        {decision && !stopper && (
           <dl className={cx(s.facts, "num")}>
             <div>
               <dt>Risk</dt>

@@ -75,7 +75,7 @@ export function Score({ drill, onQuestion, onStarted, onLeave }: { drill: Drill;
                     <span className="num">
                       {m.missed} of {m.of}
                     </span>
-                    <small>{m.traded === m.missed ? "Traded where the rules said wait" : m.traded === 0 ? "The rules had a trade here" : `Traded too early in ${m.traded}, missed a trade in ${m.missed - m.traded}`}</small>
+                    <small>{m.traded === m.missed ? "Traded where the rules said wait" : m.traded === 0 ? "The rules had a trade here" : `Traded against a wait in ${m.traded}, missed a trade in ${m.missed - m.traded}`}</small>
                   </li>
                 ))}
               </ul>

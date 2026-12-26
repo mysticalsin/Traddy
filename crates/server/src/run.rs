@@ -67,6 +67,8 @@ pub fn run(mut cmd: Command, input: &str, limit: Duration, max_out: usize) -> Re
         r => r.unwrap_or_default(),
     });
     drop(err);
+    // It may have left something running that does not hold the pipes.
+    stop(&mut child);
     if too_long.load(Ordering::Relaxed) {
         return Err(Failure::TooLong);
     }
@@ -132,16 +134,26 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(4));
     }
 
+    fn running(command: &str) -> usize {
+        std::thread::sleep(Duration::from_millis(100));
+        let ps = Command::new("ps").args(["-eo", "stat,args"]).output().unwrap();
+        String::from_utf8_lossy(&ps.stdout).lines().filter(|l| l.contains(command) && !l.contains("sh -c") && !l.starts_with('Z')).count()
+    }
+
+    #[test]
+    fn nothing_stays_behind_after_a_normal_end() {
+        let sleep = format!("sleep {}", 300_000 + std::process::id());
+        assert_eq!(sh(&format!("{sleep} >/dev/null 2>&1 </dev/null & echo done"), "", 5000, 1000), Ok(b"done\n".to_vec()));
+        assert_eq!(running(&sleep), 0);
+    }
+
     #[test]
     fn a_slow_program_is_stopped_together_with_its_children() {
         let mark = format!("{}", 100_000 + std::process::id());
         let t = Instant::now();
         assert_eq!(sh(&format!("sleep {mark} & sleep {mark}; echo late"), "", 300, 1000), Err(Failure::TimedOut));
         assert!(t.elapsed() < Duration::from_secs(2));
-        std::thread::sleep(Duration::from_millis(100));
-        let ps = Command::new("ps").args(["-eo", "stat,args"]).output().unwrap();
-        let left = String::from_utf8_lossy(&ps.stdout).lines().filter(|l| l.contains(&format!("sleep {mark}")) && !l.contains("sh -c") && !l.starts_with('Z')).count();
-        assert_eq!(left, 0);
+        assert_eq!(running(&format!("sleep {mark}")), 0);
     }
 
     #[test]

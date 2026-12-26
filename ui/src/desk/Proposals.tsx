@@ -4,6 +4,7 @@ import { Button, errorText, Field, Tag, TextInput } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatDuration, formatMoney, formatPrice, formatQuantity, formatR, formatTime, zoneName } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
+import { calm } from "./calm";
 import s from "./Proposals.module.css";
 import { RiskChecks } from "./RiskChecks";
 import type { Desk } from "./types";
@@ -12,7 +13,7 @@ import { marketZone, openCard, PROPOSAL } from "./words";
 const VERDICT: Record<JudgeOutcome, string> = { proceed: "Proceed", wait: "Wait", reject: "Reject" };
 
 /** Paper proposals: what waits for a decision first, and what became of the earlier ones. */
-export function Proposals({ desk }: { desk: Desk }) {
+export const Proposals = calm(function Proposals({ desk }: { desk: Desk }) {
   const { view } = desk;
   if (!view) return null;
   const waiting = view.proposals.filter((p) => p.status === "pending");
@@ -33,7 +34,7 @@ export function Proposals({ desk }: { desk: Desk }) {
       {earlier.length > 0 && <Earlier list={earlier} instrument={view.instrument} />}
     </div>
   );
-}
+});
 
 function Card({ p, desk, instrument: i, currency, meta }: { p: Proposal; desk: Desk; instrument: Instrument; currency: string; meta: SessionMeta }) {
   const [reason, setReason] = useState("");

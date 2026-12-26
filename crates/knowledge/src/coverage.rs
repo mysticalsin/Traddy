@@ -1,7 +1,7 @@
 //! What the library holds per author and, more usefully, what it does not.
 use crate::cards::is_exact;
 use crate::text::{folded, squash};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use traddy_domain::*;
 
 /// The quoted words really stand in the document the citation names.
@@ -27,6 +27,7 @@ pub fn coverage(sources: &[Source], documents: &[Document], cards: &[RuleCard]) 
         .filter(|(a, b)| a != b && title.contains_key(b))
         .map(|(a, b)| if a < b { (a, b) } else { (b, a) })
         .collect();
+    let quoted: HashSet<&str> = cards.iter().filter(|c| c.status != CardStatus::Superseded).flat_map(|c| &c.evidence).filter_map(|e| e.document_id.as_deref()).collect();
     let mut rows = Vec::new();
     let mut gaps = Vec::new();
     for ns in names {
@@ -57,7 +58,7 @@ pub fn coverage(sources: &[Source], documents: &[Document], cards: &[RuleCard]) 
         for c in own.iter().filter(|c| c.gates_proposals && c.status != CardStatus::Approved) {
             gaps.push(format!("{ns}: \"{}\" is needed before paper proposals and is not approved.", c.title));
         }
-        if docs > 0 && own.is_empty() {
+        if docs > 0 && own.is_empty() && !documents.iter().any(|d| d.namespace == ns && quoted.contains(d.id.as_str())) {
             gaps.push(format!("{ns}: documents are here but no rule card has been written from them."));
         }
         rows.push(CoverageRow {

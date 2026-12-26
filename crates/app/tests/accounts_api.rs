@@ -47,7 +47,10 @@ fn every_change_makes_a_new_version_and_ends_the_signature() {
     forged["verified_at"] = json!(NOW);
     forged["verified_by"] = json!("Ann");
     assert_eq!(t.ok("accounts.save_policy", forged)["verified_at"], Value::Null);
-    assert!(!t.log().join(" ").contains("Ann"), "names stay out of the log");
+    let log = t.ok("system.audit", json!({ "kind": "policy", "limit": 50 }));
+    assert!(!log.to_string().contains("Ann"), "names stay out of the log");
+    let versions: Vec<u64> = log["events"].as_array().unwrap().iter().filter_map(|e| serde_json::from_str::<Value>(e["data"].as_str()?).ok()?["version"].as_u64()).collect();
+    assert!(versions.contains(&v) && versions.contains(&(v + 1)), "every version can be read again: {versions:?}");
 }
 
 #[test]

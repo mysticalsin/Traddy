@@ -1,6 +1,10 @@
 # Third-party software
 
-Generated from `ui/package.json`, `ui/node_modules/*/package.json` and the Cargo files in this repository on 2026-12-25. Versions and licences are what each package declares about itself. Regenerate this file when a dependency changes.
+What Traddy contains that others made. Written on 2026-12-26 from `cargo tree`, `cargo metadata` and the installed npm packages. Versions and licences are what each package declares about itself.
+
+Every licence in the two "shipped" lists allows use, change and redistribution, also in a closed program, as long as its text and copyright notice travel along. None of them asks for Traddy's own source. The same two lists are shown in the program under Preferences, About; a test compares them (`ui/src/workspaces/preferences/preferences.test.ts`).
+
+To see the lists again after a change: `cargo tree -p traddy -e normal,no-proc-macro` and, in `ui`, `npm ls --omit=dev --all`.
 
 ## Shipped in the interface
 
@@ -14,34 +18,98 @@ Generated from `ui/package.json`, `ui/node_modules/*/package.json` and the Cargo
 | react-dom | 19.3.1 | MIT | https://github.com/react/react |
 | scheduler | 0.28.0 | MIT | https://github.com/react/react |
 
-## Shipped in the Rust binary
+## Shipped in the engine
 
-Every external package in `Cargo.lock`. The lock file covers all platforms, so some indirect entries are never compiled into a given build.
+"Both" means the local program and the engine inside a page. "Program" means the local program only.
 
-| Name | Version | Licence | Link | Role |
-|---|---|---|---|---|
-| serde | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | direct |
-| serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json | direct |
-| ts-rs | 12.0.1 | MIT | https://github.com/Aleph-Alpha/ts-rs | direct |
-| itoa | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa | indirect |
-| memchr | 2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr | indirect |
-| proc-macro2 | 1.0.108 | MIT OR Apache-2.0 | https://github.com/dtolnay/proc-macro2 | indirect |
-| quote | 1.0.47 | MIT OR Apache-2.0 | https://github.com/dtolnay/quote | indirect |
-| serde_core | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | indirect |
-| serde_derive | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | indirect |
-| syn | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn | indirect |
-| syn | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn | indirect |
-| termcolor | 1.4.1 | Unlicense OR MIT | https://github.com/BurntSushi/termcolor | indirect |
-| thiserror | 2.0.24 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror | indirect |
-| thiserror-impl | 2.0.24 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror | indirect |
-| ts-rs-macros | 12.0.1 | MIT | https://github.com/Aleph-Alpha/ts-rs | indirect |
-| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident | indirect |
-| winapi-util | 0.1.11 | Unlicense OR MIT | https://crates.io/crates/winapi-util | indirect |
-| windows-link | 0.2.1 | MIT OR Apache-2.0 | https://crates.io/crates/windows-link | indirect |
-| windows-sys | 0.61.2 | MIT OR Apache-2.0 | https://crates.io/crates/windows-sys | indirect |
-| zmij | 1.0.23 | MIT | https://github.com/dtolnay/zmij | indirect |
+| Name | Version | Licence | Link | Role | Where |
+|---|---|---|---|---|---|
+| atomic-waker | 1.1.2 | Apache-2.0 OR MIT | https://github.com/smol-rs/atomic-waker | indirect | program |
+| axum | 0.8.9 | MIT | https://github.com/tokio-rs/axum | direct | program |
+| axum-core | 0.5.6 | MIT | https://github.com/tokio-rs/axum | indirect | program |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags | indirect | program |
+| bytes | 1.12.2 | MIT | https://github.com/tokio-rs/bytes | indirect | program |
+| errno | 0.3.15 | MIT OR Apache-2.0 | https://github.com/lambda-fairy/rust-errno | indirect | program |
+| fallible-iterator | 0.3.0 | MIT/Apache-2.0 | https://github.com/sfackler/rust-fallible-iterator | indirect | program |
+| fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | https://github.com/sfackler/fallible-streaming-iterator | indirect | program |
+| foldhash | 0.2.0 | Zlib | https://github.com/orlp/foldhash | indirect | program |
+| futures-core | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs | indirect | program |
+| futures-task | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs | indirect | program |
+| futures-util | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs | indirect | program |
+| hashbrown | 0.17.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown | indirect | program |
+| hashlink | 0.12.3 | MIT OR Apache-2.0 | https://github.com/djc/hashlink | indirect | program |
+| http | 1.6.0 | MIT OR Apache-2.0 | https://github.com/hyperium/http | indirect | program |
+| http-body | 1.1.0 | MIT | https://github.com/hyperium/http-body | indirect | program |
+| http-body-util | 0.1.5 | MIT | https://github.com/hyperium/http-body | indirect | program |
+| httparse | 1.10.1 | MIT OR Apache-2.0 | https://github.com/seanmonstar/httparse | indirect | program |
+| httpdate | 1.0.4 | MIT OR Apache-2.0 | https://github.com/pyfisch/httpdate | indirect | program |
+| hyper | 1.13.1 | MIT | https://github.com/hyperium/hyper | indirect | program |
+| hyper-util | 0.1.22 | MIT | https://github.com/hyperium/hyper-util | indirect | program |
+| itoa | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa | indirect | both |
+| libc | 0.2.192 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc | indirect | program |
+| libm | 0.2.16 | MIT | https://github.com/rust-lang/compiler-builtins | direct | both |
+| libsqlite3-sys | 0.41.0 | MIT | https://github.com/rusqlite/rusqlite | indirect | program |
+| matchit | 0.8.4 | MIT AND BSD-3-Clause | https://github.com/ibraheemdev/matchit | indirect | program |
+| memchr | 2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr | indirect | both |
+| mime | 0.3.18 | MIT OR Apache-2.0 | https://github.com/hyperium/mime | indirect | program |
+| mio | 1.2.6 | MIT | https://github.com/tokio-rs/mio | indirect | program |
+| percent-encoding | 2.3.2 | MIT OR Apache-2.0 | https://github.com/servo/rust-url/ | indirect | program |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite | indirect | program |
+| rusqlite | 0.44.0 | MIT | https://github.com/rusqlite/rusqlite | direct | program |
+| serde | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | direct | both |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | indirect | both |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json | direct | both |
+| signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 | https://github.com/vorner/signal-hook | indirect | program |
+| slab | 0.4.12 | MIT | https://github.com/tokio-rs/slab | indirect | program |
+| smallvec | 1.16.7 | MIT OR Apache-2.0 | https://github.com/smallvec/smallvec | indirect | program |
+| socket2 | 0.6.7 | MIT OR Apache-2.0 | https://github.com/rust-lang/socket2 | indirect | program |
+| SQLite | 3.55.0 | Public domain | https://www.sqlite.org | inside libsqlite3-sys | program |
+| sync_wrapper | 1.0.3 | Apache-2.0 | https://github.com/Actyx/sync_wrapper | indirect | program |
+| tokio | 1.55.0 | MIT | https://github.com/tokio-rs/tokio | direct | program |
+| tower | 0.5.3 | MIT | https://github.com/tower-rs/tower | indirect | program |
+| tower-layer | 0.3.3 | MIT | https://github.com/tower-rs/tower | indirect | program |
+| tower-service | 0.3.3 | MIT | https://github.com/tower-rs/tower | indirect | program |
+| zmij | 1.0.23 | MIT | https://github.com/dtolnay/zmij | indirect | both |
 
-## Build and test tools, not shipped
+Both also contain the parts of the Rust standard library they use (MIT OR Apache-2.0), in the version of the Rust that built them.
+
+A program built for Windows would also contain:
+
+| Name | Version | Licence | Link |
+|---|---|---|---|
+| windows-link | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-link | 0.2.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-sys | 0.61.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+
+Windows was never tried.
+
+## Used while building or testing Rust code, not shipped
+
+| Name | Version | Licence | Link |
+|---|---|---|---|
+| cc | 1.16.0 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
+| find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
+| pkg-config | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/pkg-config-rs |
+| proc-macro2 | 1.0.108 | MIT OR Apache-2.0 | https://github.com/dtolnay/proc-macro2 |
+| quote | 1.0.47 | MIT OR Apache-2.0 | https://github.com/dtolnay/quote |
+| rsqlite-vfs | 0.2.0 | MIT | https://github.com/Spxg/sqlite-wasm-rs |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| shlex | 2.0.1 | MIT OR Apache-2.0 | https://github.com/comex/rust-shlex |
+| sqlite-wasm-rs | 0.7.1 | MIT | https://github.com/Spxg/sqlite-wasm-rs |
+| syn | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
+| syn | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
+| termcolor | 1.4.1 | Unlicense OR MIT | https://github.com/BurntSushi/termcolor |
+| thiserror | 2.0.24 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
+| thiserror-impl | 2.0.24 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
+| tokio-macros | 2.7.2 | MIT | https://github.com/tokio-rs/tokio |
+| ts-rs | 12.0.1 | MIT | https://github.com/Aleph-Alpha/ts-rs |
+| ts-rs-macros | 12.0.1 | MIT | https://github.com/Aleph-Alpha/ts-rs |
+| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
+| vcpkg | 0.2.15 | MIT/Apache-2.0 | https://github.com/mcgoo/vcpkg-rs |
+| wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/wasi |
+| winapi-util | 0.1.11 | Unlicense OR MIT | https://github.com/BurntSushi/winapi-util |
+
+## Used while building or testing the interface, not shipped
 
 Installed on the build machine. `ui/package-lock.json` also names optional packages for other platforms.
 
@@ -93,6 +161,5 @@ Installed on the build machine. `ui/package-lock.json` also names optional packa
 
 ## Notices to keep
 
-- lightweight-charts (Apache-2.0) requires its attribution notice and a visible link to https://www.tradingview.com/. Keeping the chart option `attributionLogo` on satisfies the link. The npm package does not contain the NOTICE file its readme refers to, so the notice text must be taken from the upstream repository. It also includes parts of tslib (0BSD).
+- lightweight-charts (Apache-2.0) asks for its attribution notice and a visible link to https://www.tradingview.com/. The chart option `attributionLogo` is on, and Preferences, About has the notice with the link. The npm package does not contain the NOTICE file its readme refers to. It also includes parts of tslib (0BSD).
 - Archivo (OFL-1.1) must be distributed with its copyright and licence text and may not be sold on its own.
-- MIT and Apache-2.0 packages need their licence text included with any packaged build.

@@ -47,6 +47,7 @@ export const PERIOD: Record<Preset, string> = {
 /** Offered before the trader has named mistakes of their own. */
 export const MISTAKES = ["Entered early", "No plan", "Chased price", "Moved the stop", "Too large", "Closed too soon", "Traded into news", "After a loss"];
 
+export const whole = (n: number) => n.toLocaleString("en-US");
 export const trades = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "trade" : "trades"}`;
 
 const dayFormat = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });

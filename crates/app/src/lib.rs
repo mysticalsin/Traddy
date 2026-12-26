@@ -50,6 +50,10 @@ pub trait HostServices: Send {
     fn alert_endpoint(&self, _secret: &str) -> Option<String> {
         None
     }
+    /// 64 characters nobody can guess. `None` where no alert can arrive.
+    fn random_key(&self) -> Option<String> {
+        None
+    }
     /// Microseconds from any fixed point, for measuring stages. `None` when there is no clock.
     fn micros(&self) -> Option<u64> {
         None

@@ -22,10 +22,10 @@ function PlaceLink({ route, current, tip, onGo }: { route: Route; current: boole
   const Icon = ROUTE_ICONS[route.icon];
   return (
     <Tooltip text={route.label} shortcut={route.key} side="right" disabled={!tip}>
-      <a href={`#${route.id}`} className={s.place} aria-current={current ? "page" : undefined} aria-label={route.label} aria-keyshortcuts={route.key} onClick={onGo}>
+      <a href={`#${route.id}`} className={s.place} aria-current={current ? "page" : undefined} aria-label={tip ? route.label : undefined} aria-keyshortcuts={route.key} onClick={onGo}>
         <Icon weight="light" size={18} aria-hidden />
         <span className={s.placeLabel}>{route.label}</span>
-        <span className={cx(s.placeKey, "num")}>{route.key.toUpperCase()}</span>
+        <span className={cx(s.placeKey, "num")} aria-hidden>{route.key.toUpperCase()}</span>
       </a>
     </Tooltip>
   );

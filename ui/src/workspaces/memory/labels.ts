@@ -24,6 +24,9 @@ const SESSION: Record<SessionName, string> = {
 };
 const REGIME: Record<VolRegime, string | null> = { quiet: "quiet", normal: "normal volatility", elevated: "elevated volatility", extreme: "extreme volatility", unknown: null };
 
+/** A note an outside program sent. It must not pass for the trader's own words, whatever it says. */
+export const fromTool = (i: MemoryItem) => i.tags.includes("written by a tool");
+
 /** Where and when an item applies, in a few words. */
 export function context(i: MemoryItem, symbol: (id: string) => string): string[] {
   return [i.instrument_id && symbol(i.instrument_id), i.direction, i.market_session && SESSION[i.market_session], i.regime && REGIME[i.regime], i.tf].filter((x): x is string => Boolean(x));

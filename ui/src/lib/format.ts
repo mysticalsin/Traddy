@@ -144,13 +144,17 @@ export function formatDateTime(ms: Num, zone = "UTC", seconds = false): string {
   return ok(ms) ? `${formatDate(ms, zone)} ${formatTime(ms, zone, seconds)} ${zoneName(zone, ms)}` : MISSING;
 }
 
+const zoneNames = new Map<string, Intl.DateTimeFormat>();
+
 /** Short zone name at an instant: "UTC", "GMT+1", "EST". */
 export function zoneName(zone: string, ms: number = Date.now()): string {
   if (zone === "UTC") return "UTC";
-  const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" })
-    .formatToParts(ms)
-    .find((p) => p.type === "timeZoneName");
-  return part?.value ?? zone;
+  let f = zoneNames.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" });
+    zoneNames.set(zone, f);
+  }
+  return f.formatToParts(ms).find((p) => p.type === "timeZoneName")?.value ?? zone;
 }
 
 /** Turns "2026-03-04T14:05" read as wall time in `zone` into an instant. Null when it is not a date.

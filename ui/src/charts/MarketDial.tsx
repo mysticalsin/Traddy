@@ -17,6 +17,8 @@ export interface MarketDialProps extends ChartProps {
   /** A short sentence under it. When it does not fit inside the ring it stands below the dial. */
   line?: string;
   /** Largest side in pixels. The dial shrinks to fit its container. Default 440. */
+  /** What the centre word is, for the table view. */
+  wordLabel?: string;
   size?: number;
 }
 
@@ -25,7 +27,7 @@ const TAU = Math.PI * 2;
 
 /** 24-hour ring: sessions as arcs, news as ticks, one hand for now, and the decision in the centre. */
 export function MarketDial(p: MarketDialProps) {
-  const { label, now, timezone, sessions, news = [], word, line = "", size: max = 440 } = p;
+  const { label, now, timezone, sessions, news = [], word, line = "", wordLabel = "Decision", size: max = 440 } = p;
   const id = useSvgId();
   const angle = (ms: number) => (minuteOfDay(ms, timezone) / 1440) * TAU;
   const names = [...new Set(sessions.map((s) => s.name))].slice(0, 4);
@@ -63,7 +65,7 @@ export function MarketDial(p: MarketDialProps) {
       spoken={spoken && active != null ? Object.values(describe(active)).join(", ") : ""}
       table={() => ({
         columns: ["What", "When", "State"],
-        rows: [["Decision", fmtTime(now, timezone), `${word}. ${line}`], ...arcs.map((s) => [`${s.name} session`, span(s), s.open ? "Open now" : "Not open yet"]), ...events.map((e) => [e.title, fmtTime(e.time, timezone), `${e.impact} impact, ${e.time < now ? "passed" : "ahead"}`])],
+        rows: [[wordLabel, fmtTime(now, timezone), `${word}. ${line}`], ...arcs.map((s) => [`${s.name} session`, span(s), s.open ? "Open now" : "Not open yet"]), ...events.map((e) => [e.title, fmtTime(e.time, timezone), `${e.impact} impact, ${e.time < now ? "passed" : "ahead"}`])],
       })}
       tip={active == null ? null : (w) => {
         const g = geo(w);

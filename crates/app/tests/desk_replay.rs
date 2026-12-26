@@ -193,3 +193,73 @@ fn changes_outside_the_session_are_part_of_its_log() {
     let mut t = t.restart();
     assert_eq!(t.get(&id).meta.state_hash, hash);
 }
+
+#[test]
+fn blind_and_strategy_sessions_can_be_proved_as_well() {
+    let (mut t, d) = ready(50);
+    let strategy = t.ok("strategy.list", json!({}))[0]["id"].clone();
+    for (seed, config) in [(11, json!({ "blind": true, "auto_paper": true })), (12, json!({ "strategy_id": strategy, "auto_paper": true }))] {
+        let id = t.session(&d, config).meta.id;
+        wild(&mut t, &id, seed, 200);
+        t.prove(&id);
+        let v = t.get(&id);
+        t = t.restart();
+        assert_eq!(serde_json::to_value(t.get(&id)).unwrap(), serde_json::to_value(&v).unwrap());
+    }
+}
+
+/// The clock of another session, or how far this one moved at once, must not show in its answers.
+#[test]
+fn a_view_depends_on_the_clock_and_not_on_the_way_there() {
+    let (mut t, d) = ready(50);
+    let silver = t.generate("XAGUSD", 8, 50);
+    let config = json!({ "companions": [silver] });
+    let id = t.session(&d, config.clone()).meta.id;
+    let far = t.step(&id, 3_000);
+    let of_silver = |v: &SessionView| v.market.correlations.iter().find(|c| c.instrument_id == "XAGUSD").cloned().expect("silver moves too");
+    assert!(of_silver(&far).samples > 400, "a week of quarter hours: {}", of_silver(&far).samples);
+    // The same place in small steps, with the other session standing further back.
+    t.view("session.seek", json!({ "id": id, "to": far.meta.start_at }));
+    let twin = t.session(&d, config).meta.id;
+    for _ in 0..30 {
+        t.step(&twin, 100);
+    }
+    assert_eq!(t.get(&twin).market, far.market);
+    let mut t = t.restart();
+    assert_eq!(t.get(&twin).market, far.market);
+}
+
+#[test]
+fn a_funded_account_adds_its_rules_and_is_captured() {
+    let (mut t, d) = ready(50);
+    let mut p = t.ok("accounts.policies", json!({}))[0].clone();
+    for (k, v) in [("account_size_micros", 100_000_000_000i64), ("profit_target_micros", 6_000_000_000), ("daily_loss_micros", 2_000_000_000), ("max_loss_micros", 4_000_000_000)] {
+        p[k] = v.into();
+    }
+    (p["program"], p["max_qty"], p["drawdown_kind"], p["news_window_min"], p["overnight"]) = ("100K".into(), 2.0.into(), "static".into(), 0.into(), "allowed".into());
+    let p = t.ok("accounts.save_policy", p);
+    let a = t.ok("accounts.save", json!({ "id": "", "alias": "Evaluation", "policy_id": p["id"], "started_at": NOW, "starting_balance_micros": 100_000_000_000i64, "note": "" }));
+    let id = t.session(&d, json!({ "account_id": a["id"] })).meta.id;
+    // Rules nobody signed count as unknown, and unknown means no.
+    let o = t.buy(&id, 0.1, "a");
+    assert!(!o.accepted, "unsigned firm rules must block");
+    let before = t.get(&id);
+    assert!(!before.blockers.is_empty());
+    t.ok("accounts.sign_policy", json!({ "id": p["id"], "name": "Tester", "confirmed": true }));
+    let v = t.get(&id);
+    assert_ne!(v.meta.state_hash, before.meta.state_hash);
+    let firm = |v: &SessionView| v.blockers.iter().any(|b| b.contains("not confirmed or out of date"));
+    assert!(firm(&before) && !firm(&v), "{:?} then {:?}", before.blockers, v.blockers);
+    // The firm's limit is lower than the trader's own.
+    let big = t.buy(&id, 3.0, "big");
+    assert!(!big.accepted, "above the firm's largest size");
+    t.buy(&id, 0.1, "b");
+    t.step(&id, 400);
+    // The signature grows old while the session is open.
+    t.ctx.now += 400 * DAY;
+    let late = t.get(&id);
+    assert!(!late.blockers.is_empty(), "rules checked over a year ago are out of date");
+    t.prove(&id);
+    t = t.restart();
+    assert_eq!(t.get(&id).meta.state_hash, late.meta.state_hash);
+}

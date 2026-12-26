@@ -102,8 +102,8 @@ export function defaultName(s: StrategySpec | undefined, i: Instrument | undefin
   if (!s) return "";
   const name = `${s.name}${i ? ` on ${i.symbol}` : ""}`;
   let n = 1;
-  while (taken.includes(n === 1 ? name : `${name}, try ${n}`)) n++;
-  return n === 1 ? name : `${name}, try ${n}`;
+  while (taken.includes(n === 1 ? name : `Try ${n}: ${name}`)) n++;
+  return n === 1 ? name : `Try ${n}: ${name}`;
 }
 
 export interface Picked {

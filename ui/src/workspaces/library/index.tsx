@@ -193,6 +193,7 @@ export default function Library() {
             setTab("sources");
             setSource(id);
           }}
+          onDocument={openDoc}
           onPack={() => setPack(true)}
         />
       )}

@@ -101,7 +101,7 @@ export function SweepMap({ sweep }: { sweep: SweepResult }) {
               items={[
                 ...axes.map((a, k) => ({ label: a.label, value: num(cell.values[k]) })),
                 { label: "Training", value: <span className={cx((cell.expectancy_r ?? 0) < 0 && s.loss)}>{`${formatR(cell.expectancy_r)}, n = ${cell.n}`}</span> },
-                { label: "Validation", value: cell.validation_r === null || cell.validation_r === undefined ? "Best ten only" : <span className={cx(cell.validation_r < 0 && s.loss)}>{formatR(cell.validation_r)}</span> },
+                { label: "Validation", value: cell.validation_r === null || cell.validation_r === undefined ? "Best ten only" : <span className={cx(cell.validation_r < 0 && s.loss)}>{`${formatR(cell.validation_r)}${cell.validation_n ? `, n = ${cell.validation_n}` : ""}`}</span> },
                 { label: "Net after costs", value: <span className={cx(cell.net_micros < 0 && s.loss)}>{formatMoney(cell.net_micros, { decimals: 0 })}</span> },
                 { label: "Profit factor", value: formatQuantity(cell.profit_factor) },
                 { label: "Deepest drawdown", value: pct(cell.max_drawdown_pct, 1) },

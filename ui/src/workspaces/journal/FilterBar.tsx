@@ -1,7 +1,7 @@
 import { CaretDown } from "@phosphor-icons/react/CaretDown";
 import { SlidersHorizontal } from "@phosphor-icons/react/SlidersHorizontal";
 import { X } from "@phosphor-icons/react/X";
-import { type ReactNode, type Ref, useEffect, useId, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import type { Direction } from "@/api/types/Direction";
 import type { Outcome } from "@/api/types/Outcome";
 import type { SessionName } from "@/api/types/SessionName";
@@ -135,12 +135,20 @@ export function FilterBar({ search, extra }: { search: Ref<HTMLInputElement>; ex
   const { view, setView, clearView, list, playbooks, accounts, instrument } = useJournal();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(view.text);
-  useEffect(() => setText(view.text), [view.text]);
+  const latest = useRef(setView);
+  latest.current = setView;
+  const typing = useRef(0);
+  // Whatever changes the filter from outside also ends a search that is still waiting, so a cleared text cannot come back.
   useEffect(() => {
-    if (text === view.text) return;
-    const id = window.setTimeout(() => setView({ text }), 220);
-    return () => window.clearTimeout(id);
-  }, [text, view.text, setView]);
+    window.clearTimeout(typing.current);
+    setText(view.text);
+    return () => window.clearTimeout(typing.current);
+  }, [view.text]);
+  const type = (next: string) => {
+    setText(next);
+    window.clearTimeout(typing.current);
+    typing.current = window.setTimeout(() => latest.current({ text: next }), 220);
+  };
   const known = list.data;
   const filtered = isFiltered(view);
 
@@ -166,12 +174,20 @@ export function FilterBar({ search, extra }: { search: Ref<HTMLInputElement>; ex
       )}
       {extra}
       {filtered && (
-        <Button size="sm" variant="quiet" onClick={clearView}>
+        <Button
+          size="sm"
+          variant="quiet"
+          onClick={() => {
+            window.clearTimeout(typing.current);
+            setText("");
+            clearView();
+          }}
+        >
           Clear filters
         </Button>
       )}
       <span className={s.search}>
-        <SearchInput ref={search} label="Search trades" placeholder="Search notes and tags" value={text} onChange={setText} />
+        <SearchInput ref={search} label="Search trades" placeholder="Search notes and tags" value={text} onChange={type} />
       </span>
     </div>
   );

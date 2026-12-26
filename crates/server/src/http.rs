@@ -18,8 +18,11 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use traddy_domain::{ApiError, ApiResult};
 
-const MAX_BODY: usize = 96 << 20;
+/// A backup comes back in one request, and screenshots make it large.
+const MAX_BODY: usize = 320 << 20;
 const MAX_ALERT: usize = 32 << 10;
+/// Alerts come from outside, so a sender that never finishes must not keep a connection.
+const ALERT_WAIT: Duration = Duration::from_secs(10);
 
 /// Pages may run their own scripts, their own worker and WebAssembly, and talk to this server. Nothing else.
 /// The chart library adds a style element, so styles alone may be inline.
@@ -141,6 +144,7 @@ async fn guard(State(web): State<Arc<Web>>, request: Request, next: Next) -> Res
     for (name, value) in HEADERS {
         response.headers_mut().insert(HeaderName::from_static(name), HeaderValue::from_static(value));
     }
+    response.headers_mut().entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     response
 }
 
@@ -150,6 +154,10 @@ fn check(method: &Method, uri: &Uri, headers: &HeaderMap, port: u16) -> Result<(
     // their secret instead. A browser would add an origin; the alert service never does.
     if uri.path().starts_with("/api/alerts/") {
         return if headers.contains_key(header::ORIGIN) { Err(FOREIGN) } else { Ok(()) };
+    }
+    // A tunnel set up for alerts must not open the rest, even when it is told to pass on our own host name.
+    if FORWARDED.iter().any(|name| headers.contains_key(*name)) {
+        return Err((StatusCode::FORBIDDEN, "Traddy answers this computer only. Through a tunnel it accepts alerts and nothing else.", "Open the address the terminal shows."));
     }
     // Against a website whose name is made to point at this computer after its page has loaded.
     let host = text(header::HOST).unwrap_or("").to_ascii_lowercase();
@@ -174,6 +182,9 @@ fn check(method: &Method, uri: &Uri, headers: &HeaderMap, port: u16) -> Result<(
     }
     Ok(())
 }
+
+/// What tunnels and proxies add to a request they pass on.
+const FORWARDED: [&str; 4] = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded"];
 
 const FOREIGN: Refusal = (StatusCode::FORBIDDEN, "Traddy does not answer requests from other websites.", "Open Traddy at the address the terminal shows.");
 const TOO_LARGE: Refusal = (StatusCode::PAYLOAD_TOO_LARGE, "The request is larger than Traddy accepts.", "Split the file into smaller parts.");
@@ -241,7 +252,11 @@ async fn tool(State(web): State<Arc<Web>>, request: Request) -> Response {
 /// Answers before the alert is looked at, so neither the words nor the time taken tell whether the secret was right.
 async fn alert(State(web): State<Arc<Web>>, Path(secret): Path<String>, request: Request) -> Response {
     let say = |status: StatusCode, words: &'static str| (status, [(header::CONTENT_TYPE, "text/plain")], words).into_response();
-    let Ok(body) = text_of(request, MAX_ALERT).await else { return say(StatusCode::PAYLOAD_TOO_LARGE, "Not accepted.\n") };
+    let body = match tokio::time::timeout(ALERT_WAIT, text_of(request, MAX_ALERT)).await {
+        Ok(Ok(body)) => body,
+        Ok(Err((status, ..))) => return say(status, "Not accepted.\n"),
+        Err(_) => return say(StatusCode::REQUEST_TIMEOUT, "Too slow.\n"),
+    };
     if web.alerts.pass().is_err() {
         return say(StatusCode::TOO_MANY_REQUESTS, "Too many.\n");
     }

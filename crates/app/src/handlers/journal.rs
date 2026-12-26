@@ -1,7 +1,7 @@
 use super::news::clip;
 use crate::params::*;
 use crate::{App, Ctx};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use traddy_domain::*;
 use traddy_journal::DrillState;
 use traddy_market::Dataset;
@@ -11,21 +11,8 @@ const MAX_ATTACHMENTS: usize = 10;
 /// How long before the entry a replay of a trade starts.
 const REPLAY_LEAD: Ms = 2 * HOUR;
 
-/// Trades of a blind session that is still running. The journal and memory would name its market, so they wait
-/// until the session is finished.
-pub(crate) fn veiled(app: &App) -> ApiResult<HashSet<String>> {
-    let blind: HashSet<String> = app.session_metas()?.into_iter().filter(|s| s.config.blind && s.status != SessionStatus::Finished).map(|s| s.id).collect();
-    if blind.is_empty() {
-        return Ok(blind);
-    }
-    let all: Vec<Trade> = app.all("trades")?;
-    Ok(all.into_iter().filter(|t| t.session_id.as_ref().is_some_and(|s| blind.contains(s))).map(|t| t.id).collect())
-}
-
 fn trades(app: &App) -> ApiResult<Vec<Trade>> {
-    let (mut all, veiled): (Vec<Trade>, _) = (app.all("trades")?, veiled(app)?);
-    all.retain(|t| !veiled.contains(&t.id));
-    Ok(all)
+    app.all("trades")
 }
 
 /// `journal.list`: Trades that match a filter.
@@ -56,11 +43,7 @@ pub fn report(app: &mut App, _ctx: &Ctx, p: TradeFilter) -> ApiResult<JournalRep
 }
 
 fn trade(app: &App, id: &str) -> ApiResult<Trade> {
-    let t: Trade = app.need("trades", "trade", id)?;
-    if veiled(app)?.contains(id) {
-        return Err(ApiError::refused("This trade belongs to a blind session that is still running, so its market stays hidden.").hint("Finish the session first."));
-    }
-    Ok(t)
+    app.need("trades", "trade", id)
 }
 
 /// `journal.get`: One trade.
@@ -174,10 +157,10 @@ pub fn delete(app: &mut App, ctx: &Ctx, p: IdsParams) -> ApiResult<Empty> {
     if p.ids.is_empty() {
         return Err(ApiError::invalid("No trade was chosen."));
     }
-    let ids: HashSet<String> = p.ids.into_iter().collect();
+    // Sorted, so the same request always writes the same changes in the same order.
+    let ids: BTreeSet<String> = p.ids.into_iter().collect();
     for id in &ids {
-        // The desk takes back trades of its own sessions through here, blind ones too.
-        let t: Trade = app.need("trades", "trade", id)?;
+        let t = trade(app, id)?;
         for a in &t.screenshots {
             app.store.delete_blob(&blob(&a.id))?;
         }
@@ -189,9 +172,7 @@ pub fn delete(app: &mut App, ctx: &Ctx, p: IdsParams) -> ApiResult<Empty> {
         app.remove("memory", id)?;
         app.memory()?.remove(id);
     }
-    let mut subject: Vec<&str> = ids.iter().map(String::as_str).collect();
-    subject.sort_unstable();
-    let data = serde_json::to_string(&subject).ok();
+    let data = serde_json::to_string(&ids).ok();
     app.audit(ctx, "data", "journal", format!("Deleted {} from the journal, and {} remembered from them.", count(ids.len(), "trade"), count(lessons.len(), "case")), data)?;
     Ok(Empty {})
 }

@@ -10,7 +10,6 @@ import { cx } from "@/lib/cx";
 import { formatDate, formatDuration, formatTime, zonedParts, zoneName } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { isHidden } from "@/lib/session";
-import { useDisplayZone } from "@/shell/status";
 import { useDeskKeys } from "./keys";
 import s from "./Transport.module.css";
 import type { Desk } from "./types";
@@ -34,7 +33,7 @@ function Clock({ at, zone, blind }: { at: number; zone: string; blind: boolean }
 /** Moves a replay: play, step, look for the next event, and a scrubber. A live session only shows its clock. */
 export function Transport({ desk }: { desk: Desk }) {
   const { view, playing, atEnd, readOnly } = desk;
-  const zone = useDisplayZone();
+  const { zone } = desk;
   const meta = view?.meta;
   const replay = meta?.kind === "replay";
   const stuck = !replay || readOnly || atEnd;
@@ -76,7 +75,7 @@ export function Transport({ desk }: { desk: Desk }) {
 
   return (
     <div className={s.root} role="group" aria-label="Replay controls">
-      <Button variant={playing ? "secondary" : "primary"} disabled={stuck && !playing} icon={playing ? <Pause {...icon} weight="fill" /> : <Play {...icon} weight="fill" />} aria-keyshortcuts="Space" onClick={toggle}>
+      <Button variant={playing ? "secondary" : "primary"} disabled={stuck && !playing} icon={playing ? <Pause {...icon} weight="fill" /> : <Play {...icon} weight="fill" />} aria-label={playing ? "Pause" : "Play"} aria-keyshortcuts="Space" onClick={toggle}>
         <span className={s.playWord}>{playing ? "Pause" : "Play"}</span>
       </Button>
       <span className={s.steps}>

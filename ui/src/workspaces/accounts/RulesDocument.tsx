@@ -4,7 +4,7 @@ import { useAction } from "@/api";
 import type { FirmPolicy } from "@/api/types/FirmPolicy";
 import type { FundedAccount } from "@/api/types/FundedAccount";
 import type { Permission } from "@/api/types/Permission";
-import { Button, ConfirmDialog, Field, NumberInput, Panel, Segmented, Select, TextArea, TextInput, toast } from "@/kit";
+import { Button, Checkbox, ConfirmDialog, Field, NumberInput, Panel, Segmented, Select, TextArea, TextInput, toast } from "@/kit";
 import s from "./accounts.module.css";
 import { DrawdownChoice } from "./Drawdown";
 import { FIGURE_COUNT, HOLDING, MICROS, missingFigures, PERMISSIONS, policyName, RESET_ZONES, signatureState } from "./model";
@@ -30,6 +30,25 @@ function Amount({ label, hint, value, onChange }: { label: string; hint: string;
   return (
     <Field label={label} hint={hint}>
       <NumberInput value={value == null ? null : value / MICROS} onChange={(v) => onChange(v === null ? null : Math.round(v * MICROS))} min={0} step={100} suffix="USD" placeholder="Not known" />
+    </Field>
+  );
+}
+
+/** A limit that some firms do not have. 0 is stored for "no such rule", which is an answer; empty means nobody knows. */
+function Limit({ label, hint, value, scale = 1, step, suffix, onChange }: { label: string; hint: string; value: number | null | undefined; scale?: number; step?: number; suffix?: string; onChange: (v: number | null) => void }) {
+  const none = value === 0;
+  return (
+    <Field label={label} hint={none ? "Recorded: this firm has no such rule." : hint}>
+      <NumberInput
+        value={value == null || none ? null : value / scale}
+        onChange={(v) => onChange(v === null || v === 0 ? null : scale === 1 ? v : Math.round(v * scale))}
+        min={0}
+        step={step}
+        suffix={suffix}
+        placeholder={none ? "No such rule" : "Not known"}
+        disabled={none}
+      />
+      <Checkbox checked={none} onChange={(on) => onChange(on ? 0 : null)} label="The firm has no such rule" />
     </Field>
   );
 }
@@ -158,7 +177,7 @@ export function RulesDocument({
 
         <Article title="How much you may lose" text="Breaking either limit normally ends the account. The daily one is measured from the balance at the reset time.">
           <Amount label="Account size" hint="The balance the programme starts with." value={p.account_size_micros} onChange={(account_size_micros) => set({ account_size_micros })} />
-          <Amount label="Daily loss limit" hint="The most that may be lost in one trading day." value={p.daily_loss_micros} onChange={(daily_loss_micros) => set({ daily_loss_micros })} />
+          <Limit label="Daily loss limit" hint="The most that may be lost in one trading day." scale={MICROS} step={100} suffix="USD" value={p.daily_loss_micros} onChange={(daily_loss_micros) => set({ daily_loss_micros })} />
           <Amount label="Overall loss limit" hint="The distance to the overall floor." value={p.max_loss_micros} onChange={(max_loss_micros) => set({ max_loss_micros })} />
           <div className={s.wide}>
             <DrawdownChoice value={p.drawdown_kind ?? null} stops={p.trail_stops_at_start === true} onChange={(kind) => set({ drawdown_kind: kind, ...(kind === null || kind === "static" ? { trail_stops_at_start: null } : {}) })} />
@@ -197,9 +216,7 @@ export function RulesDocument({
         </Article>
 
         <Article title="How you may trade" text="What is not known counts as not allowed.">
-          <Field label="Largest size" hint="In contracts or lots, as the firm counts them.">
-            <NumberInput value={p.max_qty ?? null} onChange={(max_qty) => set({ max_qty: max_qty === 0 ? null : max_qty })} min={0} placeholder="Not known" />
-          </Field>
+          <Limit label="Largest size" hint="In contracts or lots, as the firm counts them." value={p.max_qty} onChange={(max_qty) => set({ max_qty })} />
           <Allowed label="Holding overnight" options={HOLDING} value={p.overnight} onChange={(overnight) => set({ overnight })} />
           <Allowed label="Holding over the weekend" options={HOLDING} value={p.weekend} onChange={(weekend) => set({ weekend })} />
           <Allowed label="Automation" hint="Programs that place orders by themselves." value={p.automation} onChange={(automation) => set({ automation })} />

@@ -352,15 +352,14 @@ impl Session {
     pub fn view(&mut self, app: &mut App, ctx: &Ctx, paused_on: Option<String>) -> ApiResult<SessionView> {
         let slot = self.core.clock.div_euclid(15 * MINUTE);
         // Which markets move together would give a hidden market away.
-        if self.meta.veiled() {
-            self.related = Some((slot, Vec::new()));
-        }
-        if self.related.as_ref().is_none_or(|(s, _)| *s != slot) {
-            self.related = Some((slot, market::correlations(app, &self.data, self.core.clock)?));
+        let veiled = self.meta.veiled();
+        if !veiled && self.related.as_ref().is_none_or(|(s, _)| *s != slot) {
+            // Only the session's own clock counts, never another session's, so the same desk always looks the same.
+            self.related = Some((slot, market::correlations(app, &self.data, self.core.clock, |_| None)?));
         }
         let related = self.related.as_ref().map(|r| r.1.clone()).unwrap_or_default();
         let v = view::view(self, ctx.now, related, paused_on);
-        if self.meta.veiled() { Veil::of(app, self).show(v) } else { Ok(v) }
+        if veiled { Veil::of(app, self).show(v) } else { Ok(v) }
     }
 }
 
@@ -627,7 +626,8 @@ impl Session {
 
     /// The answer to an order whose key was used before, or nothing for a new key.
     pub fn first_order(&self, ctx: &Ctx, order: &OrderRequest) -> Option<OrderOutcome> {
-        let known = self.core.broker.orders().iter().find(|o| o.client_key == order.client_key)?;
+        // A stop, a target and a close carry names made from an order's key. Only an entry was sent under its own.
+        let known = self.core.broker.orders().iter().find(|o| o.role == OrderRole::Entry && o.client_key == order.client_key)?;
         let risk = self.core.gate(order, Some(&known.id), &self.signals, ctx.now);
         // On a copy: a known key changes nothing, and the note says when the two orders differ.
         let (o, _) = self.core.broker.clone().submit(order, self.core.clock).ok()?;
@@ -649,8 +649,11 @@ impl Session {
     }
 
     pub fn bars(&self, app: &mut App, p: &SessionBarsParams) -> ApiResult<BarsCol> {
-        let id = p.dataset_id.as_deref().unwrap_or(&self.meta.dataset_id);
-        let companion = self.meta.config.companions.iter().enumerate().find(|(n, c)| c.as_str() == id || (self.meta.veiled() && veil::companion(*n) == id)).map(|(_, c)| c.clone());
+        // A blind session answers to its hidden names only. Answering to the real one would confirm a guess.
+        let veiled = self.meta.veiled();
+        let main = if veiled { veil::HIDDEN } else { &self.meta.dataset_id };
+        let id = p.dataset_id.as_deref().unwrap_or(main);
+        let companion = self.meta.config.companions.iter().enumerate().find(|(n, c)| if veiled { veil::companion(*n) == id } else { c.as_str() == id }).map(|(_, c)| c.clone());
         let real = |t: Option<Ms>| t.map(|t| t.saturating_sub(self.shift()));
         let limit = p.limit.unwrap_or(1_000).clamp(1, 10_000) as usize;
         let (data, instrument) = match companion {
@@ -659,7 +662,7 @@ impl Session {
                 let i = app.instrument(&d.meta.instrument_id)?;
                 (d, i)
             }
-            None if id == self.meta.dataset_id || (self.meta.veiled() && id == veil::HIDDEN) => (self.data.clone(), self.core.setup.instrument.clone()),
+            None if id == main => (self.data.clone(), self.core.setup.instrument.clone()),
             None => return Err(ApiError::invalid("That dataset is not part of this session.").hint("Add it as a companion when you start a session.")),
         };
         traddy_market::columns(&data.bars, data.meta.base_tf, p.tf, self.core.clock, &instrument, data.meta.provenance, real(p.after), real(p.before), limit)

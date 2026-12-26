@@ -8,18 +8,17 @@ import { StatusLabel } from "../rules/StatusMark";
 import s from "./sources.module.css";
 
 const AUTHORS: Column<CoverageRow>[] = [
-  { key: "namespace", header: "Author", width: 170, cell: (r) => r.namespace, value: (r) => r.namespace },
-  { key: "sources", header: "Sources", numeric: true, cell: (r) => r.sources, value: (r) => r.sources },
-  { key: "imported", header: "Here", numeric: true, cell: (r) => r.imported, value: (r) => r.imported },
-  { key: "missing", header: "Not here", numeric: true, cell: (r) => <span className={r.missing > 0 ? s.warn : undefined}>{r.missing}</span>, value: (r) => r.missing },
-  { key: "documents", header: "Documents", numeric: true, width: 96, cell: (r) => r.documents, value: (r) => r.documents },
-  { key: "cards", header: "Rules", numeric: true, cell: (r) => r.cards, value: (r) => r.cards },
-  { key: "approved", header: "Approved", numeric: true, cell: (r) => r.approved, value: (r) => r.approved },
+  { key: "namespace", header: "Author", width: 110, cell: (r) => r.namespace, value: (r) => r.namespace },
+  { key: "imported", header: "Here", numeric: true, width: 72, cell: (r) => r.imported, value: (r) => r.imported },
+  { key: "missing", header: "Not here", numeric: true, width: 92, cell: (r) => <span className={r.missing > 0 ? s.warn : undefined}>{r.missing}</span>, value: (r) => r.missing },
+  { key: "documents", header: "Documents", numeric: true, width: 104, cell: (r) => r.documents, value: (r) => r.documents },
+  { key: "cards", header: "Rules", numeric: true, width: 72, cell: (r) => r.cards, value: (r) => r.cards },
+  { key: "approved", header: "Approved", numeric: true, width: 96, cell: (r) => r.approved, value: (r) => r.approved },
   {
     key: "cited",
-    header: "Approved with a quote",
+    header: "With a quote",
     numeric: true,
-    width: 160,
+    width: 112,
     cell: (r) => (r.cited_pct == null ? MISSING : `${Math.round(r.cited_pct)}%`),
     value: (r) => r.cited_pct ?? null,
   },
@@ -27,7 +26,7 @@ const AUTHORS: Column<CoverageRow>[] = [
     key: "contradictions",
     header: "Contradictions",
     numeric: true,
-    width: 116,
+    width: 122,
     cell: (r) => <span className={r.contradictions > 0 ? s.warn : undefined}>{r.contradictions}</span>,
     value: (r) => r.contradictions,
   },
@@ -107,6 +106,7 @@ export function CoverageTab({
   documents,
   onRule,
   onSource,
+  onDocument,
   onPack,
 }: {
   cards: readonly RuleCard[];
@@ -114,6 +114,7 @@ export function CoverageTab({
   documents: readonly DocumentSummary[];
   onRule: (id: string) => void;
   onSource: (id: string) => void;
+  onDocument: (id: string) => void;
   onPack: () => void;
 }) {
   const cover = useQuery("library.coverage", {});
@@ -145,7 +146,9 @@ export function CoverageTab({
     const source = sources.find((x) => gap.includes(`"${x.title}"`) && gap.startsWith(`${x.namespace}: `));
     if (source) return { label: "Open source", run: () => onSource(source.id) };
     const card = cards.find((c) => gap.includes(`"${c.title}"`));
-    return card ? { label: "Open rule", run: () => onRule(card.id) } : null;
+    if (card) return { label: "Open rule", run: () => onRule(card.id) };
+    const by = gap.includes("documents are here") ? documents.find((d) => gap.startsWith(`${d.namespace}: `)) : undefined;
+    return by ? { label: "Open document", run: () => onDocument(by.id) } : null;
   };
   return (
     <div className={s.coverage}>
@@ -161,9 +164,11 @@ export function CoverageTab({
         />
       </div>
       <div className={s.columns}>
-        <section aria-label="By topic">
+        <section aria-label="What is covered">
           <h2 className={s.title}>By topic</h2>
           <Topics cards={cards} documents={documents} onRule={onRule} />
+          <h2 className={s.title}>By author</h2>
+          <DataTable label="Coverage by author" columns={AUTHORS} rows={rows} rowKey={(r) => r.namespace} />
         </section>
         <section aria-label="Gaps" className={s.gaps}>
           <h2 className={s.title}>
@@ -190,10 +195,6 @@ export function CoverageTab({
           )}
         </section>
       </div>
-      <section aria-label="By author" className={s.authors}>
-        <h2 className={s.title}>By author</h2>
-        <DataTable label="Coverage by author" columns={AUTHORS} rows={rows} rowKey={(r) => r.namespace} />
-      </section>
     </div>
   );
 }

@@ -84,7 +84,7 @@ export function Registry({
       {
         key: "market",
         header: "Market",
-        width: 150,
+        width: 142,
         grow: 0,
         cell: (x) => (
           <>
@@ -97,7 +97,7 @@ export function Registry({
       {
         key: "verdict",
         header: "Verdict",
-        width: 116,
+        width: 108,
         grow: 0,
         cell: (x) => {
           const p = runs.get(x.id)?.experiment?.progress;
@@ -115,7 +115,7 @@ export function Registry({
       { key: "n", header: "n", numeric: true, width: 52, cell: (x) => (x.status === "done" ? x.n.toLocaleString("en-US") : MISSING), value: (x) => x.n },
       { key: "net", header: "Net", numeric: true, width: 80, cell: (x) => (x.status === "done" ? <span className={cx(x.net_micros < 0 && s.loss)}>{formatMoney(x.net_micros, { decimals: 0 })}</span> : MISSING), value: (x) => x.net_micros },
       { key: "trials", header: "Tries", numeric: true, width: 64, cell: (x) => x.trials?.toLocaleString("en-US") ?? MISSING, value: (x) => x.trials ?? null },
-      { key: "holdout", header: "Holdout", width: 74, grow: 0, cell: (x) => (x.holdout_sealed ? "Sealed" : "Opened"), value: (x) => (x.holdout_sealed ? 0 : 1) },
+      { key: "holdout", header: "Holdout", width: 76, grow: 0, cell: (x) => (x.holdout_sealed ? "Sealed" : "Opened"), value: (x) => (x.holdout_sealed ? 0 : 1) },
       { key: "at", header: "Registered", width: 108, grow: 0, cell: (x) => <span title={formatDateTime(x.created_at, zone)}>{formatDate(x.created_at, zone)}</span>, value: (x) => x.created_at },
     ];
     // `symbol` and `scale` follow the rows and instruments.

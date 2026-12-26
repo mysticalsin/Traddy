@@ -16,6 +16,9 @@ const SAVE_EVERY: Ms = MINUTE;
 const GRACE: Ms = 2 * SECOND;
 /// A price this far from the last one belongs to another instrument.
 const JUMP: f64 = 0.2;
+/// Bytes before the offset that are looked at again each time. Many programs do not append but write their last
+/// bars anew, and then the length of the file says nothing.
+const TAIL: usize = 512;
 
 #[derive(Default)]
 pub(crate) struct Feed {
@@ -38,6 +41,9 @@ struct State {
     /// The dataset of a feed that was turned off, to carry on with.
     previous: Option<String>,
     offset: u64,
+    /// The last bytes read before `offset`.
+    #[serde(default)]
+    tail: String,
     /// First line, when it names the columns.
     header: Option<String>,
     /// Newest first.
@@ -131,20 +137,35 @@ fn read(app: &mut App, ctx: &Ctx, mut s: State) -> ApiResult<()> {
     let mut changed = false;
     // A long history arrives in pieces.
     for _ in 0..64 {
-        let (text, end) = app.services.read_feed(&s.path, s.offset)?;
-        let restarted = end < s.offset || end != s.offset + text.len() as u64;
-        if restarted {
-            // The other program started its file again. What was read before stays.
+        let start = s.offset.saturating_sub(s.tail.len() as u64);
+        let (mut text, mut end) = app.services.read_feed(&s.path, start)?;
+        let from_the_top = end != start + text.len() as u64;
+        if from_the_top || !text.starts_with(&s.tail) {
+            // The other program wrote its file anew. What was used before stays.
+            s.restarts += u32::from(from_the_top || end < s.offset);
+            if !from_the_top {
+                (text, end) = app.services.read_feed(&s.path, 0)?;
+            }
             s.header = None;
             s.sample.clear();
             s.partial.clear();
-            s.restarts += 1;
-        }
-        if text.is_empty() && !restarted {
-            break;
+            s.tail.clear();
+            // These two are about the rows of the file as it is now.
+            (s.invalid, s.wrong) = (0, 0);
+        } else {
+            text.drain(..s.tail.len());
+            if text.is_empty() {
+                break;
+            }
         }
         changed = true;
         s.offset = end;
+        s.tail.push_str(&text);
+        let mut cut = s.tail.len().saturating_sub(TAIL);
+        while !s.tail.is_char_boundary(cut) {
+            cut += 1;
+        }
+        s.tail.drain(..cut);
         let all = std::mem::take(&mut s.partial) + &text;
         let (whole, rest) = all.rsplit_once('\n').map_or(("", all.as_str()), |(a, b)| (a, b));
         s.partial = rest.into();
@@ -290,7 +311,7 @@ fn take_lines(s: &mut State, text: &str, instrument: &Instrument, last: Option<B
     s.sample.splice(0..0, lines.iter().take(room).rev().map(|l| l.to_string()));
     s.invalid += parsed.invalid;
     s.tf = s.tf.or(Some(parsed.base_tf));
-    let mut near = last.or(s.waiting.values().next().copied()).map(|b| b.c);
+    let mut near = last.or(s.waiting.values().next_back().copied()).map(|b| b.c);
     if near.is_none()
         && let (Some((low, high)), Some(b)) = (import::plausible_range(instrument), parsed.bars.first())
         && !(low..=high).contains(&instrument.to_price(b.c))
@@ -302,11 +323,14 @@ fn take_lines(s: &mut State, text: &str, instrument: &Instrument, last: Option<B
         if old.binary_search_by_key(&b.t, |o| o.t).ok().and_then(|i| old.get(i)) == Some(&b) {
             continue;
         }
-        if near.is_some_and(|n| (b.c - n).abs() as f64 > n as f64 * JUMP) {
-            s.wrong += 1;
-            continue;
+        // Rows read again were judged when they were new.
+        if last.is_none_or(|l| b.t > l.t) {
+            if near.is_some_and(|n| (b.c - n).abs() as f64 > n as f64 * JUMP) {
+                s.wrong += 1;
+                continue;
+            }
+            near = Some(b.c);
         }
-        near = Some(b.c);
         s.waiting.insert(b.t, b);
     }
     Ok(())
@@ -405,11 +429,15 @@ pub(crate) fn status(app: &mut App, ctx: &Ctx) -> ApiResult<FeedStatusView> {
         (s.wrong, "row was from another instrument and was left out", "rows were from another instrument and were left out"),
         (s.invalid, "row could not be read", "rows could not be read"),
         (s.late.len() as u32, "bar was changed after it had been used, and the first version stays", "bars were changed after they had been used, and the first versions stay"),
-        (s.restarts, "time the file was started again", "times the file was started again"),
     ] {
         if n > 0 {
             said += &format!(" {n} {}.", if n == 1 { one } else { many });
         }
+    }
+    match s.restarts {
+        0 => {}
+        1 => said += " The file was started again once.",
+        n => said += &format!(" The file was started again {n} times."),
     }
     v.message = said;
     Ok(v)

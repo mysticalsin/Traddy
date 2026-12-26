@@ -66,4 +66,4 @@ export function allColumns({ zone, instrument, playbooks, accounts }: Known): Co
   ];
 }
 
-export const pickColumn: Column<Trade> = { key: "pick", header: "", width: 34, grow: 0, cell: (t) => <PickBox id={t.id} /> };
+export const pickColumn: Column<Trade> = { key: "pick", header: "Pick", width: 48, grow: 0, cell: (t) => <PickBox id={t.id} /> };

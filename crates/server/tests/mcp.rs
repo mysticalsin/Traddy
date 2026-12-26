@@ -98,10 +98,7 @@ fn every_tool(a: &mut Agent) {
     let sessions = a.good("get_replay_case", json!({}));
     for s in sessions["sessions"].as_array().unwrap() {
         let case = a.good("get_replay_case", json!({ "session_id": s["id"] }));
-        if s["config"]["blind"] == true {
-            let (all, name) = (format!("{case}{s}"), first["instrument_id"].as_str().unwrap());
-            assert!(!all.contains(&dataset) && !all.contains(name), "the hidden market shows: {all}");
-        }
+        assert_eq!(case["session"]["id"], s["id"]);
         let review = a.good("request_review", json!({ "session_id": s["id"], "idempotency_key": format!("review-of-{}", s["id"].as_str().unwrap()) }));
         assert_eq!(review["opinions"].as_array().unwrap().len(), 8);
     }
@@ -113,13 +110,29 @@ fn every_tool_answers_with_and_without_a_server() {
     let d = TempDir::new();
     let mut s = Server::start(&d.0);
     let sample = s.ok("system.load_sample", json!({}));
-    let first = s.ok("market.watch", json!({}))[0]["dataset_id"].clone();
+    let markets = s.ok("market.watch", json!({}));
+    let (first, other) = (markets[0].clone(), markets[1]["dataset_id"].clone());
     assert!(sample["datasets"].as_array().unwrap().len() >= 5);
-    s.ok("session.create", json!({ "kind": "replay", "dataset_id": first }));
+    s.ok("session.create", json!({ "kind": "replay", "dataset_id": other }));
     let mut blind = s.ok("settings.get", json!({}))["default_config"].clone();
     blind["blind"] = json!(true);
-    s.ok("session.create", json!({ "kind": "replay", "dataset_id": first, "config": blind }));
+    let hidden = s.ok("session.create", json!({ "kind": "replay", "dataset_id": first["dataset_id"], "config": blind }))["meta"]["id"].clone();
     let mut a = Agent::start(&d.0);
+
+    // Whichever market an agent asks about, the answer is the same, so asking does not find the hidden one.
+    let mut said: Vec<String> = markets.as_array().unwrap().iter().map(|m| a.tool("get_wave_observation", json!({ "dataset_id": m["dataset_id"] })).1).collect();
+    said.push(a.tool("get_wave_observation", json!({})).1);
+    assert!(said.len() >= 6 && said.iter().all(|x| *x == said[0] && x.contains("blind session")), "{said:?}");
+    let case = a.good("get_replay_case", json!({ "session_id": hidden }));
+    let review = a.good("request_review", json!({ "session_id": hidden, "idempotency_key": "review-of-the-hidden-one" }));
+    assert_eq!(review["opinions"].as_array().unwrap().len(), 8);
+    let all = format!("{case}{review}{}", a.good("get_replay_case", json!({})));
+    for word in [&first["dataset_id"], &first["instrument_id"]] {
+        assert!(!all.contains(word.as_str().unwrap()), "the hidden market shows: {all}");
+    }
+    assert!(case["session"]["bars_total"].is_null() && case["session"]["end_at"].is_null(), "{case}");
+    s.ok("session.finish", json!({ "id": hidden }));
+    assert_eq!(a.good("get_replay_case", json!({ "session_id": hidden }))["session"]["dataset_id"], first["dataset_id"], "finishing it reveals the market");
     every_tool(&mut a);
     // The person sees what the agent did, marked as such, in an intact log.
     let log = s.ok("system.audit", json!({ "limit": 500 }));

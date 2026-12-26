@@ -68,13 +68,17 @@ export function DatasetChart({ meta, instrument, zone }: { meta: DatasetMeta; in
       )}
       <div className={s.stage}>
         {bars.error ? (
-          <ErrorState title="The bars could not be read" detail={errorText(bars.error)} onRetry={bars.refetch} />
+          <div className={s.pad}>
+            <ErrorState title="The bars could not be read" detail={errorText(bars.error)} onRetry={bars.refetch} />
+          </div>
         ) : !bars.data ? (
           <div className={s.pad}>
             <SkeletonLines lines={6} />
           </div>
         ) : bars.data.t.length === 0 ? (
-          <EmptyState title="No bars of this length" reason="The data is too short to build one bar. Choose a shorter bar length." />
+          <div className={s.pad}>
+            <EmptyState title="No bars of this length" reason="The data is too short to build one bar. Choose a shorter bar length." />
+          </div>
         ) : (
           <PriceChart fill label={`${meta.name}, ${TF_LONG[tf]}`} bars={bars.data} decimals={instrument.price_decimals} timezone={zone} overlays={overlays} layers={layers} initialBars={140} />
         )}

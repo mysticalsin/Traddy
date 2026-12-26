@@ -109,6 +109,10 @@ fn change_tick(app: &mut App, new: &Instrument, before: f64) -> ApiResult<()> {
     if sets.is_empty() {
         return Ok(());
     }
+    // Naming the session that stands in the way would say what a blind one runs on.
+    if app.session_metas()?.iter().any(SessionMeta::veiled) {
+        return Err(ApiError::refused("No tick size can change while a blind session runs.").hint("Finish the blind session first."));
+    }
     let ratio = before / new.tick_size;
     let k = ratio.round();
     if k < 1.0 || (ratio - k).abs() > 1e-6 * k {
@@ -264,6 +268,10 @@ pub(crate) fn users_of(app: &mut App, id: &str) -> ApiResult<Vec<String>> {
 /// `data.delete`: Deletes a dataset that nothing depends on.
 pub fn delete(app: &mut App, ctx: &Ctx, p: IdParams) -> ApiResult<Empty> {
     let meta: DatasetMeta = app.need("datasets", "dataset", &p.id)?;
+    // The refusal below names what uses the data, and that would say what a blind session runs on.
+    if app.session_metas()?.iter().any(SessionMeta::veiled) {
+        return Err(ApiError::refused("No price data can be deleted while a blind session runs, because one dataset is in use.").hint("Finish the blind session first."));
+    }
     let users = users_of(app, &p.id)?;
     if !users.is_empty() {
         let (shown, rest) = users.split_at(users.len().min(5));
@@ -297,7 +305,9 @@ const MAX_BARS: u32 = 20_000;
 pub fn bars(app: &mut App, _ctx: &Ctx, p: DataBarsParams) -> ApiResult<BarsCol> {
     let d = app.dataset(&p.dataset_id)?;
     let instrument = app.instrument(&d.meta.instrument_id)?;
-    let hidden_from = market::curtain(&app.session_metas()?, &d.meta.id).clock.unwrap_or(Ms::MAX);
+    let sessions = app.session_metas()?;
+    market::nothing_blind(&sessions)?;
+    let hidden_from = market::curtain(&sessions, &d.meta).unwrap_or(Ms::MAX);
     let clock = market::end_of(&d).min(hidden_from);
     let known = d.bars.get(..d.known_until(clock)).unwrap_or_default();
     let limit = p.limit.unwrap_or(DEFAULT_BARS).clamp(1, MAX_BARS) as usize;

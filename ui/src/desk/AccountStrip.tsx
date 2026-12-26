@@ -3,6 +3,7 @@ import type { AccountState } from "@/api";
 import { Sparkline } from "@/charts";
 import { cx } from "@/lib/cx";
 import { formatMoney, formatPercent } from "@/lib/format";
+import { calm } from "./calm";
 import s from "./AccountStrip.module.css";
 import type { Desk } from "./types";
 
@@ -39,9 +40,9 @@ const Figures = memo(function Figures({ account: a, trail }: { account: AccountS
 });
 
 /** Balance, equity, the day, what is at risk and the drawdown, in one line. */
-export function AccountStrip({ desk }: { desk: Desk }) {
+export const AccountStrip = calm(function AccountStrip({ desk }: { desk: Desk }) {
   const equity = desk.view?.equity;
   const trail = useMemo(() => (equity ?? []).map((p) => p.equity_micros / 1e6), [equity]);
   if (!desk.view) return null;
   return <Figures account={desk.view.account} trail={trail} />;
-}
+});

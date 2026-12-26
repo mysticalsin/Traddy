@@ -381,10 +381,11 @@ fn capabilities(p: &FirmPolicy, status: PolicyStatus, note: &str, ended: Option<
         ["paper_trading", "proposals", "automation", "remote_orders", "copy_trading", "trading_during_news", "overnight", "weekend"];
     let mut missing: Vec<&str> = Vec::new();
     for (name, known) in [
-        ("daily loss limit", limit(p.daily_loss_micros).is_some()),
+        // 0 means the firm has no such rule, which is an answer. Empty means nobody knows.
+        ("daily loss limit", p.daily_loss_micros.is_some_and(|l| l >= 0)),
         ("total loss limit", limit(p.max_loss_micros).is_some()),
         ("kind of drawdown", p.drawdown_kind.is_some()),
-        ("largest size", p.max_qty.is_some_and(|q| q > 0.0)),
+        ("largest size", p.max_qty.is_some_and(|q| q >= 0.0)),
     ] {
         if !known {
             missing.push(name);
@@ -446,7 +447,7 @@ pub fn simulate(policy: &FirmPolicy, trades: &[Trade], params: &AccountSimParams
     }
     let mut missing = Vec::new();
     for (name, known) in [
-        ("the daily loss limit", limit(policy.daily_loss_micros).is_some()),
+        ("the daily loss limit", policy.daily_loss_micros.is_some_and(|l| l >= 0)),
         ("the total loss limit", limit(policy.max_loss_micros).is_some()),
         ("the kind of drawdown", policy.drawdown_kind.is_some()),
         ("the profit target", limit(policy.profit_target_micros).is_some()),
@@ -700,6 +701,12 @@ mod tests {
             assert!(!can(&s, "paper_trading") && !can(&s, "proposals") && s.total.used_pct.is_none_or(f64::is_finite), "{drop}");
         }
         let mut p = full;
+        (p.daily_loss_micros, p.max_qty) = (Some(0), Some(0.0));
+        let s = status(&p, &[trade(jan(5), -1500)]);
+        assert!(can(&s, "paper_trading") && rules(&s).is_empty() && s.daily.limit_micros.is_none(), "0 says the firm has no such rule");
+        p.max_loss_micros = Some(0);
+        assert!(!can(&status(&p, &[]), "paper_trading"), "no firm lets an account lose everything");
+        p.max_loss_micros = Some(2000 * USD);
         p.remote_orders = Permission::Allowed;
         assert!(!can(&status(&p, &[]), "remote_orders"), "no rule can switch on what does not exist");
         assert!(!can(&status(&p, &[]), "automation"), "unknown is not allowed");

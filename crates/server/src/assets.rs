@@ -35,7 +35,7 @@ impl Assets {
             Assets::Folder(dir) => {
                 // Only plain names, so nothing outside the folder can be reached.
                 let clean = Path::new(path).components().all(|c| matches!(c, Component::Normal(_))) && !path.contains(['\\', ':', '\0']);
-                Cow::Owned(std::fs::read(dir.join(path)).ok().filter(|_| clean)?)
+                Cow::Owned(clean.then(|| std::fs::read(dir.join(path)).ok())??)
             }
         };
         // File names under assets/ contain a hash of their content, so they never change.
@@ -98,5 +98,18 @@ mod tests {
             assert!(a.get(bad).is_none(), "{bad}");
         }
         assert!(!Assets::Folder(d.path().join("none")).present());
+    }
+
+    /// A pipe nobody writes to, or a device, would hold the reader for ever.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_leads_out_is_never_opened() {
+        let d = TempDir::new("assets-pipe");
+        let ui = d.path().join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(d.path().join("pipe")).status().unwrap().success());
+        let (tell, hear) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(Assets::Folder(ui).get("../pipe").is_none()));
+        assert_eq!(hear.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
     }
 }

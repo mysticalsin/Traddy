@@ -114,6 +114,16 @@ fn a_holdout_opens_once_with_a_reason_and_everyone_remembers() {
     other["name"] = json!("Another");
     let o = t.ok("research.create", other);
     assert_eq!(o["holdout"]["times_opened"], 1, "the same days were already looked at");
+    // On the server other requests are answered while an experiment runs again. One that changes it wins.
+    let p = traddy_app::params::IdParams { id: o["id"].as_str().unwrap().into() };
+    finish(&mut t, &o["id"]);
+    let mut second = t.app.reproduce_start(&p).unwrap();
+    second.run(5).unwrap();
+    t.ok("research.open_holdout", json!({ "id": o["id"], "reason": "In the middle of it." }));
+    let ctx = t.ctx.clone();
+    let log = t.log().len();
+    assert!(t.app.reproduce_finish(&ctx, second).unwrap_err().message.contains("changed while"));
+    assert_eq!((t.log().len(), t.ok("research.get", json!({ "id": o["id"] }))["reproduction"].clone()), (log, Value::Null));
     // An opened holdout is part of what is repeated.
     assert_eq!(t.ok("research.reproduce", json!({ "id": id }))["reproduction"]["equal"], true);
 }

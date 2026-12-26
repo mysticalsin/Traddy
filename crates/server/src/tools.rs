@@ -339,7 +339,7 @@ fn read(app: &mut App, ctx: &Ctx, name: &str, a: &Value) -> ApiResult<(Value, St
         },
         "get_replay_case" => match text("session_id") {
             None => {
-                let list: Vec<Value> = desk::list(app, ctx, Empty {})?.iter().map(|m| to_value(m).map(|v| veil(v, m.config.blind))).collect::<ApiResult<_>>()?;
+                let list: Vec<Value> = desk::list(app, ctx, Empty {})?.iter().map(|m| to_value(m).map(|v| veil(v, m.veiled()))).collect::<ApiResult<_>>()?;
                 (json!({ "sessions": list }), "An agent listed the paper sessions.".into())
             }
             Some(id) => {
@@ -348,7 +348,7 @@ fn read(app: &mut App, ctx: &Ctx, name: &str, a: &Value) -> ApiResult<(Value, St
                 let mut market = to_value(&v.market)?;
                 shorten(&mut market);
                 let answer = json!({
-                    "session": veil(to_value(&v.meta)?, v.meta.config.blind),
+                    "session": veil(to_value(&v.meta)?, v.meta.veiled()),
                     "account": v.account, "market": market, "positions": v.positions, "open_orders": open,
                     "proposals": v.proposals.iter().rev().take(5).collect::<Vec<_>>(),
                     "trades": v.trades.iter().rev().take(20).collect::<Vec<_>>(),

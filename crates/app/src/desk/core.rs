@@ -145,6 +145,7 @@ impl Core {
         if self.done <= self.setup.start {
             return Ok(());
         }
+        let closed = self.trades.len();
         let happened = self.broker.on_bar(bar, self.setup.tf);
         self.absorb(happened, w)?;
         for m in &moves {
@@ -153,7 +154,8 @@ impl Core {
         self.manage(bar, sig);
         self.expire();
         self.watch_news();
-        self.guard(sig, false);
+        // A closed trade uses up a firm's limits, which only the full check knows.
+        self.guard(sig, self.account.is_some() && self.trades.len() > closed);
         if moves.iter().any(|m| m.to == WaveState::WaveConfirmed) && sig.runner.is_none() {
             self.propose_wave(sig, w)?;
         }
@@ -324,17 +326,16 @@ impl Core {
         self.in_blackout = near.is_some();
     }
 
-    /// Waiting entries would open risk later without anyone looking, so they are cancelled as soon as they would
-    /// no longer pass the gate. `changed` means that a limit or another fact is new.
+    /// Waiting entries would open risk later without anyone looking, so they are cancelled as soon as they no longer
+    /// fit the limits. `changed` means that a limit or another fact is new.
     pub fn guard(&mut self, sig: &Signals, changed: bool) {
-        let waiting = |o: &&Order| o.role == OrderRole::Entry && o.state.is_open();
-        if !self.broker.orders().iter().rev().take(200).any(|o| waiting(&o)) {
+        if self.waiting().next().is_none() {
             return;
         }
-        if !(changed || self.in_blackout || self.breaker.view(self.clock).tripped || self.broker.halted().is_some()) {
+        if !(changed || self.in_blackout || self.breaker.view(self.clock).tripped || self.broker.halted().is_some() || self.overspent()) {
             return;
         }
-        for o in self.broker.orders().iter().filter(waiting).cloned().collect::<Vec<_>>() {
+        for o in self.waiting().cloned().collect::<Vec<_>>() {
             let d = self.gate(&again(&o, o.price, o.stop_loss), Some(&o.id), sig, self.now);
             if d.allowed {
                 continue;
@@ -453,7 +454,7 @@ impl Core {
                     for t in &self.trades {
                         w.trade(&self.setup, t)?;
                     }
-                    detail += " Its trades are now in the journal, with the real market and dates.";
+                    detail += " The market and the real dates are shown from now on, and its trades are in the journal.";
                 }
                 self.event("system", "Session finished".into(), detail, Severity::Info, None);
             }

@@ -154,7 +154,7 @@ fn parse_date(d: &[u8], day_first: bool) -> Option<(i64, usize)> {
     (civil_from_days(days) == date).then_some((days, used))
 }
 
-/// `hh:mm[:ss[.fff]]` or `hhmm[ss]`, with an optional `Z`, `+02:00`, `+0200` or `+02` behind it.
+/// `hh:mm[:ss[.fff]]` or `hhmm[ss]`, with an optional `Z`, `+02:00`, `+0200`, `+02` or `GMT+0200` behind it.
 fn clock(s: &[u8], day: i64) -> Option<Stamp> {
     let (a, n) = digits(s);
     let (h, m, sec, mut at) = if n == 4 || n == 6 {
@@ -187,6 +187,8 @@ fn clock(s: &[u8], day: i64) -> Option<Stamp> {
     }
     let of_day = h * HOUR + m * MINUTE + sec * SECOND;
     let zone = s[at..].trim_ascii();
+    // "GMT+0200" is the offset with its name in front.
+    let zone = zone.strip_prefix(b"GMT").or(zone.strip_prefix(b"UTC")).filter(|z| matches!(z.first(), Some(b'+' | b'-'))).unwrap_or(zone);
     let offset = match zone {
         [] => None,
         b"Z" | b"z" | b"UTC" | b"GMT" => Some(0),

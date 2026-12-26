@@ -17,8 +17,13 @@ export function EmptyState({ title, reason, action }: { title: string; reason: R
   );
 }
 
+/** Part of the engine's refusal while a blind session runs (`nothing_blind` in crates/app/src/market.rs). */
+export const COVERED = "stay covered while a blind session runs";
+
 /** Says what failed and what to do about it. */
 export function ErrorState({ title, detail, onRetry, action }: { title: string; detail?: ReactNode; onRetry?: () => void; action?: ReactNode }) {
+  // Nothing failed: this is what a blind session is for.
+  if (typeof detail === "string" && detail.includes(COVERED)) return <EmptyState title="Covered for now" reason={detail} />;
   return (
     <div className={s.state} role="alert">
       <h3 className={`${s.title} ${s.failed}`}>

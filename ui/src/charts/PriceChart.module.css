@@ -1,4 +1,5 @@
 .root {
+  container: price / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -30,6 +31,31 @@
 .field {
   display: inline-flex;
   gap: 5px;
+}
+.open {
+  display: inline-flex;
+  gap: var(--sp-3);
+}
+/* A narrow chart keeps its legend on one row, so the price keeps its height. */
+@container price (max-width: 720px) {
+  .legend .more {
+    display: none;
+  }
+}
+@container price (max-width: 440px) {
+  .legend .open,
+  .legend .long {
+    display: none;
+  }
+  .legend {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 .key,
 .when,

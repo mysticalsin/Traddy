@@ -72,8 +72,8 @@ fn a_blind_session_stays_blind_in_its_review() {
     assert!(!r.to_string().contains(instrument), "{instrument} leaked: {r}");
 }
 
-/// A blind session standing at its first proposal, with every rule approved and limits set.
-fn blind_proposal() -> (T, String, Value) {
+/// A session standing at its first proposal, with every rule approved and limits set.
+fn at_a_proposal(blind: bool) -> (T, String, Value) {
     let mut t = start_with(Box::new(Models), |_| ());
     t.ok("settings.set", json!({ "limits": { "max_position_qty": 50.0, "max_trade_loss_micros": 5_000_000_000i64, "max_daily_loss_micros": 50_000_000_000i64,
         "max_drawdown_micros": 90_000_000_000i64, "max_leverage": 50.0, "max_open_positions": 5, "max_trades_per_day": 50, "max_spread_ticks": 200,
@@ -83,7 +83,7 @@ fn blind_proposal() -> (T, String, Value) {
     }
     let d = t.ok("data.generate", json!({ "instrument_id": "XAUUSD", "seed": 7, "days": 45, "start": null, "name": "Gold practice" }))["meta"]["id"].clone();
     let mut config = t.ok("settings.get", json!({}))["default_config"].clone();
-    config["blind"] = json!(true);
+    config["blind"] = json!(blind);
     let id = t.ok("session.create", json!({ "kind": "replay", "dataset_id": d, "config": config }))["meta"]["id"].as_str().unwrap().to_string();
     let mut last = Value::Null;
     for _ in 0..40 {
@@ -98,7 +98,7 @@ fn blind_proposal() -> (T, String, Value) {
 
 #[test]
 fn a_blind_proposal_is_reviewed_at_the_true_clock_and_shown_at_the_false_one() {
-    let (mut t, sid, view) = blind_proposal();
+    let (mut t, sid, view) = at_a_proposal(true);
     let stored: Value = serde_json::from_str(&t.app.store_mut().get("sessions", &sid).unwrap().unwrap()).unwrap();
     let (real, moved) = (stored["clock"].as_i64().unwrap(), view["meta"]["clock"].as_i64().unwrap());
     assert!(moved > real);
@@ -108,7 +108,7 @@ fn a_blind_proposal_is_reviewed_at_the_true_clock_and_shown_at_the_false_one() {
     }
     let r = t.ok("swarm.review", json!({ "session_id": sid }));
     let own = view["proposals"].as_array().unwrap().iter().find(|p| p["status"] == "pending").unwrap();
-    assert_eq!((&r["id"], &r["at"]), (&own["review"]["id"], &json!(moved)), "the desk's own review of this moment is used");
+    assert_eq!((&r["proposal_id"], &r["at"]), (&own["id"], &json!(moved)));
     let facts: Value = serde_json::from_str(&t.app.store_mut().get("review_facts", r["id"].as_str().unwrap()).unwrap().unwrap()).unwrap();
     assert_eq!(facts["precedents"].as_array().unwrap().len(), 1, "the later case is not used");
     assert_eq!(facts["precedents"][0]["item"]["known_at"], json!(real - DAY + moved - real));
@@ -127,6 +127,19 @@ fn a_blind_proposal_is_reviewed_at_the_true_clock_and_shown_at_the_false_one() {
             assert!(!text.contains(secret), "{secret} leaked in {}", &text[..text.len().min(600)]);
         }
     }
+}
+
+#[test]
+fn the_desks_own_review_of_a_proposal_is_used_and_can_be_asked_about_later() {
+    let (mut t, sid, view) = at_a_proposal(false);
+    let own = view["proposals"].as_array().unwrap().iter().find(|p| p["status"] == "pending").unwrap().clone();
+    let r = t.ok("swarm.review", json!({ "session_id": sid }));
+    assert_eq!((&r["id"], &r["proposal_id"]), (&own["review"]["id"], &own["id"]));
+    t.ok("swarm.set_provider", json!({ "id": "alpha", "enabled": true }));
+    t.ok("session.step", json!({ "id": sid, "bars": 40 }));
+    let c = t.ctx.clone();
+    let prompt = t.app.advice_request(&c, &AskParams { provider: "alpha".into(), review_id: r["id"].as_str().unwrap().into() }).unwrap();
+    assert!(prompt.contains(&iso_minute(r["at"].as_i64().unwrap())), "still about the reviewed moment");
 }
 
 #[test]

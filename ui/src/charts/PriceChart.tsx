@@ -280,6 +280,14 @@ export function PriceChart(props: PriceChartProps) {
     overlays: { ...shown, orders }, curtain, colors, inks, decimals,
   });
 
+  // The range last asked for in code. The library keeps the width of a bar when a chart changes size, so while a page
+  // is still settling the range is set again, until someone moves the chart or a new bar arrives.
+  const asked = useRef<{ from: number; to: number } | null>(null);
+  const view = (range: { from: number; to: number }) => {
+    asked.current = range;
+    live.current?.chart.timeScale().setVisibleLogicalRange(range);
+  };
+
   // Create once.
   useEffect(() => {
     const el = host.current!;
@@ -341,6 +349,13 @@ export function PriceChart(props: PriceChartProps) {
     chart.subscribeCrosshairMove(onMove);
     chart.subscribeClick(onClick);
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    // One frame later the library has taken over the new width.
+    chart.timeScale().subscribeSizeChange(() => requestAnimationFrame(() => live.current === L && asked.current && view(asked.current)));
+    const moved = () => {
+      asked.current = null;
+    };
+    el.addEventListener("pointerdown", moved, { passive: true });
+    el.addEventListener("wheel", moved, { passive: true });
     setReady((x) => x + 1);
     let gone = false;
     const leave = syncGroup ? joinGroup(syncGroup, member) : null;
@@ -351,6 +366,8 @@ export function PriceChart(props: PriceChartProps) {
       gone = true;
       place.current = chart.timeScale().getVisibleLogicalRange();
       leave?.();
+      el.removeEventListener("pointerdown", moved);
+      el.removeEventListener("wheel", moved);
       live.current = null;
       chart.remove();
     };
@@ -381,19 +398,20 @@ export function PriceChart(props: PriceChartProps) {
   useEffect(() => {
     const L = live.current;
     if (!L) return;
-    const { store, candles, chart } = L;
+    const { store, candles } = L;
     const had = store.n;
     const same = store.firstDiff(bars, count);
     if (same === had && had === count) return;
     const incremental = had > 0 && count >= had && same >= had - 1 && count - same <= MAX_INCREMENTAL;
     store.write(bars, same, count);
     if (incremental) {
+      asked.current = null;
       for (let i = same; i < count; i++) candles.update(store.candle(i));
     } else {
       candles.setData(Array.from({ length: count }, (_, i) => store.candle(i)));
       if (same === 0 && count > 0) {
         const span = latest.current.initialBars ?? 160;
-        chart.timeScale().setVisibleLogicalRange(place.current ?? { from: Math.max(count - span, 0), to: count + (curtain ? 18 : 8) });
+        view(place.current ?? { from: Math.max(count - span, 0), to: count + (curtain ? 18 : 8) });
         place.current = null;
       }
       cursor.current = null;
@@ -457,13 +475,19 @@ export function PriceChart(props: PriceChartProps) {
     L?.overlay.set(overlayState(L.store));
   }, [ready, shown, orders, curtain?.time, colors, inks, decimals, bars, count, layers?.volume]);
 
-  const scrollToLatest = () => live.current?.chart.timeScale().scrollToRealTime();
+  const scrollToLatest = () => {
+    asked.current = null;
+    live.current?.chart.timeScale().scrollToRealTime();
+  };
   useImperativeHandle(props.ref, () => ({
     scrollToLatest,
-    fitAll: () => live.current?.chart.timeScale().fitContent(),
+    fitAll: () => {
+      asked.current = null;
+      live.current?.chart.timeScale().fitContent();
+    },
     showRange: (from, to) => {
       const L = live.current;
-      L?.chart.timeScale().setVisibleLogicalRange({ from: L.overlay.index(from), to: L.overlay.index(to) });
+      if (L) view({ from: L.overlay.index(from), to: L.overlay.index(to) });
     },
   }));
 
@@ -473,6 +497,7 @@ export function PriceChart(props: PriceChartProps) {
     const ts = L.chart.timeScale();
     const r = ts.getVisibleLogicalRange();
     if (!r) return;
+    asked.current = null;
     const last = L.store.n - 1;
     const step = e.shiftKey ? 10 : 1;
     let i = cursor.current ?? Math.min(last, Math.round(r.to));
@@ -533,13 +558,15 @@ export function PriceChart(props: PriceChartProps) {
     >
       <div className={css.legend}>
         <span className={css.title}>{label}</span>
-        {field("o", "O")}
-        {field("h", "H")}
-        {field("l", "L")}
+        <span className={css.open}>
+          {field("o", "O")}
+          {field("h", "H")}
+          {field("l", "L")}
+        </span>
         {field("c", "C")}
         <span className={css.change} ref={(el) => { legend.current.chg = el; }} />
-        {field("v", "Vol")}
-        <span className={css.when}>
+        <span className={css.more}>{field("v", "Vol")}</span>
+        <span className={`${css.when} ${css.more}`}>
           <span ref={(el) => { legend.current.time = el; }} /> {zoneName(timezone)}
         </span>
         {(shown.indicators ?? []).map((i) => (
@@ -551,9 +578,10 @@ export function PriceChart(props: PriceChartProps) {
           </span>
         ))}
         <span className={css.spacer} />
-        {profile.provisional && <span className={css.note} title="Built-in neutral colours. Import your own in Preferences.">Provisional colours</span>}
+        {profile.provisional && <span className={`${css.note} ${css.more}`} title="Built-in neutral colours. Import your own in Preferences.">Provisional colours</span>}
         <button type="button" className={css.button} aria-pressed={table} onClick={() => setTable(!table)}>
-          {table ? "Show chart" : "Show as table"}
+          <span className={css.long}>Show {table ? "" : "as "}</span>
+          {table ? "chart" : "table"}
         </button>
       </div>
       <div className={css.stage}>

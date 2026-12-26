@@ -49,6 +49,9 @@ pub fn import_statement(params: &StatementImportParams, instruments: &[Instrumen
     if content.trim().is_empty() {
         return Err(ApiError::invalid("The file is empty.").hint("Export the account history again and choose that file."));
     }
+    if params.offset_min.is_some_and(|o| !(-14 * 60..=14 * 60).contains(&o)) {
+        return Err(ApiError::invalid("The offset from UTC must be between -14 and +14 hours.").hint("Give the offset in minutes, for example 120 for UTC+2."));
+    }
     let head: String = content.chars().take(2_000).collect::<String>().to_lowercase();
     if head.contains("<html") || head.contains("<!doctype") || head.contains("<table") || content.starts_with("PK") {
         return Err(ApiError::invalid("This is a web page or a spreadsheet, not a CSV file.")
@@ -78,6 +81,16 @@ pub fn import_statement(params: &StatementImportParams, instruments: &[Instrumen
             Layout::Deals => deals::deals(&reader, s, &mut out),
             Layout::ListOfTrades => trades::list_of_trades(&reader, s, &params.file_name, &mut out),
         }
+        if let Some((line, rows)) = s.cut.filter(|(_, rows)| *rows > 0) {
+            let rows = if rows == 1 { "the row after it was".into() } else { format!("the {rows} rows after it were") };
+            out.error(line, format!("This line reads like the title of another table, so {rows} not read. Remove the line if they are trades."));
+        }
+    }
+    let short: Vec<u32> = sections.iter().flat_map(|s| s.short.iter().copied()).collect();
+    match short[..] {
+        [] => {}
+        [line] => out.notes.push(format!("Line {line} is too short for a trade and was not read.")),
+        [first, ..] => out.notes.push(format!("{} lines are too short for a trade and were not read, the first is line {first}. Totals look like that.", short.len())),
     }
     Ok(finish(out, params.account_id.as_deref().filter(|a| !a.is_empty()), existing, now))
 }

@@ -266,8 +266,7 @@ impl PaperBroker {
     /// Cancels all resting entries and queues a close for every position. Safe to call again.
     pub fn flatten(&mut self, reason: ExitReason, now: Ms) -> Vec<BrokerEvent> {
         let mut events = Vec::new();
-        let entries: Vec<String> =
-            self.work.iter().map(|w| &self.orders[w.order]).filter(|o| o.role == OrderRole::Entry).map(|o| o.id.clone()).collect();
+        let entries: Vec<String> = self.waiting().map(|o| o.id.clone()).collect();
         for id in entries {
             events.extend(self.cancel(&id, now).map(BrokerEvent::Order));
         }

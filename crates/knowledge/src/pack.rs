@@ -11,6 +11,8 @@ pub struct Pack {
     /// Text of the news notes, for the news crate to parse.
     pub news_notes: Option<String>,
     pub policy_notes: Vec<String>,
+    /// Items of a source list that name neither a link nor a missing original.
+    pub unread: Vec<String>,
     pub ignored: Vec<String>,
 }
 
@@ -37,7 +39,9 @@ pub fn read_pack(files: &[PackFile], now: Ms) -> Pack {
     for (role, f) in &texts {
         let content = f.content.trim_start_matches('\u{feff}').replace("\r\n", "\n");
         for line in content.lines() {
-            read_line(line, *role == Role::Sources, &authors, now, &mut pack.sources);
+            if !read_line(line, *role == Role::Sources, &authors, now, &mut pack.sources) {
+                pack.unread.push(redact(line.trim().trim_start_matches(['-', '*', ' '])).0);
+            }
         }
         match role {
             Role::Sources => {}
@@ -179,7 +183,8 @@ fn is_google(url: &str) -> bool {
 
 /// A line of a source list becomes one source per link, or a missing source when it says the original was not
 /// found. Elsewhere only document-store links count, because other links there are references, not lessons.
-fn read_line(line: &str, is_list: bool, authors: &[String], now: Ms, out: &mut Vec<Source>) {
+/// False for an item of a source list that says neither.
+fn read_line(line: &str, is_list: bool, authors: &[String], now: Ms, out: &mut Vec<Source>) -> bool {
     let text = line.trim();
     let bullet = text.starts_with(['-', '*']);
     let body = text.trim_start_matches(['-', '*', ' ', '\t']);
@@ -200,12 +205,14 @@ fn read_line(line: &str, is_list: bool, authors: &[String], now: Ms, out: &mut V
         add(out, authors, now, &name, Some(redact(link).0), note);
     }
     if !(links.is_empty() && is_list && bullet) {
-        return;
+        return true;
     }
+    let mut read = false;
     let absent = |s: &str| NOT_FOUND.iter().find_map(|w| s.to_lowercase().find(w));
     match body.split_once(':') {
         Some((name, about)) if name.len() <= 80 => {
             if absent(about).is_some() {
+                read = true;
                 add(out, authors, now, name.trim(), None, about.trim());
             }
         }
@@ -213,11 +220,13 @@ fn read_line(line: &str, is_list: bool, authors: &[String], now: Ms, out: &mut V
             for clause in sentences(body).into_iter().flat_map(|s| s.split(';')) {
                 // Lower-casing can shift byte positions in rare alphabets, hence the checked slice.
                 if let Some(name) = absent(clause).and_then(|i| clause.get(..i)).map(str::trim).filter(|n| (3..=80).contains(&n.len())) {
+                    read = true;
                     add(out, authors, now, name, None, clause.trim());
                 }
             }
         }
     }
+    read
 }
 
 fn add(out: &mut Vec<Source>, authors: &[String], now: Ms, title: &str, location: Option<String>, note: &str) {
@@ -267,7 +276,7 @@ mod tests {
 
     fn invented() -> Vec<PackFile> {
         vec![
-            file("pack/LESSON_MANIFEST.md", "# Source list\n- Harbour folder: https://drive.google.com/drive/folders/abc?key=xyz (two files, not downloaded)\n- Harbour folder again: https://drive.google.com/drive/folders/abc/\n- Tide: original course not located.\n- Old Pier / members: https://members.example.com/login (needs a sign-in)\n- See the list above. Harbour recordings not located; ask the owner.\n\nCompare Harbour, Tide and Old Pier without mixing them."),
+            file("pack/LESSON_MANIFEST.md", "# Source list\n- Harbour folder: https://drive.google.com/drive/folders/abc?key=xyz (two files, not downloaded)\n- Harbour folder again: https://drive.google.com/drive/folders/abc/\n- Tide: original course not located.\n- Old Pier / members: https://members.example.com/login (needs a sign-in)\n- See the list above. Harbour recordings not located; ask the owner.\n- Tide workbook, on the old laptop\n\nCompare Harbour, Tide and Old Pier without mixing them."),
             file("pack/NEWS_NOTES.md", "# Notes\n## US30\nJobs: good is up"),
             file("pack/FUNDED_RULES.md", "# Rules\nAsk the firm. password: hunter2"),
             file("pack/README.md", "# Read me\nSee https://docs.google.com/document/d/zzz/edit and https://example.com/other"),
@@ -290,6 +299,7 @@ mod tests {
         assert_eq!(find("Harbour recordings").status, SourceStatus::Missing);
         // One from the read-me; the duplicate folder and the ordinary link are not sources.
         assert_eq!(p.sources.len(), 5, "{:?}", p.sources);
+        assert_eq!(p.unread, ["Tide workbook, on the old laptop"], "told, never dropped");
         assert!(p.news_notes.as_deref().unwrap().contains("US30"));
         assert_eq!(p.policy_notes.len(), 1);
         assert!(!p.policy_notes[0].contains("hunter2"));
@@ -317,6 +327,7 @@ mod tests {
         let p = read_pack(&files, 0);
         let missing = p.sources.iter().filter(|s| s.status == SourceStatus::Missing).count();
         let unnamed = p.sources.iter().filter(|s| s.namespace == "Author not stated").count();
+        println!("items of source lists that say neither: {}", p.unread.len());
         println!("files {} sources {} missing {missing} without author {unnamed} documents {} news {} policies {} ignored {}", files.len(), p.sources.len(), p.documents.len(), p.news_notes.is_some(), p.policy_notes.len(), p.ignored.len());
         let docs: Vec<Document> = p.documents.iter().map(|d| crate::library::read_document(d, &d.file_name, 0).unwrap()).collect();
         println!("passages {} redactions {} warnings {}", docs.iter().map(|d| d.passages.len()).sum::<usize>(), docs.iter().map(|d| d.redactions).sum::<u32>(), docs.iter().map(|d| d.warnings.len()).sum::<usize>());

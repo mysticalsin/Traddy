@@ -47,11 +47,13 @@ class Batch {
 const NAME = "traddy";
 const STORES = ["docs", "blobs", "audit", "meta"] as const;
 const RETRY_MS = 10_000;
+const OPEN_MS = 20_000;
 
-export type Trouble = "blocked" | "full" | "refused" | "cleared";
+export type Trouble = "blocked" | "silent" | "full" | "refused" | "cleared";
 const KEEP = "Everything works until you close this page. Export a backup from Preferences to keep your work.";
 const NOTES: Record<Trouble, string> = {
   blocked: `This browser does not let Traddy keep data here, as in some private windows and embedded pages. ${KEEP}`,
+  silent: "This browser's storage did not answer, so work saved earlier is not shown. Reload the page to try again. Changes made now last only until you close it.",
   full: "This browser's storage for Traddy is full. Newer changes last only until you close this page. Delete a dataset you no longer need, or export a backup from Preferences.",
   refused: "This browser refused to save the latest changes. Traddy keeps trying. Until it works, they last only until you close this page; export a backup from Preferences.",
   cleared: `Traddy's saved data was removed from this browser while Traddy was open. ${KEEP} Then reload.`,
@@ -60,6 +62,7 @@ const NOTES: Record<Trouble, string> = {
 /** Another tab has taken over the saved data. Nothing more may be written from here. */
 class TakenOver extends Error {}
 class Cleared extends Error {}
+class Silent extends Error {}
 
 const done = <T>(r: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -70,7 +73,7 @@ const done = <T>(r: IDBRequest<T>): Promise<T> =>
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     // Some browsers never answer when storage is broken. Waiting for ever would be worse than going without.
-    const timer = setTimeout(() => reject(new Error("The browser's storage did not answer.")), 8_000);
+    const timer = setTimeout(() => reject(new Silent()), OPEN_MS);
     const r = indexedDB.open(NAME, 1);
     r.onupgradeneeded = () => STORES.forEach((s) => r.result.createObjectStore(s));
     r.onerror = () => (clearTimeout(timer), reject(r.error));
@@ -84,6 +87,8 @@ export class Vault {
   readonly #onTakenOver: () => void;
   #db: IDBDatabase | null = null;
   #claimed = false;
+  /** True when there was no storage at the start. It is not tried again: its data and this page's would mix. */
+  #offline = false;
   #lost = false;
   #waiting = new Batch();
   #writing: Batch | null = null;
@@ -101,8 +106,9 @@ export class Vault {
     try {
       await v.#connect();
       await v.flush();
-    } catch {
-      v.#trouble = "blocked";
+    } catch (e) {
+      v.#offline = true;
+      v.#trouble = e instanceof Silent ? "silent" : "blocked";
     }
     return v;
   }
@@ -169,7 +175,7 @@ export class Vault {
 
   /** Tries again after a failure, but not on every request. */
   retry(): void {
-    if (this.#trouble && this.#trouble !== "blocked" && Date.now() - this.#triedAt > RETRY_MS) void this.flush();
+    if (this.#trouble && !this.#offline && Date.now() - this.#triedAt > RETRY_MS) void this.flush();
   }
 
   /** Resolves when everything is on the disk, or could not be written. Never rejects. */
@@ -186,7 +192,7 @@ export class Vault {
 
   async #connect(): Promise<IDBDatabase> {
     if (this.#db) return this.#db;
-    if (this.#trouble === "blocked") throw new Error("The browser's storage is not available.");
+    if (this.#offline) throw new Error("The browser's storage is not available.");
     const db = await openDb();
     // Both happen when the trader clears the browser's data while Traddy is open.
     db.onclose = () => (this.#db = null);
@@ -196,7 +202,7 @@ export class Vault {
   }
 
   async #writeAll(): Promise<void> {
-    while (!this.#lost && this.#trouble !== "blocked" && (!this.#claimed || !this.#waiting.empty)) {
+    while (!this.#lost && !this.#offline && (!this.#claimed || !this.#waiting.empty)) {
       const batch = (this.#writing = this.#waiting);
       this.#waiting = new Batch();
       this.#triedAt = Date.now();

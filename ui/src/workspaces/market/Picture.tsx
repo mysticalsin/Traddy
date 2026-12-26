@@ -43,7 +43,7 @@ function facts(m: MarketState, dec: number, zone: string): Array<{ label: string
     { label: "Session", value: x.ends_at ? `${SESSION[x.name]}, until ${formatTime(x.ends_at, zone)}` : SESSION[x.name] },
     { label: "Spread", value: q.spread == null ? "Unknown" : `${formatPrice(q.spread, dec)}${q.spread_ratio == null ? "" : `, ${q.spread_ratio.toFixed(1)} times usual`}` },
     { label: "Volume", value: q.volume_ratio == null ? "Unknown" : `${q.volume_ratio.toFixed(1)} times usual for the hour` },
-    { label: "News", value: news.next ? `${news.next.title}, ${formatDateTime(news.next.at, zone)}` : news.note },
+    { label: "News", value: news.next && news.calendar_covers ? `${news.next.title}, ${formatDateTime(news.next.at, zone)}` : news.note },
     { label: "Data", value: m.quality.note || capital(m.quality.status) },
   ];
 }

@@ -1,4 +1,4 @@
-import type { Fill, Overlays as Known, Position, SessionView, Trade } from "@/api";
+import type { Fill, Overlays as Known, Position, SessionView, Tf, Trade } from "@/api";
 import type { LevelMark, NewsEvent, OrderLine, Overlays, SwingMark, TradeMark, WaveZone } from "@/charts";
 import { formatMoney, formatR } from "@/lib/format";
 import type { Ticket } from "./types";
@@ -18,12 +18,14 @@ function shortLevel(label: string): string {
   return names.length > 1 ? `${names[0]} +${names.length - 1}` : label;
 }
 
-/** Turns the engine's layers into the chart's. With a price, only the levels nearest to it are kept. */
-export function layersOf(k: Known, price: number | null = null): Overlays {
+/** Turns the engine's layers into the chart's. Only what can be read at this price and bar length is kept. */
+export function layersOf(k: Known, { price = null, tf }: { price?: number | null; tf?: Tf } = {}): Overlays {
   const levels: LevelMark[] = nearest(k.levels, price)
     .map((l) => ({ id: l.id, price: l.price, kind: LEVEL[l.kind], label: shortLevel(l.label), strength: l.strength, from: l.created_at, touched: l.touches.length }));
   const swings: SwingMark[] = k.swings.map((x) => ({ time: x.t, price: x.price, type: x.kind, confirmedAt: x.confirmed_at }));
-  const waves: WaveZone[] = k.waves.map((w) => {
+  // Waves are 15-minute structure. On four-hour bars they would cover each other and the bars.
+  const newest = tf === "H4" || tf === "D1" ? [] : [...k.waves].sort((a, b) => a.indication_at - b.indication_at).slice(-3);
+  const waves: WaveZone[] = newest.map((w) => {
     const zone: WaveZone = {
       id: `${w.direction}:${w.indication_at}`,
       direction: w.direction,

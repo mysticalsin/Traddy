@@ -62,5 +62,7 @@ export function nextSet(d: Drill): { kind: KindId; why: string } {
   const late = misses.reduce((n, m) => n + m.missed - m.traded, 0);
   if (late > early) return { kind: "mixed", why: `You missed ${count(late, "confirmed wave")}. A mixed set hides more of them between the waits.` };
   const worst = [...misses].sort((a, b) => b.traded - a.traded)[0]!;
+  if (worst.state === "WAVE_CONFIRMED")
+    return { kind: d.kind === "news_windows" ? "news_windows" : "mixed", why: `You traded ${early === 1 ? "once" : count(early, "time")} where the rules said to wait. The wave was confirmed, but another rule came first.` };
   return { kind: TRAINS[worst.state] ?? "mixed", why: `You traded ${early === 1 ? "once" : count(early, "time")} where the rules said to wait, most often at "${WAVE_LABELS[worst.state].toLowerCase()}".` };
 }

@@ -103,7 +103,7 @@ export function Report({ id, onBack, onCompare, onRepeat }: { id: string; onBack
     >
       {isOver(e.status) ? (
         <>
-          <Opening e={e} reproduceError={reproduce.error ? errorText(reproduce.error) : null} asking={asking === "holdout"} setAsking={(on) => setAsking(on ? "holdout" : null)} />
+          <Opening e={e} reproducing={reproduce.busy} reproduceError={reproduce.error ? errorText(reproduce.error) : null} asking={asking === "holdout"} setAsking={(on) => setAsking(on ? "holdout" : null)} />
           {done && e.report && <Evidence e={e} symbol={symbol} decimals={instruments.data?.find((i) => i.id === dataset?.instrument_id)?.price_decimals ?? 2} />}
         </>
       ) : (
@@ -116,7 +116,7 @@ export function Report({ id, onBack, onCompare, onRepeat }: { id: string; onBack
 }
 
 /** The verdict, the checks and the sealed envelope: all a trader needs before believing anything below. */
-function Opening({ e, reproduceError, asking, setAsking }: { e: Experiment; reproduceError: string | null; asking: boolean; setAsking: (open: boolean) => void }) {
+function Opening({ e, reproducing, reproduceError, asking, setAsking }: { e: Experiment; reproducing: boolean; reproduceError: string | null; asking: boolean; setAsking: (open: boolean) => void }) {
   const zone = useDisplayZone();
   const verdict = verdictOf(e);
   const oos = outOfSample(e);
@@ -171,7 +171,12 @@ function Opening({ e, reproduceError, asking, setAsking }: { e: Experiment; repr
             It could not be run again. {reproduceError}
           </p>
         )}
-        {e.reproduction && (
+        {reproducing && (
+          <p className={s.warnText} role="status">
+            The whole test is running again from the start. A large one can take a minute.
+          </p>
+        )}
+        {e.reproduction && !reproducing && (
           <p className={e.reproduction.equal ? s.note : s.loss} role="status">
             {reproductionOf(e.reproduction)}. {formatDateTime(e.reproduction.at, zone)}. The hashes are in the record below.
           </p>

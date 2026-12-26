@@ -118,9 +118,6 @@
 .topics td > span {
   vertical-align: middle;
 }
-.authors {
-  border-top: 1px solid var(--line);
-}
 .gaps {
   border-left: 1px solid var(--line);
 }
@@ -203,13 +200,16 @@
   justify-content: flex-end;
 }
 
-@container workspace (max-width: 860px) {
+/* below this the author table no longer fits beside the gaps */
+@container workspace (max-width: 1100px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);
   }
   .gaps {
     border-left: 0;
   }
+}
+@container workspace (max-width: 860px) {
   .fill {
     min-height: 420px;
   }

@@ -10,7 +10,7 @@ import { ImpactMark, LoadSample } from "./parts";
 import { Study } from "./Study";
 
 const NAMES: Column<EventName>[] = [
-  { key: "impact", header: "", width: 26, grow: 0, cell: (n) => <ImpactMark impact={n.impact} /> },
+  { key: "impact", header: "Impact", width: 62, grow: 0, cell: (n) => <ImpactMark impact={n.impact} /> },
   { key: "title", header: "Release", width: 130, cell: (n) => n.title, value: (n) => n.title },
   { key: "ccy", header: "For", width: 62, grow: 0, cell: (n) => n.currency, value: (n) => n.currency },
   { key: "n", header: "Times", numeric: true, width: 74, cell: (n) => n.n.toLocaleString("en-US"), value: (n) => n.n },

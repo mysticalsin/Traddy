@@ -1,5 +1,6 @@
 import { type AdapterInfo, type AdapterStatus, type SystemStatus, useQuery } from "@/api";
 import { Button, type Column, DataTable, KeyValue, Panel, panelState, Tag } from "@/kit";
+import { MISSING } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
 import { startTour } from "@/tour";
 import { ENGINE_PARTS, INTERFACE_PARTS, type Part } from "./licences";
@@ -63,9 +64,9 @@ export function About({ status }: { status: SystemStatus | undefined }) {
           <Panel title="This version">
             <KeyValue
               items={[
-                { label: "Traddy", value: status?.version ?? "Asking the engine" },
-                { label: "Runs", value: status ? (status.host === "browser" ? "Inside this browser" : "As a program on this computer") : "Asking the engine" },
-                { label: "Mode", value: status ? (status.mode === "paper" ? "Paper" : status.mode) : "Asking the engine" },
+                { label: "Traddy", value: status?.version ?? MISSING },
+                { label: "Runs", value: status ? (status.host === "browser" ? "Inside this browser" : "As a program on this computer") : MISSING },
+                { label: "Mode", value: status ? (status.mode === "paper" ? "Paper" : status.mode) : MISSING },
                 { label: "Engine", value: "Rust, the same code in both versions" },
               ]}
             />

@@ -158,6 +158,8 @@ export function DocumentsTab({
         {main.kind === "import" ? (
           <ImportForm
             sourceId={main.sourceId}
+            sources={sources}
+            documents={list}
             namespaces={authors}
             onOpen={(id) => onView({ kind: "read", id, passageId: null })}
             onClose={empty ? undefined : () => onView({ kind: "none" })}

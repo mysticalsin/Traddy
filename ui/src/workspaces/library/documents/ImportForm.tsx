@@ -1,6 +1,6 @@
 import { X } from "@phosphor-icons/react/X";
 import { useEffect, useRef, useState } from "react";
-import { type DocumentSummary, refreshAll, rpc, useAction, useQuery } from "@/api";
+import { type DocumentSummary, refreshAll, rpc, type Source, useAction } from "@/api";
 import { Button, errorText, Field, FileDrop, IconButton, Row, Segmented, Select, TextArea, TextInput, toast } from "@/kit";
 import { formatBytes } from "@/lib/format";
 import { pageId, plural, SOURCE_KINDS } from "../model";
@@ -28,9 +28,17 @@ const ext = (name: string) => name.split(".").pop()?.toLowerCase() ?? "";
 const stem = (name: string) => name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
 const size = (text: string) => new TextEncoder().encode(text).length;
 
+interface Props {
+  sourceId?: string;
+  sources: readonly Source[];
+  documents: readonly DocumentSummary[];
+  namespaces: readonly string[];
+  onOpen: (id: string) => void;
+  onClose?: () => void;
+}
+
 /** Text comes in by file or by paste, always with an author, and with a source that says what may be done with it. */
-export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId?: string; namespaces: readonly string[]; onOpen: (id: string) => void; onClose?: () => void }) {
-  const sources = useQuery("library.sources", {});
+export function ImportForm({ sourceId, sources, documents, namespaces, onOpen, onClose }: Props) {
   const saveSource = useAction("library.save_source", { quiet: true });
   const [items, setItems] = useState<Item[]>([]);
   const [way, setWay] = useState<"files" | "paste">("files");
@@ -48,8 +56,7 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
   useEffect(() => heading.current?.focus(), []);
   useEffect(() => setSource(sourceId ?? "new"), [sourceId]);
 
-  const documents = useQuery("library.documents", {});
-  const known = sources.data?.find((x) => x.id === source);
+  const known = sources.find((x) => x.id === source);
   // A document always belongs to the author of its source.
   const author = known ? known.namespace : namespace;
   const open = way === "paste" ? (pasted.trim() ? 1 : 0) : items.filter((i) => !i.done).length;
@@ -66,7 +73,7 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
     setMissing(false);
     setRunning(true);
     if (way === "paste") setItems((all) => [...all.filter((i) => i.done), ...list]);
-    const here = new Set(documents.data?.map((d) => d.id));
+    const here = new Set(documents.map((d) => d.id));
     let sourceRef = known?.id ?? null;
     if (source === "new") {
       const made = await saveSource.run({
@@ -218,7 +225,7 @@ export function ImportForm({ sourceId, namespaces, onOpen, onClose }: { sourceId
             options={[
               { value: "new", label: "A new source" },
               { value: "none", label: "No source" },
-              ...(sources.data ?? []).map((x) => ({ value: x.id, label: `${x.title} (${x.namespace})` })),
+              ...sources.map((x) => ({ value: x.id, label: `${x.title} (${x.namespace})` })),
             ]}
           />
         </Field>

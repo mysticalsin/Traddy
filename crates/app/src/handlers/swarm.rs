@@ -89,32 +89,13 @@ fn gather(app: &mut App, ctx: &Ctx, session_id: &str) -> ApiResult<(Facts, Optio
     Ok((facts, proposal))
 }
 
-/// The review as it may be shown. The desk stores the reviews of its own proposals with real names and dates, so
-/// for a blind session its disguised copy is used. `None` when there is no such copy any more.
-pub(crate) fn shown(app: &mut App, ctx: &Ctx, r: SwarmReview) -> ApiResult<Option<SwarmReview>> {
-    let (Some(session), Some(_)) = (&r.session_id, &r.proposal_id) else { return Ok(Some(r)) };
-    let blind = app.load::<SessionMeta>("sessions", session)?.is_some_and(|s| s.veiled());
-    if !blind || !r.id.contains("-proposal-") {
-        return Ok(Some(r));
-    }
-    let view = super::desk::get(app, ctx, IdParams { id: session.clone() })?;
-    let copy = view.proposals.into_iter().filter_map(|p| p.review).find(|c| c.id == r.id);
-    Ok(copy.map(|mut c| {
-        c.created_at = r.created_at;
-        c.opinions.extend(r.opinions.into_iter().filter(|o| o.advisory));
-        c
-    }))
-}
-
 /// The facts behind a stored review. The desk's own reviews have none stored, but their session may still stand at
 /// the same instant.
-pub(crate) fn facts_of(app: &mut App, ctx: &Ctx, review: SwarmReview) -> ApiResult<Facts> {
+pub(crate) fn facts_of(app: &mut App, ctx: &Ctx, review: &SwarmReview) -> ApiResult<Facts> {
     if let Some(f) = app.load::<Facts>("review_facts", &review.id)? {
         return Ok(f);
     }
-    if let Some(review) = shown(app, ctx, review)?
-        && let Some(session) = &review.session_id
-    {
+    if let Some(session) = &review.session_id {
         let (facts, _) = gather(app, ctx, session)?;
         if facts.at == review.at && facts.direction == review.direction {
             return Ok(facts);
@@ -147,10 +128,9 @@ fn same(a: &SwarmReview, b: &SwarmReview) -> bool {
 pub fn review(app: &mut App, ctx: &Ctx, p: SwarmReviewParams) -> ApiResult<SwarmReview> {
     let (facts, proposal) = gather(app, ctx, &p.session_id)?;
     let mut review = app.measure("review", |_| traddy_swarm::review(&facts.case(), "", ctx.now));
-    // The desk already had a new proposal judged at this very moment.
+    // The desk already had a new proposal judged at this very moment. It keeps no review of a blind one.
     if let Some(id) = proposal.as_ref().filter(|p| p.created_at == facts.at).and_then(|p| p.review.as_ref()).map(|r| r.id.clone())
         && let Some(own) = app.load::<SwarmReview>("reviews", &id)?
-        && let Some(own) = shown(app, ctx, own)?
     {
         keep_facts(app, &id, &facts)?;
         return Ok(own);
@@ -180,15 +160,11 @@ pub fn review(app: &mut App, ctx: &Ctx, p: SwarmReviewParams) -> ApiResult<Swarm
 }
 
 /// `swarm.history`: Past reviews, newest first.
-pub fn history(app: &mut App, ctx: &Ctx, p: LimitParams) -> ApiResult<Vec<SwarmReview>> {
+pub fn history(app: &mut App, _ctx: &Ctx, p: LimitParams) -> ApiResult<Vec<SwarmReview>> {
     let mut all: Vec<SwarmReview> = app.all("reviews")?;
     all.sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
     all.truncate(p.limit.unwrap_or(50).min(500) as usize);
-    let mut out = Vec::new();
-    for r in all {
-        out.extend(shown(app, ctx, r)?);
-    }
-    Ok(out)
+    Ok(all)
 }
 
 /// `swarm.evaluate`: Scores the reviewers on held-back data.

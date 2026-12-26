@@ -3,7 +3,7 @@ import { type Bank, type Instrument, type RecallHit, type RecallResult, useQuery
 import { Button, EmptyState, Field, Panel, panelState, SearchInput, Segmented, Select, DateTimeInput, Tag } from "@/kit";
 import { cx } from "@/lib/cx";
 import { formatDateTime, formatR, formatRelative } from "@/lib/format";
-import { BANKS, bankName, context, plural } from "./labels";
+import { BANKS, bankName, context, fromTool, plural } from "./labels";
 import s from "./memory.module.css";
 import { TimeStrip } from "./TimeStrip";
 
@@ -43,7 +43,7 @@ function Hit({ hit, asOf, zone, symbol, onOpen }: { hit: RecallHit; asOf: number
           <span>
             Known since {formatDateTime(i.known_at, zone)}, {formatRelative(i.known_at, asOf).replace(" ago", " earlier")}
           </span>
-          {context(i, symbol).map((c) => (
+          {[...(fromTool(i) ? ["Written by a tool"] : []), ...context(i, symbol)].map((c) => (
             <span key={c}>{c}</span>
           ))}
           <span>

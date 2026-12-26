@@ -2,7 +2,7 @@
 use super::core::{Core, Signals};
 use super::record::AccountFacts;
 use traddy_domain::*;
-use traddy_risk::{RiskInput, account_with_pending, evaluate, loss_at_stop, policy, suggest_size};
+use traddy_risk::{RiskInput, account_with_pending, day_loss, drawdown, evaluate, loss_at_stop, policy, suggest_size};
 use traddy_signals::StateContext;
 
 impl Core {
@@ -82,7 +82,8 @@ impl Core {
             positions: &positions,
             open_entry_orders: &waiting,
             order,
-            ref_price: ref_price.or(self.price()),
+            // An order with a price enters at its own. This one is for whatever waits at the market.
+            ref_price: self.price(),
             spread_ticks: Some(self.spread()),
             slippage_ticks: self.broker.config().slippage_ticks,
             quote_age_ms: self.last.map(|_| if self.setup.live { now - self.clock } else { 0 }),
@@ -106,7 +107,16 @@ impl Core {
     }
 
     pub fn waiting(&self) -> impl Iterator<Item = &Order> {
-        self.broker.orders().iter().filter(|o| o.role == OrderRole::Entry && o.state.is_open())
+        self.broker.waiting()
+    }
+
+    /// True when stopping out everything open and waiting would by now break the daily loss or the drawdown. That
+    /// comes about without a new order, when the price jumps past a stop.
+    pub fn overspent(&self) -> bool {
+        let (l, waiting) = (&self.facts.limits, self.waiting().cloned().collect::<Vec<_>>());
+        let beyond = |loss: i64, limit: Option<i64>| limit.is_none_or(|m| loss > m);
+        account_with_pending(&self.facts.instrument, self.broker.account(), &waiting, self.price())
+            .is_none_or(|a| beyond(day_loss(&a, 0), l.max_daily_loss_micros) || beyond(drawdown(&a, 0), l.max_drawdown_micros))
     }
 
     /// Largest size for an entry, counting what is open and what is waiting.

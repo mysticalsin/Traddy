@@ -33,9 +33,9 @@ export function Tools({ host, onAudit }: { host: "server" | "browser" | undefine
           <div className={s.connect}>
             <ol className={s.steps}>
               <li>Close nothing: the tool server works beside the Traddy you have open.</li>
-              <li>Add the entry on the right to your program's list of MCP servers. MCP is the common way for assistants to reach local tools.</li>
+              <li>Add this entry to your program's list of MCP servers. MCP is the common way for assistants to reach local tools.</li>
               <li>Restart that program. It starts "traddy mcp" by itself and stops it again.</li>
-              <li>Only if you start Traddy with your own data folder: add "--data" and that folder to the args.</li>
+              <li>Only if you start Traddy with your own data folder: add <code className={s.inline}>--data</code> and that folder to the args.</li>
             </ol>
             <CodeBlock title="MCP server entry" code={CONFIG} />
           </div>

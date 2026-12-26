@@ -42,6 +42,15 @@
   min-height: 48px;
   padding: var(--sp-2) var(--sp-4);
 }
+/* Tabs bring their own margin and rest on the line below, so a strip that starts with them adds neither. */
+.toolbar:has(> [role="tablist"]:first-child) {
+  flex-wrap: nowrap;
+  min-height: 40px;
+  padding: 0 var(--sp-4) 0 0;
+}
+.toolbar > [role="tablist"] {
+  min-width: 0;
+}
 
 /* Panels draw their own 1px ring, so a 1px gap makes neighbours share one line. */
 .panels {

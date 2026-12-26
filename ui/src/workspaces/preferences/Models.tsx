@@ -68,7 +68,7 @@ export function Models({ host }: { host: "server" | "browser" | undefined }) {
     <>
       <Lead
         section="Models"
-        word={on > 0 ? (on === 1 ? "1 model is on" : `${on} models are on`) : "No model is in use"}
+        word={!providers.data && !browser ? (providers.error ? "Models are not known" : "Looking for models") : on > 0 ? (on === 1 ? "1 model is on" : `${on} models are on`) : "No model is in use"}
         reason="A language model can comment on a review of a setup, when you ask it to. Its advice is shown beside the verdict and never changes it. Traddy works fully without one."
       >
         <Button onClick={() => openWith("swarm", {})}>Open the swarm</Button>
@@ -76,7 +76,7 @@ export function Models({ host }: { host: "server" | "browser" | undefined }) {
       <div className={s.panels}>
         <Panel
           title="Programs on this computer"
-          count={browser ? undefined : found}
+          count={browser || !providers.data ? undefined : found}
           state={
             browser
               ? {
@@ -96,7 +96,8 @@ export function Models({ host }: { host: "server" | "browser" | undefined }) {
                 })
           }
           actions={
-            !browser && (
+            !browser &&
+            list.length > 0 && (
               <Button size="sm" variant="quiet" busy={providers.fetching} onClick={providers.refetch}>
                 Look again
               </Button>

@@ -12,6 +12,15 @@ fn read(content: &str) -> (Vec<Trade>, ImportSummary) {
     import_statement(&params(content), &built_in(), &[], NOW).unwrap()
 }
 
+#[test]
+fn an_offset_no_place_on_earth_has_is_refused() {
+    let with = |o: i32| import_statement(&StatementImportParams { offset_min: Some(o), ..params(MT5_POSITIONS) }, &built_in(), &[], NOW);
+    assert_eq!(iso_minute(with(120).unwrap().0[0].entry_at), "2026-03-06 13:30");
+    for o in [841, -841, 1_000_000_000, i32::MIN] {
+        assert!(with(o).unwrap_err().message.contains("between -14 and +14 hours"));
+    }
+}
+
 /// Entry and exit minute, direction, quantity, prices, gross, cost and net, in whole currency units.
 fn row(t: &Trade) -> String {
     format!(
@@ -291,4 +300,14 @@ fn random_damage_never_panics() {
             let _ = import_statement(&params(&c.into_iter().collect::<String>()), &built_in(), &[], NOW);
         }
     }
+}
+
+#[test]
+fn no_line_of_a_damaged_file_disappears_without_a_word() {
+    let row = |hour: u32| format!("2026-02-02 0{hour}:00,2026-02-02 0{hour}:30,XAUUSD,buy,1,2600,2601\n");
+    let head = "open time,close time,symbol,side,quantity,open price,close price\n";
+    let (t, s) = read(&format!("{head}{}12,7\n{}broken row\n{}{}", row(1), row(2), row(3), row(4)));
+    assert_eq!((t.len(), s.errors.len(), s.errors[0].line), (2, 1, 5), "{s:?}");
+    assert!(s.errors[0].message.contains("the 2 rows after it were not read"), "{s:?}");
+    assert!(s.notes.iter().any(|n| n.starts_with("Line 3 is too short")), "{s:?}");
 }

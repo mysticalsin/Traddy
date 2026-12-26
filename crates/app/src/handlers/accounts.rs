@@ -25,7 +25,6 @@ fn check_policy(p: &FirmPolicy) -> ApiResult<()> {
     }
     let amounts = [
         (p.account_size_micros, "The account size"),
-        (p.daily_loss_micros, "The daily loss limit"),
         (p.max_loss_micros, "The total loss limit"),
         (p.profit_target_micros, "The profit target"),
     ];
@@ -34,10 +33,14 @@ fn check_policy(p: &FirmPolicy) -> ApiResult<()> {
             return bad(what);
         }
     }
+    // Here 0 is an answer: the firm has no such rule.
+    if p.daily_loss_micros.is_some_and(|v| v < 0) {
+        return bad("The daily loss limit");
+    }
     if p.consistency_pct.is_some_and(|v| !(v > 0.0 && v <= 100.0)) {
         return bad("The consistency rule");
     }
-    if p.max_qty.is_some_and(|v| !(v.is_finite() && v > 0.0)) {
+    if p.max_qty.is_some_and(|v| !(v.is_finite() && v >= 0.0)) {
         return bad("The largest size");
     }
     if p.reset_min >= 1440 {
@@ -59,6 +62,11 @@ fn content(p: &FirmPolicy) -> FirmPolicy {
 
 fn title(p: &FirmPolicy) -> String {
     [&p.firm, &p.program, &p.stage].iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// The rules as the log keeps them, so that versions can be compared. Without the name of who signed.
+fn on_record(p: &FirmPolicy) -> Option<String> {
+    serde_json::to_string(&FirmPolicy { verified_by: None, ..p.clone() }).ok()
 }
 
 /// `accounts.save_policy`: Saves firm rules. Any change needs a new signature.
@@ -84,7 +92,7 @@ pub fn save_policy(app: &mut App, ctx: &Ctx, mut p: FirmPolicy) -> ApiResult<Fir
     app.save("policies", &p.id, &p)?;
     let version = p.version.unwrap_or(1);
     let end = if signature_lost { " The earlier signature no longer counts." } else { "" };
-    app.audit(ctx, "policy", &p.id, format!("Saved version {version} of the rules for {}.{end}", title(&p)), None)?;
+    app.audit(ctx, "policy", &p.id, format!("Saved version {version} of the rules for {}.{end}", title(&p)), on_record(&p))?;
     Ok(p)
 }
 
@@ -108,7 +116,7 @@ pub fn sign_policy(app: &mut App, ctx: &Ctx, p: SignPolicyParams) -> ApiResult<F
     policy.verified_by = Some(name.into());
     app.save("policies", &policy.id, &policy)?;
     let version = policy.version.unwrap_or(1);
-    app.audit(ctx, "policy", &policy.id, format!("Confirmed that version {version} of the rules for {} matches the firm's page.", title(&policy)), None)?;
+    app.audit(ctx, "policy", &policy.id, format!("Confirmed that version {version} of the rules for {} matches the firm's page.", title(&policy)), on_record(&policy))?;
     Ok(policy)
 }
 

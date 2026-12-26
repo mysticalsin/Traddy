@@ -8,7 +8,7 @@ import { formatMoney, formatR } from "@/lib/format";
 import { openWith } from "@/lib/handoff";
 import s from "./Coach.module.css";
 import { domain, Interval, useJournal, useKept } from "./shared";
-import { trades } from "./words";
+import { trades, whole } from "./words";
 
 /** Below this many trades the engine calls everything a first impression. */
 const EARLY = 20;
@@ -88,7 +88,7 @@ function Finding({ f }: { f: CoachFinding }) {
       <div className={s.cost}>
         <span className={cx(s.amount, "num", Boolean(f.cost_micros) && s.loss)}>{f.cost_micros ? formatMoney(-f.cost_micros, { decimals: 0 }) : "No measured cost"}</span>
         <span className={cx("num", s.dim)}>
-          {f.affected} of {trades(f.of)}
+          {whole(f.affected)} of {trades(f.of)}
         </span>
       </div>
       <div className={s.main}>
@@ -123,7 +123,7 @@ function Finding({ f }: { f: CoachFinding }) {
             <p className={s.dim}>Lines are 95% intervals, the tick is zero.</p>
           </>
         ) : (
-          <p className={s.dim}>There is no R on both sides, so these trades cannot be compared with the others.</p>
+          <p className={s.dim}>{f.affected === f.of ? "This is true of every trade, so there are no others to compare with." : "One side has no R, so these trades cannot be compared with the others."}</p>
         )}
       </div>
     </li>
@@ -134,7 +134,7 @@ function Row({ label, e, from, to }: { label: string; e: Estimate; from: number;
   return (
     <div className={cx(s.row, "num")}>
       <span>
-        {label} <span className={s.dim}>n = {e.n}</span>
+        {label} <span className={s.dim}>n = {whole(e.n)}</span>
       </span>
       <Interval {...e} from={from} to={to} />
       <span className={cx(Math.round(e.value * 100) < 0 && s.loss)}>{formatR(e.value)}</span>

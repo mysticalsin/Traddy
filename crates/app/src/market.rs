@@ -48,20 +48,25 @@ pub(crate) fn news_index(app: &mut App, instrument: &Instrument) -> ApiResult<Ar
     Ok(index)
 }
 
-/// What active replays do to a dataset: the earliest of their clocks, and whether one of them is blind.
-pub(crate) struct Curtain {
-    pub clock: Option<Ms>,
-    pub blind: bool,
+/// Nothing of a dataset is shown after this instant: the earliest clock of the unfinished replays that use it. Other
+/// recorded prices of the same market hold the same future, so they stop there too.
+pub(crate) fn curtain(sessions: &[SessionMeta], d: &DatasetMeta) -> Option<Ms> {
+    let same = |s: &SessionMeta| s.instrument_id == d.instrument_id && s.provenance != Provenance::Synthetic && d.provenance != Provenance::Synthetic;
+    sessions
+        .iter()
+        .filter(|s| s.kind == SessionKind::Replay && s.status != SessionStatus::Finished)
+        .filter(|s| s.dataset_id == d.id || s.config.companions.contains(&d.id) || same(s))
+        .map(|s| s.clock)
+        .min()
 }
 
-pub(crate) fn curtain(sessions: &[SessionMeta], dataset_id: &str) -> Curtain {
-    let mut out = Curtain { clock: None, blind: false };
-    let active = sessions.iter().filter(|s| s.kind == SessionKind::Replay && s.status == SessionStatus::Active);
-    for s in active.filter(|s| s.dataset_id == dataset_id || s.config.companions.iter().any(|c| c == dataset_id)) {
-        out.clock = Some(out.clock.map_or(s.clock, |c| c.min(s.clock)));
-        out.blind |= s.config.blind;
+/// While a blind session runs, no stored market is shown at all. Cutting off or leaving out only the hidden one would
+/// point at it, and at the date. The interface knows this sentence and shows it as a state, not as a failure.
+pub(crate) fn nothing_blind(sessions: &[SessionMeta]) -> ApiResult<()> {
+    if sessions.iter().any(SessionMeta::veiled) {
+        return Err(ApiError::refused("Stored markets stay covered while a blind session runs, because the hidden one would stand out.").hint("Finish the blind session first."));
     }
-    out
+    Ok(())
 }
 
 /// Close of the last bar.
@@ -112,8 +117,9 @@ fn warm(app: &mut App, d: &Dataset, instrument: &Instrument, clock: Ms) -> ApiRe
 
 /// The moment a question is about: the one asked for, but never after a running replay's clock or the data's end.
 fn moment(app: &App, d: &Dataset, at: Option<Ms>) -> ApiResult<Ms> {
-    let curtain = curtain(&app.session_metas()?, &d.meta.id);
-    let end = end_of(d).min(curtain.clock.unwrap_or(Ms::MAX));
+    let sessions = app.session_metas()?;
+    nothing_blind(&sessions)?;
+    let end = end_of(d).min(curtain(&sessions, &d.meta).unwrap_or(Ms::MAX));
     Ok(at.map_or(end, |t| t.min(end)))
 }
 
@@ -153,7 +159,9 @@ pub(crate) fn state(app: &mut App, ctx: &Ctx, dataset_id: &str, at: Option<Ms>) 
     let d = app.dataset(dataset_id)?;
     let instrument = app.instrument(&d.meta.instrument_id)?;
     let clock = moment(app, &d, at)?;
-    let correlations = correlations(app, &d, clock)?;
+    // A replay of another market holds back its future here as well.
+    let sessions = app.session_metas()?;
+    let correlations = correlations(app, &d, clock, |o| curtain(&sessions, o))?;
     Ok(picture(app, ctx, &d, &instrument, clock, correlations)?.1)
 }
 
@@ -169,15 +177,15 @@ pub(crate) fn overlays(app: &mut App, dataset_id: &str, tf: Tf, from: Ms, at: Op
 
 pub(crate) fn watch(app: &mut App, ctx: &Ctx) -> ApiResult<Vec<WatchRow>> {
     let sessions = app.session_metas()?;
+    nothing_blind(&sessions)?;
     let sets: Vec<DatasetMeta> = app.all("datasets")?;
     let mut out = Vec::new();
     for meta in sets {
-        let curtain = curtain(&sessions, &meta.id);
-        if curtain.blind || meta.bars == 0 {
+        if meta.bars == 0 {
             continue;
         }
         let d = app.dataset(&meta.id)?;
-        let clock = end_of(&d).min(curtain.clock.unwrap_or(Ms::MAX));
+        let clock = end_of(&d).min(curtain(&sessions, &meta).unwrap_or(Ms::MAX));
         if d.known_until(clock) == 0 {
             continue;
         }
@@ -224,12 +232,12 @@ fn returns(closes: &HashMap<Ms, f64>) -> HashMap<Ms, f64> {
     closes.iter().filter_map(|(k, c)| closes.get(&(k - 1)).filter(|p| **p > 0.0 && *c > 0.0).map(|p| (*k, math::ln(c / p)))).collect()
 }
 
-/// How closely other stored markets moved with this one in the last week, using nothing later than `clock`.
-pub(crate) fn correlations(app: &mut App, d: &Dataset, clock: Ms) -> ApiResult<Vec<Correlation>> {
+/// How closely other stored markets moved with this one in the last week, using nothing later than `clock`, nor than
+/// what `held` says about the other one.
+pub(crate) fn correlations(app: &mut App, d: &Dataset, clock: Ms, held: impl Fn(&DatasetMeta) -> Option<Ms>) -> ApiResult<Vec<Correlation>> {
     if d.meta.base_tf > Tf::M15 {
         return Ok(Vec::new());
     }
-    let sessions = app.session_metas()?;
     let others: Vec<DatasetMeta> = app.all("datasets")?;
     let mine = returns(&quarter_closes(d, clock));
     let mut out: Vec<Correlation> = Vec::new();
@@ -239,12 +247,11 @@ pub(crate) fn correlations(app: &mut App, d: &Dataset, clock: Ms) -> ApiResult<V
         if out.len() >= 8 || (o.provenance == Provenance::Synthetic) != (d.meta.provenance == Provenance::Synthetic) {
             continue;
         }
-        let veil = curtain(&sessions, &o.id);
-        if veil.blind || out.iter().any(|c| c.instrument_id == o.instrument_id) {
+        if out.iter().any(|c| c.instrument_id == o.instrument_id) {
             continue;
         }
         let other = app.dataset(&o.id)?;
-        let theirs = returns(&quarter_closes(&other, clock.min(veil.clock.unwrap_or(Ms::MAX))));
+        let theirs = returns(&quarter_closes(&other, clock.min(held(&o).unwrap_or(Ms::MAX))));
         let mut pairs: Vec<(Ms, f64, f64)> = mine.iter().filter_map(|(k, a)| theirs.get(k).map(|b| (*k, *a, *b))).collect();
         // Sums of floating point numbers depend on the order, and a map has none.
         pairs.sort_by_key(|p| p.0);

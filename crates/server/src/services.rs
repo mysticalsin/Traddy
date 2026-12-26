@@ -31,6 +31,9 @@ impl HostServices for Services {
     fn alert_endpoint(&self, secret: &str) -> Option<String> {
         self.port.map(|p| format!("http://127.0.0.1:{p}/api/alerts/{secret}"))
     }
+    fn random_key(&self) -> Option<String> {
+        Some(random_key())
+    }
     fn micros(&self) -> Option<u64> {
         Some(self.start.elapsed().as_micros() as u64)
     }
@@ -40,6 +43,14 @@ impl HostServices for Services {
             None => (true, self.place.clone()),
         }
     }
+}
+
+/// The standard library seeds its hash tables from the secure random source of the system, 128 bits for each
+/// thread. A thread of its own gets fresh ones, and no further package is needed.
+fn random_key() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let draw = || (0..4u8).map(|i| format!("{:016x}", RandomState::new().hash_one(i))).collect();
+    std::thread::scope(|s| s.spawn(draw).join()).unwrap_or_else(|_| draw())
 }
 
 fn read_feed(path: &Path, offset: u64) -> ApiResult<(String, u64)> {
@@ -88,6 +99,14 @@ mod tests {
     use super::*;
     use crate::testkit::TempDir;
     use std::io::Write;
+
+    #[test]
+    fn every_key_is_new_and_full_length() {
+        let keys: std::collections::HashSet<String> = (0..200).map(|_| random_key()).collect();
+        assert!(keys.len() == 200 && keys.iter().all(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit())));
+        let parts: std::collections::HashSet<&str> = keys.iter().flat_map(|k| [&k[..16], &k[16..32], &k[32..48], &k[48..]]).collect();
+        assert_eq!(parts.len(), 800, "no part repeats");
+    }
 
     #[test]
     fn follows_a_growing_file_and_starts_again_when_it_is_replaced() {

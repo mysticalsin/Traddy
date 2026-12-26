@@ -155,6 +155,115 @@ fn an_order_sent_twice_exists_once() {
 }
 
 #[test]
+fn a_key_that_reads_like_a_part_of_an_order_is_still_new() {
+    let (mut t, d) = ready(45);
+    let id = t.session(&d, json!({})).meta.id;
+    t.buy(&id, 0.1, "a");
+    t.step(&id, 1);
+    // The stop of that position is kept under this name. Nobody sent an order with it.
+    let b = t.buy(&id, 0.1, "a:stop");
+    assert!(b.accepted && !b.duplicate, "{}", b.message);
+    assert_eq!(t.step(&id, 1).positions.len(), 2);
+}
+
+/// Bars at these prices, from Tuesday 10 March 2026, 01:00 UTC, without a spread.
+fn hand_made(t: &mut T, prices: &[[f64; 4]]) -> String {
+    let rows = prices.iter().enumerate().map(|(i, [o, h, l, c])| format!("2026-03-10T{:02}:{:02}:00Z,{o},{h},{l},{c},100,0\n", 1 + i / 4, i % 4 * 15));
+    let content = "time,open,high,low,close,volume,spread\n".to_string() + &rows.collect::<String>();
+    let d = t.ok("data.import", json!({ "name": "by hand", "instrument_id": "XAUUSD", "content": content, "file_name": "a.csv", "zone": "utc" }));
+    d["meta"]["id"].as_str().unwrap().into()
+}
+
+/// No spread and no slippage, so that every sum can be checked by hand.
+fn without_costs(commission: f64) -> serde_json::Value {
+    json!({ "broker": { "spread_ticks": 0, "slippage_ticks": 0, "latency_bars": 1, "volume_share": null, "commission_factor": commission, "ambiguous_bar": "stop_first", "seed": 1 } })
+}
+
+fn resting(price: f64, stop: f64, key: &str) -> serde_json::Value {
+    let mut o = market("buy", 1.0, stop, key);
+    (o["kind"], o["price"]) = (json!("limit"), json!(price));
+    o
+}
+
+/// One lot of gold loses 100 dollars per dollar, plus 7 dollars of commission.
+#[test]
+fn a_market_order_that_waits_is_counted_at_the_markets_price() {
+    let mut t = new();
+    t.set_limits(json!({ "max_trade_loss_micros": 6_000_000_000i64, "max_daily_loss_micros": 5_513_000_000i64 }));
+    let d = hand_made(&mut t, &[[4000.0, 4000.5, 3999.5, 4000.0]; 60]);
+    let id = t.session(&d, without_costs(1.0)).meta.id;
+    t.ok("session.order", json!({ "id": id, "order": market("buy", 1.0, 3950.0, "a") }));
+    // 5,007 can be lost on the first and 507 on this one. Its own price lies one dollar above the first one's stop.
+    let b = t.ok("session.check", json!({ "id": id, "order": resting(3951.0, 3946.0, "b") }));
+    let day = b["checks"].as_array().unwrap().iter().find(|c| c["id"] == "daily_loss").unwrap();
+    assert_eq!((day["status"].as_str(), day["value"].as_f64()), (Some("fail"), Some(5514e6)), "{}", day["message"]);
+}
+
+#[test]
+fn a_waiting_order_goes_when_a_jump_has_used_up_the_day() {
+    let mut t = new();
+    t.set_limits(json!({ "max_daily_loss_micros": 1_100_000_000 }));
+    let mut bars = vec![[4000.0, 4000.5, 3999.5, 4000.0]; 60];
+    bars.extend([[3980.0, 3980.5, 3979.5, 3980.0], [3980.0, 3980.5, 3974.0, 3976.0]]);
+    let d = hand_made(&mut t, &bars);
+    let id = t.session(&d, without_costs(0.0)).meta.id;
+    for o in [market("buy", 1.0, 3995.0, "open"), resting(3975.0, 3970.0, "waits")] {
+        let a = t.ok("session.order", json!({ "id": id, "order": o }));
+        assert_eq!(a["accepted"], true, "{}", a["message"]);
+        t.step(&id, 1);
+    }
+    // The price opens 20 dollars lower, far below the stop: 2,000 dollars instead of 500.
+    let v = t.step(&id, 60);
+    assert_eq!(v.trades.iter().map(|t| t.net_micros).collect::<Vec<_>>(), [-2_000_000_000]);
+    let left = v.orders.iter().find(|o| o.client_key == "waits").unwrap();
+    assert_eq!((left.state, v.positions.len()), (OrderState::Canceled, 0), "the day's limit of 1,100 was already broken");
+    assert!(v.events.iter().any(|e| e.kind == "risk" && e.detail.contains("Today's loss")), "the reason is said");
+    t.prove(&id);
+}
+
+#[test]
+fn a_waiting_order_goes_when_the_peak_has_moved_away() {
+    let mut t = new();
+    t.set_limits(json!({ "max_drawdown_micros": 1_200_000_000 }));
+    let mut bars = vec![[4000.0, 4000.5, 3999.5, 4000.0]; 60];
+    bars.extend([[4000.0, 4010.0, 4000.0, 4010.0], [4010.0, 4010.0, 3996.0, 3996.0], [3996.0, 3996.0, 3989.0, 3989.0]]);
+    let d = hand_made(&mut t, &bars);
+    let id = t.session(&d, without_costs(0.0)).meta.id;
+    for o in [market("buy", 1.0, 3995.0, "open"), resting(3990.0, 3985.0, "waits")] {
+        let a = t.ok("session.order", json!({ "id": id, "order": o }));
+        assert_eq!(a["accepted"], true, "{}", a["message"]);
+        t.step(&id, 1);
+    }
+    // 1,000 dollars up on paper: from there both stops together lose 2,000 of the 1,200 allowed. No trade was closed.
+    let mut v = t.get(&id);
+    while v.market.price != Some(4010.0) {
+        v = t.step(&id, 1);
+    }
+    assert_eq!((v.trades.len(), v.account.unrealized_micros), (0, 1_000_000_000));
+    assert_eq!(v.orders.iter().find(|o| o.client_key == "waits").unwrap().state, OrderState::Canceled);
+    assert!(v.events.iter().any(|e| e.kind == "risk" && e.detail.contains("The drawdown")), "the reason is said");
+}
+
+#[test]
+fn the_kill_switch_reaches_a_waiting_order_however_old() {
+    let (mut t, d) = ready(45);
+    let id = t.session(&d, json!({})).meta.id;
+    let price = t.get(&id).market.price.unwrap();
+    let low = (price - 1.0).floor();
+    t.ok("session.order", json!({ "id": id, "order": resting(low, low - 40.0, "old") }));
+    for i in 0..205 {
+        let mut o = resting(low - 300.0, low - 301.0, &format!("n{i}"));
+        o["qty"] = json!(0.01);
+        let o = t.ok("session.order", json!({ "id": id, "order": o }));
+        t.ok("session.cancel", json!({ "id": id, "target_id": o["order"]["id"], "qty": null }));
+    }
+    assert!(t.get(&id).orders.iter().any(|o| o.client_key == "old" && o.state.is_open()));
+    t.ok("system.kill", json!({ "engage": true, "reason": "Enough." }));
+    let v = t.step(&id, 1);
+    assert!(!v.orders.iter().any(|o| o.state.is_open()), "nothing may wait while the kill switch is on");
+}
+
+#[test]
 fn getting_out_always_works() {
     let (mut t, d) = ready(45);
     let id = t.session(&d, json!({})).meta.id;
@@ -287,4 +396,73 @@ fn a_saved_strategy_makes_the_proposals() {
         }
     }
     assert!(made > 0, "no saved strategy gave a signal in 20,000 bars");
+}
+
+#[test]
+fn no_entry_close_to_important_news() {
+    let (mut t, d) = ready(45);
+    t.set_limits(json!({ "news_blackout_min": 30 }));
+    let v = t.session(&d, json!({}));
+    let id = v.meta.id;
+    // Away from the pause between two trading days.
+    let at = t.step(&id, 300).meta.clock + 45 * MINUTE;
+    let file = format!("date,time,currency,event,impact,actual,forecast,previous\n{},{},USD,Test release,high,,1,1\n", &iso_minute(at)[..10], &iso_minute(at)[11..16]);
+    t.ok("news.import", json!({ "content": file, "file_name": "c.csv", "source": "Test", "source_url": null, "zone": "utc", "offset_min": null }));
+    assert!(t.buy(&id, 0.1, "early").accepted);
+    let v = t.step(&id, 20);
+    assert!(v.blockers.iter().any(|b| b.to_lowercase().contains("news") || b.contains("release")), "{:?}", v.blockers);
+    assert!(!t.buy(&id, 0.1, "close").accepted);
+    // Leaving is allowed, and half an hour after the release so is entering.
+    t.ok("session.flatten", json!({ "id": id }));
+    let v = t.step(&id, 60);
+    assert!(v.positions.is_empty() && v.blockers.is_empty(), "{:?}", v.blockers);
+    t.prove(&id);
+}
+
+/// An account at a firm whose rules nobody has signed yet: first the rules, then the account.
+fn at_a_firm(t: &mut T, daily_loss: i64) -> (serde_json::Value, serde_json::Value) {
+    let mut p = t.ok("accounts.policies", json!({}))[0].clone();
+    for (k, v) in [("daily_loss_micros", json!(daily_loss)), ("max_loss_micros", json!(10_000_000_000i64)), ("drawdown_kind", json!("static")), ("max_qty", json!(5.0)), ("news_window_min", json!(0)), ("stale_after_days", json!(30))] {
+        p[k] = v;
+    }
+    let p = t.ok("accounts.save_policy", p);
+    let a = t.ok("accounts.save", json!({ "id": "", "alias": "One", "policy_id": p["id"], "started_at": 1, "starting_balance_micros": 100_000_000_000i64, "note": "" }));
+    (p, a)
+}
+
+#[test]
+fn a_waiting_order_goes_when_a_jump_has_used_up_the_firms_day() {
+    let mut t = new();
+    t.limits();
+    let mut bars = vec![[4000.0, 4000.5, 3999.5, 4000.0]; 60];
+    bars.extend([[3980.0, 3980.5, 3979.5, 3980.0], [3980.0, 3980.5, 3974.0, 3976.0]]);
+    let d = hand_made(&mut t, &bars);
+    let (p, a) = at_a_firm(&mut t, 2_300_000_000);
+    t.ok("accounts.sign_policy", json!({ "id": p["id"], "name": "Ann", "confirmed": true }));
+    let mut c = without_costs(0.0);
+    c["account_id"] = a["id"].clone();
+    let id = t.session(&d, c).meta.id;
+    for o in [market("buy", 1.0, 3995.0, "open"), resting(3975.0, 3970.0, "waits")] {
+        let a = t.ok("session.order", json!({ "id": id, "order": o }));
+        assert_eq!(a["accepted"], true, "{}", a["message"]);
+        t.step(&id, 1);
+    }
+    // 2,000 of the firm's 2,300 dollars are gone, and the order that waits could lose 500 more.
+    let v = t.step(&id, 60);
+    assert_eq!((v.trades.len(), v.positions.len()), (1, 0));
+    assert_eq!(v.orders.iter().find(|o| o.client_key == "waits").unwrap().state, OrderState::Canceled);
+}
+
+#[test]
+fn a_firms_rules_that_grow_old_stop_a_session_that_is_open() {
+    let (mut t, d) = ready(45);
+    let (p, a) = at_a_firm(&mut t, 5_000_000_000);
+    let id = t.session(&d, json!({ "account_id": a["id"] })).meta.id;
+    let refused = |o: OrderOutcome| !o.accepted && o.risk.checks.iter().filter(|c| c.status != CheckStatus::Pass).all(|c| c.id == "policy") && o.risk.reasons[0].contains("not confirmed or out of date");
+    assert!(refused(t.buy(&id, 0.1, "unsigned")));
+    t.ok("accounts.sign_policy", json!({ "id": p["id"], "name": "Ann", "confirmed": true }));
+    let o = t.buy(&id, 0.1, "signed");
+    assert!(o.accepted, "{}", o.message);
+    t.ctx.now += 31 * DAY;
+    assert!(refused(t.buy(&id, 0.1, "old")), "nobody has looked at the firm's page for a month");
 }

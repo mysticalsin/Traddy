@@ -49,7 +49,7 @@ export function BeliefRow({ belief: b, market, onStudy }: { belief: NewsHypothes
           <Mark weight="light" size={16} aria-hidden />
           {VERDICT_WORD[b.verdict]}
         </p>
-        <p>{evidence ?? "No study has covered this release on this market yet."}</p>
+        <p>{evidence ?? (onStudy ? "Not measured yet." : "There are no prices on file for this market.")}</p>
         {onStudy && (
           <Button size="sm" onClick={onStudy}>
             Open the study

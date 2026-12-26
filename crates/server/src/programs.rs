@@ -113,7 +113,7 @@ impl Programs {
         let answer = run(cmd, "", VERSION_LIMIT, 4096);
         p.version = answer.as_deref().ok().and_then(version_in);
         (p.status, p.note) = match (&answer, &p.version) {
-            (_, Some(_)) if k.local => (ProviderStatus::Ready, "Runs on this computer. Nothing leaves it.".into()),
+            (_, Some(_)) if k.local => (ProviderStatus::Ready, "Runs on this computer, unless its own settings send it elsewhere.".into()),
             (_, Some(_)) => (ProviderStatus::Ready, "Found and answering. Questions go to its maker's service through your own account.".into()),
             (Err(Failure::TimedOut), _) => (ProviderStatus::Broken, "It did not answer within 3 seconds.".into()),
             (Err(f), _) => (ProviderStatus::Broken, format!("{} Run {} in a terminal to see why.", self.sentence(k, f), k.id)),
