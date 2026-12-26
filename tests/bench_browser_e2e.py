@@ -206,7 +206,7 @@ def main() -> int:
             page.get_by_role("button", name="2-Stack").first.click()
             page.wait_for_timeout(200)
 
-        # Market Read-Only SQL + Benchmark Console
+        # Market Read-Only SQL + Benchmark Console + Microstructure Hypothesis Panel
         page.keyboard.press("3")
         page.wait_for_timeout(300)
         sql_btn = page.get_by_role("button", name="Run Read-Only SQL + Benchmark")
@@ -215,6 +215,7 @@ def main() -> int:
             page.wait_for_timeout(550)
             txt = page.locator(".workspace-main").inner_text().lower()
             wave17_checks["market_sql_console"] = "engine:" in txt and "apache parquet (snappy)" in txt
+            wave17_checks["market_microstructure_hypothesis"] = "research hypothesis" in txt and "vpin" in txt
 
         # Strategy IDE Pine Indicator + NL Drafter
         page.keyboard.press("5")
@@ -259,9 +260,9 @@ def main() -> int:
                 "interactive provenance knowledge graph" in page.locator(".workspace-main").inner_text().lower()
             )
 
-        # Enterprise Governance & Ops Console (Four-Eyes Poka-Yoke + Verify Chain + Signed Attestation Pack)
+        # Enterprise Governance & Ops Console (Four-Eyes Poka-Yoke + Verify Chain + Signed Attestation + JWKS/SCIM/Traces)
         page.keyboard.press("g")
-        page.wait_for_timeout(450)
+        page.wait_for_timeout(500)
         sub_prop_btn = page.get_by_role("button", name="Submit Proposal")
         if sub_prop_btn.count() > 0:
             sub_prop_btn.first.click()
@@ -280,6 +281,38 @@ def main() -> int:
         wave17_checks["enterprise_governance_console"] = (
             self_approve_disabled
             and "Ed25519 Signed Compliance Attestation Pack Verified" in ent_txt
+            and "JWKS Signing Key Ring" in ent_txt
+            and "SCIM 2.0 Provisioning" in ent_txt
+            and "Request Traces" in ent_txt
+        )
+
+        # Decision Notch pill expand & collapse
+        notch_pill = page.locator(".ag-notch-pill")
+        notch_ok = False
+        if notch_pill.count() > 0:
+            notch_pill.first.click()
+            page.wait_for_timeout(200)
+            notch_ok = page.locator('[aria-label="Decision details"]').count() > 0
+            notch_pill.first.click()
+            page.wait_for_timeout(120)
+        wave17_checks["decision_notch_capsule"] = notch_ok
+
+        # Traddy Copilot Drawer (Ctrl+j shortcut -> grounded ask -> Escape close)
+        page.keyboard.press("Control+j")
+        page.wait_for_timeout(250)
+        copilot_dialog = page.locator('[aria-label="Traddy Copilot"]')
+        copilot_opened = copilot_dialog.count() > 0
+        copilot_answered = False
+        if copilot_opened:
+            sugg_btns = page.locator(".ag-copilot-stream button")
+            if sugg_btns.count() > 0:
+                sugg_btns.first.click()
+                page.wait_for_timeout(450)
+                copilot_answered = page.locator(".ag-copilot-card").count() >= 2
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
+        wave17_checks["traddy_copilot_drawer"] = (
+            copilot_opened and copilot_answered and page.locator('[aria-label="Traddy Copilot"]').count() == 0
         )
 
         # 6. Settings modal shortcut (,)
@@ -315,7 +348,7 @@ def main() -> int:
 
         browser.close()
 
-    all_wave17_ok = len(wave17_checks) == 7 and all(wave17_checks.values())
+    all_wave17_ok = len(wave17_checks) == 10 and all(wave17_checks.values())
     report = {
         "experiment_id": "EXP-019",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),

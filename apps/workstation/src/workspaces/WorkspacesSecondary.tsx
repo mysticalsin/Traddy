@@ -4,6 +4,8 @@ import { CanvasChart, type ChartTradeMarker } from "../components/CanvasChart";
 import { EquityChart } from "../components/EquityChart";
 import { KnowledgeGraphSvg, type KgNode } from "../components/KnowledgeGraphSvg";
 import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
+import { DualRingGauge } from "../components/AgentlyPrimitives";
+import { MaeMfeScatter } from "../components/MaeMfeScatter";
 import { DEFAULT_LAYERS } from "./WorkspacesPrimary";
 import type { Candle, ChartProfile } from "../types";
 import {
@@ -997,6 +999,10 @@ export const JournalWorkspace: React.FC<{
               ))}
             </div>
           )}
+          <div className="stack" style={{ gap: 6, marginTop: 12 }}>
+            <span className="kpi-label">Excursion Map · MAE vs MFE (R)</span>
+            <MaeMfeScatter trades={filteredTrades} />
+          </div>
         </div>
 
         <div className="panel">
@@ -1601,6 +1607,17 @@ export const FundedAccountsWorkspace: React.FC<{
                     )}
                   </div>
                 </div>
+                <div className="row" style={{ gap: 14, alignItems: "center" }}>
+                <DualRingGauge
+                  size={88}
+                  outerPct={hasDdLim ? ddPct : 0}
+                  innerPct={hasDailyLim ? dailyPct : 0}
+                  outerTone={!hasDdLim ? "ink" : ddPct >= 80 ? "danger" : ddPct >= 50 ? "warn" : "ok"}
+                  innerTone={!hasDailyLim ? "ink" : dailyPct >= 80 ? "danger" : dailyPct >= 50 ? "warn" : "ok"}
+                  centerTop={hasDdLim || hasDailyLim ? `${Math.round(Math.max(ddPct, dailyPct))}%` : "—"}
+                  centerBottom="peak used"
+                />
+                <div className="stack" style={{ flex: 1, gap: 6, minWidth: 0 }}>
                 <div>
                   <div className="kpi-meta mono" style={{ marginTop: 0 }}>
                     Daily Loss Headroom:{" "}
@@ -1642,6 +1659,8 @@ export const FundedAccountsWorkspace: React.FC<{
                       style={{ width: `${hasDdLim ? Math.max(4, ddPct) : 100}%`, opacity: hasDdLim ? 1 : 0.35 }}
                     />
                   </div>
+                </div>
+                </div>
                 </div>
                 <div className="kpi-meta mono" style={{ marginTop: 0 }}>
                   Mode: {h.drawdown_mode} · Winning Days: {h.winning_days_count ?? 0}/{h.min_winning_days_for_payout ?? 0} ·

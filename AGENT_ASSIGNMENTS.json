@@ -195,6 +195,35 @@
         "evidence/docker_layer_cache_report.json"
       ],
       "status": "VERIFIED_PASS"
+    },
+    {
+      "division": "D19-PostgreSQL16-Live-RLS-WORM",
+      "owner": "pg16-rls-worm-engineer",
+      "reviewer": "section14-1000x-code-auditor",
+      "deliverables": [
+        "crates/tenancy/src/pg_rls.rs",
+        "deploy/postgres/0004_rls_worm_hardening.sql",
+        "crates/supervisor/tests/pg16_live_rls_worm_gate.rs",
+        "evidence/pg16_live_rls_report.json"
+      ],
+      "status": "VERIFIED_PASS"
+    },
+    {
+      "division": "D20-Institutional-Quant-Identity-Copilot-AgentlyUX",
+      "owner": "principal-orchestrator",
+      "reviewer": "section14-1000x-code-and-browser-auditors",
+      "deliverables": [
+        "crates/tenancy/src/identity.rs",
+        "crates/supervisor/src/enterprise_identity.rs",
+        "crates/supervisor/tests/enterprise_identity_wave2.rs",
+        "crates/strategy/src/evolution.rs",
+        "crates/indicators/src/lib.rs",
+        "apps/workstation/src/components/AgentlyPrimitives.tsx",
+        "apps/workstation/src/components/TraddyCopilotDrawer.tsx",
+        "apps/workstation/src/components/DecisionNotch.tsx",
+        "apps/workstation/src/components/IdentityOpsPanels.tsx"
+      ],
+      "status": "VERIFIED_PASS"
     }
   ]
 }

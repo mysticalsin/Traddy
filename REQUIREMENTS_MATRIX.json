@@ -4,35 +4,52 @@
   "requirements": [
     {
       "id": "V8-R01",
-      "spec": "MASTER_PROMPT.md §1",
+      "spec": "MASTER_PROMPT.md \u00a71",
       "area": "Upstreams & SBOM",
       "requirement": "Verify & clone Hover, Hindsight, NVIDIA NOCA upstreams; pin commits & SPDX licenses; produce compiled CycloneDX SBOM & third-party notices",
       "status": "VERIFIED",
-      "evidence": ["evidence/discovery.json", "evidence/UPSTREAM_INSPECTION.md", "evidence/SBOM.cdx.json", "THIRD_PARTY_NOTICES.md"]
+      "evidence": [
+        "evidence/discovery.json",
+        "evidence/UPSTREAM_INSPECTION.md",
+        "evidence/SBOM.cdx.json",
+        "THIRD_PARTY_NOTICES.md"
+      ]
     },
     {
       "id": "V8-R02",
-      "spec": "MASTER_PROMPT.md §2",
+      "spec": "MASTER_PROMPT.md \u00a72",
       "area": "Rust Core, Async Bus & Crash Recovery",
       "requirement": "15-crate Cargo workspace, Decimal/ticks money, poison-safe locking, bounded Tokio broadcast bus + per-symbol incremental pipeline_cache + 6-stage PipelineLatencyTracker + /api/supervisor/watchdog, 9-section TOML config + config.schema.json, multi-account WAL persistence, 0 Clippy warnings",
       "status": "VERIFIED",
-      "evidence": ["Cargo.toml", "config.schema.json", "crates/supervisor/src/lib.rs", "crates/paper-broker/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
+      "evidence": [
+        "Cargo.toml",
+        "config.schema.json",
+        "crates/supervisor/src/lib.rs",
+        "crates/paper-broker/src/lib.rs",
+        "crates/supervisor/tests/failure_injection.rs"
+      ]
     },
     {
       "id": "V8-R03",
-      "spec": "MASTER_PROMPT.md §3 & GOOGLE_MODEL_ACCESS.md",
+      "spec": "MASTER_PROMPT.md \u00a73 & GOOGLE_MODEL_ACCESS.md",
       "area": "AI Infrastructure",
       "requirement": "Sandboxed CLI discovery & bounded-stdin/timeout runners (claude/codex/gemini/ollama), performance-aware quota router with full preferred_provider guardrails, $0 default budget, local fallback, no OAuth proxy",
       "status": "VERIFIED_LOCAL_AND_ROUTER",
-      "evidence": ["crates/inference/src/lib.rs"]
+      "evidence": [
+        "crates/inference/src/lib.rs"
+      ]
     },
     {
       "id": "V8-R04",
-      "spec": "MASTER_PROMPT.md §4",
+      "spec": "MASTER_PROMPT.md \u00a74",
       "area": "Observation",
       "requirement": "Read-only observation adapters (sandboxed stdio JSON-RPC HoverReadOnlyAdapter & NocaReadOnlySandboxAdapter, AXUI, Browser), OCR/semantic corroboration, versioned 1.1.0 fixtures, stale/future-clock-skew/wrong-account/modal fail-closed rejection",
       "status": "VERIFIED_CONTRACT_AND_TESTS",
-      "evidence": ["crates/observation/src/lib.rs", "crates/supervisor/src/lib.rs", "evidence/UPSTREAM_INSPECTION.md"]
+      "evidence": [
+        "crates/observation/src/lib.rs",
+        "crates/supervisor/src/lib.rs",
+        "evidence/UPSTREAM_INSPECTION.md"
+      ]
     },
     {
       "id": "V8-R05",
@@ -40,7 +57,12 @@
       "area": "Course Recovery & Dual-Review Library",
       "requirement": "SHA-256 inventory of Drive corpus; separate Sami/SCI/ICC/CueBanks; zero fabricated rules for missing originals; enriched RuleCards + local document ingest (PENDING_HUMAN_REVIEW, non-executable) + dual-reviewer approval",
       "status": "VERIFIED_PARTIAL_SOURCES_DISCLOSED",
-      "evidence": ["evidence/SOURCE_MANIFEST.json", "evidence/COURSE_COVERAGE_REPORT.md", "crates/strategy/src/rules.rs", "BLOCKERS.md"]
+      "evidence": [
+        "evidence/SOURCE_MANIFEST.json",
+        "evidence/COURSE_COVERAGE_REPORT.md",
+        "crates/strategy/src/rules.rs",
+        "BLOCKERS.md"
+      ]
     },
     {
       "id": "V8-R06",
@@ -48,7 +70,11 @@
       "area": "Wave & State Engine",
       "requirement": "Persistent LevelMap lifecycle, 15m body close BOS -> FVG correction -> 5m pullback CHoCH, LevelApproach/Reaction tracking, 8-scenario labeled Wave benchmark (100% P/R/F1 & wick-sweep rejection), canonical tick-aligned stops, US DST windows, MarketStateSnapshot 1.1.0",
       "status": "VERIFIED",
-      "evidence": ["crates/indicators/src/lib.rs", "crates/strategy/src/wave.rs", "crates/domain/src/lib.rs"]
+      "evidence": [
+        "crates/indicators/src/lib.rs",
+        "crates/strategy/src/wave.rs",
+        "crates/domain/src/lib.rs"
+      ]
     },
     {
       "id": "V8-R07",
@@ -56,7 +82,11 @@
       "area": "Confluence",
       "requirement": "6 independent evidence groups; correlated signals counted once; genuine 4-way WaveOnly/LevelsOnly/NewsOnly/ConfluenceFull ablations (EXP-013)",
       "status": "VERIFIED",
-      "evidence": ["crates/strategy/src/confluence.rs", "crates/replay/src/lib.rs", "EXPERIMENTS.jsonl"]
+      "evidence": [
+        "crates/strategy/src/confluence.rs",
+        "crates/replay/src/lib.rs",
+        "EXPERIMENTS.jsonl"
+      ]
     },
     {
       "id": "V8-R08",
@@ -64,15 +94,22 @@
       "area": "Fundamental News",
       "requirement": "Point-in-time vintages + CSV/JSON importer, 33-indicator Sami macro catalog (HYPOTHESIS_USER_SUPPLIED), honest Option<f64> ret_1m_bps (null when M5 only), real causal WaveStateMachine confirmation, IS/OOS splits, matched non-event control + bootstrap 95% CIs, NewsOnly 0-trade abstention",
       "status": "VERIFIED",
-      "evidence": ["crates/strategy/src/news.rs", "EXPERIMENTS.jsonl"]
+      "evidence": [
+        "crates/strategy/src/news.rs",
+        "EXPERIMENTS.jsonl"
+      ]
     },
     {
       "id": "V8-R09",
-      "spec": "MASTER_PROMPT.md §6 & KNOWLEDGE_GRAPH.md",
+      "spec": "MASTER_PROMPT.md \u00a76 & KNOWLEDGE_GRAPH.md",
       "area": "Hindsight v2 & 11-Entity ACL KG",
       "requirement": "Hindsight v2.0.0 schema with RecallReceipt, delete/rebuild, timeframe/regime filters, 8 isolated banks, strict as-of zero-leakage, loopback SSRF guard, SQLite WAL, 11-entity ACL petgraph Knowledge Graph with provenance-chain queries",
       "status": "VERIFIED",
-      "evidence": ["crates/memory/src/lib.rs", "BENCHMARKS.json", "evidence/UPSTREAM_INSPECTION.md"]
+      "evidence": [
+        "crates/memory/src/lib.rs",
+        "BENCHMARKS.json",
+        "evidence/UPSTREAM_INSPECTION.md"
+      ]
     },
     {
       "id": "V8-R10",
@@ -80,7 +117,10 @@
       "area": "Adversarial Research & Platt Calibration",
       "requirement": "8 blinded independent reviewers + BlindedReviewer trait + Judge calibrated across 12 ground-truth fixtures + Platt scaling + replay-derived calibration; consensus never overrides missing wave or RiskGate",
       "status": "VERIFIED",
-      "evidence": ["crates/inference/src/lib.rs", "EXPERIMENTS.jsonl"]
+      "evidence": [
+        "crates/inference/src/lib.rs",
+        "EXPERIMENTS.jsonl"
+      ]
     },
     {
       "id": "V8-R11",
@@ -88,7 +128,13 @@
       "area": "IDE AST, Pine v6 Strategy/Indicator, TPE & Parity",
       "requirement": "Executable Strategy IDE Rule AST -> Pine v6 strategy() + indicator()/alertcondition() + Rust parity + deterministic NL-to-IR drafter; multi-param TPE nested purged/embargoed WF evolution + simple baselines + 6-scenario execution stress + parallel Rayon parameter sweep + TV-vs-Rust forward parity",
       "status": "VERIFIED",
-      "evidence": ["crates/strategy/src/ide.rs", "crates/strategy/src/evolution.rs", "crates/replay/src/lib.rs", "crates/adapter/src/lib.rs", "strategies/pine/icc_canonical_wave_v6.pine"]
+      "evidence": [
+        "crates/strategy/src/ide.rs",
+        "crates/strategy/src/evolution.rs",
+        "crates/replay/src/lib.rs",
+        "crates/adapter/src/lib.rs",
+        "strategies/pine/icc_canonical_wave_v6.pine"
+      ]
     },
     {
       "id": "V8-R12",
@@ -96,7 +142,12 @@
       "area": "Digital Twin, Parquet/Arrow & SQL Analytics",
       "requirement": "Virtual clock M1/tick/calendar/rollover/session+news seek; canonical symbols (NASDAQ_UNRESOLVED fails closed HTTP 422); Apache Arrow IPC & Parquet Snappy + TRDYCOL2 benchmarks; read-only DuckDB/embedded SQL over Parquet batches; revision & corporate-action split detection; CSV importers",
       "status": "VERIFIED",
-      "evidence": ["crates/domain/src/lib.rs", "crates/market-data/src/lib.rs", "crates/supervisor/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
+      "evidence": [
+        "crates/domain/src/lib.rs",
+        "crates/market-data/src/lib.rs",
+        "crates/supervisor/src/lib.rs",
+        "crates/supervisor/tests/failure_injection.rs"
+      ]
     },
     {
       "id": "V8-R13",
@@ -104,7 +155,12 @@
       "area": "Risk, Multi-Account Broker & Funded Accounts",
       "requirement": "Fail-closed global & ProviderPolicy limits, multi-account isolated PaperBroker (partial close + BE shift, stop-widening veto, paper_closed_trades), Funded Account What-If Simulator, Topstep V4 hard denial, unknown policy -> ObservationOnly, manual-only live proposals",
       "status": "VERIFIED",
-      "evidence": ["crates/domain/src/lib.rs", "crates/risk/src/lib.rs", "crates/paper-broker/src/lib.rs", "crates/adapter/src/lib.rs"]
+      "evidence": [
+        "crates/domain/src/lib.rs",
+        "crates/risk/src/lib.rs",
+        "crates/paper-broker/src/lib.rs",
+        "crates/adapter/src/lib.rs"
+      ]
     },
     {
       "id": "V8-R14",
@@ -112,7 +168,12 @@
       "area": "Cloudflare JSON-RPC MCP, RFC 8439 AEAD & Security",
       "requirement": "Cloudflare Workers JSON-RPC 2.0 MCP (POST /mcp) with strict per-tool JSON Schema validation & non-object argument rejection, scoped/revoked tokens, D1/R2/Queue + Durable Object coordinator; pure-Rust RFC 8439 ChaCha20-Poly1305 AEAD WAL backup/restore with PRAGMA wal_checkpoint(TRUNCATE) across all 4 SQLite stores, atomic anchored retention pruning with post-full-prune reopen recovery, SecretStore trait, scoped loopback HTTP+/ws/ Origin & Bearer/?token= auth, structured JSON logging, 22 failure-injection tests",
       "status": "VERIFIED",
-      "evidence": ["services/cloudflare-mcp/src/index.ts", "services/cloudflare-mcp/test/mcp.test.ts", "crates/audit/src/lib.rs", "crates/supervisor/tests/failure_injection.rs"]
+      "evidence": [
+        "services/cloudflare-mcp/src/index.ts",
+        "services/cloudflare-mcp/test/mcp.test.ts",
+        "crates/audit/src/lib.rs",
+        "crates/supervisor/tests/failure_injection.rs"
+      ]
     },
     {
       "id": "V8-R15",
@@ -120,7 +181,14 @@
       "area": "65-Repo OSS Reuse, Setup & Runbooks",
       "requirement": "65 repos reconciled with live SPDX licenses, benchmark evidence & >=2-candidate subsystem matrix + conda/rattler evaluation; reproducible setup.sh, preflight.sh --json, docs/INSTALL_AND_RECOVERY.md, THIRD_PARTY_NOTICES.md & CycloneDX SBOM v6",
       "status": "VERIFIED",
-      "evidence": ["research/REPO_SCORECARD.csv", "research/REUSE_DECISION_MATRIX.md", "evidence/OSS_BENCHMARK_COMPARISON.md", "setup.sh", "docs/INSTALL_AND_RECOVERY.md", "evidence/SBOM.cdx.json"]
+      "evidence": [
+        "research/REPO_SCORECARD.csv",
+        "research/REUSE_DECISION_MATRIX.md",
+        "evidence/OSS_BENCHMARK_COMPARISON.md",
+        "setup.sh",
+        "docs/INSTALL_AND_RECOVERY.md",
+        "evidence/SBOM.cdx.json"
+      ]
     },
     {
       "id": "V8-R16",
@@ -128,7 +196,13 @@
       "area": "240 FPS, WGSL Shader & Profiling",
       "requirement": "WGSL instanced candlestick shader validation with verified non-degenerate full-quad triangle geometry (candlesticks.wgsl, 32B parity), 1/4/8x100k LOD prep (0.1036ms p95), RGBA8 pixel raster (4x640x360 p99 1.36ms, 0 drops), bounded queue (0 drops), cold Parquet vs warm LOD (71.3x), Linux CPU/RSS (46.91 MB), experiments/hr (97.9k/hr), dual-theme Playwright E2E, honest Mac Metal hardware caveat",
       "status": "VERIFIED_CPU_RASTER_WGSL_AND_E2E_MAC_METAL_GATED",
-      "evidence": ["crates/render-bench/src/lib.rs", "crates/render-bench/shaders/candlesticks.wgsl", "BENCHMARKS.json", "evidence/browser_bench_exp019.json", "EXPERIMENTS.jsonl"]
+      "evidence": [
+        "crates/render-bench/src/lib.rs",
+        "crates/render-bench/shaders/candlesticks.wgsl",
+        "BENCHMARKS.json",
+        "evidence/browser_bench_exp019.json",
+        "EXPERIMENTS.jsonl"
+      ]
     },
     {
       "id": "V8-R17",
@@ -136,15 +210,25 @@
       "area": "Wave 17 Multi-Chart Workstation UI & Comprehensive Coach",
       "requirement": "12 luxury monochrome workspaces (Dark 1440x900 & Light 1024x768), Multi-Chart 1/2-Stack/2-Side/4-Quad layouts with per-pane Symbol/TF, linked zoom/pan & drag splitters, interactive drawing toolbar + 13 recovered TV Fibs, Blind Practice step + revealed future bars, cross-filtered Journal + Weekly AI Coach Drill Launch, all-account Funded What-If Sim, interactive 11-entity KG + Settings AEAD backup, 19/19 Vitest tests",
       "status": "VERIFIED",
-      "evidence": ["apps/workstation/src/App.tsx", "apps/workstation/src/components/CanvasChart.tsx", "apps/workstation/src/components/KnowledgeGraphSvg.tsx", "apps/workstation/src/components/SettingsModal.tsx", "evidence/browser_bench_exp019.json"]
+      "evidence": [
+        "apps/workstation/src/App.tsx",
+        "apps/workstation/src/components/CanvasChart.tsx",
+        "apps/workstation/src/components/KnowledgeGraphSvg.tsx",
+        "apps/workstation/src/components/SettingsModal.tsx",
+        "evidence/browser_bench_exp019.json"
+      ]
     },
     {
       "id": "V8-R18",
-      "spec": "QUALITY_SCORECARD.md & PROTOCOL §14",
+      "spec": "QUALITY_SCORECARD.md & PROTOCOL \u00a714",
       "area": "Independent Final Audit (V8 Baseline + Enterprise Pass 5)",
       "requirement": "Fresh independent code/security/formal/infra auditor + visual browser QA auditor inspect actual code (commit c78038d), reproduce 180/180 tests/formal/mutation/DB/benchmarks/UI across Dark 1440x900 & Light 1024x768, and issue zero-defect PASS sign-off (0 Critical / 0 High / 0 Medium / 0 Low)",
       "status": "VERIFIED_PASS",
-      "evidence": ["evidence/QA_AUDIT_REPORT.md", "QUALITY_SCORECARD.json", "EVIDENCE_MANIFEST.json"]
+      "evidence": [
+        "evidence/QA_AUDIT_REPORT.md",
+        "QUALITY_SCORECARD.json",
+        "EVIDENCE_MANIFEST.json"
+      ]
     },
     {
       "id": "ENT-G01",
@@ -152,7 +236,12 @@
       "area": "Cross-Tenant Isolation (HTTP, WS, Broker, Memory, KG, Backups, MCP)",
       "requirement": "Strict tenant partitioning across all 7 SQLite WAL stores, APIs, WebSocket streams, backups, and Cloudflare MCP pre-DO BOLA/auth + DO SQLite + batched D1",
       "status": "VERIFIED_PASS",
-      "evidence": ["crates/supervisor/src/enterprise.rs", "crates/supervisor/tests/enterprise_multitenancy_security.rs", "services/cloudflare-mcp/src/index.ts", "services/cloudflare-mcp/test/mcp.test.ts"]
+      "evidence": [
+        "crates/supervisor/src/enterprise.rs",
+        "crates/supervisor/tests/enterprise_multitenancy_security.rs",
+        "services/cloudflare-mcp/src/index.ts",
+        "services/cloudflare-mcp/test/mcp.test.ts"
+      ]
     },
     {
       "id": "ENT-G02",
@@ -160,7 +249,11 @@
       "area": "Fail-Closed Topologies, Live Revocation & SRE Probes",
       "requirement": "Fail-closed boot/runtime for SaasPooled, SaasSilo (403 SILO_TENANT_UNCONFIGURED/MISMATCH), and OnPremAirGapped; single-use 15s WS ?ticket=; live WS Close 4401 kick; GCRA per-tenant 429; dynamic CORS; O(1) /api/livez, /api/readyz drain (503), Prometheus /metrics",
       "status": "VERIFIED_PASS",
-      "evidence": ["crates/tenancy/src/lib.rs", "crates/supervisor/src/enterprise.rs", "crates/supervisor/tests/enterprise_multitenancy_security.rs"]
+      "evidence": [
+        "crates/tenancy/src/lib.rs",
+        "crates/supervisor/src/enterprise.rs",
+        "crates/supervisor/tests/enterprise_multitenancy_security.rs"
+      ]
     },
     {
       "id": "ENT-G03",
@@ -168,7 +261,12 @@
       "area": "Audited Cryptography, KMS GDPR Split, Four-Eyes & SEC 17a-4 Compliance",
       "requirement": "Zero hand-rolled crypto (RustCrypto audited crates only), AES-256-GCM AAD envelope KMS (TENANT_DATA vs REGULATORY_AUDIT split), Four-Eyes Maker-Checker canonical SHA-256 TOCTOU + SoD + single-use execution, atomic Legal Holds blocking audit prune, Ed25519 Attestation Pack, SIEM CEF/ECS, CycloneDX 1.5 SBOM (334 components)",
       "status": "VERIFIED_PASS",
-      "evidence": ["crates/tenancy/src/kms.rs", "crates/governance/src/lib.rs", "crates/audit/src/lib.rs", "evidence/SBOM.cdx.json"]
+      "evidence": [
+        "crates/tenancy/src/kms.rs",
+        "crates/governance/src/lib.rs",
+        "crates/audit/src/lib.rs",
+        "evidence/SBOM.cdx.json"
+      ]
     },
     {
       "id": "ENT-G04",
@@ -176,7 +274,13 @@
       "area": "P0/P1 Ontological Bug Elimination (ONT-01..ONT-14)",
       "requirement": "JSON-safe DLP redaction, causal replay calibration (zero future leakage), M1 return honesty, atomic PaperBroker transactions & reconcile_unknown_with_price, ForwardPaperLedger, config.schema.json parity, ONT-14 UI precision & synthetic ARIA honesty",
       "status": "VERIFIED_PASS",
-      "evidence": ["crates/audit/src/lib.rs", "crates/inference/src/lib.rs", "crates/paper-broker/src/lib.rs", "crates/domain/src/lib.rs", "apps/workstation/src/__tests__/workstation.test.ts"]
+      "evidence": [
+        "crates/audit/src/lib.rs",
+        "crates/inference/src/lib.rs",
+        "crates/paper-broker/src/lib.rs",
+        "crates/domain/src/lib.rs",
+        "apps/workstation/src/__tests__/workstation.test.ts"
+      ]
     },
     {
       "id": "ENT-G05",
@@ -184,7 +288,11 @@
       "area": "EXPLAIN QUERY PLAN Indexing & PG16 FORCE RLS Blueprints",
       "requirement": "Zero unindexed full table scans and zero temp B-trees across all 31 audited queries over 7 WAL stores (10,550 seeded rows / 5 tenants); verified PostgreSQL 16 FORCE ROW LEVEL SECURITY + WORM SQL migrations",
       "status": "VERIFIED_PASS",
-      "evidence": ["crates/supervisor/tests/db_query_plan_gate.rs", "evidence/db_query_plan_report.json", "deploy/postgres/"]
+      "evidence": [
+        "crates/supervisor/tests/db_query_plan_gate.rs",
+        "evidence/db_query_plan_report.json",
+        "deploy/postgres/"
+      ]
     },
     {
       "id": "ENT-G06",
@@ -192,7 +300,11 @@
       "area": "10,000-Seed DST Chaos, Bug Injection & 1,000-Scenario Stress",
       "requirement": "10,000 deterministic chaos seeds (205,078 ops, 100 WAL reopen cycles), 3/3 bug-injection self-tests caught, and 1,000 degenerate stress scenarios passing",
       "status": "VERIFIED_PASS",
-      "evidence": ["crates/dst-harness/src/lib.rs", "evidence/dst_10k_report.json", "evidence/degenerate_1k_report.json"]
+      "evidence": [
+        "crates/dst-harness/src/lib.rs",
+        "evidence/dst_10k_report.json",
+        "evidence/degenerate_1k_report.json"
+      ]
     },
     {
       "id": "ENT-G07",
@@ -200,7 +312,13 @@
       "area": "Formal Verification (TLA+ TLC + Z3 SMT + Rust BFS + 27 Proptests)",
       "requirement": "4 executed TLA+ TLC specs (13,394 states / 3,355 distinct matching Rust BFS 1:1), 6/6 Z3 SMT theorems PROVED_UNSAT, 27 proptest! property suites, and acyclic 18-crate DAG boundary checker",
       "status": "VERIFIED_PASS",
-      "evidence": ["formal/tla/", "formal/z3/verify_enterprise_invariants.py", "evidence/formal_verification.json", "evidence/bfs_model_checker.json", "scripts/check_architecture_boundaries.py"]
+      "evidence": [
+        "formal/tla/",
+        "formal/z3/verify_enterprise_invariants.py",
+        "evidence/formal_verification.json",
+        "evidence/bfs_model_checker.json",
+        "scripts/check_architecture_boundaries.py"
+      ]
     },
     {
       "id": "ENT-G08",
@@ -208,7 +326,10 @@
       "area": "Targeted Tier-1 Safety Mutation Testing",
       "requirement": "Automated mutation gate >=90% overall and 100% Tier-1 safety kill rate across risk, tenancy, governance, and broker invariants (18/18 killed = 100.0%)",
       "status": "VERIFIED_PASS",
-      "evidence": ["scripts/run_mutation_gate.py", "evidence/mutation_report.json"]
+      "evidence": [
+        "scripts/run_mutation_gate.py",
+        "evidence/mutation_report.json"
+      ]
     },
     {
       "id": "ENT-G09",
@@ -216,7 +337,14 @@
       "area": "Layer-Cached Distroless Containers, Hardened Helm & Air-Gap Packaging",
       "requirement": "5-stage BuildKit distroless non-root Dockerfile (64.48 MB, 3.78x rebuild speedup), Dockerfile.mcp, fail-closed container smoke tests, PVC-backed Helm StatefulSet with NetworkPolicy & ServiceMonitor, CI workflow, and verified air-gap bundle scripts",
       "status": "VERIFIED_PASS",
-      "evidence": ["Dockerfile", "Dockerfile.mcp", "deploy/helm/traddy/", "deploy/airgap/", "evidence/docker_layer_cache_report.json", ".github/workflows/ci.yml"]
+      "evidence": [
+        "Dockerfile",
+        "Dockerfile.mcp",
+        "deploy/helm/traddy/",
+        "deploy/airgap/",
+        "evidence/docker_layer_cache_report.json",
+        ".github/workflows/ci.yml"
+      ]
     },
     {
       "id": "ENT-G10",
@@ -224,7 +352,55 @@
       "area": "13th Enterprise Ops Console, Reactive Auth/Reset UX & Dual Pass 5 Audit",
       "requirement": "13 monochrome workspaces including Enterprise Governance & Ops Console, reactive in-tab Bearer token WS ?ticket= & state purge, Reset UI Preferences, Emil Design Eng polish, dual-viewport Playwright E2E, and Pass 5 dual independent 0/0/0/0 PASS",
       "status": "VERIFIED_PASS",
-      "evidence": ["apps/workstation/src/workspaces/EnterpriseGovernanceWorkspace.tsx", "apps/workstation/src/App.tsx", "evidence/browser_bench_exp019.json", "evidence/QA_AUDIT_REPORT.md"]
+      "evidence": [
+        "apps/workstation/src/workspaces/EnterpriseGovernanceWorkspace.tsx",
+        "apps/workstation/src/App.tsx",
+        "evidence/browser_bench_exp019.json",
+        "evidence/QA_AUDIT_REPORT.md"
+      ]
+    },
+    {
+      "id": "ENT-G11",
+      "spec": "1000x Institutional Wave \u2014 Wave 1A",
+      "area": "Live PostgreSQL 16 Runtime FORCE RLS, SEC 17a-4 WORM & EXPLAIN ANALYZE Gate",
+      "requirement": "PgTenantPool transaction-local SET LOCAL app.current_tenant_id, 27 FORCE RLS tables (0 coverage violations), non-superuser traddy_app SQLSTATE 42501 anti-spoofing, SECURITY DEFINER WORM Legal Hold & 2,190-day retention triggers, 8-thread 508-event concurrent hash chain, and 12/12 EXPLAIN ANALYZE plans with 0 Seq Scans at 10,835 rows / 5 tenants",
+      "status": "VERIFIED_PASS",
+      "evidence": [
+        "crates/tenancy/src/pg_rls.rs",
+        "deploy/postgres/0004_rls_worm_hardening.sql",
+        "crates/supervisor/tests/pg16_live_rls_worm_gate.rs",
+        "evidence/pg16_live_rls_report.json"
+      ]
+    },
+    {
+      "id": "ENT-G12",
+      "spec": "1000x Institutional Wave \u2014 Wave 1B",
+      "area": "Institutional Overfit Diagnostics (DSR/CSCV PBO/MC Cones/WFE) & Causal Microstructure",
+      "requirement": "Strictly causal Bailey & Lopez de Prado Deflated Sharpe Ratio (DSR <= PSR), CSCV Probability of Backtest Overfitting (PBO + logit histogram), Politis-Romano 40-step MC equity cones, Walk-Forward Stability (WFE), prefix-invariant causal replay regimes, and 20-bar OHLCV microstructure footprint (CVD, POC/VAH/VAL, VPIN) explicitly stamped RESEARCH_HYPOTHESIS",
+      "status": "VERIFIED_PASS",
+      "evidence": [
+        "crates/indicators/src/lib.rs",
+        "crates/strategy/src/evolution.rs",
+        "crates/replay/src/lib.rs",
+        "apps/workstation/src/components/OverfitDiagnosticsPanel.tsx",
+        "apps/workstation/src/components/MicrostructurePanel.tsx"
+      ]
+    },
+    {
+      "id": "ENT-G13",
+      "spec": "1000x Institutional Wave \u2014 Wave 1C, 2 & 3",
+      "area": "JWKS Rotation, SCIM 2.0 Provisioning, Lifecycle FSM, W3C Traces, $0.00 Copilot & Agently/WebGL2 UX",
+      "requirement": "/.well-known/jwks.json + Ed25519 kid rotation (SuperAdmin in SaasPooled, retired kid 401), SCIM 2.0 Users/Groups with active=false immediate JWT/API Key/WS 4401 revocation, Tenant Lifecycle FSM (self-lockout 409), tenant-filtered W3C traces, $0.00 DLP-redacted read-only Traddy Copilot (Cmd/Ctrl+J, executes_orders=false), 4 KiB RBAC WS control frames, WebGL2 chart, DecisionNotch, and dual Section 14 Final 0/0/0/0 PASS across 202/202 tests",
+      "status": "VERIFIED_PASS",
+      "evidence": [
+        "crates/tenancy/src/identity.rs",
+        "crates/supervisor/src/enterprise_identity.rs",
+        "crates/supervisor/tests/enterprise_identity_wave2.rs",
+        "apps/workstation/src/components/TraddyCopilotDrawer.tsx",
+        "apps/workstation/src/components/DecisionNotch.tsx",
+        "apps/workstation/src/components/IdentityOpsPanels.tsx",
+        "evidence/browser_bench_exp019.json"
+      ]
     }
   ]
 }

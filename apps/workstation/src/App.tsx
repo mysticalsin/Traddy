@@ -23,6 +23,8 @@ import { api } from "./api";
 import { resolveSupervisorEndpoints } from "./utils/format";
 import { CommandPalette, type NavItemDef, type PaletteCommand } from "./components/CommandPalette";
 import { SettingsModal } from "./components/SettingsModal";
+import { TraddyCopilotDrawer } from "./components/TraddyCopilotDrawer";
+import { DecisionNotch } from "./components/DecisionNotch";
 import {
   BacktestWorkspace,
   CommandCenterWorkspace,
@@ -116,6 +118,7 @@ export const App: React.FC = () => {
   const [draggingSidebar, setDraggingSidebar] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string>("");
 
   const [overview, setOverview] = useState<any>(null);
@@ -395,9 +398,15 @@ export const App: React.FC = () => {
         setPaletteOpen((o) => !o);
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        setCopilotOpen((o) => !o);
+        return;
+      }
       if (e.key === "Escape") {
         setPaletteOpen(false);
         setSettingsOpen(false);
+        setCopilotOpen(false);
         return;
       }
       const activeEl = document.activeElement as HTMLElement | null;
@@ -480,6 +489,13 @@ export const App: React.FC = () => {
         group: "Display",
         shortcut: "T",
         action: toggleTheme,
+      },
+      {
+        id: "ask-copilot",
+        label: "Ask Traddy Copilot (read-only, grounded, no order execution)",
+        group: "Intelligence",
+        shortcut: "⌘J",
+        action: () => setCopilotOpen(true),
       },
       ...["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"].map((sym) => ({
         id: `sym-${sym}`,
@@ -823,6 +839,16 @@ export const App: React.FC = () => {
         onSaved={loadCore}
         onAuthTokenChanged={handleAuthTokenChanged}
         onResetPreferences={resetUiPreferences}
+      />
+      <TraddyCopilotDrawer
+        open={copilotOpen}
+        onClose={() => setCopilotOpen(false)}
+        symbol={symbol}
+      />
+      <DecisionNotch
+        overview={overview}
+        onAskCopilot={() => setCopilotOpen(true)}
+        onOpenTerminal={() => setWorkspace("terminal")}
       />
     </div>
   );

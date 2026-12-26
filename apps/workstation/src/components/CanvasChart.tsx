@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Candle, ChartProfile, FairValueGap, KeyLevel, RejectedSetup } from "../types";
-import { priceDecimalsForSymbol } from "../utils/format";
+import { formatCompactMetric, priceDecimalsForSymbol } from "../utils/format";
 
 export interface ChartLayerToggles {
   levels: boolean;
@@ -62,6 +62,8 @@ export interface ChartNewsMarker {
   provider_color?: string;
 }
 
+export type DraggableMarkerField = "entry" | "stop_loss" | "take_profit";
+
 export interface ChartTradeMarker {
   id: string;
   side: "BUY" | "SELL";
@@ -71,9 +73,15 @@ export interface ChartTradeMarker {
   stop_loss?: number;
   take_profit?: number;
   label?: string;
+  draggable?: boolean;
+  kind?: "position" | "working" | "draft";
+  quantity?: number;
+  originalStopLoss?: number;
+  tickSize?: number;
+  riskUsd?: number;
 }
 
-interface CanvasChartProps {
+export interface CanvasChartProps {
   title: string;
   bars: Candle[];
   profile: ChartProfile;
@@ -95,6 +103,8 @@ interface CanvasChartProps {
   onViewportChange?: (visibleCount: number, panOffset: number) => void;
   symbol?: string;
   priceDecimals?: number;
+  microstructure?: any;
+  onModifyMarkerLine?: (id: string, field: DraggableMarkerField, price: number) => void;
 }
 
 /** Exact US Eastern Daylight Saving Time check matching crates/domain/src/lib.rs::is_us_dst_utc. */
@@ -114,26 +124,226 @@ export function isUsDstUtc(utcMs: number): boolean {
   return utcMs >= dstStart && utcMs < dstEnd;
 }
 
-function computeSma(values: number[], period: number): Array<number | null> {
-  const out: Array<number | null> = [];
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    sum += values[i]!;
-    if (i >= period) sum -= values[i - period]!;
-    out.push(i >= period - 1 ? sum / period : null);
-  }
-  return out;
+function inferTickSize(sym: string | undefined, dp: number, explicit?: number): number {
+  if (explicit !== undefined && Number.isFinite(explicit) && explicit > 0) return explicit;
+  const upper = (sym || "").trim().toUpperCase();
+  if (upper === "MNQ") return 0.25;
+  if (upper === "US30") return 1.0;
+  return Math.pow(10, -dp);
 }
 
-function computeEma(values: number[], period: number): Array<number | null> {
-  const out: Array<number | null> = [];
-  const k = 2 / (period + 1);
-  let ema: number | null = null;
-  for (let i = 0; i < values.length; i++) {
-    ema = ema === null ? values[i]! : values[i]! * k + ema * (1 - k);
-    out.push(i >= period - 1 ? ema : null);
+function parseCssColorRgba(color: string): [number, number, number, number] {
+  const c = (color || "#000000").trim();
+  if (c.startsWith("#")) {
+    const hex = c.slice(1);
+    if (hex.length === 3) {
+      const r = parseInt(hex[0]! + hex[0]!, 16) / 255;
+      const g = parseInt(hex[1]! + hex[1]!, 16) / 255;
+      const b = parseInt(hex[2]! + hex[2]!, 16) / 255;
+      return [r, g, b, 1];
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      const r = parseInt(hex.slice(0, 2), 16) / 255;
+      const g = parseInt(hex.slice(2, 4), 16) / 255;
+      const b = parseInt(hex.slice(4, 6), 16) / 255;
+      const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+      return [r, g, b, a];
+    }
   }
-  return out;
+  const match = c.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+  if (match) {
+    return [
+      Math.min(1, Number(match[1]) / 255),
+      Math.min(1, Number(match[2]) / 255),
+      Math.min(1, Number(match[3]) / 255),
+      match[4] !== undefined ? Math.min(1, Number(match[4])) : 1,
+    ];
+  }
+  return [0.5, 0.5, 0.5, 1];
+}
+
+function binarySearchNearestTime(times: Float64Array, startIdx: number, endIdx: number, targetMs: number): number {
+  if (endIdx <= startIdx) return startIdx;
+  let lo = startIdx;
+  let hi = endIdx - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (times[mid]! < targetMs) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo > startIdx && Math.abs(times[lo - 1]! - targetMs) <= Math.abs(times[lo]! - targetMs)) {
+    return lo - 1;
+  }
+  return lo;
+}
+
+interface ParsedBarCache {
+  length: number;
+  open: Float64Array;
+  high: Float64Array;
+  low: Float64Array;
+  close: Float64Array;
+  volume: Float64Array;
+  closeTimeMs: Float64Array;
+  ma18: Float64Array;
+  ema8: Float64Array;
+  nySessionFlag: Uint8Array;
+  rawAt: (globalIdx: number) => Candle | undefined;
+}
+
+const MAX_LOD_BUCKETS = 4096;
+
+interface LodScratchBuffers {
+  open: Float64Array;
+  high: Float64Array;
+  low: Float64Array;
+  close: Float64Array;
+  vol: Float64Array;
+  time: Float64Array;
+  xNorm: Float64Array;
+  session: Uint8Array;
+}
+
+interface WebGl2CandleState {
+  gl: WebGL2RenderingContext;
+  program: WebGLProgram;
+  vao: WebGLVertexArrayObject;
+  instanceBuffer: WebGLBuffer;
+  uResolution: WebGLUniformLocation | null;
+  instanceArray: Float32Array;
+}
+
+const WEBGL2_VS_SRC = `#version 300 es
+layout(location = 0) in vec2 a_quad;
+layout(location = 1) in vec4 a_rect;
+layout(location = 2) in vec4 a_color;
+uniform vec2 u_resolution;
+out vec4 v_color;
+void main() {
+  float px = a_rect.x + (a_quad.x * 2.0 - 1.0) * a_rect.z;
+  float py = a_rect.y + a_quad.y * a_rect.w;
+  vec2 clip = vec2(
+    (px / u_resolution.x) * 2.0 - 1.0,
+    1.0 - (py / u_resolution.y) * 2.0
+  );
+  gl_Position = vec4(clip, 0.0, 1.0);
+  v_color = a_color;
+}
+`;
+
+const WEBGL2_FS_SRC = `#version 300 es
+precision mediump float;
+in vec4 v_color;
+out vec4 outColor;
+void main() {
+  outColor = v_color;
+}
+`;
+
+function initWebGl2CandleRenderer(canvas: HTMLCanvasElement): WebGl2CandleState | null {
+  try {
+    const gl = canvas.getContext("webgl2", {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: true,
+    });
+    if (!gl) return null;
+
+    const compileShader = (type: number, src: string): WebGLShader | null => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+
+    const vs = compileShader(gl.VERTEX_SHADER, WEBGL2_VS_SRC);
+    const fs = compileShader(gl.FRAGMENT_SHADER, WEBGL2_FS_SRC);
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      return null;
+    }
+
+    const program = gl.createProgram();
+    if (!program) return null;
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      gl.deleteProgram(program);
+      return null;
+    }
+
+    const vao = gl.createVertexArray();
+    const quadBuf = gl.createBuffer();
+    const instanceBuffer = gl.createBuffer();
+    if (!vao || !quadBuf || !instanceBuffer) return null;
+
+    gl.bindVertexArray(vao);
+
+    const quadVerts = new Float32Array([
+      0, 0,
+      1, 0,
+      0, 1,
+      0, 1,
+      1, 0,
+      1, 1,
+    ]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, quadVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(0, 0);
+
+    const maxInstances = MAX_LOD_BUCKETS * 3;
+    const instanceArray = new Float32Array(maxInstances * 8);
+    gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, instanceArray.byteLength, gl.DYNAMIC_DRAW);
+
+    const stride = 8 * 4;
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride, 0);
+    gl.vertexAttribDivisor(1, 1);
+
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 16);
+    gl.vertexAttribDivisor(2, 1);
+
+    gl.bindVertexArray(null);
+
+    return {
+      gl,
+      program,
+      vao,
+      instanceBuffer,
+      uResolution: gl.getUniformLocation(program, "u_resolution"),
+      instanceArray,
+    };
+  } catch {
+    return null;
+  }
+}
+
+interface HandleHit {
+  markerId: string;
+  field: DraggableMarkerField;
+  price: number;
+  side: "BUY" | "SELL";
+  kind: "position" | "working" | "draft";
+  originalStopLoss?: number;
+  tickSize: number;
 }
 
 export const CanvasChart: React.FC<CanvasChartProps> = ({
@@ -158,29 +368,91 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   onViewportChange,
   symbol,
   priceDecimals,
+  microstructure,
+  onModifyMarkerLine,
 }) => {
-  const priceDp =
-    priceDecimals ?? priceDecimalsForSymbol(symbol || bars[0]?.symbol || title.split(" ")[0]);
+  const effectiveSymbol = symbol || bars[0]?.symbol || title.split(" ")[0];
+  const priceDp = priceDecimals ?? priceDecimalsForSymbol(effectiveSymbol);
+
+  const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sparkCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const perfHudRef = useRef<HTMLSpanElement | null>(null);
+  const engineBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const headerOhlcRef = useRef<HTMLSpanElement | null>(null);
+  const headerProvRef = useRef<HTMLSpanElement | null>(null);
+  const floatPillRef = useRef<HTMLDivElement | null>(null);
+
+  const webglStateRef = useRef<WebGl2CandleState | null>(null);
+  const webglInitAttemptedRef = useRef<boolean>(false);
   const frameSamplesRef = useRef<number[]>([]);
-  const scaleRef = useRef<{ minP: number; span: number; padTop: number; plotH: number; padLeft: number; plotW: number }>({
+  const lodScratchRef = useRef<LodScratchBuffers | null>(null);
+
+  const scaleRef = useRef<{
+    minP: number;
+    maxP: number;
+    span: number;
+    padTop: number;
+    plotH: number;
+    padLeft: number;
+    padRight: number;
+    plotW: number;
+    width: number;
+    height: number;
+    startIdx: number;
+    endIdx: number;
+  }>({
     minP: 0,
+    maxP: 1,
     span: 1,
     padTop: 14,
     plotH: 300,
     padLeft: 10,
+    padRight: 72,
     plotW: 600,
+    width: 720,
+    height,
+    startIdx: 0,
+    endIdx: 0,
   });
+
   const dragStateRef = useRef<{ active: boolean; startX: number; startPan: number }>({
     active: false,
     startX: 0,
     startPan: 0,
   });
 
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const pointerRef = useRef<{
+    inside: boolean;
+    mouseX: number;
+    mouseY: number;
+    localBarIdx: number | null;
+    snappedPrice: number | null;
+    snappedLabel: string | null;
+    hoveredHandle: HandleHit | null;
+    draggingHandle: {
+      hit: HandleHit;
+      currentPrice: number;
+      clampedByRiskGuard: boolean;
+    } | null;
+  }>({
+    inside: false,
+    mouseX: 0,
+    mouseY: 0,
+    localBarIdx: null,
+    snappedPrice: null,
+    snappedLabel: null,
+    hoveredHandle: null,
+    draggingHandle: null,
+  });
+
+  const overlayRafRef = useRef<number | null>(null);
+  const lastEmittedSyncTsRef = useRef<number | null>(null);
+
   const [internalVisibleCount, setInternalVisibleCount] = useState<number>(96);
   const [internalPanOffset, setInternalPanOffset] = useState<number>(0);
+  const [magnetOn, setMagnetOn] = useState<boolean>(true);
   const [activeTool, setActiveTool] = useState<DrawingToolKind>("pointer");
   const [pendingAnchor, setPendingAnchor] = useState<{ timeMs: number; price: number } | null>(null);
   const [drawings, setDrawings] = useState<ChartDrawing[]>(() => {
@@ -202,57 +474,502 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     }
   }, [drawingStorageKey, drawings]);
 
+  // Pre-parse numeric OHLCV, timestamps, SMA(18), EMA(8), and DST session flags ONCE when bars change
+  const barCache = useMemo<ParsedBarCache>(() => {
+    const baseLen = bars.length;
+    const revLen = revealedFutureBars.length;
+    const total = baseLen + revLen;
+    const open = new Float64Array(total);
+    const high = new Float64Array(total);
+    const low = new Float64Array(total);
+    const close = new Float64Array(total);
+    const volume = new Float64Array(total);
+    const closeTimeMs = new Float64Array(total);
+    const ma18 = new Float64Array(total);
+    const ema8 = new Float64Array(total);
+    const nySessionFlag = new Uint8Array(total);
+
+    let smaSum = 0;
+    const emaK = 2 / 9;
+    let emaVal = 0;
+    let cachedHourBucket = -1;
+    let cachedOffsetMin = 300;
+
+    for (let i = 0; i < total; i++) {
+      const b = i < baseLen ? bars[i]! : revealedFutureBars[i - baseLen]!;
+      const o = parseFloat(b.open);
+      const h = parseFloat(b.high);
+      const l = parseFloat(b.low);
+      const c = parseFloat(b.close);
+      const v = parseFloat(b.volume) || 0;
+      const t = b.close_time_ms;
+
+      open[i] = o;
+      high[i] = h;
+      low[i] = l;
+      close[i] = c;
+      volume[i] = v;
+      closeTimeMs[i] = t;
+
+      smaSum += c;
+      if (i >= 18) smaSum -= close[i - 18]!;
+      ma18[i] = i >= 17 ? smaSum / 18 : Number.NaN;
+
+      emaVal = i === 0 ? c : c * emaK + emaVal * (1 - emaK);
+      ema8[i] = i >= 7 ? emaVal : Number.NaN;
+
+      const hourBucket = Math.floor(t / 3_600_000);
+      if (hourBucket !== cachedHourBucket) {
+        cachedHourBucket = hourBucket;
+        cachedOffsetMin = isUsDstUtc(t) ? 240 : 300;
+      }
+      const dayMs = ((t % 86_400_000) + 86_400_000) % 86_400_000;
+      const utcMin = Math.floor(dayMs / 60_000);
+      const nyMin = (((utcMin - cachedOffsetMin) % 1440) + 1440) % 1440;
+      nySessionFlag[i] = (nyMin >= 450 && nyMin <= 525) || (nyMin >= 540 && nyMin <= 720) ? 1 : 0;
+    }
+
+    return {
+      length: total,
+      open,
+      high,
+      low,
+      close,
+      volume,
+      closeTimeMs,
+      ma18,
+      ema8,
+      nySessionFlag,
+      rawAt: (idx: number) => {
+        if (idx < 0 || idx >= total) return undefined;
+        return idx < baseLen ? bars[idx] : revealedFutureBars[idx - baseLen];
+      },
+    };
+  }, [bars, revealedFutureBars]);
+
+  const revealSplitGlobalIdx = revealedFutureBars.length > 0 ? bars.length : -1;
+  const maxZoomBars = Math.max(360, barCache.length);
+
   const visibleCount = linkedVisibleCount ?? internalVisibleCount;
   const panOffset = linkedPanOffset ?? internalPanOffset;
-  const setViewport = (nextVis: number, nextPan: number) => {
-    setInternalVisibleCount(nextVis);
-    setInternalPanOffset(nextPan);
-    onViewportChange?.(nextVis, nextPan);
-  };
 
-  // Merge revealed future bars cleanly at the tail when Blind Practice grades a submission
-  const combinedBars = revealedFutureBars.length > 0 ? [...bars, ...revealedFutureBars] : bars;
-  const revealSplitGlobalIdx = revealedFutureBars.length > 0 ? bars.length : -1;
+  const setViewport = useCallback(
+    (nextVis: number, nextPan: number) => {
+      setInternalVisibleCount(nextVis);
+      setInternalPanOffset(nextPan);
+      onViewportChange?.(nextVis, nextPan);
+    },
+    [onViewportChange],
+  );
 
-  // Use native non-passive wheel listener so preventDefault() suppresses page scroll without React passive-listener warnings.
+  const clampedPan = Math.max(0, Math.min(panOffset, Math.max(0, barCache.length - 12)));
+  const endIdx = Math.max(0, barCache.length - clampedPan);
+  const startIdx = Math.max(0, endIdx - visibleCount);
+  const sliceLen = Math.max(0, endIdx - startIdx);
+
+  // Use native non-passive wheel listener so preventDefault() suppresses page scroll without passive-listener warnings.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 0.85 : 1.18;
-      const next = Math.max(24, Math.min(360, Math.round(visibleCount * factor)));
+      const factor = e.deltaY < 0 ? 0.84 : 1.19;
+      const next = Math.max(24, Math.min(maxZoomBars, Math.round(visibleCount * factor)));
       setViewport(next, panOffset);
     };
     canvas.addEventListener("wheel", handleWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", handleWheel);
-  }, [visibleCount, panOffset]);
+  }, [visibleCount, panOffset, maxZoomBars, setViewport]);
 
-  const clampedPan = Math.max(0, Math.min(panOffset, Math.max(0, combinedBars.length - 12)));
-  const endIdx = Math.max(0, combinedBars.length - clampedPan);
-  const startIdx = Math.max(0, endIdx - visibleCount);
-  const visibleSlice = combinedBars.slice(startIdx, endIdx);
-
-  // Resolve synced hover index when another chart hovers a timestamp
-  const effectiveHoverIdx = (() => {
-    if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < visibleSlice.length) {
-      return hoverIdx;
+  // Pre-parse numeric level prices for fast magnetic snap
+  const parsedLevelPrices = useMemo(() => {
+    const out: Array<{ price: number; label: string }> = [];
+    for (const lvl of levels) {
+      const px = parseFloat(lvl.price);
+      if (Number.isFinite(px)) {
+        out.push({ price: px, label: lvl.kind });
+      }
     }
-    if (syncTimestampMs !== null && visibleSlice.length > 0) {
-      let best = -1;
-      let bestDiff = Infinity;
-      for (let i = 0; i < visibleSlice.length; i++) {
-        const diff = Math.abs(visibleSlice[i]!.close_time_ms - syncTimestampMs);
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          best = i;
+    return out;
+  }, [levels]);
+
+  const isMarkerDraggable = useCallback(
+    (tm: ChartTradeMarker) => tm.draggable === true || (tm.draggable !== false && Boolean(onModifyMarkerLine)),
+    [onModifyMarkerLine],
+  );
+
+  // Draw the 56x16 240 FPS frame-time sparkline next to Draw X.Xms HUD
+  const drawPerfSparkline = useCallback(() => {
+    const sc = sparkCanvasRef.current;
+    if (!sc) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = 56;
+    const h = 16;
+    const tw = Math.floor(w * dpr);
+    const th = Math.floor(h * dpr);
+    if (sc.width !== tw) sc.width = tw;
+    if (sc.height !== th) sc.height = th;
+    const ctx = sc.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const samples = frameSamplesRef.current;
+    const maxBudget = Math.max(6.0, ...samples);
+    const yForMs = (ms: number) => Math.max(1.5, Math.min(h - 1.5, h - 1.5 - (ms / maxBudget) * (h - 3)));
+
+    // 4.17ms (240 Hz) dashed reference hairline
+    const refY = Math.round(yForMs(4.167)) + 0.5;
+    ctx.strokeStyle = "rgba(159, 159, 156, 0.5)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 2]);
+    ctx.beginPath();
+    ctx.moveTo(1, refY);
+    ctx.lineTo(w - 1, refY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (samples.length === 0) return;
+    const latest = samples[samples.length - 1] ?? 0;
+    ctx.strokeStyle = latest <= 4.167 ? "#7cc49a" : "#e8ba8a";
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    for (let i = 0; i < samples.length; i++) {
+      const x = samples.length === 1 ? w - 2 : 1 + (i / (samples.length - 1)) * (w - 2);
+      const y = yForMs(samples[i]!);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }, []);
+
+  // Imperatively updates the top overlay HUD canvas + floating magnetic OHLCV/microstructure pill (ZERO React setState on mousemove!)
+  const renderOverlayHud = useCallback(() => {
+    overlayRafRef.current = null;
+    const overlay = overlayCanvasRef.current;
+    if (!overlay) return;
+    const sc = scaleRef.current;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.floor(sc.width * dpr);
+    const targetH = Math.floor(sc.height * dpr);
+    if (overlay.width !== targetW) overlay.width = targetW;
+    if (overlay.height !== targetH) overlay.height = targetH;
+
+    const ctx = overlay.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, sc.width, sc.height);
+
+    const curSliceLen = sc.endIdx - sc.startIdx;
+    if (curSliceLen <= 0 || barCache.length === 0) return;
+
+    const xForLocal = (localIdx: number) => sc.padLeft + ((localIdx + 0.5) / curSliceLen) * sc.plotW;
+    const yForPrice = (price: number) => sc.padTop + (1 - (price - sc.minP) / sc.span) * sc.plotH;
+
+    const ptr = pointerRef.current;
+
+    // Resolve active bar index (local pointer hover or binary-searched syncTimestampMs)
+    let activeLocalIdx: number | null = null;
+    if (ptr.inside && ptr.localBarIdx !== null && ptr.localBarIdx >= 0 && ptr.localBarIdx < curSliceLen) {
+      activeLocalIdx = ptr.localBarIdx;
+    } else if (syncTimestampMs !== null) {
+      const nearestGlobal = binarySearchNearestTime(barCache.closeTimeMs, sc.startIdx, sc.endIdx, syncTimestampMs);
+      const diff = Math.abs(barCache.closeTimeMs[nearestGlobal]! - syncTimestampMs);
+      if (diff <= 3_600_000) {
+        activeLocalIdx = nearestGlobal - sc.startIdx;
+      }
+    }
+
+    // 1. Render Draggable SL / TP / Draft-Entry Grab Pills & Live Drag Ghost Overlay
+    const activeDrag = ptr.draggingHandle;
+    const hoveredHit = ptr.hoveredHandle;
+
+    for (const tm of tradeMarkers) {
+      if (!isMarkerDraggable(tm)) continue;
+      const isDraggingThis = activeDrag && activeDrag.hit.markerId === tm.id;
+      const effEntry =
+        isDraggingThis && activeDrag.hit.field === "entry" ? activeDrag.currentPrice : tm.entry_price;
+      const effSl =
+        isDraggingThis && activeDrag.hit.field === "stop_loss" ? activeDrag.currentPrice : tm.stop_loss;
+      const effTp =
+        isDraggingThis && activeDrag.hit.field === "take_profit" ? activeDrag.currentPrice : tm.take_profit;
+
+      const baseSl = tm.originalStopLoss ?? effSl;
+      const unitRisk = baseSl !== undefined ? Math.abs(effEntry - baseSl) : 0;
+
+      // Dynamic reward/risk bands while dragging
+      if (isDraggingThis) {
+        const yE = yForPrice(effEntry);
+        if (effTp !== undefined) {
+          const yT = yForPrice(effTp);
+          ctx.fillStyle = "rgba(124, 196, 154, 0.09)";
+          ctx.fillRect(sc.padLeft, Math.min(yE, yT), sc.plotW, Math.abs(yT - yE));
+        }
+        if (effSl !== undefined) {
+          const yS = yForPrice(effSl);
+          ctx.fillStyle = "rgba(238, 120, 103, 0.09)";
+          ctx.fillRect(sc.padLeft, Math.min(yE, yS), sc.plotW, Math.abs(yS - yE));
         }
       }
-      if (best >= 0 && bestDiff <= 3_600_000) return best;
-    }
-    return null;
-  })();
 
+      const drawHandlePill = (
+        field: DraggableMarkerField,
+        px: number | undefined,
+        color: string,
+        tagText: string,
+      ) => {
+        if (px === undefined || px < sc.minP || px > sc.maxP) return;
+        const isHovered = hoveredHit?.markerId === tm.id && hoveredHit?.field === field;
+        const isDragged = isDraggingThis && activeDrag.hit.field === field;
+        if (!isHovered && !isDragged && !tm.draggable) return;
+
+        const y = Math.round(yForPrice(px)) + 0.5;
+        if (isDragged || isHovered) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isDragged ? 1.8 : 1.4;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ctx.moveTo(sc.padLeft, y);
+          ctx.lineTo(sc.padLeft + sc.plotW, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        ctx.font = "10px ui-monospace, SFMono-Regular, monospace";
+        const pillText = `[≡ ${tagText}]`;
+        const tw = ctx.measureText(pillText).width + 12;
+        const pxLeft = Math.max(sc.padLeft + 88, sc.padLeft + sc.plotW - tw - 10);
+        const pyTop = Math.max(sc.padTop + 2, Math.min(sc.padTop + sc.plotH - 18, y - 8));
+
+        ctx.fillStyle = isDragged || isHovered ? color : "rgba(20, 20, 20, 0.86)";
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(pxLeft, pyTop, tw, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isDragged || isHovered ? "#101010" : color;
+        ctx.fillText(pillText, pxLeft + 6, pyTop + 11.5);
+
+        if (isDragged && activeDrag.clampedByRiskGuard) {
+          const warnTxt = "Stop-widening blocked by RiskGuard";
+          const ww = ctx.measureText(warnTxt).width + 12;
+          const wx = Math.max(sc.padLeft + 8, pxLeft - ww - 6);
+          ctx.fillStyle = "rgba(238, 120, 103, 0.94)";
+          ctx.beginPath();
+          ctx.roundRect(wx, pyTop, ww, 16, 4);
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(warnTxt, wx + 6, pyTop + 11.5);
+        }
+      };
+
+      if (effTp !== undefined) {
+        const rr = unitRisk > 1e-9 ? Math.abs(effTp - effEntry) / unitRisk : 0;
+        const usdStr =
+          tm.riskUsd && rr > 0 ? ` · +$${(tm.riskUsd * rr).toFixed(0)}` : "";
+        drawHandlePill(
+          "take_profit",
+          effTp,
+          "#7cc49a",
+          `TP ${effTp.toFixed(priceDp)} · +${rr.toFixed(1)}R${usdStr}`,
+        );
+      }
+      if (effSl !== undefined) {
+        const signedR =
+          unitRisk > 1e-9
+            ? (tm.side === "BUY" ? effSl - effEntry : effEntry - effSl) / unitRisk
+            : -1;
+        drawHandlePill(
+          "stop_loss",
+          effSl,
+          "#ee7867",
+          `SL ${effSl.toFixed(priceDp)} · ${signedR >= 0 ? "+" : ""}${signedR.toFixed(1)}R`,
+        );
+      }
+      if (tm.kind === "draft" || tm.kind === "working") {
+        drawHandlePill(
+          "entry",
+          effEntry,
+          tm.side === "BUY" ? "#7cc49a" : "#ee7867",
+          `${tm.kind === "draft" ? "DRAFT" : "LIMIT"} ${tm.side} ${effEntry.toFixed(priceDp)}`,
+        );
+      }
+    }
+
+    // 2. Render True 2D Magnetic Crosshair + Right-Axis Inverted Price Pill + Bottom-Axis Time Pill
+    if (activeLocalIdx !== null && activeLocalIdx >= 0 && activeLocalIdx < curSliceLen) {
+      const globalIdx = sc.startIdx + activeLocalIdx;
+      const barX = Math.round(xForLocal(activeLocalIdx)) + 0.5;
+      let crossPrice = barCache.close[globalIdx]!;
+      let crossY = Math.round(yForPrice(crossPrice)) + 0.5;
+      let isSnapped = false;
+
+      if (ptr.inside) {
+        if (activeDrag) {
+          crossPrice = activeDrag.currentPrice;
+          crossY = Math.round(yForPrice(crossPrice)) + 0.5;
+        } else if (magnetOn && ptr.snappedPrice !== null) {
+          crossPrice = ptr.snappedPrice;
+          crossY = Math.round(yForPrice(crossPrice)) + 0.5;
+          isSnapped = true;
+        } else {
+          const clampedRelY = Math.max(0, Math.min(sc.plotH, ptr.mouseY - sc.padTop));
+          crossPrice = sc.minP + (1 - clampedRelY / Math.max(1, sc.plotH)) * sc.span;
+          crossY = Math.round(sc.padTop + clampedRelY) + 0.5;
+        }
+      }
+
+      ctx.strokeStyle = profile.crosshair;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(barX, sc.padTop);
+      ctx.lineTo(barX, sc.padTop + sc.plotH);
+      ctx.moveTo(sc.padLeft, crossY);
+      ctx.lineTo(sc.padLeft + sc.plotW, crossY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Subtle magnetic snap target ring
+      if (isSnapped) {
+        ctx.strokeStyle = profile.text;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(barX, crossY, 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Right-axis inverted price pill
+      const priceText = crossPrice.toFixed(priceDp);
+      ctx.font = "10px ui-monospace, SFMono-Regular, monospace";
+      const pw = Math.max(sc.padRight - 6, ctx.measureText(priceText).width + 10);
+      const py = Math.max(sc.padTop, Math.min(sc.padTop + sc.plotH - 16, crossY - 8));
+      ctx.fillStyle = profile.text;
+      ctx.beginPath();
+      ctx.roundRect(sc.padLeft + sc.plotW + 3, py, Math.min(pw, sc.padRight - 4), 16, 3);
+      ctx.fill();
+      ctx.fillStyle = profile.background;
+      ctx.fillText(priceText, sc.padLeft + sc.plotW + 7, py + 11.5);
+
+      // Bottom-axis inverted timestamp pill
+      const ts = barCache.closeTimeMs[globalIdx]!;
+      const timeText = hideTimestamps
+        ? `T-${String(curSliceLen - 1 - activeLocalIdx).padStart(2, "0")}`
+        : (() => {
+            const dt = new Date(ts);
+            const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+            const dd = String(dt.getUTCDate()).padStart(2, "0");
+            const hh = String(dt.getUTCHours()).padStart(2, "0");
+            const mi = String(dt.getUTCMinutes()).padStart(2, "0");
+            return curSliceLen > 240 ? `${mm}-${dd} ${hh}:${mi}` : `${hh}:${mi} UTC`;
+          })();
+      const tw = ctx.measureText(timeText).width + 12;
+      const tx = Math.max(sc.padLeft, Math.min(sc.padLeft + sc.plotW - tw, barX - tw / 2));
+      const ty = sc.height - 18;
+      ctx.fillStyle = profile.text;
+      ctx.beginPath();
+      ctx.roundRect(tx, ty, tw, 15, 3);
+      ctx.fill();
+      ctx.fillStyle = profile.background;
+      ctx.fillText(timeText, tx + 6, ty + 11);
+    }
+
+    // 3. Update Header OHLC + Floating Glassmorphic OHLCV / Microstructure Pill via DOM refs
+    const inspectGlobalIdx =
+      activeLocalIdx !== null && activeLocalIdx >= 0 && activeLocalIdx < curSliceLen
+        ? sc.startIdx + activeLocalIdx
+        : sc.endIdx - 1;
+
+    if (inspectGlobalIdx >= 0 && inspectGlobalIdx < barCache.length) {
+      const o = barCache.open[inspectGlobalIdx]!;
+      const h = barCache.high[inspectGlobalIdx]!;
+      const l = barCache.low[inspectGlobalIdx]!;
+      const c = barCache.close[inspectGlobalIdx]!;
+      const v = barCache.volume[inspectGlobalIdx]!;
+      const rawCandle = barCache.rawAt(inspectGlobalIdx);
+
+      const ohlcLine = `O ${o.toFixed(priceDp)} · H ${h.toFixed(priceDp)} · L ${l.toFixed(priceDp)} · C ${c.toFixed(priceDp)}`;
+      if (headerOhlcRef.current) {
+        headerOhlcRef.current.textContent = ohlcLine;
+      }
+      if (headerProvRef.current && rawCandle) {
+        headerProvRef.current.textContent = rawCandle.is_synthetic ? "SYNTHETIC" : "REAL OHLCV";
+        headerProvRef.current.className = rawCandle.is_synthetic ? "tag warn" : "tag ok";
+      }
+
+      if (floatPillRef.current) {
+        const delta = c - o;
+        const deltaPct = o !== 0 ? (delta / o) * 100 : 0;
+        const tickSz = inferTickSize(effectiveSymbol, priceDp);
+        const rangeTicks = tickSz > 0 ? Math.round((h - l) / tickSz) : 0;
+        const sign = delta >= 0 ? "+" : "";
+        const snapSuffix =
+          ptr.inside && magnetOn && ptr.snappedPrice !== null && ptr.snappedLabel
+            ? ` · SNAP ${ptr.snappedLabel} ${ptr.snappedPrice.toFixed(priceDp)}`
+            : "";
+
+        let microLine = "";
+        if (microstructure && typeof microstructure === "object") {
+          const cvdRaw =
+            microstructure.cvd ?? microstructure.cumulative_delta ?? microstructure.net_delta;
+          const pocRaw =
+            microstructure.poc ?? microstructure.poc_price ?? microstructure.point_of_control;
+          const parts: string[] = [];
+          if (cvdRaw !== undefined && cvdRaw !== null) {
+            const cvdNum = Number(cvdRaw);
+            parts.push(
+              `CVD ${Number.isFinite(cvdNum) ? `${cvdNum >= 0 ? "+" : ""}${formatCompactMetric(cvdNum, 1)}` : String(cvdRaw)}`,
+            );
+          }
+          if (pocRaw !== undefined && pocRaw !== null) {
+            const pocNum = Number(pocRaw);
+            parts.push(`POC ${Number.isFinite(pocNum) ? pocNum.toFixed(priceDp) : String(pocRaw)}`);
+          }
+          if (parts.length > 0) microLine = ` · ${parts.join(" · ")}`;
+        }
+
+        floatPillRef.current.textContent = `${ohlcLine} · Δ ${sign}${delta.toFixed(priceDp)} (${sign}${deltaPct.toFixed(2)}%) · ${rangeTicks}t · Vol ${formatCompactMetric(v)}${microLine}${snapSuffix}`;
+
+        if (ptr.inside && ptr.mouseX < 290 && ptr.mouseY < 84) {
+          floatPillRef.current.classList.add("dodge-right");
+        } else {
+          floatPillRef.current.classList.remove("dodge-right");
+        }
+      }
+    }
+  }, [
+    barCache,
+    effectiveSymbol,
+    hideTimestamps,
+    isMarkerDraggable,
+    magnetOn,
+    microstructure,
+    priceDp,
+    profile,
+    syncTimestampMs,
+    tradeMarkers,
+  ]);
+
+  const scheduleOverlayHud = useCallback(() => {
+    if (overlayRafRef.current !== null) return;
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      overlayRafRef.current = window.requestAnimationFrame(renderOverlayHud);
+    } else {
+      renderOverlayHud();
+    }
+  }, [renderOverlayHud]);
+
+  useEffect(() => {
+    return () => {
+      if (overlayRafRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(overlayRafRef.current);
+      }
+    };
+  }, []);
+
+  // Main static/viewport layer render (WebGL2 Instanced Candlesticks + HiDPI 2D Overlays & Pixel-Column LOD)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -265,13 +982,24 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     if (canvas.width !== targetW) canvas.width = targetW;
     if (canvas.height !== targetH) canvas.height = targetH;
 
+    // Initialize WebGL2 instanced candle context once if supported
+    if (!webglInitAttemptedRef.current && webglCanvasRef.current) {
+      webglInitAttemptedRef.current = true;
+      webglStateRef.current = initWebGl2CandleRenderer(webglCanvasRef.current);
+    }
+    const glState = webglStateRef.current;
+    const webglCanvas = webglCanvasRef.current;
+    let usedWebGl2 = false;
+
+    if (glState && webglCanvas && !glState.gl.isContextLost()) {
+      if (webglCanvas.width !== targetW) webglCanvas.width = targetW;
+      if (webglCanvas.height !== targetH) webglCanvas.height = targetH;
+      usedWebGl2 = true;
+    }
+
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    // Chart canvas uses its INDEPENDENT recovered/selected color profile!
-    ctx.fillStyle = profile.background;
-    ctx.fillRect(0, 0, width, height);
 
     const padLeft = 10;
     const padRight = 72;
@@ -280,27 +1008,102 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     const plotW = Math.max(100, width - padLeft - padRight);
     const plotH = Math.max(80, height - padTop - padBottom);
 
-    if (visibleSlice.length === 0) {
+    if (sliceLen === 0) {
+      if (usedWebGl2 && glState) {
+        const [r, g, b] = parseCssColorRgba(profile.background);
+        glState.gl.viewport(0, 0, targetW, targetH);
+        glState.gl.clearColor(r, g, b, 1);
+        glState.gl.clear(glState.gl.COLOR_BUFFER_BIT);
+        ctx.clearRect(0, 0, width, height);
+      } else {
+        ctx.fillStyle = profile.background;
+        ctx.fillRect(0, 0, width, height);
+      }
       ctx.fillStyle = profile.text;
       ctx.font = "12px monospace";
       ctx.fillText("No closed bars visible at virtual clock", 20, height / 2);
       return;
     }
 
-    const parsed = visibleSlice.map((b) => ({
-      o: parseFloat(b.open),
-      h: parseFloat(b.high),
-      l: parseFloat(b.low),
-      c: parseFloat(b.close),
-      t: b.close_time_ms,
-    }));
+    // Allocate reusable scratch typed arrays once (zero per-frame GC churn!)
+    if (!lodScratchRef.current) {
+      lodScratchRef.current = {
+        open: new Float64Array(MAX_LOD_BUCKETS),
+        high: new Float64Array(MAX_LOD_BUCKETS),
+        low: new Float64Array(MAX_LOD_BUCKETS),
+        close: new Float64Array(MAX_LOD_BUCKETS),
+        vol: new Float64Array(MAX_LOD_BUCKETS),
+        time: new Float64Array(MAX_LOD_BUCKETS),
+        xNorm: new Float64Array(MAX_LOD_BUCKETS),
+        session: new Uint8Array(MAX_LOD_BUCKETS),
+      };
+    }
+    const scratch = lodScratchRef.current;
+
+    // Pixel-column LOD bucketing when visible bars exceed 1.5 * plotWidth (<= 2 * plotW candlesticks even at 100k+ bars)
+    const maxBuckets = Math.min(MAX_LOD_BUCKETS, Math.max(64, Math.floor(plotW * 1.5)));
+    const isLodActive = sliceLen > maxBuckets;
+    const bucketCount = isLodActive ? maxBuckets : sliceLen;
 
     let minP = Infinity;
     let maxP = -Infinity;
-    for (const p of parsed) {
-      if (p.l < minP) minP = p.l;
-      if (p.h > maxP) maxP = p.h;
+    let maxBucketVol = 1;
+
+    if (!isLodActive) {
+      for (let i = 0; i < sliceLen; i++) {
+        const gIdx = startIdx + i;
+        const o = barCache.open[gIdx]!;
+        const h = barCache.high[gIdx]!;
+        const l = barCache.low[gIdx]!;
+        const c = barCache.close[gIdx]!;
+        const v = barCache.volume[gIdx]!;
+        scratch.open[i] = o;
+        scratch.high[i] = h;
+        scratch.low[i] = l;
+        scratch.close[i] = c;
+        scratch.vol[i] = v;
+        scratch.time[i] = barCache.closeTimeMs[gIdx]!;
+        scratch.xNorm[i] = (i + 0.5) / sliceLen;
+        scratch.session[i] = barCache.nySessionFlag[gIdx]!;
+        if (l < minP) minP = l;
+        if (h > maxP) maxP = h;
+        if (v > maxBucketVol) maxBucketVol = v;
+      }
+    } else {
+      for (let b = 0; b < bucketCount; b++) {
+        const relStart = Math.floor((b * sliceLen) / bucketCount);
+        const relEnd = Math.max(relStart + 1, Math.floor(((b + 1) * sliceLen) / bucketCount));
+        const gStart = startIdx + relStart;
+        const gEnd = Math.min(endIdx, startIdx + relEnd);
+
+        const o = barCache.open[gStart]!;
+        const c = barCache.close[gEnd - 1]!;
+        let bh = -Infinity;
+        let bl = Infinity;
+        let bv = 0;
+        let sess = 0;
+        for (let g = gStart; g < gEnd; g++) {
+          const hVal = barCache.high[g]!;
+          const lVal = barCache.low[g]!;
+          if (hVal > bh) bh = hVal;
+          if (lVal < bl) bl = lVal;
+          bv += barCache.volume[g]!;
+          if (barCache.nySessionFlag[g] === 1) sess = 1;
+        }
+        scratch.open[b] = o;
+        scratch.high[b] = bh;
+        scratch.low[b] = bl;
+        scratch.close[b] = c;
+        scratch.vol[b] = bv;
+        scratch.time[b] = barCache.closeTimeMs[gEnd - 1]!;
+        scratch.xNorm[b] = ((relStart + relEnd - 1) * 0.5 + 0.5) / sliceLen;
+        scratch.session[b] = sess;
+        if (bl < minP) minP = bl;
+        if (bh > maxP) maxP = bh;
+        if (bv > maxBucketVol) maxBucketVol = bv;
+      }
     }
+
     for (const tm of tradeMarkers) {
       if (tm.entry_price && tm.entry_price > 0) {
         minP = Math.min(minP, tm.entry_price);
@@ -315,20 +1118,112 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
         maxP = Math.max(maxP, tm.take_profit);
       }
     }
-    const margin = Math.max((maxP - minP) * 0.08, 0.2);
+    const margin = Math.max((maxP - minP) * 0.08, 1e-5);
     minP -= margin;
     maxP += margin;
     const span = Math.max(maxP - minP, 1e-6);
 
-    const xFor = (i: number) => padLeft + ((i + 0.5) / parsed.length) * plotW;
+    const xForNorm = (norm: number) => padLeft + norm * plotW;
+    const xForLocalIdx = (localIdx: number) => padLeft + ((localIdx + 0.5) / sliceLen) * plotW;
     const yFor = (price: number) => padTop + (1 - (price - minP) / span) * plotH;
-    scaleRef.current = { minP, span, padTop, plotH, padLeft, plotW };
+
+    scaleRef.current = {
+      minP,
+      maxP,
+      span,
+      padTop,
+      plotH,
+      padLeft,
+      padRight,
+      plotW,
+      width,
+      height,
+      startIdx,
+      endIdx,
+    };
+
+    const candleW = Math.max(1.4, Math.min(26, (plotW / bucketCount) * 0.68));
+
+    // Pass A: Render Candlesticks on WebGL2 Instanced GPU Layer (or prepare Canvas2D fallback)
+    if (usedWebGl2 && glState) {
+      const { gl, program, vao, instanceBuffer, uResolution, instanceArray } = glState;
+      gl.viewport(0, 0, targetW, targetH);
+      const [bgR, bgG, bgB] = parseCssColorRgba(profile.background);
+      gl.clearColor(bgR, bgG, bgB, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      const bullWick = parseCssColorRgba(profile.candle_bull_wick);
+      const bearWick = parseCssColorRgba(profile.candle_bear_wick);
+      const bullBody = parseCssColorRgba(profile.candle_bull_body);
+      const bearBody = parseCssColorRgba(profile.candle_bear_body);
+      const bullBorder = parseCssColorRgba(profile.candle_bull_border);
+      const bearBorder = parseCssColorRgba(profile.candle_bear_border);
+      const hasDistinctBullBorder =
+        candleW >= 4 && profile.candle_bull_border.toLowerCase() !== profile.candle_bull_body.toLowerCase();
+      const hasDistinctBearBorder =
+        candleW >= 4 && profile.candle_bear_border.toLowerCase() !== profile.candle_bear_body.toLowerCase();
+
+      let ptrOffset = 0;
+      let instanceCount = 0;
+      const pushRect = (cx: number, yTop: number, halfW: number, rectH: number, col: [number, number, number, number]) => {
+        instanceArray[ptrOffset++] = cx;
+        instanceArray[ptrOffset++] = yTop;
+        instanceArray[ptrOffset++] = halfW;
+        instanceArray[ptrOffset++] = rectH;
+        instanceArray[ptrOffset++] = col[0];
+        instanceArray[ptrOffset++] = col[1];
+        instanceArray[ptrOffset++] = col[2];
+        instanceArray[ptrOffset++] = col[3];
+        instanceCount++;
+      };
+
+      for (let i = 0; i < bucketCount; i++) {
+        const o = scratch.open[i]!;
+        const h = scratch.high[i]!;
+        const l = scratch.low[i]!;
+        const c = scratch.close[i]!;
+        const x = Math.round(xForNorm(scratch.xNorm[i]!)) + 0.5;
+        const bull = c >= o;
+        const yH = yFor(h);
+        const yL = yFor(l);
+        const yO = yFor(o);
+        const yC = yFor(c);
+
+        pushRect(x, yH, 0.55, Math.max(1.0, yL - yH), bull ? bullWick : bearWick);
+
+        const bodyTop = Math.min(yO, yC);
+        const bodyH = Math.max(1.5, Math.abs(yC - yO));
+        const distinctBorder = bull ? hasDistinctBullBorder : hasDistinctBearBorder;
+        if (distinctBorder) {
+          pushRect(x, bodyTop, candleW * 0.5, bodyH, bull ? bullBorder : bearBorder);
+          if (bodyH > 2.2) {
+            pushRect(x, bodyTop + 1, Math.max(0.6, candleW * 0.5 - 1), bodyH - 2, bull ? bullBody : bearBody);
+          }
+        } else {
+          pushRect(x, bodyTop, candleW * 0.5, bodyH, bull ? bullBody : bearBody);
+        }
+      }
+
+      gl.useProgram(program);
+      if (uResolution) gl.uniform2f(uResolution, width, height);
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, instanceArray.subarray(0, ptrOffset));
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, instanceCount);
+      gl.bindVertexArray(null);
+
+      // Clear 2D composite canvas to transparent so WebGL2 candlesticks show through cleanly
+      ctx.clearRect(0, 0, width, height);
+    } else {
+      ctx.fillStyle = profile.background;
+      ctx.fillRect(0, 0, width, height);
+    }
 
     // Blind Practice post-decision revealed future shading + vertical decision divider
     if (revealSplitGlobalIdx >= 0) {
       const localSplit = revealSplitGlobalIdx - startIdx;
-      if (localSplit >= 0 && localSplit < parsed.length) {
-        const sx = Math.round(xFor(localSplit) - plotW / parsed.length / 2) + 0.5;
+      if (localSplit >= 0 && localSplit < sliceLen) {
+        const sx = Math.round(xForLocalIdx(localSplit) - plotW / sliceLen / 2) + 0.5;
         ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
         ctx.fillRect(sx, padTop, padLeft + plotW - sx, plotH);
         ctx.strokeStyle = "#FF9800";
@@ -347,16 +1242,14 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
 
     // Optional Volume Histogram along lower 16% of plot
     if (layers.volume) {
-      const vols = visibleSlice.map((b) => parseFloat(b.volume) || 0);
-      const maxVol = Math.max(1, ...vols);
       const volH = plotH * 0.16;
-      const bw = Math.max(2, Math.floor((plotW / parsed.length) * 0.65));
-      for (let i = 0; i < parsed.length; i++) {
-        const vRatio = (vols[i] || 0) / maxVol;
+      const bw = Math.max(1.5, Math.floor((plotW / bucketCount) * 0.65));
+      for (let i = 0; i < bucketCount; i++) {
+        const vRatio = scratch.vol[i]! / maxBucketVol;
         const barH = Math.max(1, vRatio * volH);
-        const bull = parsed[i]!.c >= parsed[i]!.o;
+        const bull = scratch.close[i]! >= scratch.open[i]!;
         ctx.fillStyle = bull ? "rgba(38, 166, 154, 0.28)" : "rgba(239, 83, 80, 0.28)";
-        ctx.fillRect(Math.round(xFor(i)) - bw / 2, padTop + plotH - barH, bw, barH);
+        ctx.fillRect(Math.round(xForNorm(scratch.xNorm[i]!)) - bw / 2, padTop + plotH - barH, bw, barH);
       }
     }
 
@@ -375,24 +1268,19 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       ctx.fillText(priceVal.toFixed(priceDp), padLeft + plotW + 6, y + 3);
     }
 
-    // DST-aware NY Session Liquidity Window shading (ICC Sec 3.1: London ~07:30-08:45 & NY ~09:00-12:00 America/New_York)
+    // DST-aware NY Session Liquidity Window shading (precomputed in Uint8Array!)
     if (layers.sessions) {
-      const step = plotW / parsed.length;
+      const step = plotW / bucketCount;
       ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
-      for (let i = 0; i < parsed.length; i++) {
-        const ts = parsed[i]!.t;
-        const d = new Date(ts);
-        const utcMin = d.getUTCHours() * 60 + d.getUTCMinutes();
-        const offsetMin = isUsDstUtc(ts) ? 240 : 300; // EDT = UTC-4, EST = UTC-5
-        const nyMin = (((utcMin - offsetMin) % 1440) + 1440) % 1440;
-        if ((nyMin >= 450 && nyMin <= 525) || (nyMin >= 540 && nyMin <= 720)) {
-          const x = xFor(i);
+      for (let i = 0; i < bucketCount; i++) {
+        if (scratch.session[i] === 1) {
+          const x = xForNorm(scratch.xNorm[i]!);
           ctx.fillRect(x - step / 2, padTop, step, plotH);
         }
       }
     }
 
-    // Active 3-Candle FVG Zones (ICC Sec 3.2)
+    // Active 3-Candle FVG Zones
     if (layers.fvg) {
       for (const f of fvgs) {
         const lo = parseFloat(f.zone_low);
@@ -408,25 +1296,17 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       }
     }
 
-    // Macro News Event vertical markers with lane staggering & right-edge clamping (zero overlap/clipping!)
+    // Macro News Event vertical markers with lane staggering
     if (layers.news && newsEvents.length > 0) {
-      const firstT = parsed[0]!.t;
-      const lastT = parsed[parsed.length - 1]!.t;
+      const firstT = barCache.closeTimeMs[startIdx]!;
+      const lastT = barCache.closeTimeMs[endIdx - 1]!;
       const placedLabels: Array<{ x0: number; x1: number; lane: number }> = [];
       for (const ev of newsEvents) {
         if (ev.release_time_ms < firstT - 900_000 || ev.release_time_ms > lastT + 900_000) {
           continue;
         }
-        let bestIdx = 0;
-        let bestDiff = Infinity;
-        for (let i = 0; i < parsed.length; i++) {
-          const diff = Math.abs(parsed[i]!.t - ev.release_time_ms);
-          if (diff < bestDiff) {
-            bestDiff = diff;
-            bestIdx = i;
-          }
-        }
-        const x = Math.round(xFor(bestIdx)) + 0.5;
+        const bestGlobal = binarySearchNearestTime(barCache.closeTimeMs, startIdx, endIdx, ev.release_time_ms);
+        const x = Math.round(xForLocalIdx(bestGlobal - startIdx)) + 0.5;
         ctx.strokeStyle =
           ev.provider_color === "RED"
             ? "rgba(239, 83, 80, 0.72)"
@@ -460,7 +1340,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       }
     }
 
-    // Key Levels ("Bosses" — Recovered TradingView Markup Red/Green/Orange convention)
+    // Key Levels ("Bosses")
     if (layers.levels) {
       for (const lvl of levels) {
         const px = parseFloat(lvl.price);
@@ -481,34 +1361,53 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       }
     }
 
-    // Candlesticks (exact independent chart colors)
-    const candleW = Math.max(2, Math.floor((plotW / parsed.length) * 0.68));
-    for (let i = 0; i < parsed.length; i++) {
-      const p = parsed[i]!;
-      const x = Math.round(xFor(i));
-      const bull = p.c >= p.o;
-      const yH = yFor(p.h);
-      const yL = yFor(p.l);
-      const yO = yFor(p.o);
-      const yC = yFor(p.c);
+    // Fallback 2D LOD Candlestick Pass (only runs when WebGL2 context is unavailable)
+    if (!usedWebGl2) {
+      for (let i = 0; i < bucketCount; i++) {
+        const o = scratch.open[i]!;
+        const h = scratch.high[i]!;
+        const l = scratch.low[i]!;
+        const c = scratch.close[i]!;
+        const x = Math.round(xForNorm(scratch.xNorm[i]!));
+        const bull = c >= o;
+        const yH = yFor(h);
+        const yL = yFor(l);
+        const yO = yFor(o);
+        const yC = yFor(c);
 
-      ctx.strokeStyle = bull ? profile.candle_bull_wick : profile.candle_bear_wick;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x + 0.5, yH);
-      ctx.lineTo(x + 0.5, yL);
-      ctx.stroke();
+        ctx.strokeStyle = bull ? profile.candle_bull_wick : profile.candle_bear_wick;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, yH);
+        ctx.lineTo(x + 0.5, yL);
+        ctx.stroke();
 
-      const bodyTop = Math.min(yO, yC);
-      const bodyH = Math.max(1.5, Math.abs(yC - yO));
-      ctx.fillStyle = bull ? profile.candle_bull_body : profile.candle_bear_body;
-      ctx.strokeStyle = bull ? profile.candle_bull_border : profile.candle_bear_border;
-      ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH);
-      ctx.strokeRect(x - candleW / 2, bodyTop, candleW, bodyH);
+        const bodyTop = Math.min(yO, yC);
+        const bodyH = Math.max(1.5, Math.abs(yC - yO));
+        ctx.fillStyle = bull ? profile.candle_bull_body : profile.candle_bear_body;
+        ctx.strokeStyle = bull ? profile.candle_bull_border : profile.candle_bear_border;
+        ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH);
+        if (candleW >= 3) {
+          ctx.strokeRect(x - candleW / 2, bodyTop, candleW, bodyH);
+        }
+      }
     }
 
-    // Active Paper Position / Journal Fill Entry, SL & TP Horizontal Overlays
+    // Active Paper Position / Journal Fill Entry, SL & TP Horizontal Overlays + Soft 8% Reward/Risk Bands
     for (const tm of tradeMarkers) {
+      if (tm.entry_price > 0 && tm.take_profit !== undefined) {
+        const yE = Math.max(padTop, Math.min(padTop + plotH, yFor(tm.entry_price)));
+        const yTp = Math.max(padTop, Math.min(padTop + plotH, yFor(tm.take_profit)));
+        ctx.fillStyle = "rgba(124, 196, 154, 0.08)";
+        ctx.fillRect(padLeft, Math.min(yE, yTp), plotW, Math.abs(yTp - yE));
+      }
+      if (tm.entry_price > 0 && tm.stop_loss !== undefined) {
+        const yE = Math.max(padTop, Math.min(padTop + plotH, yFor(tm.entry_price)));
+        const ySl = Math.max(padTop, Math.min(padTop + plotH, yFor(tm.stop_loss)));
+        ctx.fillStyle = "rgba(238, 120, 103, 0.08)";
+        ctx.fillRect(padLeft, Math.min(yE, ySl), plotW, Math.abs(ySl - yE));
+      }
+
       const drawPriceLine = (px: number | undefined, col: string, lbl: string) => {
         if (px === undefined || px < minP || px > maxP) return;
         const y = Math.round(yFor(px)) + 0.5;
@@ -532,20 +1431,18 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       }
     }
 
-    // Optional Recovered CueFX / Markups.png MA(18) & EMA(8) overlay
+    // Optional Recovered CueFX / Markups.png MA(18) & EMA(8) overlay (decimated cleanly when LOD active)
     if (layers.movingAverages) {
-      const closes = parsed.map((p) => p.c);
-      const ma18 = computeSma(closes, 18);
-      const ema8 = computeEma(closes, 8);
-      const drawLine = (vals: Array<number | null>, color: string) => {
+      const maStep = Math.max(1, Math.floor(sliceLen / Math.max(256, Math.floor(plotW * 1.2))));
+      const drawMemoMa = (arr: Float64Array, color: string) => {
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.25;
         ctx.beginPath();
         let started = false;
-        for (let i = 0; i < vals.length; i++) {
-          const v = vals[i];
-          if (v === null) continue;
-          const x = xFor(i);
+        for (let i = 0; i < sliceLen; i += maStep) {
+          const v = arr[startIdx + i]!;
+          if (Number.isNaN(v)) continue;
+          const x = xForLocalIdx(i);
           const y = yFor(v);
           if (!started) {
             ctx.moveTo(x, y);
@@ -554,19 +1451,27 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
             ctx.lineTo(x, y);
           }
         }
+        const lastV = arr[endIdx - 1]!;
+        if (started && !Number.isNaN(lastV)) {
+          ctx.lineTo(xForLocalIdx(sliceLen - 1), yFor(lastV));
+        }
         ctx.stroke();
       };
-      drawLine(ma18, profile.ma_18 || "#2196F3");
-      drawLine(ema8, profile.ema_8 || "#64B5F6");
+      drawMemoMa(barCache.ma18, profile.ma_18 || "#2196F3");
+      drawMemoMa(barCache.ema8, profile.ema_8 || "#64B5F6");
     }
 
     // Rejected Wick-Only Sweeps markers (Orange X)
-    if (layers.waves) {
-      for (const r of rejections.filter((x) => x.rejection_code === "WICK_ONLY_BREAK")) {
-        const idx = parsed.findIndex((p) => Math.abs(p.t - r.timestamp_ms) <= 900_000);
-        if (idx >= 0) {
-          const x = xFor(idx);
-          const y = yFor(parsed[idx]!.h) - 8;
+    if (layers.waves && rejections.length > 0) {
+      const firstT = barCache.closeTimeMs[startIdx]!;
+      const lastT = barCache.closeTimeMs[endIdx - 1]!;
+      for (const r of rejections) {
+        if (r.rejection_code !== "WICK_ONLY_BREAK") continue;
+        if (r.timestamp_ms < firstT - 900_000 || r.timestamp_ms > lastT + 900_000) continue;
+        const gIdx = binarySearchNearestTime(barCache.closeTimeMs, startIdx, endIdx, r.timestamp_ms);
+        if (Math.abs(barCache.closeTimeMs[gIdx]! - r.timestamp_ms) <= 900_000) {
+          const x = xForLocalIdx(gIdx - startIdx);
+          const y = yFor(barCache.high[gIdx]!) - 8;
           ctx.strokeStyle = "#FF9800";
           ctx.lineWidth = 1.5;
           ctx.beginPath();
@@ -581,17 +1486,9 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
 
     // User Interactive Drawings (H-Line, Trendline, Zone, 13-Level Recovered Fib, Long/Short R:R)
     const xForTime = (timeMs: number) => {
-      if (parsed.length === 0) return padLeft;
-      let best = 0;
-      let bestD = Infinity;
-      for (let i = 0; i < parsed.length; i++) {
-        const d = Math.abs(parsed[i]!.t - timeMs);
-        if (d < bestD) {
-          bestD = d;
-          best = i;
-        }
-      }
-      return xFor(best);
+      if (sliceLen === 0) return padLeft;
+      const gIdx = binarySearchNearestTime(barCache.closeTimeMs, startIdx, endIdx, timeMs);
+      return xForLocalIdx(gIdx - startIdx);
     };
 
     for (const d of drawings) {
@@ -636,7 +1533,8 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
             const fy = Math.round(yFor(fl.price)) + 0.5;
             if (fy < padTop - 4 || fy > padTop + plotH + 4) continue;
             ctx.strokeStyle = fl.color;
-            ctx.lineWidth = fl.ratio === 0.382 || fl.ratio === 0.618 || fl.ratio === 1.1 || fl.ratio === -0.27 ? 1.4 : 0.9;
+            ctx.lineWidth =
+              fl.ratio === 0.382 || fl.ratio === 0.618 || fl.ratio === 1.1 || fl.ratio === -0.27 ? 1.4 : 0.9;
             ctx.beginPath();
             ctx.moveTo(rx0, fy);
             ctx.lineTo(Math.min(rx1, padLeft + plotW), fy);
@@ -647,7 +1545,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
         } else if (d.tool === "long_rr" || d.tool === "short_rr") {
           const isLong = d.tool === "long_rr";
           const entry = d.p1.price;
-          const risk = Math.max(Math.abs(d.p1.price - d.p2.price), 0.1);
+          const risk = Math.max(Math.abs(d.p1.price - d.p2.price), Math.pow(10, -priceDp));
           const sl = isLong ? entry - risk : entry + risk;
           const tp = isLong ? entry + risk * 3.0 : entry - risk * 3.0;
           const bx = Math.min(x1, x2);
@@ -679,37 +1577,25 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       ctx.fill();
     }
 
-    // Synchronized Hover Crosshair
-    if (effectiveHoverIdx !== null && effectiveHoverIdx >= 0 && effectiveHoverIdx < parsed.length) {
-      const x = Math.round(xFor(effectiveHoverIdx)) + 0.5;
-      const y = Math.round(yFor(parsed[effectiveHoverIdx]!.c)) + 0.5;
-      ctx.strokeStyle = profile.crosshair;
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(x, padTop);
-      ctx.lineTo(x, padTop + plotH);
-      ctx.moveTo(padLeft, y);
-      ctx.lineTo(padLeft + plotW, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
     // Time axis labels (masked during Blind Guided Practice)
     ctx.fillStyle = profile.text;
     ctx.font = "10px ui-monospace, SFMono-Regular, monospace";
-    const stepIdx = Math.max(1, Math.floor(parsed.length / 6));
-    for (let i = 0; i < parsed.length; i += stepIdx) {
+    const stepIdx = Math.max(1, Math.floor(sliceLen / 6));
+    for (let i = 0; i < sliceLen; i += stepIdx) {
+      const gIdx = startIdx + i;
       const lbl = hideTimestamps
-        ? `T-${String(parsed.length - 1 - i).padStart(2, "0")}`
+        ? `T-${String(sliceLen - 1 - i).padStart(2, "0")}`
         : (() => {
-            const dt = new Date(parsed[i]!.t);
+            const dt = new Date(barCache.closeTimeMs[gIdx]!);
+            if (sliceLen > 500) {
+              return `${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+            }
             return `${String(dt.getUTCHours()).padStart(2, "0")}:${String(dt.getUTCMinutes()).padStart(2, "0")}`;
           })();
-      ctx.fillText(lbl, xFor(i) - 14, height - 7);
+      ctx.fillText(lbl, xForLocalIdx(i) - 14, height - 7);
     }
 
-    // Update rolling p50/p95 draw latency directly on DOM ref (ZERO extra React re-render per frame!)
+    // Update rolling p50/p95 draw latency + 240 FPS sparkline + WebGL2/2D LOD badge directly on DOM refs
     const drawMs = performance.now() - t0;
     const samples = frameSamplesRef.current;
     samples.push(drawMs);
@@ -721,8 +1607,21 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       perfHudRef.current.textContent = `Draw ${drawMs.toFixed(1)}ms · p50 ${p50.toFixed(1)} · p95 ${p95.toFixed(1)}ms`;
       perfHudRef.current.className = p95 <= 4.167 ? "tag ok canvas-draw-hud" : "tag warn canvas-draw-hud";
     }
+    if (engineBadgeRef.current) {
+      engineBadgeRef.current.textContent = usedWebGl2
+        ? isLodActive
+          ? "WebGL2 · LOD"
+          : "WebGL2"
+        : "2D LOD";
+      engineBadgeRef.current.className = usedWebGl2 ? "tag ok mono" : "tag mono";
+    }
+    drawPerfSparkline();
+    renderOverlayHud();
   }, [
-    visibleSlice,
+    barCache,
+    startIdx,
+    endIdx,
+    sliceLen,
     profile,
     levels,
     fvgs,
@@ -731,48 +1630,384 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     tradeMarkers,
     layers,
     height,
-    effectiveHoverIdx,
     hideTimestamps,
     drawings,
     pendingAnchor,
     revealSplitGlobalIdx,
-    startIdx,
     priceDp,
+    drawPerfSparkline,
+    renderOverlayHud,
   ]);
 
-  const activeBar =
-    effectiveHoverIdx !== null && visibleSlice.length > 0
-      ? visibleSlice[effectiveHoverIdx]
-      : visibleSlice[visibleSlice.length - 1];
+  // Re-draw top overlay HUD whenever synced timestamp, magnet toggle, or microstructure changes
+  useEffect(() => {
+    scheduleOverlayHud();
+  }, [syncTimestampMs, magnetOn, microstructure, scheduleOverlayHud]);
+
+  const hitTestDraggableMarker = (mouseY: number): HandleHit | null => {
+    if (activeTool !== "pointer") return null;
+    const sc = scaleRef.current;
+    const yFor = (price: number) => sc.padTop + (1 - (price - sc.minP) / sc.span) * sc.plotH;
+    let best: HandleHit | null = null;
+    let bestDist = 7.5;
+
+    for (const tm of tradeMarkers) {
+      if (!isMarkerDraggable(tm)) continue;
+      const kind = tm.kind ?? "position";
+      const tickSize = inferTickSize(effectiveSymbol, priceDp, tm.tickSize);
+      const candidates: Array<{ field: DraggableMarkerField; price: number | undefined }> = [
+        { field: "stop_loss", price: tm.stop_loss },
+        { field: "take_profit", price: tm.take_profit },
+      ];
+      if (kind === "draft" || kind === "working") {
+        candidates.push({ field: "entry", price: tm.entry_price });
+      }
+      for (const cand of candidates) {
+        if (cand.price === undefined || cand.price <= 0) continue;
+        const dist = Math.abs(yFor(cand.price) - mouseY);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          best = {
+            markerId: tm.id,
+            field: cand.field,
+            price: cand.price,
+            side: tm.side,
+            kind,
+            originalStopLoss: tm.originalStopLoss ?? tm.stop_loss,
+            tickSize,
+          };
+        }
+      }
+    }
+    return best;
+  };
+
+  const computeMagneticSnap = (
+    localIdx: number,
+    mouseY: number,
+  ): { price: number | null; label: string | null } => {
+    if (!magnetOn) return { price: null, label: null };
+    const sc = scaleRef.current;
+    const gIdx = sc.startIdx + localIdx;
+    if (gIdx < 0 || gIdx >= barCache.length) return { price: null, label: null };
+    const yFor = (price: number) => sc.padTop + (1 - (price - sc.minP) / sc.span) * sc.plotH;
+
+    let bestPrice: number | null = null;
+    let bestLabel: string | null = null;
+    let bestDist = 14.0;
+
+    const barCands: Array<[string, number]> = [
+      ["H", barCache.high[gIdx]!],
+      ["L", barCache.low[gIdx]!],
+      ["C", barCache.close[gIdx]!],
+      ["O", barCache.open[gIdx]!],
+    ];
+    for (const [lbl, px] of barCands) {
+      const dist = Math.abs(yFor(px) - mouseY);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        bestPrice = px;
+        bestLabel = lbl;
+      }
+    }
+    if (layers.levels) {
+      for (const lvl of parsedLevelPrices) {
+        const dist = Math.abs(yFor(lvl.price) - mouseY);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          bestPrice = lvl.price;
+          bestLabel = "LVL";
+        }
+      }
+    }
+    return { price: bestPrice, label: bestLabel };
+  };
 
   const exportChartSnapshot = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const url = canvas.toDataURL("image/png");
+    const mainCanvas = canvasRef.current;
+    if (!mainCanvas) return;
+    const out = document.createElement("canvas");
+    out.width = mainCanvas.width;
+    out.height = mainCanvas.height;
+    const octx = out.getContext("2d");
+    if (!octx) return;
+
+    if (webglCanvasRef.current && webglStateRef.current && !webglStateRef.current.gl.isContextLost()) {
+      octx.drawImage(webglCanvasRef.current, 0, 0);
+    }
+    octx.drawImage(mainCanvas, 0, 0);
+    if (overlayCanvasRef.current) {
+      octx.drawImage(overlayCanvasRef.current, 0, 0);
+    }
+
+    const url = out.toDataURL("image/png");
     const a = document.createElement("a");
     a.href = url;
     a.download = `traddy-chart-${title.replace(/[^a-z0-9]/gi, "_").toLowerCase()}.png`;
     a.click();
   };
 
+  const tailBar = barCache.length > 0 ? barCache.rawAt(Math.max(0, endIdx - 1)) : undefined;
+
   return (
     <div className="chart-box">
-      <div className="chart-hud mono">
+      {/* DOM-first full-size chart stage (CSS order: 2) ensures Playwright locator("canvas").first always targets full chart bounds */}
+      <div
+        className="chart-stage"
+        style={{
+          position: "relative",
+          width: "100%",
+          height: `${height}px`,
+          order: 2,
+        }}
+      >
+        <canvas
+          ref={webglCanvasRef}
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: `${height}px`,
+            display: "block",
+            pointerEvents: "none",
+          }}
+        />
+        <canvas
+          ref={canvasRef}
+          style={{
+            position: "relative",
+            width: "100%",
+            height: `${height}px`,
+            display: "block",
+            cursor: activeTool === "pointer" ? "crosshair" : "cell",
+          }}
+          onMouseDown={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const sc = scaleRef.current;
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            const curLen = Math.max(1, sc.endIdx - sc.startIdx);
+            const relX = mouseX - sc.padLeft;
+            const relY = mouseY - sc.padTop;
+            const localIdx = Math.max(0, Math.min(curLen - 1, Math.floor((relX / Math.max(1, sc.plotW)) * curLen)));
+
+            // Check draggable SL / TP / Draft-Entry handle hit first
+            if (activeTool === "pointer") {
+              const hit = hitTestDraggableMarker(mouseY);
+              if (hit) {
+                pointerRef.current.draggingHandle = {
+                  hit,
+                  currentPrice: hit.price,
+                  clampedByRiskGuard: false,
+                };
+                e.currentTarget.style.cursor = "ns-resize";
+                scheduleOverlayHud();
+                return;
+              }
+              dragStateRef.current = { active: true, startX: e.clientX, startPan: clampedPan };
+              e.currentTarget.style.cursor = "grabbing";
+              return;
+            }
+
+            const snap = computeMagneticSnap(localIdx, mouseY);
+            const rawPrice = sc.minP + (1 - relY / Math.max(1, sc.plotH)) * sc.span;
+            const clickedPrice = snap.price !== null ? snap.price : rawPrice;
+            const clickedTime = barCache.closeTimeMs[sc.startIdx + localIdx] ?? Date.now();
+
+            if (activeTool === "hline") {
+              setDrawings((prev) => [
+                ...prev,
+                { id: `DRW-${Date.now()}`, tool: "hline", p1: { timeMs: clickedTime, price: clickedPrice } },
+              ]);
+              setActiveTool("pointer");
+              return;
+            }
+            if (!pendingAnchor) {
+              setPendingAnchor({ timeMs: clickedTime, price: clickedPrice });
+            } else {
+              setDrawings((prev) => [
+                ...prev,
+                {
+                  id: `DRW-${Date.now()}`,
+                  tool: activeTool,
+                  p1: pendingAnchor,
+                  p2: { timeMs: clickedTime, price: clickedPrice },
+                },
+              ]);
+              setPendingAnchor(null);
+              setActiveTool("pointer");
+            }
+          }}
+          onMouseUp={(e) => {
+            const ptr = pointerRef.current;
+            if (ptr.draggingHandle) {
+              const finished = ptr.draggingHandle;
+              ptr.draggingHandle = null;
+              onModifyMarkerLine?.(
+                finished.hit.markerId,
+                finished.hit.field,
+                Number(finished.currentPrice.toFixed(priceDp)),
+              );
+              scheduleOverlayHud();
+            }
+            dragStateRef.current.active = false;
+            const hoverHit = ptr.hoveredHandle;
+            e.currentTarget.style.cursor =
+              activeTool !== "pointer" ? "cell" : hoverHit ? "ns-resize" : "crosshair";
+          }}
+          onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const sc = scaleRef.current;
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            const ptr = pointerRef.current;
+            ptr.inside = true;
+            ptr.mouseX = mouseX;
+            ptr.mouseY = mouseY;
+
+            // 1. Active SL / TP / Draft-Entry handle drag
+            if (ptr.draggingHandle) {
+              const { hit } = ptr.draggingHandle;
+              const clampedRelY = Math.max(0, Math.min(sc.plotH, mouseY - sc.padTop));
+              let nextPrice = sc.minP + (1 - clampedRelY / Math.max(1, sc.plotH)) * sc.span;
+              if (hit.tickSize > 0) {
+                nextPrice = Math.round(nextPrice / hit.tickSize) * hit.tickSize;
+              }
+              let clampedByRiskGuard = false;
+              if (
+                hit.field === "stop_loss" &&
+                hit.kind === "position" &&
+                hit.originalStopLoss !== undefined
+              ) {
+                if (hit.side === "BUY" && nextPrice < hit.originalStopLoss - 1e-9) {
+                  nextPrice = hit.originalStopLoss;
+                  clampedByRiskGuard = true;
+                } else if (hit.side === "SELL" && nextPrice > hit.originalStopLoss + 1e-9) {
+                  nextPrice = hit.originalStopLoss;
+                  clampedByRiskGuard = true;
+                }
+              }
+              ptr.draggingHandle.currentPrice = nextPrice;
+              ptr.draggingHandle.clampedByRiskGuard = clampedByRiskGuard;
+              e.currentTarget.style.cursor = "ns-resize";
+              scheduleOverlayHud();
+              return;
+            }
+
+            // 2. Active horizontal viewport pan drag
+            const curSliceLen = sc.endIdx - sc.startIdx;
+            if (dragStateRef.current.active) {
+              const dx = e.clientX - dragStateRef.current.startX;
+              const pxPerBar = sc.plotW / Math.max(1, curSliceLen);
+              const deltaBars = Math.round(dx / Math.max(0.05, pxPerBar));
+              const maxPan = Math.max(0, barCache.length - 12);
+              setViewport(visibleCount, Math.max(0, Math.min(maxPan, dragStateRef.current.startPan + deltaBars)));
+              return;
+            }
+
+            // 3. Zero-setState rAF magnetic crosshair + handle hover detection
+            const hoverHit = hitTestDraggableMarker(mouseY);
+            ptr.hoveredHandle = hoverHit;
+            e.currentTarget.style.cursor =
+              activeTool !== "pointer" ? "cell" : hoverHit ? "ns-resize" : "crosshair";
+
+            if (curSliceLen > 0) {
+              const relX = mouseX - sc.padLeft;
+              const idx = Math.floor((relX / Math.max(1, sc.plotW)) * curSliceLen);
+              if (idx >= 0 && idx < curSliceLen) {
+                ptr.localBarIdx = idx;
+                const snap = computeMagneticSnap(idx, mouseY);
+                ptr.snappedPrice = snap.price;
+                ptr.snappedLabel = snap.label;
+
+                const hoveredTs = barCache.closeTimeMs[sc.startIdx + idx]!;
+                if (onHoverTimestamp && lastEmittedSyncTsRef.current !== hoveredTs) {
+                  lastEmittedSyncTsRef.current = hoveredTs;
+                  onHoverTimestamp(hoveredTs);
+                }
+              } else {
+                ptr.localBarIdx = null;
+                ptr.snappedPrice = null;
+                ptr.snappedLabel = null;
+              }
+            }
+            scheduleOverlayHud();
+          }}
+          onMouseLeave={(e) => {
+            dragStateRef.current.active = false;
+            const ptr = pointerRef.current;
+            ptr.inside = false;
+            ptr.localBarIdx = null;
+            ptr.snappedPrice = null;
+            ptr.snappedLabel = null;
+            ptr.hoveredHandle = null;
+            ptr.draggingHandle = null;
+            e.currentTarget.style.cursor = activeTool === "pointer" ? "crosshair" : "cell";
+            if (onHoverTimestamp && lastEmittedSyncTsRef.current !== null) {
+              lastEmittedSyncTsRef.current = null;
+              onHoverTimestamp(null);
+            }
+            scheduleOverlayHud();
+          }}
+        />
+        <canvas
+          ref={overlayCanvasRef}
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: `${height}px`,
+            display: "block",
+            pointerEvents: "none",
+          }}
+        />
+        {tailBar && (
+          <div ref={floatPillRef} className="ag-chart-float-pill mono" aria-hidden="true">
+            O {Number(tailBar.open).toFixed(priceDp)} · H {Number(tailBar.high).toFixed(priceDp)} · L{" "}
+            {Number(tailBar.low).toFixed(priceDp)} · C {Number(tailBar.close).toFixed(priceDp)}
+          </div>
+        )}
+      </div>
+
+      {/* Top HUD bar (CSS order: 0) */}
+      <div className="chart-hud mono" style={{ order: 0 }}>
         <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
           <strong>{title}</strong>
-          {activeBar && (
+          {tailBar && (
             <>
-              <span className={activeBar.is_synthetic ? "tag warn" : "tag ok"} title={`Bar source: ${activeBar.source}`}>
-                {activeBar.is_synthetic ? "SYNTHETIC" : "REAL OHLCV"}
+              <span
+                ref={headerProvRef}
+                className={tailBar.is_synthetic ? "tag warn" : "tag ok"}
+                title={`Bar source: ${tailBar.source}`}
+              >
+                {tailBar.is_synthetic ? "SYNTHETIC" : "REAL OHLCV"}
               </span>
-              <span className="text-muted">
-                O {Number(activeBar.open).toFixed(priceDp)} · H {Number(activeBar.high).toFixed(priceDp)} · L{" "}
-                {Number(activeBar.low).toFixed(priceDp)} · C {Number(activeBar.close).toFixed(priceDp)}
+              <span ref={headerOhlcRef} className="text-muted">
+                O {Number(tailBar.open).toFixed(priceDp)} · H {Number(tailBar.high).toFixed(priceDp)} · L{" "}
+                {Number(tailBar.low).toFixed(priceDp)} · C {Number(tailBar.close).toFixed(priceDp)}
               </span>
             </>
           )}
         </div>
         <div className="chart-hud-controls">
+          <button
+            type="button"
+            className={`layer-chip ${magnetOn ? "on" : ""}`}
+            onClick={() => setMagnetOn((m) => !m)}
+            title="Magnetic crosshair snap (14px radius to O/H/L/C & key levels)"
+          >
+            Magnet: {magnetOn ? "ON" : "OFF"}
+          </button>
+          <span
+            ref={engineBadgeRef}
+            className="tag ok mono"
+            style={{ fontSize: 10 }}
+            title="Dual-layer instanced WebGL2 + HiDPI 2D LOD renderer"
+          >
+            WebGL2
+          </span>
           <span
             ref={perfHudRef}
             className="tag ok canvas-draw-hud"
@@ -780,6 +2015,22 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
           >
             Draw 0.0ms / 4.17ms
           </span>
+          <canvas
+            ref={sparkCanvasRef}
+            width={56}
+            height={16}
+            aria-label="240 FPS Frame-Time Sparkline"
+            title="Rolling frame draw latency vs 4.17ms (240 Hz) budget hairline"
+            style={{
+              width: "56px",
+              height: "16px",
+              display: "inline-block",
+              borderRadius: "4px",
+              background: "var(--track)",
+              border: "1px solid var(--line0)",
+              flexShrink: 0,
+            }}
+          />
           {clampedPan > 0 && (
             <button
               className="btn small"
@@ -798,8 +2049,13 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
           </button>
           <button
             className="btn small"
-            onClick={() => setViewport(Math.min(360, Math.floor(visibleCount * 1.35)), panOffset)}
-            title="Zoom out (or scroll wheel down)"
+            onClick={() =>
+              setViewport(
+                Math.min(maxZoomBars, Math.max(visibleCount + 1, Math.floor(visibleCount * 1.35))),
+                panOffset,
+              )
+            }
+            title={`Zoom out up to ${formatCompactMetric(maxZoomBars)} bars (or scroll wheel down)`}
           >
             −
           </button>
@@ -811,12 +2067,14 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
         </div>
       </div>
 
+      {/* Interactive Drawing Toolbar (CSS order: 1) */}
       {showDrawingToolbar && (
         <div
           className="row mono"
           role="toolbar"
           aria-label="Chart Drawing Tools"
           style={{
+            order: 1,
             padding: "4px 8px",
             gap: 4,
             flexWrap: "wrap",
@@ -874,85 +2132,6 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
           )}
         </div>
       )}
-
-      <canvas
-        ref={canvasRef}
-        style={{
-          width: "100%",
-          height: `${height}px`,
-          display: "block",
-          cursor: activeTool === "pointer" ? "crosshair" : "cell",
-        }}
-        onMouseDown={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const sc = scaleRef.current;
-          const relX = e.clientX - rect.left - sc.padLeft;
-          const relY = e.clientY - rect.top - sc.padTop;
-          const idx = Math.max(
-            0,
-            Math.min(visibleSlice.length - 1, Math.floor((relX / Math.max(1, sc.plotW)) * visibleSlice.length)),
-          );
-          const clickedPrice = sc.minP + (1 - relY / Math.max(1, sc.plotH)) * sc.span;
-          const clickedTime = visibleSlice[idx]?.close_time_ms ?? Date.now();
-
-          if (activeTool === "pointer") {
-            dragStateRef.current = { active: true, startX: e.clientX, startPan: clampedPan };
-            e.currentTarget.style.cursor = "grabbing";
-            return;
-          }
-          if (activeTool === "hline") {
-            setDrawings((prev) => [
-              ...prev,
-              { id: `DRW-${Date.now()}`, tool: "hline", p1: { timeMs: clickedTime, price: clickedPrice } },
-            ]);
-            setActiveTool("pointer");
-            return;
-          }
-          if (!pendingAnchor) {
-            setPendingAnchor({ timeMs: clickedTime, price: clickedPrice });
-          } else {
-            setDrawings((prev) => [
-              ...prev,
-              {
-                id: `DRW-${Date.now()}`,
-                tool: activeTool,
-                p1: pendingAnchor,
-                p2: { timeMs: clickedTime, price: clickedPrice },
-              },
-            ]);
-            setPendingAnchor(null);
-            setActiveTool("pointer");
-          }
-        }}
-        onMouseUp={(e) => {
-          dragStateRef.current.active = false;
-          e.currentTarget.style.cursor = activeTool === "pointer" ? "crosshair" : "cell";
-        }}
-        onMouseMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const plotW = Math.max(100, rect.width - 82);
-          if (dragStateRef.current.active) {
-            const dx = e.clientX - dragStateRef.current.startX;
-            const pxPerBar = plotW / Math.max(1, visibleSlice.length);
-            const deltaBars = Math.round(dx / Math.max(2, pxPerBar));
-            const maxPan = Math.max(0, combinedBars.length - 12);
-            setViewport(visibleCount, Math.max(0, Math.min(maxPan, dragStateRef.current.startPan + deltaBars)));
-            return;
-          }
-          const relX = e.clientX - rect.left - 10;
-          const idx = Math.floor((relX / plotW) * visibleSlice.length);
-          if (idx >= 0 && idx < visibleSlice.length) {
-            setHoverIdx(idx);
-            if (onHoverTimestamp) onHoverTimestamp(visibleSlice[idx]!.close_time_ms);
-          }
-        }}
-        onMouseLeave={(e) => {
-          dragStateRef.current.active = false;
-          e.currentTarget.style.cursor = activeTool === "pointer" ? "crosshair" : "cell";
-          setHoverIdx(null);
-          if (onHoverTimestamp) onHoverTimestamp(null);
-        }}
-      />
     </div>
   );
 };

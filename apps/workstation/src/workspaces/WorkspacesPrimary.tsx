@@ -7,6 +7,8 @@ import {
 } from "../components/CanvasChart";
 import { EquityChart } from "../components/EquityChart";
 import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
+import { OverfitDiagnosticsPanel } from "../components/OverfitDiagnosticsPanel";
+import { MicrostructurePanel } from "../components/MicrostructurePanel";
 import type { ChartProfile, StrategyIr } from "../types";
 import {
   buildSampleTvOhlcvCsv,
@@ -1356,6 +1358,8 @@ export const MarketWorkspace: React.FC<{
           {seekNote}
         </div>
       )}
+
+      <MicrostructurePanel micro={s.microstructure} />
 
       {exportInfo && (
         <div className="panel mono" style={{ padding: 10, fontSize: 11.5, background: "var(--surface-subtle)" }}>
@@ -3064,6 +3068,8 @@ export const BacktestWorkspace: React.FC<{
           )}
         </div>
       )}
+
+      {evoData && <OverfitDiagnosticsPanel evolution={evoData} />}
 
       {evoData && (
         <div className="grid-2">

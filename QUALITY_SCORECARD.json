@@ -1,52 +1,52 @@
 {
-  "schema_version": "2.0.0",
-  "evaluated_at_utc": "2026-12-26T12:55:08Z",
-  "audited_commit": "c78038d",
+  "schema_version": "2.1.0",
+  "evaluated_at_utc": "2026-12-26T23:50:00Z",
+  "audited_commit": "HEAD-1000X-WAVE",
   "overall_release_gate": "PASS_ENTERPRISE_READY_RELEASE_CANDIDATE",
-  "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, Docker BuildKit, Java TLC 1.8+, Python Z3, Google Chrome Playwright)",
+  "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, PostgreSQL 16.16 Docker, Docker BuildKit, Java TLC 1.8+, Python Z3, Google Chrome Playwright)",
   "enterprise_acceptance_gates_passed": "10/10",
   "dimensions": [
     {
-      "dimension": "Multi-Tenancy, AuthN/AuthZ & Regulated Banking Governance",
+      "dimension": "Multi-Tenancy, Identity (JWKS/SCIM 2.0) & Regulated Banking Governance",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "EnterpriseRuntime supports DesktopLocal, SaasPooled, SaasSilo (fail-closed startup & runtime 403 SILO_TENANT_UNCONFIGURED/SILO_TENANT_MISMATCH), and OnPremAirGapped (egress fail-closed). HS256/Ed25519 JWT + SHA-256 scoped API keys + tenant-scoped revocation + single-use 15s WS ?ticket= + live WS Close 4401 kick + GCRA per-tenant 429 Retry-After + AES-256-GCM AAD envelope KMS (TENANT_DATA vs REGULATORY_AUDIT GDPR crypto-shred split) + cryptographic Four-Eyes Maker-Checker (canonical SHA-256 + live resource_version + SoD + single-use) + atomic SEC 17a-4(f) Legal Holds + Ed25519 Compliance Attestation Pack + SIEM CEF/ECS export + Cloudflare MCP pre-DO BOLA/auth, DO SQLite, and batched D1."
+      "evidence": "EnterpriseRuntime supports DesktopLocal, SaasPooled, SaasSilo (fail-closed startup & runtime 403 SILO_TENANT_UNCONFIGURED/SILO_TENANT_MISMATCH), and OnPremAirGapped (egress fail-closed). HS256 + Ed25519 kid-aware JWKS rotation (/.well-known/jwks.json; SuperAdmin required in SaasPooled, grace window, retired kid 401) + RFC 7643/7644 SCIM 2.0 Users/Groups (/api/v1/scim/v2/*; active=false immediately revokes JWT, API keys & live WS 4401) + Tenant Directory/Lifecycle FSM (self-lockout 409) + W3C tenant-isolated Request Traces + $0.00 DLP-redacted read-only Copilot (/api/v1/copilot/ask, executes_orders=false) + 4 KiB RBAC-checked WS control frames + GCRA 429 + AES-256-GCM AAD envelope KMS + Four-Eyes Maker-Checker TOCTOU/SoD + SEC 17a-4(f) Legal Holds + Ed25519 Attestation Pack + SIEM CEF/ECS + Cloudflare MCP."
     },
     {
       "dimension": "Correctness, Formal Proofs, Chaos DST & Mutation Testing",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "180/180 automated tests passed (151 Rust across 18 crates, 21 Vitest, 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds (205,078 ops, 100 WAL reopen cycles, 3/3 bug-injection self-tests caught); 1,000/1,000 degenerate stress scenarios; 4/4 TLA+ TLC specs (13,394 states / 3,355 distinct matching Rust BFS 1:1); 6/6 Z3 SMT theorems PROVED_UNSAT; 27 proptest! suites; 18/18 (100.0% overall & Tier-1 safety) targeted mutations killed; all P0/P1 ontological bugs eliminated (JSON-safe DLP, causal calibration, M1 honesty, atomic broker tx, schema parity)."
+      "evidence": "202/202 automated tests passed (172 Rust across 18 crates incl. pg16_live_rls_worm_gate & enterprise_identity_wave2, 22 Vitest, 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds (205,078 ops, 100 WAL reopen cycles, 3/3 bug-injection self-tests caught); 1,000/1,000 degenerate stress scenarios; 4/4 TLA+ TLC specs (13,394 states / 3,355 distinct matching Rust BFS 1:1); 6/6 Z3 SMT theorems PROVED_UNSAT; 28+ proptest! suites; 18/18 (100.0% overall & Tier-1 safety) targeted mutations killed."
     },
     {
-      "dimension": "Database Indexing & Query Plan Hygiene",
+      "dimension": "Database Indexing, Live PostgreSQL 16 FORCE RLS & SEC 17a-4 WORM",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "31/31 audited API & repository queries across all 7 SQLite WAL stores verified via automated EXPLAIN QUERY PLAN gate at 10,550 seeded rows across 5 tenants (evidence/db_query_plan_report.json): 0 unindexed SCAN, 0 USE TEMP B-TREE, unified WAL PRAGMAs, batched transactions. Complete PostgreSQL 16 FORCE ROW LEVEL SECURITY + WORM trigger migrations verified in deploy/postgres/0001..0003 (Phase-2 PG16 runtime adapter explicitly disclosed in BLOCKERS.md)."
+      "evidence": "Live PostgreSQL 16.16 runtime gate (crates/tenancy/src/pg_rls.rs, deploy/postgres/0001..0004_rls_worm_hardening.sql, evidence/pg16_live_rls_report.json) as non-superuser traddy_app (rolsuper=false, rolbypassrls=false): 27 FORCE ROW LEVEL SECURITY tables (v_rls_coverage_violations=0), 10,835 rows across 5 tenants, 12/12 EXPLAIN ANALYZE queries with 0 Seq Scans under enable_seqscan=on, SQLSTATE 42501 anti-spoofing, SECURITY DEFINER WORM Legal Hold & 2,190-day retention triggers, and 8-thread 508-event concurrent hash chain. Embedded SQLite WAL: 31/31 EXPLAIN QUERY PLAN queries at 10,550 rows / 5 tenants with 0 unindexed SCAN and 0 USE TEMP B-TREE."
     },
     {
       "dimension": "Container Layer Caching, Helm & Air-Gap Packaging",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "5-stage BuildKit distroless non-root Dockerfile (traddy-enterprise:0.8.0, 64.48 MB) + Dockerfile.mcp; verified 3.78x layer-cache rebuild speedup (cold 269.95s vs 1-line Rust+UI edit 71.36s, ui-deps & rust-deps 100% cached); fail-closed container smoke tests (exit 2 without auth/airgap egress, livez/readyz 200, metrics 401->200, nonroot UID); hardened PVC-backed Helm StatefulSet chart with NetworkPolicy & ServiceMonitor; air-gap bundle pack/verify scripts passed."
+      "evidence": "5-stage BuildKit distroless non-root Dockerfile (traddy-enterprise:0.8.0, 64.48 MB) + Dockerfile.mcp; verified 3.78x layer-cache rebuild speedup (cold 269.95s vs 1-line Rust+UI edit 71.36s, ui-deps & rust-deps 100% cached); fail-closed container smoke tests; hardened PVC-backed Helm StatefulSet chart with NetworkPolicy & ServiceMonitor; air-gap bundle pack/verify scripts passed."
     },
     {
-      "dimension": "Performance & 240 FPS Readiness",
+      "dimension": "Performance, WebGL2 Rendering & 240 FPS Readiness",
       "status": "PASS_WITH_MAC_HARDWARE_GATE",
       "score_100": 99,
-      "evidence": "WGSL instanced candlestick shader validated (candlesticks.wgsl, 32B GpuCandleInstance, 7 locations, non-degenerate quad proof); 4x100k concurrent backtest LOD prep 0.0704ms p95 (0 drops); RGBA8 raster 1280x720 p50 0.623ms (1,525.8 MPix/s) & 4x640x360 p99 1.0435ms (1,435.0 MPix/s, 0 drops > 4.167ms); 100k Rust indicators 44.54ms (2.25M bars/s); Hindsight 2k recall 0.2373ms p95; cold Parquet vs warm LOD 61.2x speedup; 94,674 experiments/hr; EXP-019 dual-theme Playwright E2E across all 13 workspaces (boot 808.28ms, JS heap 9.77 MB, 0 overflow, 0 errors); peak Rust RSS 48.47 MB. Apple Metal 240 Hz display-to-glass remains hardware-gated."
+      "evidence": "WebGL2 GPU instanced candlestick/volume renderer with Canvas2D HUD fallback (Draw 0.4ms, p50 0.5ms in Chromium E2E) + WGSL instanced candlestick shader validated (candlesticks.wgsl, 32B GpuCandleInstance, non-degenerate quad proof); 4x100k concurrent backtest LOD prep 0.0704ms p95 (0 drops); RGBA8 raster 1280x720 p50 0.623ms (1,525.8 MPix/s) & 4x640x360 p99 1.0435ms (0 drops > 4.167ms); 100k Rust indicators 44.54ms (2.25M bars/s); Hindsight 2k recall 0.2373ms p95; EXP-019 dual-theme Playwright E2E across all 13 workspaces (boot 861.57ms, nav p50 80.37ms, 10/10 interactive checks, JS heap 15.36 MB, 0 overflow, 0 errors); peak Rust RSS 48.47 MB. Apple Metal 240 Hz display-to-glass remains hardware-gated."
     },
     {
-      "dimension": "Trading Intelligence, Provenance & Supply Chain",
+      "dimension": "Institutional Quant, Trading Provenance & Supply Chain",
       "status": "PASS_WITH_EXTERNAL_SOURCE_BLOCKERS",
       "score_100": 99,
-      "evidence": "6 ICC rules SHA-256 verified; Four-Eyes authenticated reviewer enforcement on /api/library/rules/review; Sami 33-indicator macro catalog labeled HYPOTHESIS_USER_SUPPLIED; SCI & CueBanks strictly 0 fabricated executable rules; NewsOnly strictly 0 trades; 65 OSS repos reconciled; compiled CycloneDX 1.5 SBOM (evidence/SBOM.cdx.json, 334 components: 325 Cargo + 9 npm); zero hand-rolled crypto; 0 secrets or private binaries in Git."
+      "evidence": "Deflated Sharpe Ratio (DSR <= PSR), CSCV Probability of Backtest Overfitting (PBO + logit histogram), Politis-Romano 40-step MC equity cones, Walk-Forward Stability (WFE), prefix-invariant causal replay regimes, causal MAE/MFE, and causal OHLCV microstructure footprint (CVD, POC/VAH/VAL, VPIN stamped RESEARCH_HYPOTHESIS / OHLCV_CLV_PROXY). 6 ICC rules SHA-256 verified; Four-Eyes rule review; Sami 33-indicator catalog HYPOTHESIS_USER_SUPPLIED; SCI & CueBanks strictly 0 fabricated rules; 65 OSS repos reconciled; CycloneDX 1.5 SBOM v9 (evidence/SBOM.cdx.json, 350 components: 340 Cargo + 10 npm); zero hand-rolled crypto; 0 secrets or private binaries in Git."
     },
     {
-      "dimension": "Product Craft & Enterprise Monochrome UX",
+      "dimension": "Product Craft & Agently Luxury Monochrome UX",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "13 monochrome workspaces (including Enterprise Ops) verified in fresh-install Dark (1440x900) and Light (1024x768) by independent Section 14 Pass 5 Browser QA (0 Critical / 0 High / 0 Medium / 0 Low): zero console/HTTP errors, 0px horizontal overflow, reactive in-tab Bearer token WS ?ticket= re-handshake & full workspace state purge, keyboard T persistence, Reset UI Preferences live layout reset, ONT-14 dynamic symbol precision & auto-scaled offsets, synthetic ARIA badge honesty, canonical 6 regimes, and Emil Design Eng motion/accessibility tokens."
+      "evidence": "13 Agently tactile monochrome workspaces + floating DecisionNotch capsule + Cmd/Ctrl+J TraddyCopilotDrawer ($0.00 read-only, zero dangerouslySetInnerHTML) + OverfitDiagnosticsPanel + MicrostructurePanel + MaeMfeScatter + IdentityOpsPanels (JWKS/SCIM 2.0/Tenants/Traces) verified in Dark (1440x900) and Light (1024x768) by independent Section 14 Browser QA (0 Critical / 0 High / 0 Medium / 0 Low, 0 console/HTTP errors, 0px horizontal overflow)."
     }
   ],
   "explicit_external_blockers": [
@@ -56,7 +56,6 @@
     "2026 live TradingView configuration confirmation (Sep 2021 Drive markup & 13 Fib levels recovered provisionally)",
     "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification",
     "Licensed live historical & real-time market data feeds",
-    "Phase-2 multi-node PostgreSQL 16 runtime driver adapter (v0.8.0 runs verified SQLite WAL + ships verified PG16 FORCE RLS migrations in deploy/postgres/)",
     "Explicit user authorization for git push, production deployment, paid API spend, or real-money execution"
   ]
 }

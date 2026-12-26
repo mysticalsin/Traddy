@@ -409,5 +409,180 @@ export function computeFilteredJournalMetrics(
   };
 }
 
+const CANONICAL_ENUM_TOKENS: Record<string, string> = {
+  TF: "TF",
+  BOS: "BOS",
+  FVG: "FVG",
+  CHOCH: "CHoCH",
+  ICC: "ICC",
+  SCI: "SCI",
+  CVD: "CVD",
+  POC: "POC",
+  VAH: "VAH",
+  VAL: "VAL",
+  WORM: "WORM",
+  SIEM: "SIEM",
+  JWKS: "JWKS",
+  SCIM: "SCIM",
+  RLS: "RLS",
+  PBO: "PBO",
+  DSR: "DSR",
+  USD: "USD",
+  NY: "NY",
+  UTC: "UTC",
+  M1: "M1",
+  M5: "M5",
+  M15: "M15",
+  M30: "M30",
+  H1: "H1",
+  H4: "H4",
+  D1: "D1",
+  HTF: "HTF",
+  LTF: "LTF",
+  SL: "SL",
+  TP: "TP",
+  ATR: "ATR",
+  OHLCV: "OHLCV",
+  OHLC: "OHLC",
+  CSV: "CSV",
+  SQL: "SQL",
+  API: "API",
+  AI: "AI",
+  UI: "UI",
+  ACL: "ACL",
+  WAL: "WAL",
+  KMS: "KMS",
+  AEAD: "AEAD",
+  IS: "IS",
+  OOS: "OOS",
+  MAE: "MAE",
+  MFE: "MFE",
+};
 
+/**
+ * Converts SCREAMING_SNAKE_CASE, kebab-case, or camelCase enum identifiers into
+ * editorial human-readable labels while preserving canonical quant/security acronyms.
+ */
+export function humanizeEnum(raw: string): string {
+  if (!raw) return "";
+  const trimmed = String(raw).trim();
+  if (!trimmed) return "";
 
+  const directHit = CANONICAL_ENUM_TOKENS[trimmed.toUpperCase()];
+  if (directHit) return directHit;
+
+  const normalized =
+    trimmed.includes("_") || trimmed.includes("-") || trimmed.includes(" ")
+      ? trimmed
+      : trimmed.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+
+  return normalized
+    .split(/[\s_-]+/)
+    .filter((part) => part.length > 0)
+    .map((part) => {
+      const upper = part.toUpperCase();
+      if (CANONICAL_ENUM_TOKENS[upper]) {
+        return CANONICAL_ENUM_TOKENS[upper]!;
+      }
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    })
+    .join(" ");
+}
+
+/**
+ * Maps arbitrary domain status, gate, posture, or provenance strings onto
+ * restrained Agently status dot tones ("ok" | "warn" | "danger" | "").
+ */
+export function statusDotTone(raw: string): "ok" | "warn" | "danger" | "" {
+  if (!raw) return "";
+  const s = String(raw).trim().toUpperCase();
+  if (!s) return "";
+
+  if (
+    s.includes("FAIL") ||
+    s.includes("ERR") ||
+    s.includes("REJECT") ||
+    s.includes("VETO") ||
+    s.includes("BREACH") ||
+    s.includes("HALT") ||
+    s.includes("KILL") ||
+    s.includes("CRITICAL") ||
+    s.includes("CORRUPT") ||
+    s.includes("INVALID") ||
+    s.includes("DENIED") ||
+    s.includes("BLOCK") ||
+    s.includes("LOCKED") ||
+    s.includes("OPPOSE") ||
+    s.includes("DANGER")
+  ) {
+    return "danger";
+  }
+
+  if (
+    s.includes("WARN") ||
+    s.includes("SYNTHETIC") ||
+    s.includes("UNVERIFIED") ||
+    s.includes("INACTIVE") ||
+    s.includes("PENDING") ||
+    s.includes("ABSTAIN") ||
+    s.includes("PARTIAL") ||
+    s.includes("DEGRADED") ||
+    s.includes("PROVISIONAL") ||
+    s.includes("STALE") ||
+    s.includes("WAIT") ||
+    s.includes("HOLD") ||
+    s.includes("HYPOTHESIS") ||
+    s.includes("MISSING") ||
+    s.includes("DEMO") ||
+    s.includes("REVIEW") ||
+    s.includes("PAUSE")
+  ) {
+    return "warn";
+  }
+
+  if (
+    s === "OK" ||
+    s.includes("PASS") ||
+    s.includes("VERIFIED") ||
+    s.includes("APPROV") ||
+    s.includes("READY") ||
+    s.includes("LIVE") ||
+    s.includes("ACTIVE") ||
+    s.includes("HEALTHY") ||
+    s.includes("CLEAN") ||
+    s.includes("SUPPORT") ||
+    s.includes("VALID") ||
+    s.includes("INTACT") ||
+    s.includes("REAL") ||
+    s.includes("ELIGIBLE") ||
+    s.includes("CONNECTED") ||
+    s.includes("OPEN") ||
+    s.includes("COMPLETE") ||
+    s.includes("MATCH") ||
+    s.includes("SYNC")
+  ) {
+    return "ok";
+  }
+
+  return "";
+}
+
+/**
+ * Formats large or fractional numbers into compact tabular metric strings (e.g. 84.2k, 1.25M, 3.4B).
+ */
+export function formatCompactMetric(n: number, decimals?: number): string {
+  if (!Number.isFinite(n)) return "0";
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(n);
+  const dp = decimals ?? 1;
+  const trim = (formatted: string) =>
+    decimals !== undefined
+      ? formatted
+      : formatted.replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1");
+
+  if (abs >= 1_000_000_000) return `${sign}${trim((abs / 1_000_000_000).toFixed(dp))}B`;
+  if (abs >= 1_000_000) return `${sign}${trim((abs / 1_000_000).toFixed(dp))}M`;
+  if (abs >= 1_000) return `${sign}${trim((abs / 1_000).toFixed(dp))}k`;
+  if (decimals !== undefined) return n.toFixed(decimals);
+  return Number.isInteger(n) ? String(n) : trim(n.toFixed(2));
+}

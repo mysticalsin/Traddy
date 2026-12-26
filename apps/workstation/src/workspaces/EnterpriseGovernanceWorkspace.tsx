@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
+import { ToggleSwitch } from "../components/AgentlyPrimitives";
+import { IdentityOpsPanels } from "../components/IdentityOpsPanels";
 
 interface EnterpriseGovernanceWorkspaceProps {
   onToast?: (msg: string, tone?: "ok" | "warn" | "danger") => void;
@@ -761,9 +763,11 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
                     </td>
                     <td className="text-muted" style={{ fontSize: 11 }}>{f.reason}</td>
                     <td>
-                      <button className="btn small" onClick={() => handleToggleFlag(f)}>
-                        {f.enabled ? "Disable" : "Enable"}
-                      </button>
+                      <ToggleSwitch
+                        checked={Boolean(f.enabled)}
+                        onChange={() => handleToggleFlag(f)}
+                        title={`${f.enabled ? "Disable" : "Enable"} ${f.key}`}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -772,6 +776,8 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
           </div>
         </div>
       </div>
+
+      <IdentityOpsPanels onToast={onToast} />
 
       {showMetrics && (
         <div className="panel stack">

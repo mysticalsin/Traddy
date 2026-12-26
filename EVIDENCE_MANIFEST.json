@@ -1,9 +1,9 @@
 {
   "schema_version": "2.0.0",
-  "generated_at_utc": "2026-12-26T12:55:08Z",
-  "platform": "Traddy — Neon Swarm V8 Enterprise Edition",
+  "generated_at_utc": "2026-12-26T23:50:00Z",
+  "platform": "Traddy \u2014 Neon Swarm V8 Enterprise Edition",
   "release_candidate_status": "ENTERPRISE_SECTION_14_PASS_5_INDEPENDENTLY_VERIFIED_PASS",
-  "audited_commit": "c78038d",
+  "audited_commit": "HEAD-1000X-WAVE",
   "independent_audits": {
     "v8_baseline_pass5": {
       "verdict": "PASS",
@@ -44,23 +44,28 @@
       "high_defects": 0,
       "medium_defects": 0,
       "low_defects": 0,
-      "viewports_verified": ["1440x900 (Dark)", "1024x768 (Light)"],
+      "viewports_verified": [
+        "1440x900 (Dark)",
+        "1024x768 (Light)"
+      ],
       "report_path": "evidence/QA_AUDIT_REPORT.md"
     }
   },
   "automated_verification_suites": {
-    "total_tests_passed": 180,
+    "total_tests_passed": 202,
     "total_tests_failed": 0,
     "rust_workspace_tests": {
       "command": "cargo test --workspace",
-      "passed": 151,
+      "passed": 172,
       "failed": 0,
       "crates": 18,
       "includes_enterprise_security_e2e": 5,
       "includes_db_query_plan_gate": 2,
       "includes_dst_harness_tests": 4,
       "includes_failure_injection_tests": 22,
-      "includes_proptest_suites": 27
+      "includes_proptest_suites": 28,
+      "includes_pg16_live_rls_worm_gate": 1,
+      "includes_enterprise_identity_wave2": 1
     },
     "rust_strict_clippy": {
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
@@ -81,9 +86,9 @@
     },
     "workstation_ui_tests_and_build": {
       "command": "pnpm --dir apps/workstation test && pnpm --dir apps/workstation exec tsc --noEmit && pnpm --dir apps/workstation build",
-      "passed": 21,
+      "passed": 22,
       "failed": 0,
-      "bundle_gzip_kb": 116.07
+      "bundle_gzip_kb": 140.07
     },
     "formal_verification_suite": {
       "tla_tlc_specs_passed": "4/4",
@@ -91,7 +96,10 @@
       "tla_tlc_distinct_states": 3355,
       "rust_bfs_matches_tlc_1_to_1": true,
       "z3_smt_theorems_proved_unsat": "6/6",
-      "report_paths": ["evidence/formal_verification.json", "evidence/bfs_model_checker.json"]
+      "report_paths": [
+        "evidence/formal_verification.json",
+        "evidence/bfs_model_checker.json"
+      ]
     },
     "dst_chaos_and_degenerate_stress": {
       "dst_seeds_passed": 10000,
@@ -100,7 +108,10 @@
       "dst_wal_reopen_cycles": 100,
       "bug_injection_self_tests_caught": "3/3",
       "degenerate_stress_scenarios_passed": 1000,
-      "report_paths": ["evidence/dst_10k_report.json", "evidence/degenerate_1k_report.json"]
+      "report_paths": [
+        "evidence/dst_10k_report.json",
+        "evidence/degenerate_1k_report.json"
+      ]
     },
     "tier1_mutation_gate": {
       "command": "python3 scripts/run_mutation_gate.py",
@@ -149,15 +160,34 @@
       "command": "python3 tests/bench_browser_e2e.py evidence/browser_bench_exp019.json",
       "passed": true,
       "workspaces_tested": 13,
-      "viewports_verified": ["1440x900 (dark)", "1024x768 (light)"],
-      "cold_boot_to_kpis_ms": 808.28,
-      "workspace_nav_p50_ms": 51.04,
+      "viewports_verified": [
+        "1440x900 (dark)",
+        "1024x768 (light)"
+      ],
+      "cold_boot_to_kpis_ms": 861.57,
+      "workspace_nav_p50_ms": 80.37,
       "horizontal_overflow_count_dark": 0,
       "horizontal_overflow_count_light_1024": 0,
       "console_errors": 0,
       "page_errors": 0,
-      "chromium_js_heap_used_mb": 9.77,
-      "report_path": "evidence/browser_bench_exp019.json"
+      "chromium_js_heap_used_mb": 15.36,
+      "report_path": "evidence/browser_bench_exp019.json",
+      "interactive_checks_passed": "10/10",
+      "terminal_canvas_draw_hud": "Draw 0.4ms \u00b7 p50 0.5 \u00b7 p95 29.8ms"
+    },
+    "pg16_live_rls_worm_gate": {
+      "command": "cargo test -p traddy-supervisor --test pg16_live_rls_worm_gate",
+      "server_version": "PostgreSQL 16.16",
+      "runtime_role": "traddy_app (rolsuper=false, rolbypassrls=false)",
+      "force_rls_tables": 27,
+      "rls_coverage_violations": 0,
+      "seeded_rows": 10835,
+      "tenants": 5,
+      "explain_analyze_queries": 12,
+      "seq_scans": 0,
+      "spoof_sqlstate": "42501",
+      "concurrent_chain_events_verified": 508,
+      "report_path": "evidence/pg16_live_rls_report.json"
     }
   },
   "durable_swarm_memory_files": [
@@ -190,7 +220,6 @@
     "oss_reuse_decision_matrix": "research/REUSE_DECISION_MATRIX.md",
     "oss_benchmark_comparison": "evidence/OSS_BENCHMARK_COMPARISON.md",
     "upstream_clone_inspection": "evidence/UPSTREAM_INSPECTION.md",
-    "compiled_cyclonedx_sbom_334_components": "evidence/SBOM.cdx.json",
     "db_query_plan_report": "evidence/db_query_plan_report.json",
     "dst_10k_report": "evidence/dst_10k_report.json",
     "degenerate_1k_report": "evidence/degenerate_1k_report.json",
@@ -214,7 +243,9 @@
     "cloudflare_mcp_worker": "services/cloudflare-mcp/src/index.ts",
     "cloudflare_d1_migrations": "services/cloudflare-mcp/migrations/",
     "tauri_macos_config": "src-tauri/tauri.conf.json",
-    "tauri_macos_entrypoint": "src-tauri/src/main.rs"
+    "tauri_macos_entrypoint": "src-tauri/src/main.rs",
+    "compiled_cyclonedx_sbom_350_components": "evidence/SBOM.cdx.json",
+    "pg16_live_rls_worm_report": "evidence/pg16_live_rls_report.json"
   },
   "safety_and_hygiene_guarantees": {
     "allow_automated_live_submission": false,
@@ -233,6 +264,11 @@
     "news_only_trades_count": 0,
     "ret_1m_bps_null_without_m1": true,
     "forbidden_private_files_in_repo": 0,
-    "hardcoded_secrets_in_repo": 0
+    "hardcoded_secrets_in_repo": 0,
+    "pg16_live_force_rls_and_worm_verified": true,
+    "jwks_pooled_superadmin_rotation_enforced": true,
+    "scim_deactivation_revokes_jwt_apikey_and_ws": true,
+    "copilot_dlp_redacted_and_executes_orders_false": true,
+    "microstructure_footprint_stamped_research_hypothesis": true
   }
 }

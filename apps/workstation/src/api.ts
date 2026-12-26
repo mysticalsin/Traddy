@@ -431,4 +431,51 @@ export const api = {
       method: "POST",
       body: JSON.stringify(rule),
     }),
+  // OIDC JWKS (kid-addressed Ed25519 key ring)
+  jwksSummary: () => request<any>("/api/v1/auth/jwks"),
+  rotateJwks: (grace_seconds = 3600) =>
+    request<any>("/api/v1/auth/jwks/rotate", {
+      method: "POST",
+      body: JSON.stringify({ grace_seconds }),
+    }),
+  // SCIM 2.0 provisioning (tenant-scoped)
+  scimListUsers: (userName?: string) =>
+    request<any>(
+      `/api/v1/scim/v2/Users${
+        userName ? `?filter=${encodeURIComponent(`userName eq "${userName}"`)}` : ""
+      }`,
+    ),
+  scimCreateUser: (userName: string, email?: string) =>
+    request<any>("/api/v1/scim/v2/Users", {
+      method: "POST",
+      body: JSON.stringify({
+        schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+        userName,
+        emails: email ? [{ value: email, primary: true }] : [],
+      }),
+    }),
+  scimSetActive: (userId: string, active: boolean) =>
+    request<any>(`/api/v1/scim/v2/Users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        Operations: [{ op: "replace", path: "active", value: active }],
+      }),
+    }),
+  scimListGroups: () => request<any>("/api/v1/scim/v2/Groups"),
+  // Tenant directory & lifecycle (SuperAdmin for cross-tenant)
+  listTenants: () => request<any>("/api/v1/tenants"),
+  setTenantLifecycle: (tenantId: string, state: string) =>
+    request<any>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/lifecycle`, {
+      method: "PATCH",
+      body: JSON.stringify({ state }),
+    }),
+  // Tenant-filtered W3C trace spans
+  traces: (limit = 200) => request<any>(`/api/v1/telemetry/traces?limit=${limit}`),
+  // Deterministic, read-only Traddy Copilot ($0.00, never executes orders)
+  copilotAsk: (question: string, symbol?: string) =>
+    request<any>("/api/v1/copilot/ask", {
+      method: "POST",
+      body: JSON.stringify({ question, symbol }),
+    }),
 };

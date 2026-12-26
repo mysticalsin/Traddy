@@ -83,7 +83,7 @@
     {
       "id": "B-14",
       "priority": "P0",
-      "title": "Section 14 Pass 1–3 Remediation & Sign-Off: Closed all findings across Passes 1–3 cleanly",
+      "title": "Section 14 Pass 1\u20133 Remediation & Sign-Off: Closed all findings across Passes 1\u20133 cleanly",
       "status": "DONE"
     },
     {
@@ -95,25 +95,25 @@
     {
       "id": "B-17",
       "priority": "P0",
-      "title": "Waves 12–13: Executable Strategy IDE AST + Pine v6 Indicator + NL-to-IR drafter; async bounded Tokio broadcast bus + 6-stage pipeline tracker; Cloudflare JSON-RPC 2.0 MCP + D1/R2/Queue",
+      "title": "Waves 12\u201313: Executable Strategy IDE AST + Pine v6 Indicator + NL-to-IR drafter; async bounded Tokio broadcast bus + 6-stage pipeline tracker; Cloudflare JSON-RPC 2.0 MCP + D1/R2/Queue",
       "status": "DONE"
     },
     {
       "id": "B-18",
       "priority": "P0",
-      "title": "Waves 14–15: Persistent LevelMap, 8-scenario Wave benchmark, honest M1 null news returns + 33-indicator Sami catalog + IS/OOS + vintage importer, multi-param TPE + baselines + execution stress + Rayon sweep, Platt/replay calibration, 11-entity ACL KG & TV-vs-Rust forward parity",
+      "title": "Waves 14\u201315: Persistent LevelMap, 8-scenario Wave benchmark, honest M1 null news returns + 33-indicator Sami catalog + IS/OOS + vintage importer, multi-param TPE + baselines + execution stress + Rayon sweep, Platt/replay calibration, 11-entity ACL KG & TV-vs-Rust forward parity",
       "status": "DONE"
     },
     {
       "id": "B-19",
       "priority": "P0",
-      "title": "Waves 16A–16B: Pure-Rust RFC 8439 ChaCha20-Poly1305 AEAD backups, scoped loopback auth, DuckDB/embedded read-only SQL over Parquet, sandboxed stdio Hover/NOCA, WGSL shader validation, 65-repo OSS scorecard reconciliation, config.schema.json, setup.sh & runbooks",
+      "title": "Waves 16A\u201316B: Pure-Rust RFC 8439 ChaCha20-Poly1305 AEAD backups, scoped loopback auth, DuckDB/embedded read-only SQL over Parquet, sandboxed stdio Hover/NOCA, WGSL shader validation, 65-repo OSS scorecard reconciliation, config.schema.json, setup.sh & runbooks",
       "status": "DONE"
     },
     {
       "id": "B-20",
       "priority": "P0",
-      "title": "Waves 17–18A: Workstation Multi-Chart UX, interactive drawing toolbar + 13 recovered TV Fibs, cross-filtered Journal, Blind Practice step+reveal, interactive KG inspector, 123/123 automated tests & dual-theme Playwright E2E PASS",
+      "title": "Waves 17\u201318A: Workstation Multi-Chart UX, interactive drawing toolbar + 13 recovered TV Fibs, cross-filtered Journal, Blind Practice step+reveal, interactive KG inspector, 123/123 automated tests & dual-theme Playwright E2E PASS",
       "status": "DONE"
     },
     {
@@ -177,9 +177,27 @@
       "status": "DONE"
     },
     {
+      "id": "B-31",
+      "priority": "P0",
+      "title": "1000x Wave 1A: Live PostgreSQL 16.16 runtime FORCE RLS (27 tables), SEC 17a-4 WORM triggers, 8-thread 508-event hash chain & 12/12 EXPLAIN ANALYZE 0 Seq Scans gate (resolves BLOCKER-05)",
+      "status": "DONE"
+    },
+    {
+      "id": "B-32",
+      "priority": "P0",
+      "title": "1000x Wave 1B: Causal Deflated Sharpe Ratio (DSR), CSCV PBO, Politis-Romano 40-step MC equity cones, Walk-Forward Stability (WFE), causal replay regimes & RESEARCH_HYPOTHESIS microstructure footprint",
+      "status": "DONE"
+    },
+    {
+      "id": "B-33",
+      "priority": "P0",
+      "title": "1000x Wave 1C/2/3: JWKS kid rotation, SCIM 2.0 Users/Groups + immediate WS/JWT/API Key revocation, Tenant Lifecycle FSM, W3C Request Traces, $0.00 DLP Copilot (Cmd/Ctrl+J), RBAC WS control, WebGL2 chart, DecisionNotch & Section 14 Dual Final 0/0/0/0 PASS (202/202 tests)",
+      "status": "DONE"
+    },
+    {
       "id": "B-15",
       "priority": "EXTERNAL_BLOCKED",
-      "title": "Human inputs required for next phase: Sami/SCI/CueBanks missing course originals, 2026 TV confirmation, Apple Silicon 240Hz Metal capture, licensed historical OHLCV/real-time feeds, Phase-2 PG16 runtime driver & explicit git push/deploy authorization",
+      "title": "Human inputs required for next phase: Sami/SCI/CueBanks missing course originals, 2026 TV confirmation, Apple Silicon 240Hz Metal capture, licensed historical OHLCV/real-time feeds & explicit git push/deploy authorization",
       "status": "BLOCKED_EXTERNAL_HUMAN"
     }
   ]

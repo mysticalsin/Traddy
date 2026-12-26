@@ -540,5 +540,31 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     const mainSrc = fs.readFileSync(path.resolve(__dirname, "../main.tsx"), "utf8");
     expect(mainSrc).toContain("@fontsource-variable/inter/opsz.css");
   });
+
+  it("mounts the read-only Copilot drawer, ⌘J shortcut, Decision Notch and enterprise identity panels", () => {
+    const read = (p: string) => fs.readFileSync(path.resolve(__dirname, p), "utf8");
+    const appSrc = read("../App.tsx");
+    expect(appSrc).toContain("<TraddyCopilotDrawer");
+    expect(appSrc).toContain("<DecisionNotch");
+    expect(appSrc).toContain('e.key.toLowerCase() === "j"');
+    expect(appSrc).toContain("setCopilotOpen(false)");
+    const drawerSrc = read("../components/TraddyCopilotDrawer.tsx");
+    expect(drawerSrc).not.toContain("dangerouslySetInnerHTML");
+    expect(drawerSrc).toContain("api.copilotAsk");
+    const notchSrc = read("../components/DecisionNotch.tsx");
+    expect(notchSrc).toContain("Diagnostic, not a probability");
+    expect(notchSrc).not.toContain("valueLabel=");
+    const entSrc = read("../workspaces/EnterpriseGovernanceWorkspace.tsx");
+    expect(entSrc).toContain("<IdentityOpsPanels");
+    const idSrc = read("../components/IdentityOpsPanels.tsx");
+    expect(idSrc).toContain("api.rotateJwks");
+    expect(idSrc).toContain("api.scimSetActive");
+    expect(idSrc).toContain("ag-trace-span-bar");
+    const microSrc = read("../components/MicrostructurePanel.tsx");
+    expect(microSrc).toContain("RESEARCH HYPOTHESIS");
+    const primSrc = read("../workspaces/WorkspacesPrimary.tsx");
+    expect(primSrc).toContain("<OverfitDiagnosticsPanel");
+    expect(primSrc).toContain("<MicrostructurePanel");
+  });
 });
 

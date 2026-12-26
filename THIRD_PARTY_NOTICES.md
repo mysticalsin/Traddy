@@ -16,6 +16,7 @@ All embedded dependencies use permissive licenses (`MIT`, `Apache-2.0`, `BSD-*`,
 | `hex` | `0.4` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `parquet` | `53` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `petgraph` | `0.6` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `postgres` | `0.19` | PostgreSQL 16 live `FORCE ROW LEVEL SECURITY` & SEC 17a-4 WORM runtime driver (`crates/tenancy/src/pg_rls.rs`) |
 | `proptest` | `1.5` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `rand` | `0.8` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `rand_chacha` | `0.3` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
@@ -39,6 +40,7 @@ All embedded dependencies use permissive licenses (`MIT`, `Apache-2.0`, `BSD-*`,
 
 | Package | Version | Scope |
 |---|---|---|
+| `@fontsource-variable/inter` | `^5.3.2` | `dependencies` |
 | `lucide-react` | `^0.468.0` | `dependencies` |
 | `react` | `^18.3.1` | `dependencies` |
 | `react-dom` | `^18.3.1` | `dependencies` |
