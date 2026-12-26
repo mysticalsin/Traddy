@@ -30,7 +30,7 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["paper", "read_only", "live_proposal_only"]
+          "enum": ["paper", "read_only", "supervised_live_proposal"]
         },
         "allow_live_proposals": {
           "type": "boolean",
@@ -67,6 +67,7 @@
           "type": "string",
           "enum": ["local-only", "subscription-assisted", "google-preferred", "hybrid", "paid-api-explicit"]
         },
+        "provider": { "type": ["string", "null"] },
         "network_inference": { "type": "boolean" },
         "incremental_api_budget_usd": {
           "type": "number",
@@ -91,7 +92,7 @@
         "upstream_url": { "type": "string", "format": "uri" },
         "local_sqlite_fallback": { "type": "boolean" },
         "local_only": { "type": "boolean" },
-        "embedding_dim": { "type": "integer", "minimum": 32, "maximum": 4096 }
+        "embedding_dim": { "type": "integer", "minimum": 1, "maximum": 4096 }
       }
     },
     "market": {
@@ -138,7 +139,7 @@
           "type": "array",
           "items": { "type": "string" }
         },
-        "require_analysis_only": { "type": "boolean" },
+        "require_analysis_only": { "const": true },
         "block_course_exfiltration": { "const": true }
       }
     },
@@ -181,6 +182,24 @@
         "fail_closed_on_unknown_policy": { "const": true },
         "allow_cross_firm_copy": { "const": false },
         "topstep_remote_order_trigger": { "const": false }
+      }
+    },
+    "enterprise": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional multi-tenant SaaS & on-prem regulated deployment controls.",
+      "properties": {
+        "deployment_mode": {
+          "type": "string",
+          "enum": ["desktop_local", "saas_pooled", "saas_silo", "on_prem_air_gapped"]
+        },
+        "require_auth": { "type": "boolean" },
+        "kms_provider": {
+          "type": "string",
+          "enum": ["local_envelope", "aws_kms", "vault_transit", "pkcs11_hsm"]
+        },
+        "statutory_audit_retention_days": { "type": "integer", "minimum": 0, "maximum": 3650 },
+        "allow_external_egress": { "type": "boolean" }
       }
     }
   }

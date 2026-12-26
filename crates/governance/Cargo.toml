@@ -1,0 +1,23 @@
+[package]
+name = "traddy-governance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+traddy-domain = { path = "../domain" }
+traddy-tenancy = { path = "../tenancy" }
+traddy-audit = { path = "../audit" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+hex.workspace = true
+ed25519-dalek.workspace = true
+base64.workspace = true
+rand.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

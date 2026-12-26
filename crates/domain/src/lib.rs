@@ -24,6 +24,383 @@ pub enum DomainError {
     InvalidConfig(String),
     #[error("invalid candle/quote: {0}")]
     InvalidMarketEvent(String),
+    #[error("invalid identifier ({kind}): {reason}")]
+    InvalidIdentifier { kind: &'static str, reason: String },
+    #[error("invalid numeric boundary ({field}): {reason}")]
+    InvalidBoundaryValue { field: &'static str, reason: String },
+}
+
+/// Validated multi-tenant isolation identifier.
+/// Invariants: 2..=64 ASCII lowercase `[a-z0-9][a-z0-9_-]*`, never path traversal or whitespace.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct TenantId(String);
+
+impl TenantId {
+    pub fn new(raw: impl AsRef<str>) -> Result<Self, DomainError> {
+        let s = raw.as_ref().trim().to_ascii_lowercase();
+        if s.len() < 2 || s.len() > 64 {
+            return Err(DomainError::InvalidIdentifier {
+                kind: "TenantId",
+                reason: "length must be between 2 and 64 ASCII characters".into(),
+            });
+        }
+        let bytes = s.as_bytes();
+        if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
+            return Err(DomainError::InvalidIdentifier {
+                kind: "TenantId",
+                reason: "must start with lowercase ASCII letter or digit".into(),
+            });
+        }
+        if !bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
+        {
+            return Err(DomainError::InvalidIdentifier {
+                kind: "TenantId",
+                reason: "only [a-z0-9_-] characters are allowed".into(),
+            });
+        }
+        Ok(Self(s))
+    }
+
+    pub fn default_local() -> Self {
+        Self("default".to_string())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for TenantId {
+    fn default() -> Self {
+        Self::default_local()
+    }
+}
+
+impl std::fmt::Display for TenantId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for TenantId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        TenantId::new(s).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Validated trading account identifier (`[A-Za-z0-9._-]{1,64}`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct AccountId(String);
+
+impl AccountId {
+    pub fn new(raw: impl AsRef<str>) -> Result<Self, DomainError> {
+        let s = raw.as_ref().trim();
+        if s.is_empty() || s.len() > 64 || s.contains("..") {
+            return Err(DomainError::InvalidIdentifier {
+                kind: "AccountId",
+                reason: "must be 1..=64 chars without path traversal".into(),
+            });
+        }
+        if !s
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(DomainError::InvalidIdentifier {
+                kind: "AccountId",
+                reason: "only [A-Za-z0-9._-] allowed".into(),
+            });
+        }
+        Ok(Self(s.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for AccountId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for AccountId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        AccountId::new(s).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Validated canonical instrument symbol (`[A-Z0-9._-]{1,24}`), rejecting unresolved aliases.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct CanonicalSymbol(String);
+
+impl CanonicalSymbol {
+    pub fn new(raw: impl AsRef<str>) -> Result<Self, DomainError> {
+        let upper = raw.as_ref().trim().to_ascii_uppercase();
+        if matches!(
+            upper.as_str(),
+            "NASDAQ" | "NASDAQ_UNRESOLVED" | "GOLD" | "SILVER"
+        ) {
+            return Err(DomainError::UnresolvedInstrument(upper));
+        }
+        if upper.is_empty() || upper.len() > 24 {
+            return Err(DomainError::InvalidIdentifier {
+                kind: "CanonicalSymbol",
+                reason: "symbol length must be 1..=24".into(),
+            });
+        }
+        if !upper
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            return Err(DomainError::InvalidIdentifier {
+                kind: "CanonicalSymbol",
+                reason: "only [A-Z0-9._-] allowed".into(),
+            });
+        }
+        Ok(Self(upper))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for CanonicalSymbol {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for CanonicalSymbol {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        CanonicalSymbol::new(s).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Non-negative millisecond epoch timestamp preventing silent seconds-vs-milliseconds confusion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct TimestampMs(i64);
+
+impl TimestampMs {
+    pub fn new(ms: i64) -> Result<Self, DomainError> {
+        if ms < 0 {
+            return Err(DomainError::InvalidBoundaryValue {
+                field: "TimestampMs",
+                reason: "timestamp cannot be negative".into(),
+            });
+        }
+        Ok(Self(ms))
+    }
+
+    /// Strict wall-clock epoch millisecond constructor (>= 2001-09-09T01:46:40Z, catching Unix seconds passed as ms).
+    pub fn from_epoch_ms_strict(ms: i64) -> Result<Self, DomainError> {
+        if ms < 1_000_000_000_000 {
+            return Err(DomainError::InvalidBoundaryValue {
+                field: "TimestampMs",
+                reason: format!(
+                    "value {ms} appears to be in seconds or pre-2001; expected Unix epoch milliseconds"
+                ),
+            });
+        }
+        Ok(Self(ms))
+    }
+
+    /// Safely converts Unix epoch seconds (e.g., MT4/MT5 EA payload) to milliseconds with overflow checking.
+    pub fn from_epoch_seconds(secs: i64) -> Result<Self, DomainError> {
+        if secs < 0 {
+            return Err(DomainError::InvalidBoundaryValue {
+                field: "TimestampMs",
+                reason: "epoch seconds cannot be negative".into(),
+            });
+        }
+        secs.checked_mul(1000)
+            .map(Self)
+            .ok_or_else(|| DomainError::InvalidBoundaryValue {
+                field: "TimestampMs",
+                reason: "epoch seconds overflowed i64 milliseconds".into(),
+            })
+    }
+
+    pub fn as_i64(self) -> i64 {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for TimestampMs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = i64::deserialize(deserializer)?;
+        TimestampMs::new(raw).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Strictly positive decimal (`> 0`), eliminating zero/negative price/quantity states at the type boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct PositiveDecimal(Decimal);
+
+impl PositiveDecimal {
+    pub fn new(v: Decimal) -> Result<Self, DomainError> {
+        if v <= Decimal::ZERO {
+            return Err(DomainError::InvalidBoundaryValue {
+                field: "PositiveDecimal",
+                reason: format!("value {v} must be strictly greater than zero"),
+            });
+        }
+        Ok(Self(v))
+    }
+
+    pub fn get(self) -> Decimal {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for PositiveDecimal {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = de_decimal_flexible(deserializer)?;
+        PositiveDecimal::new(raw).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Enterprise deployment topology controlling auth, KMS, isolation, and network egress posture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DeploymentMode {
+    #[default]
+    DesktopLocal,
+    SaasPooled,
+    SaasSilo,
+    OnPremAirGapped,
+}
+
+impl DeploymentMode {
+    pub fn requires_enterprise_controls(self) -> bool {
+        !matches!(self, DeploymentMode::DesktopLocal)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeploymentMode::DesktopLocal => "desktop_local",
+            DeploymentMode::SaasPooled => "saas_pooled",
+            DeploymentMode::SaasSilo => "saas_silo",
+            DeploymentMode::OnPremAirGapped => "on_prem_air_gapped",
+        }
+    }
+}
+
+/// First-class funded-account / broker firm identity eliminating fragile string substring checks (`is_topstep()`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BrokerFirm {
+    TopstepX,
+    Ftmo,
+    MetaTrader,
+    #[default]
+    LocalPaper,
+    Custom(String),
+}
+
+impl BrokerFirm {
+    pub fn from_firm_name(name: &str) -> Self {
+        let lower = name.trim().to_ascii_lowercase();
+        if lower.contains("topstep") {
+            BrokerFirm::TopstepX
+        } else if lower.contains("ftmo") {
+            BrokerFirm::Ftmo
+        } else if lower.contains("metatrader") || lower == "mt4" || lower == "mt5" {
+            BrokerFirm::MetaTrader
+        } else if lower.is_empty() || lower.contains("paper") || lower.contains("local") {
+            BrokerFirm::LocalPaper
+        } else {
+            BrokerFirm::Custom(name.trim().to_string())
+        }
+    }
+
+    pub fn is_topstep_family(&self) -> bool {
+        matches!(self, BrokerFirm::TopstepX)
+    }
+}
+
+/// Canonical unified market regime vocabulary bridging all 5 previously divergent crate/UI vocabularies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum MarketRegime {
+    #[serde(alias = "TREND", alias = "TRENDING", alias = "EXPANSION", alias = "BULL_TREND", alias = "BEAR_TREND")]
+    TrendExpansion,
+    #[serde(alias = "RANGE", alias = "RANGING", alias = "COMPRESSION", alias = "CHOP", alias = "CONSOLIDATION")]
+    RangeCompression,
+    #[serde(alias = "NEWS", alias = "HIGH_VOL", alias = "VOLATILE", alias = "EVENT_SHOCK", alias = "HIGH_VOL_EVENT")]
+    HighVolNewsShock,
+    #[serde(alias = "SWEEP", alias = "STOP_HUNT", alias = "LIQUIDITY_GRAB")]
+    LiquiditySweep,
+    #[serde(alias = "SESSION_OPEN", alias = "NY_OPEN", alias = "LONDON_OPEN", alias = "OPEN_DRIVE")]
+    SessionOpenImpulse,
+    #[serde(alias = "MEAN_REV", alias = "PULLBACK", alias = "RETRACEMENT")]
+    MeanReversion,
+    #[default]
+    #[serde(alias = "ANY", alias = "UNCLASSIFIED", alias = "UNKNOWN")]
+    Unknown,
+}
+
+impl MarketRegime {
+    pub fn as_canonical_str(self) -> &'static str {
+        match self {
+            MarketRegime::TrendExpansion => "TREND_EXPANSION",
+            MarketRegime::RangeCompression => "RANGE_COMPRESSION",
+            MarketRegime::HighVolNewsShock => "HIGH_VOL_NEWS_SHOCK",
+            MarketRegime::LiquiditySweep => "LIQUIDITY_SWEEP",
+            MarketRegime::SessionOpenImpulse => "SESSION_OPEN_IMPULSE",
+            MarketRegime::MeanReversion => "MEAN_REVERSION",
+            MarketRegime::Unknown => "UNKNOWN",
+        }
+    }
+
+    pub fn parse_flexible(raw: &str) -> Self {
+        let up = raw.trim().to_ascii_uppercase().replace(['-', ' '], "_");
+        match up.as_str() {
+            "TREND_EXPANSION" | "TREND" | "TRENDING" | "EXPANSION" | "BULL_TREND" | "BEAR_TREND"
+            | "ICC_CONTINUATION" => MarketRegime::TrendExpansion,
+            "RANGE_COMPRESSION" | "RANGE" | "RANGING" | "COMPRESSION" | "CHOP" | "CONSOLIDATION" => {
+                MarketRegime::RangeCompression
+            }
+            "HIGH_VOL_NEWS_SHOCK" | "NEWS" | "HIGH_VOL" | "VOLATILE" | "EVENT_SHOCK"
+            | "HIGH_VOL_EVENT" | "NEWS_SHOCK" => MarketRegime::HighVolNewsShock,
+            "LIQUIDITY_SWEEP" | "SWEEP" | "STOP_HUNT" | "LIQUIDITY_GRAB" => {
+                MarketRegime::LiquiditySweep
+            }
+            "SESSION_OPEN_IMPULSE" | "SESSION_OPEN" | "NY_OPEN" | "LONDON_OPEN" | "OPEN_DRIVE" => {
+                MarketRegime::SessionOpenImpulse
+            }
+            "MEAN_REVERSION" | "MEAN_REV" | "PULLBACK" | "RETRACEMENT" => {
+                MarketRegime::MeanReversion
+            }
+            _ => MarketRegime::Unknown,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -85,6 +462,33 @@ impl Timeframe {
             Timeframe::H1 => "1H",
             Timeframe::H4 => "4H",
             Timeframe::D1 => "1D",
+        }
+    }
+
+    pub fn canonical_code(self) -> &'static str {
+        match self {
+            Timeframe::M1 => "M1",
+            Timeframe::M5 => "M5",
+            Timeframe::M15 => "M15",
+            Timeframe::M30 => "M30",
+            Timeframe::H1 => "H1",
+            Timeframe::H4 => "H4",
+            Timeframe::D1 => "D1",
+        }
+    }
+
+    /// Normalizes UI/backend/legacy timeframe tokens (`"M15"`, `"15m"`, `"15m/5m"`, `"1H"`, `"H1"`) to a canonical `Timeframe`.
+    pub fn parse_flexible(raw: &str) -> Option<Self> {
+        let primary = raw.trim().split('/').next()?.trim().to_ascii_uppercase();
+        match primary.as_str() {
+            "M1" | "1M" | "1MIN" => Some(Timeframe::M1),
+            "M5" | "5M" | "5MIN" => Some(Timeframe::M5),
+            "M15" | "15M" | "15MIN" => Some(Timeframe::M15),
+            "M30" | "30M" | "30MIN" => Some(Timeframe::M30),
+            "H1" | "1H" | "60M" => Some(Timeframe::H1),
+            "H4" | "4H" | "240M" => Some(Timeframe::H4),
+            "D1" | "1D" | "DAILY" => Some(Timeframe::D1),
+            _ => None,
         }
     }
 }
@@ -970,6 +1374,36 @@ impl Default for WaveConfig {
     }
 }
 
+fn default_kms_provider() -> String {
+    "local_envelope".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnterpriseConfig {
+    #[serde(default)]
+    pub deployment_mode: DeploymentMode,
+    #[serde(default)]
+    pub require_auth: bool,
+    #[serde(default = "default_kms_provider")]
+    pub kms_provider: String,
+    #[serde(default)]
+    pub statutory_audit_retention_days: u32,
+    #[serde(default)]
+    pub allow_external_egress: bool,
+}
+
+impl Default for EnterpriseConfig {
+    fn default() -> Self {
+        Self {
+            deployment_mode: DeploymentMode::DesktopLocal,
+            require_auth: false,
+            kms_provider: default_kms_provider(),
+            statutory_audit_retention_days: 0,
+            allow_external_egress: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlatformConfig {
     pub execution: ExecutionConfig,
@@ -989,6 +1423,8 @@ pub struct PlatformConfig {
     pub rendering: RenderingConfig,
     #[serde(default)]
     pub funded_accounts: FundedAccountsConfig,
+    #[serde(default)]
+    pub enterprise: EnterpriseConfig,
 }
 
 impl Default for PlatformConfig {
@@ -1010,7 +1446,28 @@ impl Default for PlatformConfig {
             wave: WaveConfig::default(),
             rendering: RenderingConfig::default(),
             funded_accounts: FundedAccountsConfig::default(),
+            enterprise: EnterpriseConfig::default(),
         }
+    }
+}
+
+/// Strictly verifies that a URL targets a loopback host (`localhost`, `127.0.0.0/8`, or `::1`),
+/// preventing prefix-bypass SSRF such as `http://127.0.0.1.evil.com` or `http://localhost@evil.com`.
+pub fn is_strict_loopback_http_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    match parsed.host() {
+        Some(url::Host::Domain(dom)) => dom.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(v4)) => v4.is_loopback(),
+        Some(url::Host::Ipv6(v6)) => v6.is_loopback(),
+        None => false,
     }
 }
 
@@ -1075,22 +1532,34 @@ impl PlatformConfig {
                 "cli.block_course_exfiltration cannot be disabled".into(),
             ));
         }
-        if self.memory.local_only {
-            let url = self.memory.upstream_url.trim().to_lowercase();
-            let is_loopback = url.starts_with("http://127.0.0.1")
-                || url.starts_with("http://localhost")
-                || url.starts_with("http://[::1]");
-            if !is_loopback {
-                return Err(DomainError::InvalidConfig(format!(
-                    "memory.upstream_url '{}' must be loopback when memory.local_only = true",
-                    self.memory.upstream_url
-                )));
-            }
+        if self.memory.local_only && !is_strict_loopback_http_url(&self.memory.upstream_url) {
+            return Err(DomainError::InvalidConfig(format!(
+                "memory.upstream_url '{}' must be a strict loopback http(s) URL when memory.local_only = true",
+                self.memory.upstream_url
+            )));
         }
         if self.memory.embedding_dim == 0 || self.memory.embedding_dim > 4096 {
             return Err(DomainError::InvalidConfig(format!(
                 "memory.embedding_dim ({}) out of valid range 1..=4096",
                 self.memory.embedding_dim
+            )));
+        }
+        if self.enterprise.deployment_mode == DeploymentMode::OnPremAirGapped
+            && (self.enterprise.allow_external_egress
+                || self.models.network_inference
+                || self.cli.external_provider_opt_in)
+        {
+            return Err(DomainError::InvalidConfig(
+                "on_prem_air_gapped mode forbids external egress, network_inference, and external_provider_opt_in".into(),
+            ));
+        }
+        if !matches!(
+            self.enterprise.kms_provider.as_str(),
+            "local_envelope" | "aws_kms" | "vault_transit" | "pkcs11_hsm"
+        ) {
+            return Err(DomainError::InvalidConfig(format!(
+                "unsupported enterprise.kms_provider '{}'",
+                self.enterprise.kms_provider
             )));
         }
         Ok(())
@@ -1144,6 +1613,99 @@ mod tests {
     }
 
     #[test]
+    fn ssrf_prefix_bypass_urls_are_hard_rejected() {
+        assert!(is_strict_loopback_http_url("http://127.0.0.1:8888"));
+        assert!(is_strict_loopback_http_url("http://localhost:8888/v1"));
+        assert!(is_strict_loopback_http_url("http://[::1]:8888"));
+        assert!(!is_strict_loopback_http_url("http://127.0.0.1.evil.com:8888"));
+        assert!(!is_strict_loopback_http_url("http://localhost.evil.com"));
+        assert!(!is_strict_loopback_http_url("http://127.0.0.1@evil.com:8888"));
+        assert!(!is_strict_loopback_http_url("file:///etc/passwd"));
+        assert!(!is_strict_loopback_http_url("http://169.254.169.254/latest/meta-data"));
+    }
+
+    #[test]
+    fn validated_boundary_newtypes_reject_illegal_states() {
+        assert!(TenantId::new("bank_alpha-01").is_ok());
+        assert!(TenantId::new("../etc").is_err());
+        assert!(TenantId::new("a").is_err());
+        assert!(TenantId::new("bad tenant").is_err());
+        assert!(CanonicalSymbol::new("NASDAQ_UNRESOLVED").is_err());
+        assert!(CanonicalSymbol::new("xauusd").unwrap().as_str() == "XAUUSD");
+        assert!(PositiveDecimal::new(Decimal::ZERO).is_err());
+        assert!(PositiveDecimal::new(dec!(-1)).is_err());
+        assert!(PositiveDecimal::new(dec!(0.01)).is_ok());
+        assert!(TimestampMs::from_epoch_ms_strict(1_700_000_000).is_err());
+        assert!(TimestampMs::from_epoch_ms_strict(1_700_000_000_000).is_ok());
+        assert_eq!(
+            TimestampMs::from_epoch_seconds(1_700_000_000).unwrap().as_i64(),
+            1_700_000_000_000
+        );
+        assert_eq!(Timeframe::parse_flexible("15m/5m"), Some(Timeframe::M15));
+        assert_eq!(Timeframe::parse_flexible("M15"), Some(Timeframe::M15));
+        assert_eq!(
+            MarketRegime::parse_flexible("HIGH_VOL_EVENT"),
+            MarketRegime::HighVolNewsShock
+        );
+        assert!(BrokerFirm::from_firm_name("TopstepX 50K").is_topstep_family());
+        assert!(!BrokerFirm::from_firm_name("FTMO 100K").is_topstep_family());
+    }
+
+    #[test]
+    fn config_schema_json_matches_rust_platform_config_enums_and_constants() {
+        let schema_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../config.schema.json");
+        let raw = std::fs::read_to_string(&schema_path).expect("config.schema.json must exist");
+        let schema: serde_json::Value =
+            serde_json::from_str(&raw).expect("config.schema.json must be valid JSON");
+
+        // Verify ExecutionMode enum values serialize identically to config.schema.json
+        let schema_modes: Vec<String> = schema["properties"]["execution"]["properties"]["mode"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        for mode in [
+            ExecutionMode::Paper,
+            ExecutionMode::ReadOnly,
+            ExecutionMode::SupervisedLiveProposal,
+        ] {
+            let serialized = serde_json::to_value(mode).unwrap();
+            assert!(
+                schema_modes.contains(&serialized.as_str().unwrap().to_string()),
+                "config.schema.json missing ExecutionMode variant {serialized}"
+            );
+        }
+
+        // Verify DeploymentMode enum parity
+        let schema_deploy: Vec<String> =
+            schema["properties"]["enterprise"]["properties"]["deployment_mode"]["enum"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
+        for dm in [
+            DeploymentMode::DesktopLocal,
+            DeploymentMode::SaasPooled,
+            DeploymentMode::SaasSilo,
+            DeploymentMode::OnPremAirGapped,
+        ] {
+            assert!(schema_deploy.contains(&dm.as_str().to_string()));
+        }
+
+        assert_eq!(
+            schema["properties"]["memory"]["properties"]["embedding_dim"]["minimum"],
+            serde_json::json!(1)
+        );
+        assert_eq!(
+            schema["properties"]["cli"]["properties"]["require_analysis_only"]["const"],
+            serde_json::json!(true)
+        );
+    }
+
+    #[test]
     fn real_config_example_toml_parses_safely_and_tampered_sections_fail_closed() {
         let example_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../config.example.toml");
@@ -1181,6 +1743,7 @@ provider = "local"
             ("require_analysis_only = true", "require_analysis_only = false"),
             ("block_course_exfiltration = true", "block_course_exfiltration = false"),
             ("upstream_url = \"http://127.0.0.1:8888\"", "upstream_url = \"https://evil.example.com\""),
+            ("upstream_url = \"http://127.0.0.1:8888\"", "upstream_url = \"http://127.0.0.1.evil.com:8888\""),
         ] {
             let tampered = raw.replace(needle, repl);
             assert!(
@@ -1199,6 +1762,17 @@ provider = "local"
             let rounded = xau.round_quantity_down(raw_dec);
             prop_assert!(rounded <= raw_dec);
             prop_assert!(rounded >= Decimal::ZERO);
+        }
+
+        #[test]
+        fn tenant_id_never_accepts_path_traversal_or_whitespace(prefix in "[a-z0-9]{1,8}", bad in prop_oneof![Just(".."), Just("/"), Just("\\"), Just(" "), Just("\n")]) {
+            let candidate = format!("{prefix}{bad}tenant");
+            prop_assert!(TenantId::new(&candidate).is_err());
+        }
+
+        #[test]
+        fn positive_decimal_rejects_all_non_positive(v in -1_000_000i64..=0i64) {
+            prop_assert!(PositiveDecimal::new(Decimal::new(v, 2)).is_err());
         }
     }
 }

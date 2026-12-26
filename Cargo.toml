@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/domain",
+    "crates/tenancy",
     "crates/market-data",
     "crates/indicators",
     "crates/strategy",
@@ -13,6 +14,7 @@ members = [
     "crates/observation",
     "crates/adapter",
     "crates/audit",
+    "crates/governance",
     "crates/supervisor",
     "crates/render-bench",
     "crates/desktop",
@@ -51,3 +53,14 @@ arrow-array = "53"
 arrow-schema = "53"
 arrow-ipc = "53"
 parquet = { version = "53", default-features = false, features = ["arrow", "snap"] }
+aes-gcm = "0.10"
+chacha20poly1305 = "0.10"
+argon2 = "0.5"
+hkdf = "0.12"
+hmac = "0.12"
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+zeroize = { version = "1.8", features = ["derive"] }
+subtle = "2.6"
+base64 = "0.22"
+dashmap = "6.1"
+url = "2.5"
