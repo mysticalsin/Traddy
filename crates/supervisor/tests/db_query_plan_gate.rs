@@ -273,6 +273,38 @@ fn gate5_sqlite_10k_rows_5_tenants_zero_scans_zero_temp_btrees_and_wal_pragmas()
         }
         conn.execute_batch("COMMIT; ANALYZE;").unwrap();
 
+        // Verify ONT-05 composite tenant keys allow identical account_id & idempotency_key across distinct tenants without collision
+        conn.execute(
+            "INSERT INTO paper_orders (tenant_id, order_id, idempotency_key, account_id, payload_json, updated_at_ms)
+             VALUES ('tenant_a', 'shared-ord-1', 'shared-idem-1', 'LOCAL-PAPER-01', '{}', 1700000999000)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO paper_orders (tenant_id, order_id, idempotency_key, account_id, payload_json, updated_at_ms)
+             VALUES ('tenant_b', 'shared-ord-1', 'shared-idem-1', 'LOCAL-PAPER-01', '{}', 1700000999000)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO paper_account_metrics_v2 (tenant_id, account_id, payload_json) VALUES ('tenant_a', 'LOCAL-PAPER-01', '{\"cash\":100}')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO paper_account_metrics_v2 (tenant_id, account_id, payload_json) VALUES ('tenant_b', 'LOCAL-PAPER-01', '{\"cash\":200}')",
+            [],
+        )
+        .unwrap();
+        let metrics_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM paper_account_metrics_v2 WHERE account_id = 'LOCAL-PAPER-01'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(metrics_count, 2, "composite PK(tenant_id, account_id) must keep sibling tenant metrics separate");
+
         assert_indexed_plan(
             &mut plan_rows,
             "PaperBroker",
@@ -285,10 +317,10 @@ fn gate5_sqlite_10k_rows_5_tenants_zero_scans_zero_temp_btrees_and_wal_pragmas()
         assert_indexed_plan(
             &mut plan_rows,
             "PaperBroker",
-            "orders_by_tenant_idempotency",
+            "orders_by_tenant_account_idempotency",
             conn,
             "SELECT order_id FROM paper_orders
-             WHERE tenant_id = 'tenant_a' AND idempotency_key = 'tenant_a:idem_0'",
+             WHERE tenant_id = 'tenant_a' AND account_id = 'acct_0' AND idempotency_key = 'tenant_a:idem_0'",
         );
         assert_indexed_plan(
             &mut plan_rows,
@@ -547,12 +579,24 @@ fn gate5_sqlite_10k_rows_5_tenants_zero_scans_zero_temp_btrees_and_wal_pragmas()
             conn,
             "SELECT COUNT(*) FROM auth_api_keys WHERE revoked_at_ms IS NULL",
         );
+        conn.execute(
+            "INSERT INTO auth_revoked_tokens (tenant_id, token_id, revoked_at_ms, expires_at_ms, reason)
+             VALUES ('tenant_a', 'shared_jti_1', 1700000999000, 1700086400000, 'tenant_a_only')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO auth_revoked_tokens (tenant_id, token_id, revoked_at_ms, expires_at_ms, reason)
+             VALUES ('tenant_b', 'shared_jti_1', 1700000999000, 1700086400000, 'tenant_b_only')",
+            [],
+        )
+        .unwrap();
         assert_indexed_plan(
             &mut plan_rows,
             "AuthService",
-            "check_revoked_token_pk",
+            "check_revoked_token_tenant_pk",
             conn,
-            "SELECT 1 FROM auth_revoked_tokens WHERE token_id = 'jti_42'",
+            "SELECT 1 FROM auth_revoked_tokens WHERE tenant_id = 'tenant_a' AND token_id = 'jti_42'",
         );
         assert_indexed_plan(
             &mut plan_rows,

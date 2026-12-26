@@ -5,6 +5,7 @@ import {
   buildSampleTvOhlcvCsv,
   computeFilteredJournalMetrics,
   contrastRatio,
+  defaultRiskOffsetsForSymbol,
   deriveUtcSession,
   formatPrice,
   formatUsdSigned,
@@ -440,6 +441,13 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(formatPrice(0.006543, "6J")).toBe("0.006543");
     expect(formatPrice(2652.5, "XAUUSD")).toBe("2652.50");
 
+    // ONT-14: symbol-aware SL/TP offsets prevent negative stops on FX/6J
+    expect(defaultRiskOffsetsForSymbol("EURUSD").stopNum).toBeLessThan(0.01);
+    expect(defaultRiskOffsetsForSymbol("EURUSD").stopOffset).toBe("0.00200");
+    expect(defaultRiskOffsetsForSymbol("USDJPY").stopOffset).toBe("0.450");
+    expect(defaultRiskOffsetsForSymbol("6J").stopOffset).toBe("0.000040");
+    expect(defaultRiskOffsetsForSymbol("XAUUSD").stopOffset).toBe("4.50");
+
     expect(deriveUtcSession(Date.UTC(2026, 0, 15, 3, 0))).toBe("ASIA");
     expect(deriveUtcSession(Date.UTC(2026, 0, 15, 9, 30))).toBe("LONDON");
     expect(deriveUtcSession(Date.UTC(2026, 0, 15, 15, 0))).toBe("NEW_YORK");
@@ -449,11 +457,21 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     const secondary = fs.readFileSync(path.resolve(__dirname, "../workspaces/WorkspacesSecondary.tsx"), "utf8");
     expect(primary).not.toContain("siblingMarkets[spec.symbol] || market");
     expect(primary).toContain("skeleton-block");
+    expect(primary).toContain("defaultRiskOffsetsForSymbol");
     expect(secondary).toContain("use_synthetic_demo_fixture: true");
+    expect(secondary).toContain("res.synthetic_fixture");
+    expect(secondary).toContain("TREND_EXPANSION");
+    expect(secondary).toContain("RANGE_COMPRESSION");
     expect(secondary).toContain("HIGH_VOL_NEWS_SHOCK");
+    expect(secondary).toContain("LIQUIDITY_SWEEP");
+    expect(secondary).toContain("SESSION_OPEN_IMPULSE");
+    expect(secondary).toContain("MEAN_REVERSION");
+    expect(secondary).not.toContain("TRENDING_CLEAN");
+    expect(secondary).not.toContain("CHOPPY_RANGE");
+    expect(secondary).not.toContain("LOW_LIQUIDITY_DEAD_ZONE");
   });
 
-  it("wires all Enterprise Governance v1 endpoints, Poka-Yoke Four-Eyes guard, and Emil Design Eng CSS tokens", () => {
+  it("wires all Enterprise Governance v1 endpoints, Poka-Yoke Four-Eyes guard, accurate JSON fields, and Emil Design Eng CSS tokens", () => {
     const apiSrc = fs.readFileSync(path.resolve(__dirname, "../api.ts"), "utf8");
     const entSrc = fs.readFileSync(
       path.resolve(__dirname, "../workspaces/EnterpriseGovernanceWorkspace.tsx"),
@@ -482,6 +500,10 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(appSrc).toContain('aria-label="13 Workspaces"');
     expect(entSrc).toContain("disabled={isSelfMaker}");
     expect(entSrc).toContain("Four-Eyes Separation of Duties");
+    expect(entSrc).toContain("res?.legal_hold?.hold_id");
+    expect(entSrc).toContain("res?.verified_entries");
+    expect(entSrc).toContain("res?.secret_once");
+    expect(entSrc).toContain("tenantMe?.kms_keys");
     expect(cssSrc).toContain("--ease-out:");
     expect(cssSrc).toContain("transform: scale(0.97)");
     expect(cssSrc).toContain("@media (hover: hover) and (pointer: fine)");

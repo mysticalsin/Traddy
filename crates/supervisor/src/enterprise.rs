@@ -92,6 +92,10 @@ impl FromRequestParts<Arc<EnterpriseRuntime>> for EnterpriseContext {
     }
 }
 
+/// Carries the revocation epoch captured at WebSocket ticket/bearer auth time (eliminates WS revocation TOCTOU window).
+#[derive(Clone, Copy, Debug)]
+pub struct WsAuthEpoch(pub u64);
+
 /// Lock-free atomic SRE counters exposed in Prometheus OpenMetrics text format at `GET /metrics`.
 #[derive(Default)]
 pub struct EnterpriseMetrics {
@@ -110,6 +114,8 @@ pub struct EnterpriseMetrics {
 
 pub struct EnterpriseRuntime {
     pub deployment_mode: DeploymentMode,
+    pub silo_tenant_id: Option<TenantId>,
+    pub allowed_origins: Vec<String>,
     pub workspace_root: String,
     pub base_data_dir: Option<String>,
     pub started_at: Instant,
@@ -145,6 +151,27 @@ fn derive_deterministic_or_env_signing_key(env_var: &str, domain_tag: &[u8]) -> 
     let mut seed = [0u8; 32];
     seed.copy_from_slice(&digest[..32]);
     SigningKey::from_bytes(&seed)
+}
+
+fn parse_env_silo_tenant_id() -> Result<Option<TenantId>, String> {
+    match std::env::var("TRADDY_TENANT_SILO_ID") {
+        Ok(raw) if !raw.trim().is_empty() => TenantId::new(raw.trim())
+            .map(Some)
+            .map_err(|e| format!("invalid TRADDY_TENANT_SILO_ID '{}': {e}", raw.trim())),
+        _ => Ok(None),
+    }
+}
+
+fn parse_env_allowed_origins() -> Vec<String> {
+    std::env::var("TRADDY_ALLOWED_ORIGINS")
+        .ok()
+        .map(|raw| {
+            raw.split(',')
+                .map(|o| o.trim().trim_end_matches('/').to_ascii_lowercase())
+                .filter(|o| !o.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl EnterpriseRuntime {
@@ -202,6 +229,8 @@ impl EnterpriseRuntime {
 
         Ok(Self {
             deployment_mode: DeploymentMode::DesktopLocal,
+            silo_tenant_id: None,
+            allowed_origins: parse_env_allowed_origins(),
             workspace_root,
             base_data_dir,
             started_at: Instant::now(),
@@ -257,6 +286,9 @@ impl EnterpriseRuntime {
             external_egress_enabled,
         )
         .map_err(|e| format!("FAIL-CLOSED ENTERPRISE BOOT GUARD: {e}"))?;
+
+        let silo_tenant_id = parse_env_silo_tenant_id()?;
+        let allowed_origins = parse_env_allowed_origins();
 
         let kek = match master_kek_material {
             Some(mat) => LocalEnvelopeKms::derive_master_kek_hkdf(mat).map_err(|e| e.to_string())?,
@@ -350,6 +382,8 @@ impl EnterpriseRuntime {
 
         Ok(Self {
             deployment_mode,
+            silo_tenant_id,
+            allowed_origins,
             workspace_root: workspace_root.to_string(),
             base_data_dir: base_data_dir.map(|s| s.to_string()),
             started_at: Instant::now(),
@@ -367,6 +401,34 @@ impl EnterpriseRuntime {
             tenants,
             metrics: Arc::new(EnterpriseMetrics::default()),
         })
+    }
+
+    pub fn with_silo_tenant(mut self, tenant_id: TenantId) -> Self {
+        self.silo_tenant_id = Some(tenant_id);
+        self
+    }
+
+    pub fn with_allowed_origins(mut self, origins: Vec<String>) -> Self {
+        self.allowed_origins = origins
+            .into_iter()
+            .map(|o| o.trim().trim_end_matches('/').to_ascii_lowercase())
+            .filter(|o| !o.is_empty())
+            .collect();
+        self
+    }
+
+    /// Evaluates WebSocket `Origin` header against `TRADDY_ALLOWED_ORIGINS` in enterprise modes
+    /// (falling back to strict loopback/Tauri origins when `TRADDY_ALLOWED_ORIGINS` is unset).
+    pub fn is_allowed_ws_origin(&self, origin: &str) -> bool {
+        let normalized = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+        if !self.allowed_origins.is_empty() {
+            if self.allowed_origins.iter().any(|allowed| allowed == &normalized) {
+                return true;
+            }
+            return self.deployment_mode == DeploymentMode::DesktopLocal
+                && is_allowed_loopback_origin(origin);
+        }
+        is_allowed_loopback_origin(origin)
     }
 
     /// Bootstraps `EnterpriseRuntime` from environment variables for `traddy-supervisor` main binary.
@@ -640,11 +702,13 @@ pub async fn enterprise_security_middleware(
     let is_api = path.starts_with("/api/");
     let is_metrics = path == "/metrics";
 
+    let is_enterprise_mode = runtime.deployment_mode != DeploymentMode::DesktopLocal;
+
     // 1. Unconditionally block Cross-Site WebSocket Hijacking (CSWSH) from untrusted Origins
     if is_ws {
         if let Some(origin) = req.headers().get(header::ORIGIN) {
             let origin_str = origin.to_str().unwrap_or("");
-            if !is_allowed_loopback_origin(origin_str) {
+            if !runtime.is_allowed_ws_origin(origin_str) {
                 runtime
                     .metrics
                     .http_403_total
@@ -662,15 +726,21 @@ pub async fn enterprise_security_middleware(
         }
     }
 
-    // 2. Static UI assets & unauthenticated health probes
-    if path == "/api/livez" || path == "/api/readyz" || path == "/api/health" || (!is_api && !is_ws && !is_metrics) {
+    // 2. Static UI assets & lock-free O(1) K8s health probes
+    // Note: `/api/health` is ONLY unauthenticated in `DesktopLocal`; enterprise modes require AuthN
+    // on `/api/health` (preventing unauthenticated lazy `default` tenant creation/leakage) while
+    // keeping lock-free O(1) `/api/livez` and `/api/readyz` unauthenticated for K8s probes.
+    if path == "/api/livez"
+        || path == "/api/readyz"
+        || (!is_enterprise_mode && path == "/api/health")
+        || (!is_api && !is_ws && !is_metrics)
+    {
         let mut res = next.run(req).await;
         attach_security_headers(&mut res, &traceparent, &request_id, is_api || is_metrics);
         return res;
     }
 
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let is_enterprise_mode = runtime.deployment_mode != DeploymentMode::DesktopLocal;
 
     // 3. Extract credentials (Enterprise mode STRICTLY forbids `?token=` in query strings!)
     let auth_header = req
@@ -712,12 +782,12 @@ pub async fn enterprise_security_middleware(
         return res;
     }
 
-    // 4. Authenticate -> derive verified `RequestContext`
-    let verified_ctx: RequestContext = if let Some(ticket) = ws_ticket {
+    // 4. Authenticate -> derive verified `RequestContext` + revocation epoch captured at auth time
+    let (verified_ctx, auth_revocation_epoch): (RequestContext, u64) = if let Some(ticket) = ws_ticket {
         match runtime.auth.consume_ws_ticket(&ticket, now_ms) {
-            Ok((mut ctx, _epoch)) => {
+            Ok((mut ctx, epoch)) => {
                 ctx.traceparent = traceparent.clone();
-                ctx
+                (ctx, epoch)
             }
             Err(e) => {
                 runtime
@@ -738,6 +808,7 @@ pub async fn enterprise_security_middleware(
     } else {
         None
     }) {
+        let pre_auth_epoch = runtime.auth.current_revocation_epoch();
         // First check legacy LoopbackAuthConfig tokens when in DesktopLocal mode
         if !is_enterprise_mode && runtime.legacy_auth.is_enforced() {
             if runtime
@@ -769,24 +840,30 @@ pub async fn enterprise_security_middleware(
                 .as_deref()
                 .is_some_and(|r| constant_time_eq(r.as_bytes(), token.as_bytes()));
             if is_adm {
-                RequestContext::verified(
-                    TenantId::default_local(),
-                    "loopback-admin",
-                    vec![Role::TenantAdmin],
-                    AuthMethod::ScopedApiKey,
-                    Some("loopback-admin-token"),
-                    now_ms,
-                    Some(traceparent.clone()),
+                (
+                    RequestContext::verified(
+                        TenantId::default_local(),
+                        "loopback-admin",
+                        vec![Role::TenantAdmin],
+                        AuthMethod::ScopedApiKey,
+                        Some(traceparent.as_str()),
+                        now_ms,
+                        Some("loopback-admin-token".to_string()),
+                    ),
+                    pre_auth_epoch,
                 )
             } else if is_ro {
-                RequestContext::verified(
-                    TenantId::default_local(),
-                    "loopback-readonly",
-                    vec![Role::Viewer],
-                    AuthMethod::ScopedApiKey,
-                    Some("loopback-readonly-token"),
-                    now_ms,
-                    Some(traceparent.clone()),
+                (
+                    RequestContext::verified(
+                        TenantId::default_local(),
+                        "loopback-readonly",
+                        vec![Role::Viewer],
+                        AuthMethod::ScopedApiKey,
+                        Some(traceparent.as_str()),
+                        now_ms,
+                        Some("loopback-readonly-token".to_string()),
+                    ),
+                    pre_auth_epoch,
                 )
             } else {
                 // Fall through to Enterprise AuthService (JWT / DB-backed API keys)
@@ -794,7 +871,7 @@ pub async fn enterprise_security_middleware(
                     .auth
                     .authenticate_bearer(&token, now_ms, Some(&traceparent))
                 {
-                    Ok(ctx) => ctx,
+                    Ok(ctx) => (ctx, pre_auth_epoch),
                     Err(e) => {
                         runtime
                             .metrics
@@ -816,7 +893,7 @@ pub async fn enterprise_security_middleware(
                 .auth
                 .authenticate_bearer(&token, now_ms, Some(&traceparent))
             {
-                Ok(ctx) => ctx,
+                Ok(ctx) => (ctx, pre_auth_epoch),
                 Err(e) => {
                     runtime
                         .metrics
@@ -834,7 +911,10 @@ pub async fn enterprise_security_middleware(
         }
     } else if !is_enterprise_mode && !runtime.legacy_auth.is_enforced() && !runtime.auth.is_configured() {
         // Frictionless single-user local desktop loopback ONLY
-        RequestContext::desktop_local(now_ms, Some(&traceparent))
+        (
+            RequestContext::desktop_local(now_ms, Some(&traceparent)),
+            runtime.auth.current_revocation_epoch(),
+        )
     } else {
         // FAIL CLOSED
         runtime
@@ -850,7 +930,29 @@ pub async fn enterprise_security_middleware(
         return res;
     };
 
-    // 5. Reject spoofed `x-tenant-id` header mismatch (ABAC defense-in-depth)
+    // 5a. Enforce strict single-tenant pinning in `SaasSilo` deployments when `TRADDY_TENANT_SILO_ID` is configured
+    if runtime.deployment_mode == DeploymentMode::SaasSilo {
+        if let Some(ref silo_tid) = runtime.silo_tenant_id {
+            if verified_ctx.tenant_id != *silo_tid {
+                runtime
+                    .metrics
+                    .http_403_total
+                    .fetch_add(1, Ordering::Relaxed);
+                let mut res = (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error_code": "SILO_TENANT_MISMATCH",
+                        "error": format!("tenant '{}' is not permitted on dedicated SaaS Silo '{}'", verified_ctx.tenant_id, silo_tid)
+                    })),
+                )
+                    .into_response();
+                attach_security_headers(&mut res, &traceparent, &request_id, true);
+                return res;
+            }
+        }
+    }
+
+    // 5b. Reject spoofed `x-tenant-id` header mismatch (ABAC defense-in-depth)
     if let Some(hdr_tid) = req.headers().get("x-tenant-id").and_then(|v| v.to_str().ok()) {
         let trimmed = hdr_tid.trim();
         if !trimmed.is_empty()
@@ -951,6 +1053,7 @@ pub async fn enterprise_security_middleware(
 
     req.extensions_mut()
         .insert(TenantRuntimeHandle(tenant_engine));
+    req.extensions_mut().insert(WsAuthEpoch(auth_revocation_epoch));
     req.extensions_mut().insert(verified_ctx);
 
     let mut res = next.run(req).await;
@@ -1279,7 +1382,7 @@ pub async fn post_auth_ws_ticket(
     EnterpriseContext(ctx): EnterpriseContext,
 ) -> impl IntoResponse {
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let grant = rt.auth.issue_ws_ticket(&ctx, now_ms, 30_000);
+    let grant = rt.auth.issue_ws_ticket(&ctx, now_ms, 15_000);
     (StatusCode::OK, Json(grant))
 }
 
@@ -1451,10 +1554,14 @@ pub async fn post_governance_proposal_reject(
             }
             (StatusCode::OK, Json(serde_json::json!({ "proposal": prop })))
         }
-        Err(e) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({ "error": e.to_string() })),
-        ),
+        Err(e) => {
+            let status = match e {
+                traddy_governance::GovernanceError::CrossTenantForbidden { .. }
+                | traddy_governance::GovernanceError::PermissionDenied { .. } => StatusCode::FORBIDDEN,
+                _ => StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            (status, Json(serde_json::json!({ "error": e.to_string() })))
+        }
     }
 }
 
@@ -1643,43 +1750,98 @@ pub async fn post_legal_hold_release(
     Path(hold_id): Path<String>,
     Json(req): Json<ReleaseLegalHoldReq>,
 ) -> impl IntoResponse {
-    // Verify that `proposal_id` is genuinely an APPROVED or EXECUTED LegalHoldRelease proposal for this tenant!
-    let proposals = rt
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    // Direct O(log n) tenant-scoped lookup of the Four-Eyes LegalHoldRelease proposal
+    let prop = match rt
         .maker_checker
-        .list_for_tenant(&ctx.tenant_id, None, 250)
-        .unwrap_or_default();
-    let valid_prop = proposals.iter().any(|p| {
-        p.proposal_id == req.proposal_id
-            && p.action_kind == ProposalActionKind::LegalHoldRelease
-            && p.target_resource == hold_id
-            && matches!(p.status, ProposalStatus::Approved | ProposalStatus::Executed)
-    });
-    if !valid_prop {
+        .get_proposal_for_tenant(&ctx.tenant_id, req.proposal_id.trim())
+    {
+        Ok(Some(p))
+            if p.action_kind == ProposalActionKind::LegalHoldRelease
+                && p.target_resource == hold_id =>
+        {
+            p
+        }
+        _ => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error_code": "FOUR_EYES_PROPOSAL_REQUIRED",
+                    "error": "Releasing a Legal Hold requires a tenant-scoped APPROVED Four-Eyes LegalHoldRelease proposal bound to this hold_id"
+                })),
+            );
+        }
+    };
+
+    // Atomically consume an APPROVED proposal (enforcing expires_at_ms, SoD checker != maker, RBAC, and single-use).
+    // Reject PendingApproval, Rejected, Expired, or already-consumed Executed proposals to prevent replay.
+    if prop.status != ProposalStatus::Approved {
         return (
-            StatusCode::FORBIDDEN,
+            StatusCode::CONFLICT,
             Json(serde_json::json!({
-                "error_code": "FOUR_EYES_PROPOSAL_REQUIRED",
-                "error": "Releasing a Legal Hold requires an APPROVED/EXECUTED Four-Eyes LegalHoldRelease proposal bound to this hold_id"
+                "error_code": "FOUR_EYES_PROPOSAL_INVALID_STATE",
+                "error": format!("Proposal '{}' is in '{}' state; an unconsumed APPROVED proposal is required", prop.proposal_id, prop.status.as_str())
             })),
         );
     }
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    if let Err(e) = rt.maker_checker.execute_approved_proposal(
+        &ctx,
+        &prop.proposal_id,
+        prop.resource_version,
+        &prop.payload_sha256,
+        now_ms,
+    ) {
+        let status = match e {
+            traddy_governance::GovernanceError::CrossTenantForbidden { .. }
+            | traddy_governance::GovernanceError::PermissionDenied { .. }
+            | traddy_governance::GovernanceError::SelfApprovalForbidden { .. } => StatusCode::FORBIDDEN,
+            _ => StatusCode::CONFLICT,
+        };
+        return (
+            status,
+            Json(serde_json::json!({
+                "error_code": "FOUR_EYES_PROPOSAL_REJECTED",
+                "error": e.to_string(),
+            })),
+        );
+    }
+    rt.metrics
+        .proposals_executed_total
+        .fetch_add(1, Ordering::Relaxed);
+
     let res = {
         let mut guard = lock_state(&st);
         guard
             .audit
-            .release_legal_hold(&ctx.tenant_id, &hold_id, &req.proposal_id, now_ms)
+            .release_legal_hold(&ctx.tenant_id, &hold_id, &prop.proposal_id, now_ms)
     };
     match res {
-        Ok(released) => (
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "status": "LEGAL_HOLD_RELEASED",
-                "released": released,
-                "hold_id": hold_id,
-                "proposal_id": req.proposal_id,
-            })),
-        ),
+        Ok(released) => {
+            let ev = {
+                let mut guard = lock_state(&st);
+                guard.audit.append_for_tenant(
+                    &ctx.tenant_id,
+                    now_ms,
+                    &ctx.principal_id,
+                    "LEGAL_HOLD_RELEASED",
+                    &format!("Released SEC 17a-4 Legal Hold '{hold_id}' via Four-Eyes proposal '{}'", prop.proposal_id),
+                    &serde_json::json!({ "hold_id": hold_id, "proposal_id": prop.proposal_id, "released": released }),
+                    &ctx.traceparent,
+                )
+            };
+            if let Ok(event) = ev {
+                let _ = rt.siem_outbox.enqueue(&event, 8);
+            }
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "LEGAL_HOLD_RELEASED",
+                    "released": released,
+                    "hold_id": hold_id,
+                    "proposal_id": prop.proposal_id,
+                })),
+            )
+        }
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": e.to_string() })),
@@ -1843,7 +2005,67 @@ pub async fn post_feature_flag(
         .feature_flags
         .lock()
         .unwrap_or_else(|p| p.into_inner());
-    match store.upsert_rule(rule) {
+
+    // Strict Multi-Tenant Isolation:
+    // - Only `Role::SuperAdmin` may create/modify global flag definitions (`global_enabled`, `canary_percent`, or foreign `tenant_overrides`).
+    // - `Role::TenantAdmin` may ONLY toggle `tenant_overrides[ctx.tenant_id]` on existing non-safety flags.
+    let res = if ctx.has_role(Role::SuperAdmin) {
+        store.upsert_rule(rule)
+    } else {
+        let foreign_override = rule
+            .tenant_overrides
+            .keys()
+            .find(|k| k.as_str() != ctx.tenant_id.as_str());
+        if let Some(target) = foreign_override {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error_code": "CROSS_TENANT_FLAG_MUTATION_FORBIDDEN",
+                    "error": format!("TenantAdmin '{}' cannot modify feature flag override for sibling tenant '{}'", ctx.tenant_id, target),
+                })),
+            );
+        }
+        let Some(existing) = store.get_rule(&rule.key).cloned() else {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error_code": "GLOBAL_FLAG_MUTATION_REQUIRES_SUPERADMIN",
+                    "error": format!("Creating global feature flag '{}' requires Role::SuperAdmin", rule.key),
+                })),
+            );
+        };
+        let requested_enabled = if let Some(&v) = rule.tenant_overrides.get(ctx.tenant_id.as_str()) {
+            v
+        } else if rule.tenant_overrides.is_empty() && rule.global_enabled != existing.global_enabled {
+            // In enterprise mode, reject mutating global_enabled/canary_percent without explicit tenant_override
+            if rt.deployment_mode != DeploymentMode::DesktopLocal {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error_code": "GLOBAL_FLAG_MUTATION_REQUIRES_SUPERADMIN",
+                        "error": "TenantAdmin cannot mutate global_enabled or canary_percent; supply tenant_overrides[own_tenant_id] instead",
+                    })),
+                );
+            }
+            rule.global_enabled
+        } else if rule.tenant_overrides.is_empty() && rule.canary_percent != existing.canary_percent {
+            if rt.deployment_mode != DeploymentMode::DesktopLocal {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error_code": "GLOBAL_FLAG_MUTATION_REQUIRES_SUPERADMIN",
+                        "error": "TenantAdmin cannot mutate canary_percent; supply tenant_overrides[own_tenant_id] instead",
+                    })),
+                );
+            }
+            rule.global_enabled
+        } else {
+            rule.global_enabled
+        };
+        store.set_tenant_override(&rule.key, &ctx.tenant_id, requested_enabled)
+    };
+
+    match res {
         Ok(()) => (
             StatusCode::OK,
             Json(serde_json::json!({

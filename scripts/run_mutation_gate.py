@@ -2,7 +2,7 @@
 """
 Targeted Tier-1 Mutation Testing Gate for Traddy Enterprise (ADR-E07 / Gate 8).
 
-Injects 16 surgical Tier-1 safety, tenant-isolation, compliance, crypto, and
+Injects 18 surgical Tier-1 safety, tenant-isolation, compliance, crypto, and
 risk mutations one at a time, compiles & runs each crate's test suite, restores
 the byte-for-byte original file in `finally:`, and enforces:
   - >= 90% overall mutation kill rate
@@ -55,8 +55,8 @@ MUTANTS = [
         "crate": "traddy-tenancy",
         "file": "crates/tenancy/src/auth.rs",
         "description": "Disable live JWT credential revocation check",
-        "find": "        if self.is_token_revoked(&claims.jti) {",
-        "replace": "        if false && self.is_token_revoked(&claims.jti) {",
+        "find": "        if self.is_token_revoked(&tenant_id, &claims.jti) {",
+        "replace": "        if false && self.is_token_revoked(&tenant_id, &claims.jti) {",
     },
     {
         "id": "M05_KMS_GDPR_CRYPTO_SHRED",

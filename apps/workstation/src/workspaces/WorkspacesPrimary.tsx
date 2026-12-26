@@ -10,6 +10,7 @@ import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
 import type { ChartProfile, StrategyIr } from "../types";
 import {
   buildSampleTvOhlcvCsv,
+  defaultRiskOffsetsForSymbol,
   formatPrice,
   formatUsdSigned,
   validateOhlcvCsvPreview,
@@ -309,23 +310,27 @@ export const TerminalWorkspace: React.FC<{
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT" | "STOP">("MARKET");
   const [limitPrice, setLimitPrice] = useState("");
+  const initialOffsets = defaultRiskOffsetsForSymbol(symbol, market?.instrument?.tick_size);
   const [riskPct, setRiskPct] = useState("0.5");
-  const [stopOffset, setStopOffset] = useState("4.50");
-  const [tpOffset, setTpOffset] = useState("13.50");
+  const [stopOffset, setStopOffset] = useState(initialOffsets.stopOffset);
+  const [tpOffset, setTpOffset] = useState(initialOffsets.tpOffset);
   const [orderStatus, setOrderStatus] = useState<string>("");
   const [editingPosId, setEditingPosId] = useState<string | null>(null);
   const [editSlVal, setEditSlVal] = useState("");
   const [editTpVal, setEditTpVal] = useState("");
 
-  // Keep primary 2 panes synced when global active symbol switches
+  // Keep primary 2 panes and SL/TP offsets synced when global active symbol switches (ONT-14)
   useEffect(() => {
+    const nextOff = defaultRiskOffsetsForSymbol(symbol, market?.instrument?.tick_size);
+    setStopOffset(nextOff.stopOffset);
+    setTpOffset(nextOff.tpOffset);
     setPaneSpecs((prev) => [
       { symbol, tf: prev[0]?.tf ?? "M15" },
       { symbol, tf: prev[1]?.tf ?? "M5" },
       prev[2] ?? { symbol: "MNQ", tf: "M15" },
       prev[3] ?? { symbol: "USDJPY", tf: "M5" },
     ]);
-  }, [symbol]);
+  }, [symbol, market?.instrument?.tick_size]);
 
   useEffect(() => {
     localStorage.setItem("traddy_terminal_layout", layoutMode);
@@ -411,10 +416,11 @@ export const TerminalWorkspace: React.FC<{
     setOrderStatus("Evaluating RiskGate...");
     try {
       const tickSize = market.instrument?.tick_size;
+      const defaults = defaultRiskOffsetsForSymbol(symbol, tickSize);
       const refPx =
         orderType !== "MARKET" && parseFloat(limitPrice) > 0 ? parseFloat(limitPrice) : lastClose;
-      const offS = parseFloat(stopOffset) || 4.5;
-      const offT = parseFloat(tpOffset) || 13.5;
+      const offS = parseFloat(stopOffset) || defaults.stopNum;
+      const offT = parseFloat(tpOffset) || defaults.tpNum;
       const sl = formatPrice(side === "BUY" ? refPx - offS : refPx + offS, symbol, tickSize);
       const tp = formatPrice(side === "BUY" ? refPx + offT : refPx - offT, symbol, tickSize);
       const payload: Record<string, unknown> = {

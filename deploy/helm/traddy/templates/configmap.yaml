@@ -17,3 +17,6 @@ data:
   {{- if .Values.enterprise.tenantSiloId }}
   TRADDY_TENANT_SILO_ID: {{ .Values.enterprise.tenantSiloId | quote }}
   {{- end }}
+  {{- if .Values.enterprise.allowedOrigins }}
+  TRADDY_ALLOWED_ORIGINS: {{ .Values.enterprise.allowedOrigins | quote }}
+  {{- end }}

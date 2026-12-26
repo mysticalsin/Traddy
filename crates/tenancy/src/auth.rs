@@ -180,11 +180,12 @@ impl AuthService {
                 ON auth_api_keys(revoked_at_ms) WHERE revoked_at_ms IS NULL;
 
             CREATE TABLE IF NOT EXISTS auth_revoked_tokens (
-                token_id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL,
+                token_id TEXT NOT NULL,
                 revoked_at_ms INTEGER NOT NULL,
                 expires_at_ms INTEGER NOT NULL,
-                reason TEXT NOT NULL
+                reason TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, token_id)
             );
             CREATE INDEX IF NOT EXISTS idx_auth_revoked_tenant_time
                 ON auth_revoked_tokens(tenant_id, revoked_at_ms DESC);
@@ -192,6 +193,41 @@ impl AuthService {
                 ON auth_revoked_tokens(expires_at_ms);",
         )
         .map_err(|e| TenancyError::Storage(format!("auth schema init failed: {e}")))?;
+
+        // Safe idempotent migration for legacy DBs where auth_revoked_tokens had global `token_id TEXT PRIMARY KEY`
+        let revoked_ddl: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'auth_revoked_tokens'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+        if let Some(ddl) = revoked_ddl {
+            if !ddl.contains("PRIMARY KEY (tenant_id, token_id)") {
+                conn.execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE auth_revoked_tokens_v2 (
+                         tenant_id TEXT NOT NULL,
+                         token_id TEXT NOT NULL,
+                         revoked_at_ms INTEGER NOT NULL,
+                         expires_at_ms INTEGER NOT NULL,
+                         reason TEXT NOT NULL,
+                         PRIMARY KEY (tenant_id, token_id)
+                     );
+                     INSERT OR IGNORE INTO auth_revoked_tokens_v2 (tenant_id, token_id, revoked_at_ms, expires_at_ms, reason)
+                     SELECT tenant_id, token_id, revoked_at_ms, expires_at_ms, reason FROM auth_revoked_tokens;
+                     DROP TABLE auth_revoked_tokens;
+                     ALTER TABLE auth_revoked_tokens_v2 RENAME TO auth_revoked_tokens;
+                     CREATE INDEX IF NOT EXISTS idx_auth_revoked_tenant_time
+                         ON auth_revoked_tokens(tenant_id, revoked_at_ms DESC);
+                     CREATE INDEX IF NOT EXISTS idx_auth_revoked_exp
+                         ON auth_revoked_tokens(expires_at_ms);
+                     COMMIT;",
+                )
+                .map_err(|e| TenancyError::Storage(format!("auth_revoked_tokens v2 migration failed: {e}")))?;
+            }
+        }
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -409,11 +445,11 @@ impl AuthService {
             guard
                 .execute(
                     "INSERT OR REPLACE INTO auth_revoked_tokens
-                     (token_id, tenant_id, revoked_at_ms, expires_at_ms, reason)
+                     (tenant_id, token_id, revoked_at_ms, expires_at_ms, reason)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![
-                        token_or_key_id,
                         tenant_id.as_str(),
+                        token_or_key_id,
                         now_ms,
                         now_ms.saturating_add(retention_ttl_ms.max(60_000)),
                         reason
@@ -445,12 +481,12 @@ impl AuthService {
         Ok(new_epoch)
     }
 
-    pub fn is_token_revoked(&self, token_id: &str) -> bool {
+    pub fn is_token_revoked(&self, tenant_id: &TenantId, token_id: &str) -> bool {
         let guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
         let exists: Option<i64> = guard
             .query_row(
-                "SELECT 1 FROM auth_revoked_tokens WHERE token_id = ?1 LIMIT 1",
-                params![token_id],
+                "SELECT 1 FROM auth_revoked_tokens WHERE tenant_id = ?1 AND token_id = ?2 LIMIT 1",
+                params![tenant_id.as_str(), token_id],
                 |r| r.get(0),
             )
             .optional()
@@ -545,7 +581,7 @@ impl AuthService {
         }
         drop(guard);
 
-        if self.is_token_revoked(&key_id) {
+        if self.is_token_revoked(&tenant_id, &key_id) {
             return Err(TenancyError::TokenRevoked(key_id));
         }
 
@@ -640,11 +676,11 @@ impl AuthService {
                 "JWT missing required sub, jti, or roles".into(),
             ));
         }
-        if self.is_token_revoked(&claims.jti) {
-            return Err(TenancyError::TokenRevoked(claims.jti));
-        }
         let tenant_id = TenantId::new(&claims.tid)
             .map_err(|e| TenancyError::AuthFailed(format!("invalid tid claim: {e}")))?;
+        if self.is_token_revoked(&tenant_id, &claims.jti) {
+            return Err(TenancyError::TokenRevoked(claims.jti));
+        }
 
         Ok(RequestContext::verified(
             tenant_id,
@@ -703,7 +739,7 @@ impl AuthService {
             return Err(TenancyError::AuthFailed("WebSocket ticket expired".into()));
         }
         if let Some(ref tid) = stored.ctx.token_id {
-            if self.is_token_revoked(tid) {
+            if self.is_token_revoked(&stored.ctx.tenant_id, tid) {
                 return Err(TenancyError::TokenRevoked(tid.clone()));
             }
         }

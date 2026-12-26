@@ -1,5 +1,5 @@
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: {{ .Release.Name }}-traddy
   labels:
@@ -7,16 +7,14 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
     traddy.io/topology: {{ .Values.deploymentMode }}
 spec:
+  serviceName: {{ .Release.Name }}-traddy
   replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
       app.kubernetes.io/name: traddy-enterprise
       app.kubernetes.io/instance: {{ .Release.Name }}
-  strategy:
+  updateStrategy:
     type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
   template:
     metadata:
       labels:
@@ -76,9 +74,25 @@ spec:
             - name: tmp-vol
               mountPath: /tmp
       volumes:
+        {{- if not .Values.persistence.enabled }}
         - name: data-vol
           emptyDir: {}
+        {{- end }}
         - name: tmp-vol
           emptyDir:
             medium: Memory
             sizeLimit: 128Mi
+  {{- if .Values.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data-vol
+      spec:
+        accessModes:
+          {{- toYaml .Values.persistence.accessModes | nindent 10 }}
+        {{- if .Values.persistence.storageClassName }}
+        storageClassName: {{ .Values.persistence.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}
+  {{- end }}

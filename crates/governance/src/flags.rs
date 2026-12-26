@@ -89,6 +89,35 @@ impl FeatureFlagStore {
         Ok(())
     }
 
+    pub fn get_rule(&self, key: &str) -> Option<&FeatureFlagRule> {
+        let normalized = key.trim().to_ascii_lowercase();
+        self.rules.get(&normalized)
+    }
+
+    /// Scoped mutation for `Role::TenantAdmin`: updates ONLY `tenant_overrides[tenant_id]`
+    /// on an existing non-safety flag without touching `global_enabled`, `canary_percent`, or sibling tenants.
+    pub fn set_tenant_override(
+        &mut self,
+        key: &str,
+        tenant_id: &TenantId,
+        enabled: bool,
+    ) -> Result<(), GovernanceError> {
+        let normalized = key.trim().to_ascii_lowercase();
+        if normalized.is_empty() || is_forbidden_safety_flag(&normalized) {
+            return Err(GovernanceError::ForbiddenSafetyFlag(normalized));
+        }
+        let Some(existing) = self.rules.get_mut(&normalized) else {
+            return Err(GovernanceError::PermissionDenied {
+                principal: tenant_id.to_string(),
+                permission: format!("create global feature flag '{normalized}' (SuperAdmin required)"),
+            });
+        };
+        existing
+            .tenant_overrides
+            .insert(tenant_id.as_str().to_string(), enabled);
+        Ok(())
+    }
+
     pub fn evaluate(&self, key: &str, tenant_id: &TenantId) -> FeatureFlagEvaluation {
         let normalized = key.trim().to_ascii_lowercase();
         let bucket = deterministic_bucket(&normalized, tenant_id.as_str());

@@ -1,22 +1,29 @@
 # Overlay: Multi-Tenant SaaS Pooled Deployment
-# Shared stateless compute + PostgreSQL 16+ FORCE RLS tenant isolation + per-tenant Envelope KMS DEKs.
+# Per-tenant isolated SQLite WAL storage on durable StatefulSet PVC + per-tenant Envelope KMS DEKs.
+# Note: PostgreSQL 16+ FORCE RLS DDL migrations (deploy/postgres/0001..0003) are schema-verified and
+# ready for horizontal multi-replica compute once the Phase-2 Postgres runtime adapter is enabled.
 deploymentMode: saas_pooled
-replicaCount: 3
+replicaCount: 1
+
+persistence:
+  enabled: true
+  size: 50Gi
 
 enterprise:
   externalEgressEnabled: false
   authIssuer: "https://auth.traddy.cloud"
   authAudience: "traddy-saas-pooled"
+  allowedOrigins: "https://app.traddy.cloud"
 
 autoscaling:
-  enabled: true
-  minReplicas: 3
+  enabled: false
+  minReplicas: 1
   maxReplicas: 16
   targetCPUUtilizationPercentage: 65
 
 podDisruptionBudget:
-  enabled: true
-  minAvailable: 2
+  enabled: false
+  minAvailable: 1
 
 networkPolicy:
   enabled: true

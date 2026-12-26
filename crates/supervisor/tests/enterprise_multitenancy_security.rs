@@ -724,3 +724,285 @@ async fn enterprise_saas_pooled_isolation_auth_revocation_four_eyes_legal_hold_a
     server.abort();
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn section14_enterprise_security_regressions_revocation_flags_four_eyes_silo_and_audit() {
+    let tmp = std::env::temp_dir().join(format!(
+        "traddy_sec14_reg_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let data_dir = tmp.to_string_lossy().to_string();
+    let workspace_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+
+    let bind_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let runtime = Arc::new(
+        EnterpriseRuntime::for_enterprise(
+            DeploymentMode::SaasPooled,
+            bind_addr,
+            &workspace_root,
+            Some(&data_dir),
+            TEST_ISSUER,
+            TEST_AUDIENCE,
+            Some(TEST_HS256_SECRET.to_vec()),
+            None,
+            Some(TEST_MASTER_KEK),
+            None,
+            None,
+        )
+        .expect("boot SaasPooled EnterpriseRuntime")
+        .with_allowed_origins(vec!["https://app.tier1.bank".to_string()]),
+    );
+
+    let app = build_enterprise_router(Arc::clone(&runtime));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let alpha_admin = mint_jwt("bank_alpha", "alice@alpha.bank", vec![Role::TenantAdmin], "jti-s14-alpha");
+    let alpha_checker = mint_jwt(
+        "bank_alpha",
+        "bob@alpha.bank",
+        vec![Role::ComplianceAuditor, Role::RiskOfficer],
+        "jti-s14-bob",
+    );
+    let beta_admin = mint_jwt("bank_beta", "carol@beta.bank", vec![Role::TenantAdmin], "jti-s14-beta");
+
+    // 1. High-6: Unauthenticated GET /api/health MUST fail closed 401 and MUST NOT create tenants/default/
+    let (code, _, _) = send_http(addr, "GET", "/api/health", None, None, &[]).await;
+    assert_eq!(code, 401, "unauthenticated /api/health MUST return 401 in enterprise mode");
+    assert!(
+        !tmp.join("tenants").join("default").exists(),
+        "unauthenticated /api/health MUST NOT lazily provision tenants/default"
+    );
+
+    // 2. Critical-1: Tenant A attempting to revoke Tenant B's jti MUST NOT revoke Tenant B!
+    let (code, _, _) = send_http(
+        addr,
+        "POST",
+        "/api/v1/auth/revoke",
+        Some(r#"{"token_id":"jti-s14-beta","reason":"malicious_cross_tenant_dos"}"#),
+        Some(&alpha_admin),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 200);
+    let (beta_code, _, beta_me) =
+        send_http(addr, "GET", "/api/v1/tenants/me", None, Some(&beta_admin), &[]).await;
+    assert_eq!(
+        beta_code, 200,
+        "CRITICAL-1 REGRESSION: bank_alpha revoked bank_beta credential! {beta_me}"
+    );
+
+    // 3. Critical-2: TenantAdmin MUST NOT mutate global_enabled, create global flags, or override sibling tenant
+    let (code, _, body) = send_http(
+        addr,
+        "POST",
+        "/api/v1/flags",
+        Some(r#"{"key":"canary_gpu_renderer_v2","description":"hijack","global_enabled":true,"canary_percent":100,"tenant_overrides":{"bank_beta":true}}"#),
+        Some(&alpha_admin),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 403, "TenantAdmin overriding bank_beta flag MUST return 403: {body}");
+    assert!(body.contains("CROSS_TENANT_FLAG_MUTATION_FORBIDDEN"));
+
+    let (code, _, body) = send_http(
+        addr,
+        "POST",
+        "/api/v1/flags",
+        Some(r#"{"key":"brand_new_global_flag","description":"unauthorized","global_enabled":true,"canary_percent":100,"tenant_overrides":{}}"#),
+        Some(&alpha_admin),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 403, "TenantAdmin creating new global flag MUST return 403: {body}");
+
+    // Own-tenant override succeeds 200 and MUST NOT alter bank_beta's evaluation!
+    let (code, _, body) = send_http(
+        addr,
+        "POST",
+        "/api/v1/flags",
+        Some(r#"{"key":"canary_gpu_renderer_v2","description":"alpha opt-in","global_enabled":false,"canary_percent":10,"tenant_overrides":{"bank_alpha":true}}"#),
+        Some(&alpha_admin),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 200, "Own-tenant override should succeed: {body}");
+    let (_, _, beta_flags_str) =
+        send_http(addr, "GET", "/api/v1/flags", None, Some(&beta_admin), &[]).await;
+    let beta_flags: serde_json::Value = serde_json::from_str(&beta_flags_str).unwrap();
+    let beta_canary = beta_flags["flags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["key"] == "canary_gpu_renderer_v2")
+        .unwrap();
+    assert_ne!(beta_canary["reason"], "TENANT_OVERRIDE");
+
+    // 4. High-3: Four-Eyes enforcement on kill-switch disengage, policy mutation, champion promotion & legal hold release replay
+    // Engage kill-switch MUST stay instant fail-safe (200)
+    let (code, _, _) = send_http(
+        addr,
+        "POST",
+        "/api/kill-switch",
+        Some(r#"{"engaged":true,"reason":"emergency desk halt"}"#),
+        Some(&alpha_admin),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 200, "Engaging emergency kill-switch must remain instant 200");
+
+    // Disengage kill-switch WITHOUT Four-Eyes proposal MUST return 403!
+    let (code, _, body) = send_http(
+        addr,
+        "POST",
+        "/api/kill-switch",
+        Some(r#"{"engaged":false,"reason":"bypass attempt"}"#),
+        Some(&alpha_admin),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 403, "Disengaging kill-switch without proposal MUST fail 403: {body}");
+
+    // Create + approve KILL_SWITCH_DISENGAGE proposal -> disengage succeeds once, replay fails 409!
+    let (_, _, ks_prop_body) = send_http(
+        addr,
+        "POST",
+        "/api/v1/governance/proposals",
+        Some(r#"{"action_kind":"KILL_SWITCH_DISENGAGE","target_resource":"bank_alpha","resource_version":1,"payload":{"engaged":false}}"#),
+        Some(&alpha_admin),
+        &[],
+    )
+    .await;
+    let ks_prop: serde_json::Value = serde_json::from_str(&ks_prop_body).unwrap();
+    let ks_pid = ks_prop["proposal"]["proposal_id"].as_str().unwrap().to_string();
+    let ks_sha = ks_prop["proposal"]["payload_sha256"].as_str().unwrap().to_string();
+    // Low-13: Cross-tenant reject MUST return 403 (not 422)
+    let (rej_code, _, _) = send_http(
+        addr,
+        "POST",
+        &format!("/api/v1/governance/proposals/{ks_pid}/reject"),
+        Some(r#"{"reason":"cross-tenant sabotage"}"#),
+        Some(&beta_admin),
+        &[],
+    )
+    .await;
+    assert_eq!(rej_code, 403, "Cross-tenant proposal reject MUST return 403");
+
+    let (app_code, _, _) = send_http(
+        addr,
+        "POST",
+        &format!("/api/v1/governance/proposals/{ks_pid}/approve"),
+        Some(&serde_json::json!({"expected_payload_sha256": ks_sha}).to_string()),
+        Some(&alpha_checker),
+        &[],
+    )
+    .await;
+    assert_eq!(app_code, 200);
+
+    let ks_disengage = serde_json::json!({"engaged": false, "proposal_id": ks_pid}).to_string();
+    let (code, _, body) = send_http(addr, "POST", "/api/kill-switch", Some(&ks_disengage), Some(&alpha_checker), &[]).await;
+    assert_eq!(code, 200, "Approved Four-Eyes kill-switch disengage MUST succeed 200: {body}");
+    let (replay_code, _, _) = send_http(addr, "POST", "/api/kill-switch", Some(&ks_disengage), Some(&alpha_checker), &[]).await;
+    assert_eq!(replay_code, 409, "Replaying consumed KILL_SWITCH_DISENGAGE proposal MUST fail 409");
+
+    // Champion promotion & funded-account policy mutation without proposal MUST return 403!
+    let (code, _, _) = send_http(
+        addr,
+        "POST",
+        "/api/evolution/lifecycle",
+        Some(r#"{"action":"promote","trial_id":"T-001","operator_approved":true}"#),
+        Some(&alpha_checker),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 403, "Champion promotion without proposal MUST return 403");
+
+    let (_, _, fa_body) = send_http(addr, "GET", "/api/funded-accounts", None, Some(&alpha_admin), &[]).await;
+    let fa_json: serde_json::Value = serde_json::from_str(&fa_body).unwrap();
+    let real_policy_json = fa_json["policies"][0].to_string();
+    let (code, _, pol_body) = send_http(
+        addr,
+        "POST",
+        "/api/funded-accounts/policy",
+        Some(&real_policy_json),
+        Some(&alpha_admin),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 403, "Policy mutation without proposal MUST return 403: {pol_body}");
+    assert!(pol_body.contains("FOUR_EYES_PROPOSAL_REQUIRED"));
+
+    // 5. High-5: Audit events written by bank_alpha carry tenant_id=bank_alpha, principal=alice@alpha.bank, and valid W3C traceparent
+    let alpha_eng = runtime.engine_for_tenant(&TenantId::new("bank_alpha").unwrap()).unwrap();
+    {
+        let guard = alpha_eng.lock().unwrap();
+        let tenant_events = guard
+            .audit
+            .recent_for_tenant(&TenantId::new("bank_alpha").unwrap(), 50)
+            .unwrap();
+        let ks_ev = tenant_events
+            .iter()
+            .find(|e| e.category == "KILL_SWITCH" && e.actor == "alice@alpha.bank")
+            .expect("KILL_SWITCH event must be attributed to bank_alpha & alice@alpha.bank");
+        assert!(ks_ev.traceparent.starts_with("00-"), "W3C traceparent must be populated on KILL_SWITCH audit event");
+        let leaked_default = guard
+            .audit
+            .recent_for_tenant(&TenantId::default_local(), 50)
+            .unwrap();
+        assert!(
+            leaked_default.is_empty(),
+            "bank_alpha audit ledger MUST contain 0 events misattributed to tenant_id='default'"
+        );
+    }
+
+    // 6. Medium-8: Configurable TRADDY_ALLOWED_ORIGINS allows production HTTPS origin & blocks untrusted origin
+    let (code, _, ticket_body) = send_http(addr, "POST", "/api/v1/auth/ws-ticket", Some("{}"), Some(&alpha_admin), &[]).await;
+    assert_eq!(code, 200);
+    let ticket = serde_json::from_str::<serde_json::Value>(&ticket_body).unwrap()["ticket"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (evil_ws, _) = ws_handshake_stream(addr, &format!("/ws/stream?ticket={ticket}"), "https://evil.attacker.test", None).await;
+    assert_eq!(evil_ws, 403, "Untrusted Origin must be rejected 403 before consuming ticket");
+    let (ok_ws, _) = ws_handshake_stream(addr, &format!("/ws/stream?ticket={ticket}"), "https://app.tier1.bank", None).await;
+    assert_eq!(ok_ws, 101, "Configured enterprise TRADDY_ALLOWED_ORIGINS HTTPS origin must upgrade 101");
+
+    server.abort();
+
+    // 7. Medium-10: SaasSilo runtime pinned to TRADDY_TENANT_SILO_ID rejects sibling tenant 403 SILO_TENANT_MISMATCH
+    let silo_rt = Arc::new(
+        EnterpriseRuntime::for_enterprise(
+            DeploymentMode::SaasSilo,
+            bind_addr,
+            &workspace_root,
+            None,
+            TEST_ISSUER,
+            TEST_AUDIENCE,
+            Some(TEST_HS256_SECRET.to_vec()),
+            None,
+            Some(TEST_MASTER_KEK),
+            None,
+            None,
+        )
+        .expect("boot SaasSilo")
+        .with_silo_tenant(TenantId::new("bank_alpha").unwrap()),
+    );
+    let silo_app = build_enterprise_router(silo_rt);
+    let silo_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silo_addr = silo_listener.local_addr().unwrap();
+    let silo_server = tokio::spawn(async move { axum::serve(silo_listener, silo_app).await.unwrap() });
+
+    let (alpha_silo_code, _, _) = send_http(silo_addr, "GET", "/api/v1/tenants/me", None, Some(&alpha_admin), &[]).await;
+    assert_eq!(alpha_silo_code, 200, "Pinned silo tenant bank_alpha MUST succeed 200");
+    let (beta_silo_code, _, beta_silo_body) = send_http(silo_addr, "GET", "/api/v1/tenants/me", None, Some(&beta_admin), &[]).await;
+    assert_eq!(beta_silo_code, 403, "Foreign tenant bank_beta MUST be rejected 403 on bank_alpha silo: {beta_silo_body}");
+    assert!(beta_silo_body.contains("SILO_TENANT_MISMATCH"));
+
+    silo_server.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+}

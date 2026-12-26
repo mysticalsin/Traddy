@@ -57,10 +57,10 @@
       "has_temp_btree": false,
       "has_unindexed_scan": false,
       "plan_lines": [
-        "SEARCH paper_orders USING INDEX sqlite_autoindex_paper_orders_2 (idempotency_key=?)"
+        "SEARCH paper_orders USING INDEX sqlite_autoindex_paper_orders_2 (tenant_id=? AND account_id=? AND idempotency_key=?)"
       ],
-      "query_name": "orders_by_tenant_idempotency",
-      "sql": "SELECT order_id FROM paper_orders\n             WHERE tenant_id = 'tenant_a' AND idempotency_key = 'tenant_a:idem_0'",
+      "query_name": "orders_by_tenant_account_idempotency",
+      "sql": "SELECT order_id FROM paper_orders\n             WHERE tenant_id = 'tenant_a' AND account_id = 'acct_0' AND idempotency_key = 'tenant_a:idem_0'",
       "store": "PaperBroker"
     },
     {
@@ -257,10 +257,10 @@
       "has_temp_btree": false,
       "has_unindexed_scan": false,
       "plan_lines": [
-        "SEARCH auth_revoked_tokens USING COVERING INDEX sqlite_autoindex_auth_revoked_tokens_1 (token_id=?)"
+        "SEARCH auth_revoked_tokens USING COVERING INDEX sqlite_autoindex_auth_revoked_tokens_1 (tenant_id=? AND token_id=?)"
       ],
-      "query_name": "check_revoked_token_pk",
-      "sql": "SELECT 1 FROM auth_revoked_tokens WHERE token_id = 'jti_42'",
+      "query_name": "check_revoked_token_tenant_pk",
+      "sql": "SELECT 1 FROM auth_revoked_tokens WHERE tenant_id = 'tenant_a' AND token_id = 'jti_42'",
       "store": "AuthService"
     },
     {

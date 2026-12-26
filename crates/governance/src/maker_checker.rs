@@ -436,6 +436,7 @@ impl MakerCheckerStore {
                     target_tenant: prop.tenant_id.to_string(),
                 });
             }
+            authorize(ctx, Permission::ApproveFourEyesProposal, &prop.tenant_id)?;
             if prop.status != ProposalStatus::Approved {
                 return Err(GovernanceError::InvalidStateTransition {
                     proposal_id: proposal_id.to_string(),
@@ -507,6 +508,19 @@ impl MakerCheckerStore {
                 let _ = guard.execute_batch("ROLLBACK;");
                 Err(e)
             }
+        }
+    }
+
+    /// Direct tenant-scoped lookup by `proposal_id` (enforces cross-tenant fail-closed isolation).
+    pub fn get_proposal_for_tenant(
+        &self,
+        tenant_id: &TenantId,
+        proposal_id: &str,
+    ) -> Result<Option<GovernanceProposal>, GovernanceError> {
+        let guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        match Self::load_locked(&guard, proposal_id)? {
+            Some(prop) if prop.tenant_id == *tenant_id => Ok(Some(prop)),
+            _ => Ok(None),
         }
     }
 

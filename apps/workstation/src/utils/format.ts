@@ -48,6 +48,37 @@ export function formatPrice(
   return num.toFixed(dp);
 }
 
+/**
+ * Returns symbol-appropriate default SL/TP offsets (1:3 R:R) scaled to instrument price/tick regime.
+ * Prevents negative or mis-scaled SL/TP values when switching between Gold, FX (USDJPY/EURUSD/6J), Silver, and Index Futures.
+ */
+export function defaultRiskOffsetsForSymbol(
+  symbol?: string,
+  tickSize?: number | string,
+): { stopNum: number; tpNum: number; stopOffset: string; tpOffset: string } {
+  const sym = (symbol || "").trim().toUpperCase();
+  const dp = priceDecimalsForSymbol(sym, tickSize);
+  let stopNum = 4.5;
+  if (sym === "XAUUSD") stopNum = 4.5;
+  else if (sym === "XAGUSD") stopNum = 0.35;
+  else if (sym === "MNQ") stopNum = 25.0;
+  else if (sym === "US30") stopNum = 45.0;
+  else if (sym === "6J" || sym.startsWith("6J")) stopNum = 0.00004;
+  else if (sym.endsWith("JPY")) stopNum = 0.45;
+  else if (sym === "EURUSD" || sym === "GBPUSD" || sym === "AUDUSD" || sym === "NZDUSD" || sym === "USDCAD") stopNum = 0.002;
+  else {
+    const t = Number(tickSize);
+    if (Number.isFinite(t) && t > 0) stopNum = t * 40;
+  }
+  const tpNum = stopNum * 3;
+  return {
+    stopNum,
+    tpNum,
+    stopOffset: stopNum.toFixed(dp),
+    tpOffset: tpNum.toFixed(dp),
+  };
+}
+
 /** Deterministically derives canonical UTC session label from an epoch millisecond timestamp. */
 export function deriveUtcSession(timestampMs: number): "ASIA" | "LONDON" | "NEW_YORK" | "OFF_HOURS" {
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) return "OFF_HOURS";

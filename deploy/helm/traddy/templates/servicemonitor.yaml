@@ -16,4 +16,9 @@ spec:
       path: /metrics
       interval: {{ .Values.serviceMonitor.interval }}
       scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+      {{- if .Values.serviceMonitor.bearerTokenSecretName }}
+      bearerTokenSecret:
+        name: {{ .Values.serviceMonitor.bearerTokenSecretName }}
+        key: {{ .Values.serviceMonitor.bearerTokenSecretKey }}
+      {{- end }}
 {{- end }}

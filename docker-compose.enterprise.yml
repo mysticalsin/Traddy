@@ -1,6 +1,8 @@
 # Traddy Enterprise Local/On-Prem Evaluation Stack
-# Boots Traddy Supervisor (saas_pooled fail-closed), PostgreSQL 16 with FORCE RLS migrations,
-# and Prometheus scraping /metrics. Never commits real secrets — supply via env or .env.local.
+# Boots Traddy Supervisor (saas_pooled fail-closed, durable per-tenant SQLite WAL on persistent
+# volume `traddy_data`), PostgreSQL 16 initializing the audited FORCE RLS DDL schema blueprints
+# (deploy/postgres/0001..0003 for Phase-2 shared-Postgres compute), and Prometheus scraping /metrics
+# with a scoped ReadTelemetry Bearer token. Never commits real secrets — supply via env or .env.local.
 services:
   postgres:
     image: postgres:16-alpine
@@ -41,6 +43,7 @@ services:
       TRADDY_MASTER_KEK_MATERIAL: ${TRADDY_MASTER_KEK_MATERIAL:?set TRADDY_MASTER_KEK_MATERIAL (min 32 bytes)}
       TRADDY_OIDC_ISSUER: ${TRADDY_OIDC_ISSUER:-https://idp.traddy.internal}
       TRADDY_OIDC_AUDIENCE: ${TRADDY_OIDC_AUDIENCE:-traddy-enterprise-api}
+      TRADDY_ALLOWED_ORIGINS: ${TRADDY_ALLOWED_ORIGINS:-http://127.0.0.1:8787,http://localhost:8787}
     volumes:
       - traddy_data:/var/lib/traddy
     tmpfs:
@@ -60,6 +63,9 @@ services:
     configs:
       - source: prometheus_config
         target: /etc/prometheus/prometheus.yml
+    volumes:
+      # Mount a read-only file containing a scoped Viewer/ReadTelemetry Bearer JWT or trd_ API key
+      - ${TRADDY_METRICS_BEARER_TOKEN_FILE:?set TRADDY_METRICS_BEARER_TOKEN_FILE}:/run/secrets/traddy_metrics_bearer:ro
     depends_on:
       - traddy-supervisor
 
@@ -71,6 +77,9 @@ configs:
       scrape_configs:
         - job_name: traddy-supervisor
           metrics_path: /metrics
+          authorization:
+            type: Bearer
+            credentials_file: /run/secrets/traddy_metrics_bearer
           static_configs:
             - targets: ['traddy-supervisor:8787']
 

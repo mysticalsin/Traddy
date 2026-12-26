@@ -586,6 +586,7 @@ pub struct LegalHoldRecord {
 
 pub struct AuditLedger {
     conn: Connection,
+    default_tenant_id: TenantId,
     last_hash: String,
     next_seq: i64,
     total_events: usize,
@@ -603,6 +604,14 @@ impl AuditLedger {
     pub fn open_sqlite_wal(path: &str) -> Result<Self, AuditError> {
         let conn = Connection::open(path).map_err(|e| AuditError::Storage(e.to_string()))?;
         Self::init(conn)
+    }
+
+    pub fn set_default_tenant(&mut self, tenant_id: TenantId) {
+        self.default_tenant_id = tenant_id;
+    }
+
+    pub fn default_tenant(&self) -> &TenantId {
+        &self.default_tenant_id
     }
 
     pub fn attach_worm_sink(&mut self, sink: Arc<dyn WormAnchorSink>) {
@@ -747,6 +756,7 @@ impl AuditLedger {
 
         Ok(Self {
             conn,
+            default_tenant_id: TenantId::default_local(),
             last_hash,
             next_seq,
             total_events,
@@ -807,7 +817,7 @@ impl AuditLedger {
         hex::encode(h.finalize())
     }
 
-    /// Backward-compatible append defaulting to `tenant_id = "default"`.
+    /// Appends an audit event under this ledger's owning `default_tenant_id`.
     pub fn append(
         &mut self,
         timestamp_ms: i64,
@@ -816,8 +826,8 @@ impl AuditLedger {
         summary: &str,
         payload: &serde_json::Value,
     ) -> Result<AuditEvent, AuditError> {
-        let default_tenant = TenantId::default_local();
-        self.append_for_tenant(&default_tenant, timestamp_ms, actor, category, summary, payload, "")
+        let tenant = self.default_tenant_id.clone();
+        self.append_for_tenant(&tenant, timestamp_ms, actor, category, summary, payload, "")
     }
 
     /// Multi-tenant append with recursive JSON-safe DLP redaction and W3C `traceparent` correlation.

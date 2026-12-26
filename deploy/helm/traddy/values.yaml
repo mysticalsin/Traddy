@@ -1,4 +1,8 @@
-replicaCount: 2
+# Traddy v0.8.0 runtime persists tenant and control-plane state in durable per-tenant SQLite WAL
+# databases mounted on a ReadWriteOnce PVC via StatefulSet (zero data loss on pod restart and
+# zero SQLite split-brain). Keep replicaCount=1 until the Phase-2 shared PostgreSQL 16 runtime
+# adapter (using the verified DDL/FORCE RLS migrations in deploy/postgres/0001..0003) is enabled.
+replicaCount: 1
 
 image:
   repository: ghcr.io/mysticalsin/traddy-enterprise
@@ -32,12 +36,21 @@ service:
 
 deploymentMode: saas_pooled
 
+persistence:
+  enabled: true
+  storageClassName: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 20Gi
+
 enterprise:
   externalEgressEnabled: false
   logFormat: json
   rustLog: info
   authIssuer: "https://idp.traddy.internal"
   authAudience: "traddy-enterprise-api"
+  # Comma-separated HTTPS browser origins allowed to connect to /ws/stream
+  allowedOrigins: ""
   # Secrets MUST be injected via pre-existing Kubernetes Secret / ExternalSecrets / CSI Vault provider.
   existingSecretName: "traddy-enterprise-secrets"
   jwtSecretKey: "TRADDY_JWT_HS256_SECRET"
@@ -55,13 +68,15 @@ resources:
 terminationGracePeriodSeconds: 45
 
 autoscaling:
-  enabled: true
-  minReplicas: 2
+  # Keep disabled while running local per-tenant SQLite WAL storage; enable once Phase-2 PG16 adapter is active.
+  enabled: false
+  minReplicas: 1
   maxReplicas: 10
   targetCPUUtilizationPercentage: 70
 
 podDisruptionBudget:
-  enabled: true
+  # Enable (minAvailable >= 1) when running >= 2 replicas on shared PostgreSQL 16 storage.
+  enabled: false
   minAvailable: 1
 
 networkPolicy:
@@ -77,3 +92,6 @@ serviceMonitor:
   enabled: true
   interval: 15s
   scrapeTimeout: 5s
+  # Pre-existing K8s Secret containing a scoped Role::Viewer Bearer token for fail-closed /metrics scrapes
+  bearerTokenSecretName: "traddy-metrics-bearer-secret"
+  bearerTokenSecretKey: "token"

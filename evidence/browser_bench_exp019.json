@@ -1,6 +1,6 @@
 {
   "experiment_id": "EXP-019",
-  "timestamp_utc": "2026-12-25T19:04:49.418296+00:00",
+  "timestamp_utc": "2026-12-26T11:44:20.143574+00:00",
   "url": "http://127.0.0.1:8787",
   "viewports_verified": [
     "1440x900 (dark)",
@@ -8,98 +8,104 @@
   ],
   "browser_engine": "headless Google Chrome (Playwright sync_api)",
   "hardware_caveat": "Measured in headless Linux Chromium (software Skia compositor at 60 Hz Chromium rAF cadence). Validates real DOM/Canvas2D interactive frame time, zero console/page errors, zero layout overflow in both Dark 1440x900 and Light 1024x768, and interactive Wave 17 controls; 240 Hz display-to-glass requires Apple Silicon macOS with a 240 Hz ProMotion/external display.",
-  "cold_boot_to_kpis_ms": 836.52,
-  "workspaces_tested": 12,
+  "cold_boot_to_kpis_ms": 808.28,
+  "workspaces_tested": 13,
   "workspace_nav_ms": [
     {
       "key": "1",
       "workspace": "Command Center",
-      "render_ms": 47.76,
+      "render_ms": 48.19,
       "horizontal_overflow": false
     },
     {
       "key": "2",
       "workspace": "Trading Terminal",
-      "render_ms": 95.1,
+      "render_ms": 90.45,
       "horizontal_overflow": false
     },
     {
       "key": "3",
       "workspace": "Market Structure",
-      "render_ms": 53.87,
+      "render_ms": 70.26,
       "horizontal_overflow": false
     },
     {
       "key": "4",
       "workspace": "Macro & News",
-      "render_ms": 40.88,
+      "render_ms": 53.9,
       "horizontal_overflow": false
     },
     {
       "key": "5",
       "workspace": "Strategy IDE",
-      "render_ms": 42.72,
+      "render_ms": 43.36,
       "horizontal_overflow": false
     },
     {
       "key": "6",
       "workspace": "Backtest & Evolution",
-      "render_ms": 70.72,
+      "render_ms": 51.04,
       "horizontal_overflow": false
     },
     {
       "key": "7",
       "workspace": "Replay & Coach",
-      "render_ms": 62.21,
+      "render_ms": 61.49,
       "horizontal_overflow": false
     },
     {
       "key": "8",
       "workspace": "TradeZella Journal",
-      "render_ms": 91.48,
+      "render_ms": 68.38,
       "horizontal_overflow": false
     },
     {
       "key": "9",
       "workspace": "Funded Accounts",
-      "render_ms": 55.02,
+      "render_ms": 37.81,
       "horizontal_overflow": false
     },
     {
       "key": "0",
       "workspace": "Library & Provenance",
-      "render_ms": 29.86,
+      "render_ms": 45.43,
+      "horizontal_overflow": false
+    },
+    {
+      "key": "g",
+      "workspace": "Enterprise Governance & Ops",
+      "render_ms": 56.47,
       "horizontal_overflow": false
     },
     {
       "key": "-",
       "workspace": "Swarm & Adversarial",
-      "render_ms": 50.64,
+      "render_ms": 35.63,
       "horizontal_overflow": false
     },
     {
       "key": "=",
       "workspace": "Hindsight Memory",
-      "render_ms": 60.32,
+      "render_ms": 48.15,
       "horizontal_overflow": false
     }
   ],
-  "workspace_nav_p50_ms": 53.87,
-  "workspace_nav_p95_ms": 95.1,
+  "workspace_nav_p50_ms": 51.04,
+  "workspace_nav_p95_ms": 90.45,
   "horizontal_overflow_count": 0,
   "horizontal_overflow_details": [],
   "light_1024x768_theme_verified": true,
   "light_1024x768_overflow_count": 0,
   "light_1024x768_overflow_details": [],
-  "terminal_pan_zoom_raf_samples": 56,
+  "terminal_pan_zoom_raf_samples": 61,
   "terminal_pan_zoom_raf_p50_ms": 16.7,
-  "terminal_pan_zoom_raf_p95_ms": 16.8,
-  "terminal_pan_zoom_raf_p99_ms": 16.8,
-  "terminal_canvas_draw_hud": "Draw 0.8ms \u00b7 p50 0.8 \u00b7 p95 8.2ms",
+  "terminal_pan_zoom_raf_p95_ms": 16.7,
+  "terminal_pan_zoom_raf_p99_ms": 16.7,
+  "terminal_canvas_draw_hud": "Draw 0.8ms \u00b7 p50 1.0 \u00b7 p95 7.3ms",
   "replay_step_samples": 15,
-  "replay_step_input_to_present_p50_ms": 37.93,
-  "replay_step_input_to_present_p95_ms": 56.21,
-  "replay_step_mean_ms": 41.45,
+  "replay_step_input_to_present_p50_ms": 38.1,
+  "replay_step_input_to_present_p95_ms": 50.78,
+  "replay_step_mean_ms": 40.77,
   "blind_guided_practice_masked_verified": true,
   "blind_guided_practice_step_verified": true,
   "blind_guided_practice_grade_verified": true,
@@ -109,10 +115,11 @@
     "ide_pine_indicator": true,
     "backtest_parallel_sweep": true,
     "funded_what_if_sim": true,
-    "memory_kg_acl_filter": true
+    "memory_kg_acl_filter": true,
+    "enterprise_governance_console": true
   },
   "settings_modal_shortcut_verified": true,
-  "chromium_js_heap_used_mb": 9.48,
+  "chromium_js_heap_used_mb": 9.77,
   "page_errors": [],
   "console_errors": [],
   "passed": true

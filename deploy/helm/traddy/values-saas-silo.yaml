@@ -1,7 +1,13 @@
 # Overlay: Multi-Tenant SaaS Silo Deployment (Tier-1 Bank Dedicated Cell)
-# Dedicated Kubernetes namespace, dedicated PostgreSQL 16 cluster, and tenant-exclusive BYOK KMS key.
+# Dedicated Kubernetes namespace, pinned TRADDY_TENANT_SILO_ID enforcement, durable StatefulSet PVC,
+# and tenant-exclusive BYOK KMS key. PG16 FORCE RLS migrations (deploy/postgres/0001..0003) are ready
+# for multi-replica HA once the Phase-2 runtime Postgres adapter is enabled.
 deploymentMode: saas_silo
-replicaCount: 2
+replicaCount: 1
+
+persistence:
+  enabled: true
+  size: 50Gi
 
 enterprise:
   externalEgressEnabled: false
@@ -9,6 +15,7 @@ enterprise:
   existingSecretName: "traddy-silo-byok-secrets"
   authIssuer: "https://sso.bank.example.com"
   authAudience: "traddy-silo-bank"
+  allowedOrigins: "https://traddy.bank.example.com"
 
 resources:
   requests:

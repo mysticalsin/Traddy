@@ -365,32 +365,37 @@ impl PaperBroker {
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS paper_orders (
-                order_id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL DEFAULT 'default',
-                idempotency_key TEXT UNIQUE NOT NULL,
+                order_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
                 account_id TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
-                updated_at_ms INTEGER NOT NULL
+                updated_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (tenant_id, order_id),
+                UNIQUE (tenant_id, account_id, idempotency_key)
             );
             CREATE TABLE IF NOT EXISTS paper_positions (
-                position_id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL DEFAULT 'default',
+                position_id TEXT NOT NULL,
                 account_id TEXT NOT NULL,
                 symbol TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
-                updated_at_ms INTEGER NOT NULL
+                updated_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (tenant_id, position_id)
             );
             CREATE TABLE IF NOT EXISTS paper_account_metrics_v2 (
-                account_id TEXT PRIMARY KEY,
-                tenant_id TEXT NOT NULL DEFAULT 'default',
-                payload_json TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS paper_closed_trades (
-                trade_id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL DEFAULT 'default',
                 account_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, account_id)
+            );
+            CREATE TABLE IF NOT EXISTS paper_closed_trades (
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                trade_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
                 exit_time_ms INTEGER NOT NULL,
-                payload_json TEXT NOT NULL
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, trade_id)
             );",
         )
         .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
@@ -412,6 +417,76 @@ impl PaperBroker {
             "ALTER TABLE paper_closed_trades ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'",
             [],
         );
+
+        // Migrate legacy single-column PK/UNIQUE schemas to composite tenant keys (ONT-05)
+        let orders_ddl: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'paper_orders'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(ddl) = orders_ddl {
+            if !ddl.contains("PRIMARY KEY (tenant_id, order_id)") {
+                conn.execute_batch(
+                    "BEGIN IMMEDIATE;
+                     CREATE TABLE paper_orders_v2 (
+                         tenant_id TEXT NOT NULL DEFAULT 'default',
+                         order_id TEXT NOT NULL,
+                         idempotency_key TEXT NOT NULL,
+                         account_id TEXT NOT NULL,
+                         payload_json TEXT NOT NULL,
+                         updated_at_ms INTEGER NOT NULL,
+                         PRIMARY KEY (tenant_id, order_id),
+                         UNIQUE (tenant_id, account_id, idempotency_key)
+                     );
+                     INSERT OR IGNORE INTO paper_orders_v2 (tenant_id, order_id, idempotency_key, account_id, payload_json, updated_at_ms)
+                     SELECT tenant_id, order_id, idempotency_key, account_id, payload_json, updated_at_ms FROM paper_orders;
+                     DROP TABLE paper_orders;
+                     ALTER TABLE paper_orders_v2 RENAME TO paper_orders;
+
+                     CREATE TABLE paper_positions_v2 (
+                         tenant_id TEXT NOT NULL DEFAULT 'default',
+                         position_id TEXT NOT NULL,
+                         account_id TEXT NOT NULL,
+                         symbol TEXT NOT NULL,
+                         payload_json TEXT NOT NULL,
+                         updated_at_ms INTEGER NOT NULL,
+                         PRIMARY KEY (tenant_id, position_id)
+                     );
+                     INSERT OR IGNORE INTO paper_positions_v2 (tenant_id, position_id, account_id, symbol, payload_json, updated_at_ms)
+                     SELECT tenant_id, position_id, account_id, symbol, payload_json, updated_at_ms FROM paper_positions;
+                     DROP TABLE paper_positions;
+                     ALTER TABLE paper_positions_v2 RENAME TO paper_positions;
+
+                     CREATE TABLE paper_account_metrics_v3 (
+                         tenant_id TEXT NOT NULL DEFAULT 'default',
+                         account_id TEXT NOT NULL,
+                         payload_json TEXT NOT NULL,
+                         PRIMARY KEY (tenant_id, account_id)
+                     );
+                     INSERT OR IGNORE INTO paper_account_metrics_v3 (tenant_id, account_id, payload_json)
+                     SELECT tenant_id, account_id, payload_json FROM paper_account_metrics_v2;
+                     DROP TABLE paper_account_metrics_v2;
+                     ALTER TABLE paper_account_metrics_v3 RENAME TO paper_account_metrics_v2;
+
+                     CREATE TABLE paper_closed_trades_v2 (
+                         tenant_id TEXT NOT NULL DEFAULT 'default',
+                         trade_id TEXT NOT NULL,
+                         account_id TEXT NOT NULL,
+                         exit_time_ms INTEGER NOT NULL,
+                         payload_json TEXT NOT NULL,
+                         PRIMARY KEY (tenant_id, trade_id)
+                     );
+                     INSERT OR IGNORE INTO paper_closed_trades_v2 (tenant_id, trade_id, account_id, exit_time_ms, payload_json)
+                     SELECT tenant_id, trade_id, account_id, exit_time_ms, payload_json FROM paper_closed_trades;
+                     DROP TABLE paper_closed_trades;
+                     ALTER TABLE paper_closed_trades_v2 RENAME TO paper_closed_trades;
+                     COMMIT;",
+                )
+                .map_err(|e| PaperBrokerError::Storage(format!("paper-broker tenant PK migration failed: {e}")))?;
+            }
+        }
 
         // Composite enterprise indexes eliminating full table scans & TEMP B-TREE sorts
         conn.execute_batch(
@@ -566,14 +641,14 @@ impl PaperBroker {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "INSERT INTO paper_orders (order_id, tenant_id, idempotency_key, account_id, payload_json, updated_at_ms)
+                "INSERT INTO paper_orders (tenant_id, order_id, idempotency_key, account_id, payload_json, updated_at_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(order_id) DO UPDATE SET payload_json = excluded.payload_json, updated_at_ms = excluded.updated_at_ms",
+                 ON CONFLICT(tenant_id, order_id) DO UPDATE SET payload_json = excluded.payload_json, updated_at_ms = excluded.updated_at_ms",
             )
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         stmt.execute(params![
-            order.order_id,
             self.tenant_id.as_str(),
+            order.order_id,
             order.idempotency_key,
             order.account_id,
             json,
@@ -588,14 +663,14 @@ impl PaperBroker {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "INSERT INTO paper_positions (position_id, tenant_id, account_id, symbol, payload_json, updated_at_ms)
+                "INSERT INTO paper_positions (tenant_id, position_id, account_id, symbol, payload_json, updated_at_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(position_id) DO UPDATE SET payload_json = excluded.payload_json, updated_at_ms = excluded.updated_at_ms",
+                 ON CONFLICT(tenant_id, position_id) DO UPDATE SET payload_json = excluded.payload_json, updated_at_ms = excluded.updated_at_ms",
             )
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         stmt.execute(params![
-            pos.position_id,
             self.tenant_id.as_str(),
+            pos.position_id,
             pos.account_id,
             pos.symbol,
             json,
@@ -608,9 +683,9 @@ impl PaperBroker {
     fn delete_position(&self, position_id: &str) -> Result<(), PaperBrokerError> {
         let mut stmt = self
             .conn
-            .prepare_cached("DELETE FROM paper_positions WHERE position_id = ?1 AND tenant_id = ?2")
+            .prepare_cached("DELETE FROM paper_positions WHERE tenant_id = ?1 AND position_id = ?2")
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        stmt.execute(params![position_id, self.tenant_id.as_str()])
+        stmt.execute(params![self.tenant_id.as_str(), position_id])
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         Ok(())
     }
@@ -620,14 +695,14 @@ impl PaperBroker {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "INSERT INTO paper_closed_trades (trade_id, tenant_id, account_id, exit_time_ms, payload_json)
+                "INSERT INTO paper_closed_trades (tenant_id, trade_id, account_id, exit_time_ms, payload_json)
                  VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(trade_id) DO UPDATE SET payload_json = excluded.payload_json",
+                 ON CONFLICT(tenant_id, trade_id) DO UPDATE SET payload_json = excluded.payload_json",
             )
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         stmt.execute(params![
-            trade.trade_id,
             self.tenant_id.as_str(),
+            trade.trade_id,
             trade.account_id,
             trade.exit_time_ms,
             json
@@ -646,12 +721,12 @@ impl PaperBroker {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "INSERT INTO paper_account_metrics_v2 (account_id, tenant_id, payload_json)
+                "INSERT INTO paper_account_metrics_v2 (tenant_id, account_id, payload_json)
                  VALUES (?1, ?2, ?3)
-                 ON CONFLICT(account_id) DO UPDATE SET payload_json = excluded.payload_json",
+                 ON CONFLICT(tenant_id, account_id) DO UPDATE SET payload_json = excluded.payload_json",
             )
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
-        stmt.execute(params![account_id, self.tenant_id.as_str(), json])
+        stmt.execute(params![self.tenant_id.as_str(), account_id, json])
             .map_err(|e| PaperBrokerError::Storage(e.to_string()))?;
         Ok(())
     }

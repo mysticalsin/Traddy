@@ -506,7 +506,7 @@ export const App: React.FC = () => {
             aria-label="Open Settings"
             title="Settings (,)"
           >
-            <Settings size={13} /> <span>Settings</span>
+            <Settings size={13} /> <span className="topbar-settings-label">Settings</span>
           </button>
           <button
             className="btn small"

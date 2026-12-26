@@ -8,6 +8,7 @@ import { DEFAULT_LAYERS } from "./WorkspacesPrimary";
 import type { Candle, ChartProfile } from "../types";
 import {
   computeFilteredJournalMetrics,
+  defaultRiskOffsetsForSymbol,
   deriveUtcSession,
   formatPrice,
   formatUsdSigned,
@@ -189,6 +190,7 @@ export const ReplayWorkspace: React.FC<{
 
   const quickSimOrder = async (side: "BUY" | "SELL") => {
     const tickSize = market.instrument?.tick_size;
+    const defaults = defaultRiskOffsetsForSymbol(symbol, tickSize);
     const askPx = parseFloat(market.quote?.ask || "2650");
     const refPx = orderType !== "MARKET" && parseFloat(limitPrice) > 0 ? parseFloat(limitPrice) : askPx;
     try {
@@ -196,8 +198,8 @@ export const ReplayWorkspace: React.FC<{
         symbol,
         side,
         order_type: orderType,
-        stop_loss: formatPrice(side === "BUY" ? refPx - 4.5 : refPx + 4.5, symbol, tickSize),
-        take_profit: formatPrice(side === "BUY" ? refPx + 13.5 : refPx - 13.5, symbol, tickSize),
+        stop_loss: formatPrice(side === "BUY" ? refPx - defaults.stopNum : refPx + defaults.stopNum, symbol, tickSize),
+        take_profit: formatPrice(side === "BUY" ? refPx + defaults.tpNum : refPx - defaults.tpNum, symbol, tickSize),
         risk_pct: "0.5",
         mode: "paper",
       };
@@ -512,7 +514,7 @@ export const ReplayWorkspace: React.FC<{
                   style={{ width: 84 }}
                   value={limitPrice}
                   onChange={(e) => setLimitPrice(e.target.value)}
-                  placeholder={Number(market.quote?.ask || 0).toFixed(2)}
+                  placeholder={formatPrice(market.quote?.ask || 0, symbol, market.instrument?.tick_size)}
                 />
               )}
               <button className="btn small" onClick={() => quickSimOrder("BUY")}>Sim Buy</button>
@@ -2312,7 +2314,10 @@ export const SwarmWorkspace: React.FC<{
             use_synthetic_demo_fixture: true,
           };
       const res = await api.verifyObservation(payload);
-      const prov = res.is_synthetic ? "SYNTHETIC DEMO ARIA" : "LIVE ARIA";
+      const isSynthetic = Boolean(
+        res.synthetic_fixture ?? res.is_synthetic ?? res.provenance === "SYNTHETIC_DEMO_FIXTURE",
+      );
+      const prov = isSynthetic ? "SYNTHETIC DEMO ARIA" : "LIVE ARIA";
       setObsMsg(`${prov} Verified Read-Only: ${res.snapshot?.account_alias} · ${res.snapshot?.symbol} (${res.snapshot?.bid}/${res.snapshot?.ask})`);
       onRefreshObservation();
     } catch (e: any) {
@@ -2919,10 +2924,12 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
               onChange={(e) => setRegimeFilter(e.target.value)}
             >
               <option value="">All Regimes</option>
-              <option value="TRENDING_CLEAN">TRENDING_CLEAN</option>
-              <option value="CHOPPY_RANGE">CHOPPY_RANGE</option>
+              <option value="TREND_EXPANSION">TREND_EXPANSION</option>
+              <option value="RANGE_COMPRESSION">RANGE_COMPRESSION</option>
               <option value="HIGH_VOL_NEWS_SHOCK">HIGH_VOL_NEWS_SHOCK</option>
-              <option value="LOW_LIQUIDITY_DEAD_ZONE">LOW_LIQUIDITY_DEAD_ZONE</option>
+              <option value="LIQUIDITY_SWEEP">LIQUIDITY_SWEEP</option>
+              <option value="SESSION_OPEN_IMPULSE">SESSION_OPEN_IMPULSE</option>
+              <option value="MEAN_REVERSION">MEAN_REVERSION</option>
             </select>
             <button className="btn primary" onClick={runRecall}>Recall</button>
           </div>

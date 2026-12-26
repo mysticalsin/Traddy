@@ -47,7 +47,7 @@ use traddy_audit::{
 };
 use traddy_desktop::{desktop_capabilities, DesktopShellCapabilities};
 use traddy_domain::{
-    classify_session, is_us_dst_utc, CliConfig, ExecutionConfig, ExecutionMode,
+    classify_session, is_us_dst_utc, CliConfig, DeploymentMode, ExecutionConfig, ExecutionMode,
     FundedAccountsConfig, InstrumentRegistry, MemoryConfig, ModelRoutingMode, PlatformConfig,
     RenderingConfig, RiskLimitsConfig, SessionKind, Side, TenantId, Timeframe, WaveConfig,
 };
@@ -1255,6 +1255,7 @@ impl SupervisorEngine {
                 let ss = SupervisorStateStore::open_in_memory_for_tenant(tenant_id.clone())?;
                 (pb, al, hm, ss, "IN_MEMORY".to_string())
             };
+        audit.set_default_tenant(tenant_id.clone());
 
         let restored_kill_switch = state_store.load_kill_switch();
         let restored_actual_fills = state_store.load_actual_fills();
@@ -2728,12 +2729,66 @@ async fn get_supervisor_watchdog(TenantState(st): TenantState) -> impl IntoRespo
 struct KillSwitchReq {
     engaged: bool,
     reason: Option<String>,
+    proposal_id: Option<String>,
 }
 
 async fn post_kill_switch(
+    State(rt): State<Arc<EnterpriseRuntime>>,
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<KillSwitchReq>,
 ) -> impl IntoResponse {
+    let wall_now_ms = chrono::Utc::now().timestamp_millis();
+    // Emergency stop (`engaged: true`) MUST always remain instant fail-safe.
+    // Disengaging (`engaged: false`) in enterprise modes requires an APPROVED Four-Eyes KillSwitchDisengage proposal consumed atomically!
+    if !req.engaged && rt.deployment_mode != DeploymentMode::DesktopLocal {
+        let Some(pid) = req.proposal_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error_code": "FOUR_EYES_PROPOSAL_REQUIRED",
+                    "error": "Disengaging the kill switch in enterprise mode requires an APPROVED Four-Eyes KILL_SWITCH_DISENGAGE proposal_id"
+                })),
+            );
+        };
+        let prop = match rt.maker_checker.get_proposal_for_tenant(&ctx.tenant_id, pid) {
+            Ok(Some(p)) if p.action_kind == traddy_governance::ProposalActionKind::KillSwitchDisengage => p,
+            _ => {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error_code": "FOUR_EYES_PROPOSAL_REQUIRED",
+                        "error": format!("Proposal '{pid}' is missing or not a tenant-scoped KILL_SWITCH_DISENGAGE proposal")
+                    })),
+                );
+            }
+        };
+        if let Err(e) = rt.maker_checker.execute_approved_proposal(
+            &ctx,
+            &prop.proposal_id,
+            prop.resource_version,
+            &prop.payload_sha256,
+            wall_now_ms,
+        ) {
+            let status = match e {
+                traddy_governance::GovernanceError::CrossTenantForbidden { .. }
+                | traddy_governance::GovernanceError::PermissionDenied { .. }
+                | traddy_governance::GovernanceError::SelfApprovalForbidden { .. } => StatusCode::FORBIDDEN,
+                _ => StatusCode::CONFLICT,
+            };
+            return (
+                status,
+                Json(serde_json::json!({
+                    "error_code": "FOUR_EYES_PROPOSAL_REJECTED",
+                    "error": e.to_string(),
+                })),
+            );
+        }
+        rt.metrics
+            .proposals_executed_total
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     let mut guard = lock_state(&st);
     guard.set_kill_switch(req.engaged);
     let reason = req.reason.unwrap_or_else(|| "Operator toggled emergency kill switch".into());
@@ -2741,13 +2796,15 @@ async fn post_kill_switch(
         .twins
         .get(&guard.active_symbol)
         .map(|t| t.virtual_clock_ms)
-        .unwrap_or(0);
-    let _ = guard.audit.append(
+        .unwrap_or(wall_now_ms);
+    let _ = guard.audit.append_for_tenant(
+        &ctx.tenant_id,
         now_ms,
-        "operator",
+        &ctx.principal_id,
         "KILL_SWITCH",
         &format!("Kill switch set to {}: {}", req.engaged, reason),
-        &serde_json::json!({"engaged": req.engaged, "reason": reason}),
+        &serde_json::json!({"engaged": req.engaged, "reason": reason, "proposal_id": req.proposal_id}),
+        &ctx.traceparent,
     );
     let active_sym = guard.active_symbol.clone();
     guard.publish_bus_event(
@@ -2756,7 +2813,10 @@ async fn post_kill_switch(
         now_ms,
         &format!("Kill switch set to {}: {}", req.engaged, reason),
     );
-    Json(serde_json::json!({"kill_switch_engaged": guard.kill_switch_engaged}))
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({"kill_switch_engaged": guard.kill_switch_engaged})),
+    )
 }
 
 #[derive(Deserialize)]
@@ -2957,6 +3017,7 @@ struct ReplayControlReq {
 }
 
 async fn post_replay_control(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<ReplayControlReq>,
 ) -> impl IntoResponse {
@@ -3075,12 +3136,14 @@ async fn post_replay_control(
                     cost.conservative_stop_first,
                 ) {
                     for ev in evs {
-                        let _ = guard.audit.append(
+                        let _ = guard.audit.append_for_tenant(
+                            &ctx.tenant_id,
                             ev.timestamp_ms,
-                            "paper-broker",
+                            &ctx.principal_id,
                             &ev.event_type,
                             &ev.detail,
                             &serde_json::json!(&ev),
+                            &ctx.traceparent,
                         );
                         exec_events.push(ev);
                     }
@@ -3089,12 +3152,14 @@ async fn post_replay_control(
         }
     }
 
-    let _ = guard.audit.append(
+    let _ = guard.audit.append_for_tenant(
+        &ctx.tenant_id,
         clock,
-        "digital-twin",
+        &ctx.principal_id,
         "REPLAY_CONTROL",
         &format!("Digital Twin {} -> {} (cursor {}/{})", sym, req.action, cursor, total),
         &serde_json::json!({"symbol": sym, "action": req.action, "cursor": cursor, "execution_events": exec_events.len()}),
+        &ctx.traceparent,
     );
     guard.publish_bus_event(
         "REPLAY_CONTROL",
@@ -3134,6 +3199,7 @@ struct PaperOrderReq {
 }
 
 async fn post_paper_order(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<PaperOrderReq>,
 ) -> impl IntoResponse {
@@ -3248,12 +3314,14 @@ async fn post_paper_order(
                     now_ms,
                 )
                 .ok();
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "risk-gate",
+                &ctx.principal_id,
                 "RISK_VETO",
                 &format!("Order vetoed on {} ({})", inst.symbol, acc_id),
                 &serde_json::json!({"vetoes": vetoes, "rejected_order_id": rejected_ord.as_ref().map(|o| &o.order_id)}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -3277,12 +3345,14 @@ async fn post_paper_order(
                     expiry_secs,
                 );
                 guard.last_live_proposal = Some(ticket.clone());
-                let _ = guard.audit.append(
+                let _ = guard.audit.append_for_tenant(
+                    &ctx.tenant_id,
                     now_ms,
-                    "paper-broker",
+                    &ctx.principal_id,
                     "MANUAL_LIVE_PROPOSAL",
                     "Generated expiring manual-review live proposal ticket (NEVER auto-submitted)",
                     &serde_json::json!({"proposal_id": ticket.proposal_id, "symbol": ticket.symbol}),
+                    &ctx.traceparent,
                 );
                 return (
                     StatusCode::OK,
@@ -3329,12 +3399,14 @@ async fn post_paper_order(
                                 );
                             }
                         };
-                        let _ = guard.audit.append(
+                        let _ = guard.audit.append_for_tenant(
+                            &ctx.tenant_id,
                             now_ms + 5,
-                            "paper-broker",
+                            &ctx.principal_id,
                             "PAPER_FILL",
                             &format!("Paper order {} filled {} {} @ {} (comm ${})", filled.order_id, filled.filled_qty, filled.symbol, entry_px, comm),
                             &serde_json::json!({"order": filled, "position": position}),
+                            &ctx.traceparent,
                         );
                         (
                             StatusCode::OK,
@@ -3346,12 +3418,14 @@ async fn post_paper_order(
                             })),
                         )
                     } else {
-                        let _ = guard.audit.append(
+                        let _ = guard.audit.append_for_tenant(
+                            &ctx.tenant_id,
                             now_ms + 5,
-                            "paper-broker",
+                            &ctx.principal_id,
                             "PAPER_WORKING_ORDER",
                             &format!("Resting {:?} order {} working @ {} ({})", order_type, ord.order_id, entry_px, ord.symbol),
                             &serde_json::json!({"order": ord}),
+                            &ctx.traceparent,
                         );
                         (
                             StatusCode::OK,
@@ -3379,6 +3453,7 @@ struct CancelOrderReq {
 }
 
 async fn post_paper_order_cancel(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<CancelOrderReq>,
 ) -> impl IntoResponse {
@@ -3393,12 +3468,14 @@ async fn post_paper_order_cancel(
         .unwrap_or_else(|| "User canceled working paper order".into());
     match guard.paper_broker.cancel_order(&req.order_id, now_ms) {
         Ok(ord) => {
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "paper-broker",
+                &ctx.principal_id,
                 "PAPER_ORDER_CANCELED",
                 &format!("Canceled working paper order {}: {}", ord.order_id, reason),
                 &serde_json::json!({"order_id": ord.order_id, "reason": reason}),
+                &ctx.traceparent,
             );
             (StatusCode::OK, Json(serde_json::json!({"status": "CANCELED", "order": ord, "reason": reason})))
         }
@@ -3416,6 +3493,7 @@ struct ClosePositionReq {
 }
 
 async fn post_paper_position_close(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<ClosePositionReq>,
 ) -> impl IntoResponse {
@@ -3465,12 +3543,14 @@ async fn post_paper_position_close(
         now_ms,
     ) {
         Ok(ev) => {
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "paper-broker",
+                &ctx.principal_id,
                 "MANUAL_POSITION_CLOSE",
                 &format!("{} ({})", ev.detail, reason),
                 &serde_json::json!({"event": &ev, "reason": reason}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,
@@ -3496,6 +3576,7 @@ struct ActiveAccountReq {
 }
 
 async fn post_active_account(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<ActiveAccountReq>,
 ) -> impl IntoResponse {
@@ -3519,12 +3600,14 @@ async fn post_active_account(
     let acc = build_live_account_state(&guard, &target, now_ms);
     let health = evaluate_funded_account_health(&acc, &policy);
     let metrics = guard.paper_broker.account_metrics_for(&target);
-    let _ = guard.audit.append(
+    let _ = guard.audit.append_for_tenant(
+        &ctx.tenant_id,
         now_ms,
-        "operator",
+        &ctx.principal_id,
         "ACTIVE_ACCOUNT_SWITCHED",
         &format!("Active paper/monitoring account switched to {target} ({})", policy.account_alias),
         &serde_json::json!({"account_id": target, "capability": health.effective_capability}),
+        &ctx.traceparent,
     );
     (
         StatusCode::OK,
@@ -3546,6 +3629,7 @@ struct PartialClosePositionReq {
 }
 
 async fn post_paper_position_partial_close(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<PartialClosePositionReq>,
 ) -> impl IntoResponse {
@@ -3599,12 +3683,14 @@ async fn post_paper_position_partial_close(
         now_ms,
     ) {
         Ok((ev, rem_pos)) => {
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "paper-broker",
+                &ctx.principal_id,
                 "MANUAL_PARTIAL_CLOSE",
                 &format!("{} ({})", ev.detail, reason),
                 &serde_json::json!({"event": &ev, "remaining_position": &rem_pos, "reason": reason}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,
@@ -3634,6 +3720,7 @@ struct ModifyPositionReq {
 }
 
 async fn post_paper_position_modify(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<ModifyPositionReq>,
 ) -> impl IntoResponse {
@@ -3651,15 +3738,17 @@ async fn post_paper_position_modify(
         .modify_position_stops(&req.position_id, req.stop_loss, req.take_profit, now_ms)
     {
         Ok(pos) => {
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "paper-broker",
+                &ctx.principal_id,
                 "POSITION_MODIFIED",
                 &format!(
                     "Modified {} SL={} TP={} ({})",
                     pos.position_id, pos.stop_loss, pos.take_profit, reason
                 ),
                 &serde_json::json!({"position": &pos, "reason": reason}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,
@@ -4055,6 +4144,7 @@ struct ImportVintagesReq {
 }
 
 async fn post_news_import_vintages(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<ImportVintagesReq>,
 ) -> impl IntoResponse {
@@ -4073,12 +4163,14 @@ async fn post_news_import_vintages(
                 "skipped_count": report.skipped_count,
                 "total_vintages": report.total_vintages,
             });
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "news_engine",
+                &ctx.principal_id,
                 "NEWS_VINTAGES_IMPORTED",
                 "Imported point-in-time macro release vintages",
                 &audit_payload,
+                &ctx.traceparent,
             );
             guard
                 .pipeline_cache
@@ -4281,6 +4373,7 @@ async fn get_evolution(
 }
 
 async fn post_evolution_run(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<EvolutionRunReq>,
 ) -> impl IntoResponse {
@@ -4337,12 +4430,14 @@ async fn post_evolution_run(
     }
     let total_trials = guard.champion_registry.trials.len();
     guard.state_store.save_champion_registry(&guard.champion_registry);
-    let _ = guard.audit.append(
+    let _ = guard.audit.append_for_tenant(
+        &ctx.tenant_id,
         now_ms,
-        "strategy-evolution",
+        &ctx.principal_id,
         "EVOLUTION_RUN",
         &format!("Nested WF evolution on {sym} (gens={gens}, pop={pop}, seed={seed}, holdout sealed)"),
         &serde_json::json!({"mean_oos_r": evo.mean_oos_expectancy_r, "trials": total_trials}),
+        &ctx.traceparent,
     );
 
     Json(serde_json::json!({
@@ -4360,23 +4455,85 @@ struct EvolutionLifecycleReq {
     independent_repro_hash: Option<String>,
     allow_synthetic_sandbox_override: Option<bool>,
     reason: Option<String>,
+    proposal_id: Option<String>,
 }
 
 async fn post_evolution_lifecycle(
+    State(rt): State<Arc<EnterpriseRuntime>>,
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<EvolutionLifecycleReq>,
 ) -> impl IntoResponse {
+    let wall_now_ms = chrono::Utc::now().timestamp_millis();
+    if req.action == "promote" && rt.deployment_mode != DeploymentMode::DesktopLocal {
+        let target_tid = req.trial_id.as_deref().unwrap_or("").trim();
+        let Some(pid) = req.proposal_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "status": "REJECTED",
+                    "error_code": "FOUR_EYES_PROPOSAL_REQUIRED",
+                    "error": "Promoting a Champion strategy in enterprise mode requires an APPROVED Four-Eyes CHAMPION_PROMOTION proposal_id"
+                })),
+            );
+        };
+        let prop = match rt.maker_checker.get_proposal_for_tenant(&ctx.tenant_id, pid) {
+            Ok(Some(p))
+                if p.action_kind == traddy_governance::ProposalActionKind::ChampionPromotion
+                    && p.target_resource == target_tid =>
+            {
+                p
+            }
+            _ => {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "status": "REJECTED",
+                        "error_code": "FOUR_EYES_PROPOSAL_REQUIRED",
+                        "error": format!("Proposal '{pid}' is missing or not a tenant-scoped CHAMPION_PROMOTION proposal for trial '{target_tid}'")
+                    })),
+                );
+            }
+        };
+        if let Err(e) = rt.maker_checker.execute_approved_proposal(
+            &ctx,
+            &prop.proposal_id,
+            prop.resource_version,
+            &prop.payload_sha256,
+            wall_now_ms,
+        ) {
+            let status = match e {
+                traddy_governance::GovernanceError::CrossTenantForbidden { .. }
+                | traddy_governance::GovernanceError::PermissionDenied { .. }
+                | traddy_governance::GovernanceError::SelfApprovalForbidden { .. } => StatusCode::FORBIDDEN,
+                _ => StatusCode::CONFLICT,
+            };
+            return (
+                status,
+                Json(serde_json::json!({
+                    "status": "REJECTED",
+                    "error_code": "FOUR_EYES_PROPOSAL_REJECTED",
+                    "error": e.to_string(),
+                })),
+            );
+        }
+        rt.metrics
+            .proposals_executed_total
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     let mut guard = lock_state(&st);
     let now_ms = guard
         .twins
         .get(&guard.active_symbol)
         .map(|t| t.virtual_clock_ms)
-        .unwrap_or(0);
+        .unwrap_or(wall_now_ms);
     let reason = req.reason.unwrap_or_else(|| "Operator governance action".into());
     let res = match req.action.as_str() {
         "promote" => {
             let tid = req.trial_id.unwrap_or_default();
-            let approved = req.operator_approved.unwrap_or(false);
+            let approved = req.operator_approved.unwrap_or(false)
+                || (rt.deployment_mode != DeploymentMode::DesktopLocal && req.proposal_id.is_some());
             let hash = req.independent_repro_hash.unwrap_or_default();
             let sandbox = req.allow_synthetic_sandbox_override.unwrap_or(false);
             let min_n = if sandbox { 1 } else { 30 };
@@ -4406,12 +4563,14 @@ async fn post_evolution_lifecycle(
     match res {
         Ok(trial) => {
             guard.state_store.save_champion_registry(&guard.champion_registry);
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "strategy-evolution",
+                &ctx.principal_id,
                 "CHAMPION_LIFECYCLE",
                 &format!("Lifecycle {} -> {} ({})", req.action, trial.trial_id, trial.status),
-                &serde_json::json!({"trial_id": trial.trial_id, "status": trial.status, "reason": reason}),
+                &serde_json::json!({"trial_id": trial.trial_id, "status": trial.status, "reason": reason, "proposal_id": req.proposal_id}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,
@@ -4709,16 +4868,83 @@ async fn get_funded_accounts(TenantState(st): TenantState) -> impl IntoResponse 
     }))
 }
 
+#[derive(Deserialize)]
+struct FundedAccountPolicyReq {
+    #[serde(flatten)]
+    policy: ProviderPolicy,
+    proposal_id: Option<String>,
+}
+
 async fn post_funded_account_policy(
+    State(rt): State<Arc<EnterpriseRuntime>>,
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
-    Json(mut policy): Json<ProviderPolicy>,
+    Json(req): Json<FundedAccountPolicyReq>,
 ) -> impl IntoResponse {
+    let mut policy = req.policy;
     if policy.account_id.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({"status": "REJECTED", "error": "account_id is required"})),
         );
     }
+    let wall_now_ms = chrono::Utc::now().timestamp_millis();
+    if rt.deployment_mode != DeploymentMode::DesktopLocal {
+        let Some(pid) = req.proposal_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "status": "REJECTED",
+                    "error_code": "FOUR_EYES_PROPOSAL_REQUIRED",
+                    "error": "Mutating funded-account risk policy in enterprise mode requires an APPROVED Four-Eyes POLICY_MUTATION proposal_id"
+                })),
+            );
+        };
+        let prop = match rt.maker_checker.get_proposal_for_tenant(&ctx.tenant_id, pid) {
+            Ok(Some(p))
+                if p.action_kind == traddy_governance::ProposalActionKind::PolicyMutation
+                    && p.target_resource == policy.account_id =>
+            {
+                p
+            }
+            _ => {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "status": "REJECTED",
+                        "error_code": "FOUR_EYES_PROPOSAL_REQUIRED",
+                        "error": format!("Proposal '{pid}' is missing or not a tenant-scoped POLICY_MUTATION proposal for account '{}'", policy.account_id)
+                    })),
+                );
+            }
+        };
+        if let Err(e) = rt.maker_checker.execute_approved_proposal(
+            &ctx,
+            &prop.proposal_id,
+            prop.resource_version,
+            &prop.payload_sha256,
+            wall_now_ms,
+        ) {
+            let status = match e {
+                traddy_governance::GovernanceError::CrossTenantForbidden { .. }
+                | traddy_governance::GovernanceError::PermissionDenied { .. }
+                | traddy_governance::GovernanceError::SelfApprovalForbidden { .. } => StatusCode::FORBIDDEN,
+                _ => StatusCode::CONFLICT,
+            };
+            return (
+                status,
+                Json(serde_json::json!({
+                    "status": "REJECTED",
+                    "error_code": "FOUR_EYES_PROPOSAL_REJECTED",
+                    "error": e.to_string(),
+                })),
+            );
+        }
+        rt.metrics
+            .proposals_executed_total
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     // Hard safety invariants cannot be bypassed via HTTP API!
     policy.automated_live_execution_allowed = false;
     policy.cross_firm_copy_allowed = false;
@@ -4730,7 +4956,7 @@ async fn post_funded_account_policy(
         .twins
         .get(&guard.active_symbol)
         .map(|t| t.virtual_clock_ms)
-        .unwrap_or(0);
+        .unwrap_or(wall_now_ms);
     guard.funded_accounts.upsert(policy.clone());
     let saved_policy = guard
         .funded_accounts
@@ -4740,9 +4966,10 @@ async fn post_funded_account_policy(
     guard.state_store.save_provider_policy(&saved_policy);
     let acc = build_live_account_state(&guard, &saved_policy.account_id, now_ms);
     let health = evaluate_funded_account_health(&acc, &saved_policy);
-    let _ = guard.audit.append(
+    let _ = guard.audit.append_for_tenant(
+        &ctx.tenant_id,
         now_ms,
-        "funded-account-center",
+        &ctx.principal_id,
         "POLICY_UPDATED_WAL",
         &format!(
             "Signed/updated provider policy {} v{} ({:?})",
@@ -4751,8 +4978,10 @@ async fn post_funded_account_policy(
         &serde_json::json!({
             "account_id": saved_policy.account_id,
             "policy_version": saved_policy.policy_version,
-            "capability": health.effective_capability
+            "capability": health.effective_capability,
+            "proposal_id": req.proposal_id,
         }),
+        &ctx.traceparent,
     );
     (
         StatusCode::OK,
@@ -4917,6 +5146,7 @@ struct DeleteMemoryReq {
 }
 
 async fn post_memory_delete(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<DeleteMemoryReq>,
 ) -> impl IntoResponse {
@@ -4924,12 +5154,14 @@ async fn post_memory_delete(
     match guard.memory.delete_record(req.id.trim()) {
         Ok(deleted) => {
             let now_ms = chrono::Utc::now().timestamp_millis();
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "hindsight-memory",
+                &ctx.principal_id,
                 "MEMORY_RECORD_DELETED",
                 &format!("Deleted memory record '{}' (existed={deleted})", req.id),
                 &serde_json::json!({ "id": req.id, "deleted": deleted }),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,
@@ -5114,21 +5346,25 @@ async fn ws_stream(
     ws: WebSocketUpgrade,
     State(rt): State<Arc<EnterpriseRuntime>>,
     EnterpriseContext(ctx): EnterpriseContext,
+    ws_epoch: Option<axum::Extension<enterprise::WsAuthEpoch>>,
     TenantState(st): TenantState,
 ) -> axum::response::Response {
     if let Some(origin) = headers.get(axum::http::header::ORIGIN) {
         let origin_str = origin.to_str().unwrap_or("");
-        if !is_allowed_loopback_origin(origin_str) {
+        if !rt.is_allowed_ws_origin(origin_str) {
             return (
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({
-                    "error": "WebSocket Origin rejected: only loopback/Tauri origins are permitted"
+                    "error": "WebSocket Origin rejected: origin is not in allowed origin policy"
                 })),
             )
                 .into_response();
         }
     }
-    ws.on_upgrade(move |socket| handle_ws_stream(socket, st, rt, ctx))
+    let initial_epoch = ws_epoch
+        .map(|axum::Extension(e)| e.0)
+        .unwrap_or_else(|| rt.auth.current_revocation_epoch());
+    ws.on_upgrade(move |socket| handle_ws_stream(socket, st, rt, ctx, initial_epoch))
         .into_response()
 }
 
@@ -5137,11 +5373,32 @@ async fn handle_ws_stream(
     state: SharedSupervisor,
     rt: Arc<EnterpriseRuntime>,
     ctx: RequestContext,
+    initial_revocation_epoch: u64,
 ) {
     rt.metrics
         .ws_connections_active
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut last_revocation_epoch = rt.auth.current_revocation_epoch();
+    let mut last_revocation_epoch = initial_revocation_epoch;
+
+    // Immediate post-upgrade revocation check eliminates any TOCTOU window between WS ticket consumption and stream start
+    if let Some(ref tid) = ctx.token_id {
+        if rt.auth.is_token_revoked(&ctx.tenant_id, tid) {
+            rt.metrics
+                .ws_revocation_kicks_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: 4401,
+                    reason: "credential revoked".into(),
+                })))
+                .await;
+            rt.metrics
+                .ws_connections_active
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
+    }
+
     let mut bus_rx = {
         let guard = lock_state(&state);
         guard.subscribe_bus()
@@ -5154,7 +5411,7 @@ async fn handle_ws_stream(
         if current != *epoch_tracker {
             *epoch_tracker = current;
             if let Some(ref tid) = ctx.token_id {
-                if rt.auth.is_token_revoked(tid) {
+                if rt.auth.is_token_revoked(&ctx.tenant_id, tid) {
                     return true;
                 }
             }
@@ -5715,6 +5972,7 @@ struct ObservationVerifyReq {
 }
 
 async fn post_observation_verify(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<ObservationVerifyReq>,
 ) -> impl IntoResponse {
@@ -5760,9 +6018,10 @@ async fn post_observation_verify(
         Ok(snap) => {
             guard.last_observation_snapshot = Some(snap.clone());
             guard.last_observation_error = None;
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "observation-aria",
+                &ctx.principal_id,
                 "OBSERVATION_VERIFIED",
                 &format!(
                     "Read-only ARIA snapshot verified for {} ({}, synthetic={})",
@@ -5774,6 +6033,7 @@ async fn post_observation_verify(
                     "semantic_corroborated": snap.semantic_corroborated,
                     "synthetic_fixture": synthetic_fixture,
                 }),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,
@@ -5789,12 +6049,14 @@ async fn post_observation_verify(
         Err(err) => {
             let msg = err.to_string();
             guard.last_observation_error = Some(msg.clone());
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 now_ms,
-                "observation-aria",
+                &ctx.principal_id,
                 "OBSERVATION_FAIL_CLOSED",
                 &format!("Read-only ARIA verification rejected fail-closed: {msg}"),
                 &serde_json::json!({"expected_account_alias": expected}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -6305,6 +6567,7 @@ struct SubmitBlindDrillReq {
 }
 
 async fn post_blind_practice_submit(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<SubmitBlindDrillReq>,
 ) -> impl IntoResponse {
@@ -6476,9 +6739,10 @@ async fn post_blind_practice_submit(
     };
     guard.state_store.save_blind_practice_session(&result);
     guard.blind_practice_history.push(result.clone());
-    let _ = guard.audit.append(
+    let _ = guard.audit.append_for_tenant(
+        &ctx.tenant_id,
         now_ms,
-        "ai-trading-coach",
+        &ctx.principal_id,
         "BLIND_PRACTICE_GRADED",
         &format!(
             "Graded blind practice {} ({}) -> score {}/100 ({})",
@@ -6490,6 +6754,7 @@ async fn post_blind_practice_submit(
             "planned_rr": planned_rr,
             "category": drill.category,
         }),
+        &ctx.traceparent,
     );
 
     let end_fake_ts = 1_700_000_000_000i64 + 48 * 900_000;
@@ -6559,6 +6824,7 @@ struct UpdateSettingsReq {
 }
 
 async fn post_settings(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<UpdateSettingsReq>,
 ) -> impl IntoResponse {
@@ -6598,12 +6864,14 @@ async fn post_settings(
         google_tier,
         chart_profiles_json: profiles_snap,
     });
-    let _ = guard.audit.append(
+    let _ = guard.audit.append_for_tenant(
+        &ctx.tenant_id,
         chrono::Utc::now().timestamp_millis(),
-        "settings",
+        &ctx.principal_id,
         "SETTINGS_UPDATED",
         &format!("Updated routing={routing_mode:?}, google_tier={google_tier:?} (WAL persisted)"),
         &serde_json::json!({"incremental_api_budget_usd": budget_usd}),
+        &ctx.traceparent,
     );
 
     Json(serde_json::json!({
@@ -6837,6 +7105,7 @@ struct LibraryIngestReq {
 }
 
 async fn post_library_ingest(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<LibraryIngestReq>,
 ) -> impl IntoResponse {
@@ -6863,9 +7132,10 @@ async fn post_library_ingest(
             if let Err(e) = guard.state_store.save_rule_cards_batch(&drafts) {
                 tracing::warn!(error = %e, count = drafts.len(), "save_rule_cards_batch failed");
             }
-            let _ = guard.audit.append(
+            let _ = guard.audit.append_for_tenant(
+                &ctx.tenant_id,
                 chrono::Utc::now().timestamp_millis(),
-                "library-ingest",
+                &ctx.principal_id,
                 "LOCAL_DOC_INGESTED_DRAFT",
                 &format!(
                     "Ingested {} non-executable DRAFT_PENDING_REVIEW card(s) from {}",
@@ -6873,6 +7143,7 @@ async fn post_library_ingest(
                     req.source_id
                 ),
                 &serde_json::json!({"namespace": ns, "draft_count": drafts.len()}),
+                &ctx.traceparent,
             );
             (
                 StatusCode::OK,

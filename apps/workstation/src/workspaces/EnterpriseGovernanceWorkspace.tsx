@@ -140,7 +140,8 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
     try {
       const days = Math.max(1, parseInt(holdDays, 10) || 2555);
       const res = await api.placeLegalHold(holdReason.trim() || "Regulatory Hold", days);
-      notify(`Placed SEC 17a-4 Legal Hold ${res?.hold?.hold_id} (${days}d floor)`);
+      const holdId = res?.legal_hold?.hold_id ?? res?.hold?.hold_id ?? "created";
+      notify(`Placed SEC 17a-4 Legal Hold ${holdId} (${days}d floor)`);
       refreshAll();
     } catch (e: any) {
       notify(`Legal Hold failed: ${e.message}`, "danger");
@@ -151,7 +152,8 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
     try {
       const res = await api.verifyComplianceAudit();
       setAuditVerifyResult(res);
-      notify(`Verified ${res?.verified_events ?? 0} immutable audit events (chain intact)`);
+      const count = res?.verified_entries ?? res?.verified_events ?? 0;
+      notify(`Verified ${count} immutable audit events (chain intact)`);
     } catch (e: any) {
       notify(`Audit verification failed: ${e.message}`, "danger");
     }
@@ -185,8 +187,9 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
         roles: [keyRole],
         ttl_seconds: 86400 * 30,
       });
-      setMintedSecret(res?.raw_api_key || "");
-      notify(`Minted scoped API key ${res?.metadata?.key_id} (copy once)`);
+      setMintedSecret(res?.secret_once ?? res?.raw_api_key ?? "");
+      const mintedId = res?.api_key?.key_id ?? res?.metadata?.key_id ?? "minted";
+      notify(`Minted scoped API key ${mintedId} (copy once)`);
       refreshAll();
     } catch (e: any) {
       notify(`API key creation failed: ${e.message}`, "danger");
@@ -209,6 +212,7 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
   const handleToggleFlag = async (flag: any) => {
     const prevFlags = flags;
     const nextEnabled = !flag.enabled;
+    const activeTenantId = String(tenantMe?.tenant_id || "default");
     // Optimistic UI update with instant rollback on server rejection (e.g. safety-critical flag guard)
     setFlags((cur) =>
       cur.map((f) => (f.key === flag.key ? { ...f, enabled: nextEnabled } : f)),
@@ -219,7 +223,7 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
         description: flag.reason || flag.key,
         global_enabled: nextEnabled,
         canary_percent: nextEnabled ? 100 : 0,
-        tenant_overrides: {},
+        tenant_overrides: { [activeTenantId]: nextEnabled },
       });
       if (res?.flags) setFlags(res.flags);
       notify(`Updated flag ${flag.key} -> ${nextEnabled ? "ON" : "OFF"}`);
@@ -266,7 +270,7 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
   const pendingCount = proposals.filter((p) => p.status === "PENDING_APPROVAL").length;
   const httpTotalMatch = metricsRaw.match(/traddy_http_requests_total\s+(\d+)/);
   const httpTotalCount = httpTotalMatch ? Number(httpTotalMatch[1]) : null;
-  const keyStatuses: any[] = tenantMe?.kms_key_status || [];
+  const keyStatuses: any[] = tenantMe?.kms_keys ?? tenantMe?.kms_key_status ?? [];
 
   return (
     <div className="stack">
@@ -324,7 +328,7 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
           <div className="kpi-label">SEC 17a-4 Legal Holds & Audit</div>
           <div className="kpi-value mono">{legalHolds.length} Active Holds</div>
           <div className="kpi-meta mono">
-            Audit seq #{auditVerifyResult?.verified_events ?? tenantMe?.audit_head?.total_events ?? 0} · WORM Ed25519
+            Audit seq #{auditVerifyResult?.verified_entries ?? auditVerifyResult?.verified_events ?? tenantMe?.audit_head?.total_events ?? 0} · WORM Ed25519
           </div>
         </div>
       </div>

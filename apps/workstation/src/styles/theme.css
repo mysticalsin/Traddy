@@ -712,22 +712,37 @@ tr:last-child td {
     display: none;
   }
   .topbar {
-    gap: 8px;
-    padding: 0 12px;
-  }
-  .topbar-left,
-  .topbar-right {
     gap: 6px;
+    padding: 0 10px;
+  }
+  .topbar-left {
+    gap: 5px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
   }
   .topbar-right {
+    gap: 5px;
     flex-shrink: 0;
   }
+  .topbar-left .select {
+    max-width: 148px;
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+  .topbar .btn.small {
+    padding: 4px 7px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .topbar-settings-label,
   .brand-version {
     display: none;
   }
   .provenance-pill {
-    padding: 2px 6px;
-    font-size: 10px;
+    padding: 2px 5px;
+    font-size: 9.5px;
+    letter-spacing: 0.01em;
   }
   .grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
