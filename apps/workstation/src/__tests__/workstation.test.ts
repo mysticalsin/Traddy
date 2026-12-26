@@ -487,6 +487,7 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
       "/api/v1/tenants/me",
       "/api/v1/auth/api-keys",
       "/api/v1/auth/revoke",
+      "/api/v1/auth/ws-ticket",
       "/api/v1/governance/proposals",
       "/api/v1/governance/legal-holds",
       "/api/v1/compliance/audit/verify",
@@ -498,6 +499,8 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     }
     expect(appSrc).toContain("EnterpriseGovernanceWorkspace");
     expect(appSrc).toContain('aria-label="13 Workspaces"');
+    expect(appSrc).toContain("api.issueWsTicket()");
+    expect(appSrc).toContain("ticket=${encodeURIComponent(grant.ticket)}");
     expect(entSrc).toContain("disabled={isSelfMaker}");
     expect(entSrc).toContain("Four-Eyes Separation of Duties");
     expect(entSrc).toContain("res?.legal_hold?.hold_id");

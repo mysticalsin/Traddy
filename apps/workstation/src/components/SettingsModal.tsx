@@ -19,6 +19,9 @@ export const SettingsModal: React.FC<{
   const [customSup, setCustomSup] = useState("#4CAF50");
   const [customKeyLvl, setCustomKeyLvl] = useState("#FF9800");
   const [backupPass, setBackupPass] = useState("");
+  const [bearerTokenInput, setBearerTokenInput] = useState(() =>
+    typeof window !== "undefined" ? window.sessionStorage.getItem("traddy_bearer_token") || "" : "",
+  );
   const [lastBackupHex, setLastBackupHex] = useState("");
   const [opsMsg, setOpsMsg] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
@@ -298,6 +301,33 @@ export const SettingsModal: React.FC<{
             </button>
             <button className="btn small" onClick={runPruneAudit}>
               Prune Audit (90d)
+            </button>
+          </div>
+          <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+            <input
+              type="password"
+              aria-label="Enterprise Bearer Token"
+              className="input mono"
+              placeholder="Optional Enterprise Bearer JWT or trd_ API key (sessionStorage only)"
+              value={bearerTokenInput}
+              onChange={(e) => setBearerTokenInput(e.target.value)}
+              style={{ flex: "1 1 220px", minWidth: 180 }}
+            />
+            <button
+              className="btn small"
+              onClick={() => {
+                const tok = bearerTokenInput.trim();
+                if (tok) {
+                  window.sessionStorage.setItem("traddy_bearer_token", tok);
+                  setOpsMsg("Saved Enterprise Bearer token in sessionStorage (tab-scoped, never persisted to disk).");
+                } else {
+                  window.sessionStorage.removeItem("traddy_bearer_token");
+                  setOpsMsg("Cleared sessionStorage Enterprise Bearer token.");
+                }
+                onSaved();
+              }}
+            >
+              Save Bearer Token
             </button>
           </div>
           {opsMsg && <div className="mono" style={{ fontSize: 11, color: "var(--ink)" }}>{opsMsg}</div>}

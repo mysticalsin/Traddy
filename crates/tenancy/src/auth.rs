@@ -240,8 +240,13 @@ impl AuthService {
         })
     }
 
+    /// Returns true if an OIDC/JWT signing verifier (HS256 or Ed25519) is configured.
+    pub fn has_jwt_verifier(&self) -> bool {
+        self.hs256_secret.is_some() || self.ed25519_verifying_key.is_some()
+    }
+
     pub fn is_configured(&self) -> bool {
-        if self.hs256_secret.is_some() || self.ed25519_verifying_key.is_some() {
+        if self.has_jwt_verifier() {
             return true;
         }
         let guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());

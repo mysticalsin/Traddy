@@ -197,38 +197,51 @@ export const App: React.FC = () => {
     };
   }, [draggingSidebar]);
 
-  // Resilient live WebSocket telemetry connection to /ws/stream
+  // Resilient live WebSocket telemetry connection to /ws/stream (uses single-use ?ticket= in enterprise Bearer mode)
   useEffect(() => {
     let closed = false;
     let ws: WebSocket | null = null;
-    try {
-      const { wsUrl } = resolveSupervisorEndpoints(
-        window.location,
-        "__TAURI_INTERNALS__" in window,
-      );
-      ws = new WebSocket(wsUrl);
-      ws.onopen = () => {
-        if (!closed) setWsStatus("live");
-      };
-      ws.onmessage = (ev) => {
-        if (closed) return;
-        try {
-          const msg = JSON.parse(ev.data);
-          setWsTick(msg);
-          setWsStatus("live");
-        } catch {
-          // ignore non-JSON frames
+    const connect = async () => {
+      try {
+        const { wsUrl } = resolveSupervisorEndpoints(
+          window.location,
+          "__TAURI_INTERNALS__" in window,
+        );
+        let finalWsUrl = wsUrl;
+        const bearerToken =
+          typeof window !== "undefined" ? window.sessionStorage.getItem("traddy_bearer_token") : null;
+        if (bearerToken && bearerToken.trim().length > 0) {
+          const grant = await api.issueWsTicket();
+          if (closed) return;
+          const sep = wsUrl.includes("?") ? "&" : "?";
+          finalWsUrl = `${wsUrl}${sep}ticket=${encodeURIComponent(grant.ticket)}`;
         }
-      };
-      ws.onerror = () => {
+        if (closed) return;
+        ws = new WebSocket(finalWsUrl);
+        ws.onopen = () => {
+          if (!closed) setWsStatus("live");
+        };
+        ws.onmessage = (ev) => {
+          if (closed) return;
+          try {
+            const msg = JSON.parse(ev.data);
+            setWsTick(msg);
+            setWsStatus("live");
+          } catch {
+            // ignore non-JSON frames
+          }
+        };
+        ws.onerror = () => {
+          if (!closed) setWsStatus("fallback");
+        };
+        ws.onclose = () => {
+          if (!closed) setWsStatus("fallback");
+        };
+      } catch {
         if (!closed) setWsStatus("fallback");
-      };
-      ws.onclose = () => {
-        if (!closed) setWsStatus("fallback");
-      };
-    } catch {
-      setWsStatus("fallback");
-    }
+      }
+    };
+    connect();
     return () => {
       closed = true;
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {

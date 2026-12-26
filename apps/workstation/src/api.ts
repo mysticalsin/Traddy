@@ -358,6 +358,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  issueWsTicket: () =>
+    request<{ ticket: string; expires_at_ms: number; revocation_epoch: number }>(
+      "/api/v1/auth/ws-ticket",
+      {
+        method: "POST",
+        body: "{}",
+      },
+    ),
   listGovernanceProposals: (status?: string) =>
     request<any>(
       status ? `/api/v1/governance/proposals?status=${encodeURIComponent(status)}` : "/api/v1/governance/proposals",

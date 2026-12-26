@@ -210,6 +210,9 @@ impl EnterpriseRuntime {
             TenantLifecycleState::Active,
             now_ms,
         );
+        // Pre-provision default tenant DEKs so KMS status & GDPR/audit envelope operations are immediately visible
+        let _ = kms.encrypt_for_tenant(&default_tid, DekClass::TenantData, b"tenant-init", now_ms);
+        let _ = kms.encrypt_for_tenant(&default_tid, DekClass::RegulatoryAudit, b"audit-init", now_ms);
         let maker_checker =
             Arc::new(MakerCheckerStore::open_in_memory().map_err(|e| e.to_string())?);
         let siem_outbox = Arc::new(SiemOutbox::open_in_memory().map_err(|e| e.to_string())?);
@@ -453,6 +456,13 @@ impl EnterpriseRuntime {
                 ));
             }
         };
+
+        if deployment_mode == DeploymentMode::SaasSilo && parse_env_silo_tenant_id()?.is_none() {
+            return Err(
+                "FAIL-CLOSED ENTERPRISE BOOT GUARD: DeploymentMode::SaasSilo requires non-empty TRADDY_TENANT_SILO_ID"
+                    .to_string(),
+            );
+        }
 
         let hs256_secret = std::env::var("TRADDY_JWT_HS256_SECRET")
             .ok()
@@ -909,8 +919,8 @@ pub async fn enterprise_security_middleware(
                 }
             }
         }
-    } else if !is_enterprise_mode && !runtime.legacy_auth.is_enforced() && !runtime.auth.is_configured() {
-        // Frictionless single-user local desktop loopback ONLY
+    } else if !is_enterprise_mode && !runtime.legacy_auth.is_enforced() && !runtime.auth.has_jwt_verifier() {
+        // Frictionless single-user local desktop loopback ONLY (never locks out UI when minting scoped API keys)
         (
             RequestContext::desktop_local(now_ms, Some(&traceparent)),
             runtime.auth.current_revocation_epoch(),
@@ -1332,18 +1342,32 @@ pub async fn post_auth_revoke(
     TenantState(st): TenantState,
     Json(req): Json<RevokeCredentialReq>,
 ) -> impl IntoResponse {
+    let token_id = req.token_id.trim();
+    if token_id.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error_code": "INVALID_TOKEN_ID",
+                "error": "token_id must be non-empty"
+            })),
+        );
+    }
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let expires_at_ms = req.expires_at_ms.unwrap_or(now_ms + 86_400_000 * 30);
+    let retention_ttl_ms = req
+        .expires_at_ms
+        .map(|abs| abs.saturating_sub(now_ms))
+        .unwrap_or(86_400_000 * 30)
+        .max(60_000);
     let reason = req
         .reason
         .as_deref()
         .unwrap_or("operator_revocation");
     match rt.auth.revoke_credential(
         &ctx.tenant_id,
-        req.token_id.trim(),
+        token_id,
         reason,
         now_ms,
-        expires_at_ms,
+        retention_ttl_ms,
     ) {
         Ok(new_epoch) => {
             let ev = {
@@ -1353,8 +1377,8 @@ pub async fn post_auth_revoke(
                     now_ms,
                     &ctx.principal_id,
                     "CREDENTIAL_REVOKED",
-                    &format!("Revoked credential '{}' (revocation_epoch={new_epoch})", req.token_id.trim()),
-                    &serde_json::json!({ "token_id": req.token_id.trim(), "reason": reason, "revocation_epoch": new_epoch }),
+                    &format!("Revoked credential '{token_id}' (revocation_epoch={new_epoch})"),
+                    &serde_json::json!({ "token_id": token_id, "reason": reason, "revocation_epoch": new_epoch }),
                     &ctx.traceparent,
                 )
             };

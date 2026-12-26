@@ -937,7 +937,145 @@ async fn section14_enterprise_security_regressions_revocation_flags_four_eyes_si
     assert_eq!(code, 403, "Policy mutation without proposal MUST return 403: {pol_body}");
     assert!(pol_body.contains("FOUR_EYES_PROPOSAL_REQUIRED"));
 
-    // 5. High-5: Audit events written by bank_alpha carry tenant_id=bank_alpha, principal=alice@alpha.bank, and valid W3C traceparent
+    // H-1: Four-Eyes cryptographic TOCTOU payload-binding proof on POLICY_MUTATION & CHAMPION_PROMOTION!
+    let benign_policy = fa_json["policies"][0].clone();
+    let benign_acct = benign_policy["account_id"].as_str().unwrap().to_string();
+    let benign_ver = benign_policy["policy_version"].as_i64().unwrap_or(1);
+    let pol_prop_req = serde_json::json!({
+        "action_kind": "POLICY_MUTATION",
+        "target_resource": benign_acct,
+        "resource_version": benign_ver,
+        "payload": benign_policy,
+    })
+    .to_string();
+    let (p_code, _, p_body) = send_http(addr, "POST", "/api/v1/governance/proposals", Some(&pol_prop_req), Some(&alpha_admin), &[]).await;
+    assert_eq!(p_code, 201, "create POLICY_MUTATION proposal failed: {p_body}");
+    let p_json: serde_json::Value = serde_json::from_str(&p_body).unwrap();
+    let pol_pid = p_json["proposal"]["proposal_id"].as_str().unwrap().to_string();
+    let pol_sha = p_json["proposal"]["payload_sha256"].as_str().unwrap().to_string();
+    let (p_app_code, _, _) = send_http(
+        addr,
+        "POST",
+        &format!("/api/v1/governance/proposals/{pol_pid}/approve"),
+        Some(&serde_json::json!({"expected_payload_sha256": pol_sha}).to_string()),
+        Some(&alpha_checker),
+        &[],
+    )
+    .await;
+    assert_eq!(p_app_code, 200);
+
+    // Tampered policy payload (weakening daily loss limit & enabling overnight holding after Checker approval) MUST fail 409 Conflict!
+    let mut tampered_policy = benign_policy.clone();
+    tampered_policy["daily_loss_limit_usd"] = serde_json::json!("999999.00");
+    tampered_policy["overnight_holding_allowed"] = serde_json::json!(true);
+    tampered_policy["proposal_id"] = serde_json::json!(pol_pid);
+    let (tamper_code, _, tamper_body) = send_http(
+        addr,
+        "POST",
+        "/api/funded-accounts/policy",
+        Some(&tampered_policy.to_string()),
+        Some(&alpha_checker),
+        &[],
+    )
+    .await;
+    assert_eq!(tamper_code, 409, "H-1 TOCTOU tampered policy MUST fail 409: {tamper_body}");
+
+    // Exact Checker-approved policy payload MUST succeed 200!
+    let mut exact_policy = benign_policy.clone();
+    exact_policy["proposal_id"] = serde_json::json!(pol_pid);
+    let (ok_pol_code, _, ok_pol_body) = send_http(
+        addr,
+        "POST",
+        "/api/funded-accounts/policy",
+        Some(&exact_policy.to_string()),
+        Some(&alpha_checker),
+        &[],
+    )
+    .await;
+    assert_eq!(ok_pol_code, 200, "Exact approved policy MUST succeed 200: {ok_pol_body}");
+
+    // H-1: Champion promotion TOCTOU tampering (flipping allow_synthetic_sandbox_override to true) MUST fail 409!
+    let champ_prop_req = serde_json::json!({
+        "action_kind": "CHAMPION_PROMOTION",
+        "target_resource": "T-TOCTOU-01",
+        "resource_version": 1,
+        "payload": {
+            "action": "promote",
+            "trial_id": "T-TOCTOU-01",
+            "independent_repro_hash": "abc123",
+            "allow_synthetic_sandbox_override": false
+        }
+    })
+    .to_string();
+    let (c_code, _, c_body) = send_http(addr, "POST", "/api/v1/governance/proposals", Some(&champ_prop_req), Some(&alpha_admin), &[]).await;
+    assert_eq!(c_code, 201);
+    let c_json: serde_json::Value = serde_json::from_str(&c_body).unwrap();
+    let c_pid = c_json["proposal"]["proposal_id"].as_str().unwrap().to_string();
+    let c_sha = c_json["proposal"]["payload_sha256"].as_str().unwrap().to_string();
+    let (c_app_code, _, _) = send_http(
+        addr,
+        "POST",
+        &format!("/api/v1/governance/proposals/{c_pid}/approve"),
+        Some(&serde_json::json!({"expected_payload_sha256": c_sha}).to_string()),
+        Some(&alpha_checker),
+        &[],
+    )
+    .await;
+    assert_eq!(c_app_code, 200);
+    let tampered_promote = serde_json::json!({
+        "action": "promote",
+        "trial_id": "T-TOCTOU-01",
+        "independent_repro_hash": "abc123",
+        "allow_synthetic_sandbox_override": true,
+        "proposal_id": c_pid
+    })
+    .to_string();
+    let (tp_code, _, tp_body) = send_http(addr, "POST", "/api/evolution/lifecycle", Some(&tampered_promote), Some(&alpha_checker), &[]).await;
+    assert_eq!(tp_code, 409, "H-1 TOCTOU tampered champion promotion MUST fail 409: {tp_body}");
+
+    // M-2: Empty token_id revocation MUST fail 400 Bad Request
+    let (empty_rev_code, _, empty_rev_body) = send_http(
+        addr,
+        "POST",
+        "/api/v1/auth/revoke",
+        Some(r#"{"token_id":"   ","reason":"empty test"}"#),
+        Some(&alpha_admin),
+        &[],
+    )
+    .await;
+    assert_eq!(empty_rev_code, 400, "Empty token_id revocation MUST return 400: {empty_rev_body}");
+
+    // M-3: Enterprise CorsLayer MUST allow configured TRADDY_ALLOWED_ORIGINS & exclude unconfigured localhost:5173
+    let (_, cors_ok_hdrs, _) = send_http(
+        addr,
+        "OPTIONS",
+        "/api/v1/tenants/me",
+        None,
+        None,
+        &[("Origin", "https://app.tier1.bank"), ("Access-Control-Request-Method", "GET")],
+    )
+    .await;
+    assert!(
+        cors_ok_hdrs.to_ascii_lowercase().contains("access-control-allow-origin: https://app.tier1.bank"),
+        "Enterprise CORS must allow configured TRADDY_ALLOWED_ORIGINS: {cors_ok_hdrs}"
+    );
+    let (_, cors_no_hdrs, _) = send_http(
+        addr,
+        "OPTIONS",
+        "/api/v1/tenants/me",
+        None,
+        None,
+        &[("Origin", "http://localhost:5173"), ("Access-Control-Request-Method", "GET")],
+    )
+    .await;
+    assert!(
+        !cors_no_hdrs.to_ascii_lowercase().contains("access-control-allow-origin: http://localhost:5173"),
+        "Enterprise CORS with TRADDY_ALLOWED_ORIGINS must not allow localhost:5173: {cors_no_hdrs}"
+    );
+
+    // 5. High-5 & M-1: Audit events written by bank_alpha (including /api/orchestrator/run-iteration) carry tenant_id, principal & traceparent
+    let (iter_code, _, _) = send_http(addr, "POST", "/api/orchestrator/run-iteration", Some("{}"), Some(&alpha_admin), &[]).await;
+    assert_eq!(iter_code, 200);
     let alpha_eng = runtime.engine_for_tenant(&TenantId::new("bank_alpha").unwrap()).unwrap();
     {
         let guard = alpha_eng.lock().unwrap();
@@ -950,6 +1088,11 @@ async fn section14_enterprise_security_regressions_revocation_flags_four_eyes_si
             .find(|e| e.category == "KILL_SWITCH" && e.actor == "alice@alpha.bank")
             .expect("KILL_SWITCH event must be attributed to bank_alpha & alice@alpha.bank");
         assert!(ks_ev.traceparent.starts_with("00-"), "W3C traceparent must be populated on KILL_SWITCH audit event");
+        let ralph_ev = tenant_events
+            .iter()
+            .find(|e| e.category == "RALPH_ITERATION" && e.actor == "alice@alpha.bank")
+            .expect("M-1: RALPH_ITERATION must be attributed to alice@alpha.bank");
+        assert!(ralph_ev.traceparent.starts_with("00-"), "M-1: W3C traceparent must be populated on RALPH_ITERATION");
         let leaked_default = guard
             .audit
             .recent_for_tenant(&TenantId::default_local(), 50)
@@ -1005,4 +1148,73 @@ async fn section14_enterprise_security_regressions_revocation_flags_four_eyes_si
 
     silo_server.abort();
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn desktop_local_mint_api_key_never_locks_out_local_ui_and_preprovisions_kms_deks() {
+    let workspace_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".into());
+    let engine = traddy_supervisor::SupervisorEngine::bootstrap_offline_vertical_slice(&workspace_root).expect("bootstrap");
+    let shared = Arc::new(std::sync::Mutex::new(engine));
+    let rt = Arc::new(
+        EnterpriseRuntime::for_desktop_local(shared, traddy_supervisor::LoopbackAuthConfig::default())
+            .expect("desktop local rt"),
+    );
+    let app = build_enterprise_router(rt);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // 1. Pre-provisioned KMS DEKs render immediately on /api/v1/tenants/me
+    let (c1, _, me1) = send_http(addr, "GET", "/api/v1/tenants/me", None, None, &[]).await;
+    assert_eq!(c1, 200);
+    let me1_json: serde_json::Value = serde_json::from_str(&me1).unwrap();
+    assert_eq!(
+        me1_json["kms_keys"].as_array().map(|a| a.len()).unwrap_or(0),
+        2,
+        "DesktopLocal must pre-provision TENANT_DATA & REGULATORY_AUDIT DEKs: {me1}"
+    );
+
+    // 2. Minting a scoped API key MUST NOT lock out unauthenticated localhost desktop operator!
+    let (mk_code, _, mk_body) = send_http(
+        addr,
+        "POST",
+        "/api/v1/auth/api-keys",
+        Some(r#"{"label":"Local Collector","roles":["viewer"],"ttl_seconds":3600}"#),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(mk_code, 201, "mint key failed: {mk_body}");
+    let mk_json: serde_json::Value = serde_json::from_str(&mk_body).unwrap();
+    let secret_once = mk_json["secret_once"].as_str().unwrap().to_string();
+    let key_id = mk_json["api_key"]["key_id"].as_str().unwrap().to_string();
+
+    // Subsequent localhost UI requests MUST remain 200 OK (not 401 lockout!)
+    let (att_code, _, _) = send_http(addr, "GET", "/api/v1/compliance/attestation-pack", None, None, &[]).await;
+    assert_eq!(att_code, 200, "Minting an API key in DesktopLocal MUST NOT lock out local workstation UI");
+
+    // Presenting the minted Viewer API key enforces its RBAC (GET 200, POST legal-hold 403), and revoking it returns 401!
+    let (v_get, _, _) = send_http(addr, "GET", "/api/v1/tenants/me", None, Some(&secret_once), &[]).await;
+    assert_eq!(v_get, 200);
+    let (v_post, _, _) = send_http(addr, "POST", "/api/v1/governance/legal-holds", Some(r#"{"reason":"nope"}"#), Some(&secret_once), &[]).await;
+    assert_eq!(v_post, 403, "Minted Viewer API key must still enforce RBAC 403 on write");
+
+    let (rev_code, _, _) = send_http(
+        addr,
+        "POST",
+        "/api/v1/auth/revoke",
+        Some(&serde_json::json!({"token_id": key_id}).to_string()),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(rev_code, 200);
+    let (v_revoked, _, _) = send_http(addr, "GET", "/api/v1/tenants/me", None, Some(&secret_once), &[]).await;
+    assert_eq!(v_revoked, 401, "Revoked API key must immediately fail 401");
+
+    server.abort();
 }

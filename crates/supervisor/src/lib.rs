@@ -1590,12 +1590,49 @@ impl SupervisorEngine {
     /// data quality gating, preserves honest `is_synthetic` provenance (`false` for real exports,
     /// `true` for format-test sample fixtures), loads into the active `MarketDigitalTwin`, and
     /// logs SHA-256 dataset provenance into AuditLedger & HindsightMemory.
+    fn append_audit_with_ctx(
+        &mut self,
+        ctx: Option<&RequestContext>,
+        timestamp_ms: i64,
+        fallback_actor: &str,
+        category: &str,
+        summary: &str,
+        payload: &serde_json::Value,
+    ) {
+        if let Some(c) = ctx {
+            let _ = self.audit.append_for_tenant(
+                &c.tenant_id,
+                timestamp_ms,
+                &c.principal_id,
+                category,
+                summary,
+                payload,
+                &c.traceparent,
+            );
+        } else {
+            let _ = self
+                .audit
+                .append(timestamp_ms, fallback_actor, category, summary, payload);
+        }
+    }
+
     pub fn import_market_ohlcv_csv(
         &mut self,
         symbol: &str,
         timeframe: Timeframe,
         csv_text: &str,
         source_label: &str,
+    ) -> Result<(DataQualityReport, bool), String> {
+        self.import_market_ohlcv_csv_with_ctx(symbol, timeframe, csv_text, source_label, None)
+    }
+
+    pub fn import_market_ohlcv_csv_with_ctx(
+        &mut self,
+        symbol: &str,
+        timeframe: Timeframe,
+        csv_text: &str,
+        source_label: &str,
+        ctx: Option<&RequestContext>,
     ) -> Result<(DataQualityReport, bool), String> {
         let sym = symbol.trim().to_uppercase();
         // Verify symbol is a resolved canonical instrument (rejects NASDAQ_UNRESOLVED fail-closed)
@@ -1656,7 +1693,8 @@ impl SupervisorEngine {
         self.state_store.save_ingest_manifest(&manifest);
         self.ingest_manifests.push(manifest);
 
-        let _ = self.audit.append(
+        self.append_audit_with_ctx(
+            ctx,
             clock,
             "market-data-importer",
             if is_synthetic {
@@ -1712,6 +1750,15 @@ impl SupervisorEngine {
         alert: TradingViewPaperAlert,
         max_delay_ms: i64,
     ) -> Result<TradingViewPaperAlert, String> {
+        self.ingest_tv_paper_alert_with_ctx(alert, max_delay_ms, None)
+    }
+
+    pub fn ingest_tv_paper_alert_with_ctx(
+        &mut self,
+        alert: TradingViewPaperAlert,
+        max_delay_ms: i64,
+        ctx: Option<&RequestContext>,
+    ) -> Result<TradingViewPaperAlert, String> {
         self.instruments
             .resolve(&alert.symbol)
             .map_err(|e| format!("unresolved symbol '{}': {e}", alert.symbol))?;
@@ -1719,7 +1766,8 @@ impl SupervisorEngine {
             .ingest_alert(alert.clone(), max_delay_ms)
             .map_err(|e| e.to_string())?;
         self.state_store.save_forward_tv_alert(&alert);
-        let _ = self.audit.append(
+        self.append_audit_with_ctx(
+            ctx,
             alert.arrival_time_ms,
             "tradingview-paper-bridge",
             "TV_FORWARD_PAPER_ALERT",
@@ -1766,11 +1814,20 @@ impl SupervisorEngine {
         &mut self,
         snap: MtReadOnlySnapshot,
     ) -> Result<MtReadOnlySnapshot, String> {
+        self.ingest_mt_readonly_snapshot_with_ctx(snap, None)
+    }
+
+    pub fn ingest_mt_readonly_snapshot_with_ctx(
+        &mut self,
+        snap: MtReadOnlySnapshot,
+        ctx: Option<&RequestContext>,
+    ) -> Result<MtReadOnlySnapshot, String> {
         snap.validate().map_err(|e| e.to_string())?;
         self.state_store.save_mt_snapshot(&snap);
         self.mt_snapshots.push(snap.clone());
         let ts_ms = snap.timestamp_utc.saturating_mul(1000);
-        let _ = self.audit.append(
+        self.append_audit_with_ctx(
+            ctx,
             ts_ms,
             &snap.adapter,
             "MT_READONLY_SNAPSHOT",
@@ -1843,6 +1900,10 @@ impl SupervisorEngine {
     /// Anti-Stagnation if no dataset hash/result changed since the previous checkpoint, and persists
     /// the checkpoint to SQLite WAL + AuditLedger + HindsightMemory.
     pub fn run_ralph_iteration(&mut self) -> RalphIterationRecord {
+        self.run_ralph_iteration_with_ctx(None)
+    }
+
+    pub fn run_ralph_iteration_with_ctx(&mut self, ctx: Option<&RequestContext>) -> RalphIterationRecord {
         let iter_num = (self.ralph_history.len() as u32) + 1;
         let ts = chrono::Utc::now().to_rfc3339();
         let cfg = self.wave_config.clone();
@@ -1903,7 +1964,8 @@ impl SupervisorEngine {
             .get(&self.active_symbol)
             .map(|t| t.virtual_clock_ms)
             .unwrap_or(0);
-        let _ = self.audit.append(
+        self.append_audit_with_ctx(
+            ctx,
             now_ms,
             "ralph-orchestrator",
             "RALPH_ITERATION",
@@ -1973,6 +2035,15 @@ impl SupervisorEngine {
         &mut self,
         csv_text: &str,
         account_alias: &str,
+    ) -> (usize, Vec<String>, ActualFillsSummary) {
+        self.import_actual_fills_csv_with_ctx(csv_text, account_alias, None)
+    }
+
+    pub fn import_actual_fills_csv_with_ctx(
+        &mut self,
+        csv_text: &str,
+        account_alias: &str,
+        ctx: Option<&RequestContext>,
     ) -> (usize, Vec<String>, ActualFillsSummary) {
         let mut added = 0usize;
         let mut errors = Vec::new();
@@ -2081,7 +2152,8 @@ impl SupervisorEngine {
             .map(|t| t.virtual_clock_ms)
             .unwrap_or(0);
         if added > 0 {
-            let _ = self.audit.append(
+            self.append_audit_with_ctx(
+                ctx,
                 now_ms,
                 "journal-importer",
                 "ACTUAL_FILL_CSV_IMPORT",
@@ -2763,11 +2835,13 @@ async fn post_kill_switch(
                 );
             }
         };
+        let expected_payload = serde_json::json!({ "engaged": false });
+        let computed_sha = traddy_governance::compute_canonical_payload_sha256(&expected_payload);
         if let Err(e) = rt.maker_checker.execute_approved_proposal(
             &ctx,
             &prop.proposal_id,
-            prop.resource_version,
-            &prop.payload_sha256,
+            1,
+            &computed_sha,
             wall_now_ms,
         ) {
             let status = match e {
@@ -4495,11 +4569,23 @@ async fn post_evolution_lifecycle(
                 );
             }
         };
+        let current_ver = {
+            let guard = lock_state(&st);
+            (guard.champion_registry.history.len() as i64) + 1
+        };
+        let canonical_promotion_payload = serde_json::json!({
+            "action": "promote",
+            "trial_id": target_tid,
+            "independent_repro_hash": req.independent_repro_hash.as_deref().unwrap_or(""),
+            "allow_synthetic_sandbox_override": req.allow_synthetic_sandbox_override.unwrap_or(false),
+        });
+        let computed_sha =
+            traddy_governance::compute_canonical_payload_sha256(&canonical_promotion_payload);
         if let Err(e) = rt.maker_checker.execute_approved_proposal(
             &ctx,
             &prop.proposal_id,
-            prop.resource_version,
-            &prop.payload_sha256,
+            current_ver,
+            &computed_sha,
             wall_now_ms,
         ) {
             let status = match e {
@@ -4918,11 +5004,30 @@ async fn post_funded_account_policy(
                 );
             }
         };
+        let current_ver = {
+            let guard = lock_state(&st);
+            guard
+                .funded_accounts
+                .get(&policy.account_id)
+                .map(|p| p.policy_version as i64)
+                .unwrap_or(1)
+        };
+        let incoming_policy_val = match serde_json::to_value(&policy) {
+            Ok(v) => v,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({"status": "REJECTED", "error": format!("failed to serialize policy for TOCTOU verification: {e}")})),
+                );
+            }
+        };
+        let computed_sha =
+            traddy_governance::compute_canonical_payload_sha256(&incoming_policy_val);
         if let Err(e) = rt.maker_checker.execute_approved_proposal(
             &ctx,
             &prop.proposal_id,
-            prop.resource_version,
-            &prop.payload_sha256,
+            current_ver,
+            &computed_sha,
             wall_now_ms,
         ) {
             let status = match e {
@@ -5288,12 +5393,13 @@ struct CsvImportReq {
 }
 
 async fn post_journal_import_csv(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<CsvImportReq>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
     let alias = req.account_alias.unwrap_or_else(|| "BROKER-CSV-IMPORT".into());
-    let (added, errors, summary) = guard.import_actual_fills_csv(&req.csv_text, &alias);
+    let (added, errors, summary) = guard.import_actual_fills_csv_with_ctx(&req.csv_text, &alias, Some(&ctx));
     let status = if added == 0 && !errors.is_empty() {
         StatusCode::BAD_REQUEST
     } else {
@@ -5543,6 +5649,7 @@ struct MarketCsvImportReq {
 }
 
 async fn post_market_import_csv(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<MarketCsvImportReq>,
 ) -> impl IntoResponse {
@@ -5556,7 +5663,7 @@ async fn post_market_import_csv(
         .source_label
         .unwrap_or_else(|| "USER_OHLCV_CSV".to_string());
     let mut guard = lock_state(&st);
-    match guard.import_market_ohlcv_csv(&req.symbol, tf, &req.csv_text, &src) {
+    match guard.import_market_ohlcv_csv_with_ctx(&req.symbol, tf, &req.csv_text, &src, Some(&ctx)) {
         Ok((report, is_synthetic)) => (
             StatusCode::OK,
             Json(serde_json::json!({
@@ -5813,11 +5920,12 @@ async fn get_market_data_quality(
 }
 
 async fn post_adapter_tv_alert(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(alert): Json<TradingViewPaperAlert>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
-    match guard.ingest_tv_paper_alert(alert, 15_000) {
+    match guard.ingest_tv_paper_alert_with_ctx(alert, 15_000, Some(&ctx)) {
         Ok(accepted) => (
             StatusCode::OK,
             Json(serde_json::json!({
@@ -5840,11 +5948,12 @@ async fn post_adapter_tv_alert(
 }
 
 async fn post_adapter_mt_snapshot(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(snap): Json<MtReadOnlySnapshot>,
 ) -> impl IntoResponse {
     let mut guard = lock_state(&st);
-    match guard.ingest_mt_readonly_snapshot(snap) {
+    match guard.ingest_mt_readonly_snapshot_with_ctx(snap, Some(&ctx)) {
         Ok(saved) => (
             StatusCode::OK,
             Json(serde_json::json!({
@@ -6075,9 +6184,12 @@ async fn get_orchestrator(TenantState(st): TenantState) -> impl IntoResponse {
     Json(guard.orchestrator_snapshot())
 }
 
-async fn post_orchestrator_run_iteration(TenantState(st): TenantState) -> impl IntoResponse {
+async fn post_orchestrator_run_iteration(
+    EnterpriseContext(ctx): EnterpriseContext,
+    TenantState(st): TenantState,
+) -> impl IntoResponse {
     let mut guard = lock_state(&st);
-    let rec = guard.run_ralph_iteration();
+    let rec = guard.run_ralph_iteration_with_ctx(Some(&ctx));
     let snap = guard.orchestrator_snapshot();
     Json(serde_json::json!({
         "iteration": rec,
@@ -6901,6 +7013,7 @@ fn ingest_columnar_into_supervisor(
     col: ColumnarBars,
     format_tag: &str,
     source_label: &str,
+    ctx: &RequestContext,
 ) -> Result<serde_json::Value, String> {
     let sym = col.symbol.trim().to_uppercase();
     guard
@@ -6959,15 +7072,17 @@ fn ingest_columnar_into_supervisor(
     };
     guard.state_store.save_ingest_manifest(&manifest);
     guard.ingest_manifests.push(manifest.clone());
-    let _ = guard.audit.append(
+    let _ = guard.audit.append_for_tenant(
+        &ctx.tenant_id,
         clock,
-        "market-data-importer",
+        &ctx.principal_id,
         &format!("IMPORT_{format_tag}"),
         &format!("Imported {bar_count} bars for {sym} via {format_tag} (WAL manifest persisted)"),
         &serde_json::json!({
             "dataset_id": manifest.dataset_id,
             "split_clean": split_report.split_clean,
         }),
+        &ctx.traceparent,
     );
 
     Ok(serde_json::json!({
@@ -6980,6 +7095,7 @@ fn ingest_columnar_into_supervisor(
 }
 
 async fn post_market_import_parquet(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<BinaryMarketImportReq>,
 ) -> impl IntoResponse {
@@ -7006,13 +7122,14 @@ async fn post_market_import_parquet(
     }
     let src = req.source_label.unwrap_or_else(|| "PARQUET_IMPORT".into());
     let mut guard = lock_state(&st);
-    match ingest_columnar_into_supervisor(&mut guard, col, "PARQUET", &src) {
+    match ingest_columnar_into_supervisor(&mut guard, col, "PARQUET", &src, &ctx) {
         Ok(v) => (StatusCode::OK, Json(v)),
         Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": e}))),
     }
 }
 
 async fn post_market_import_arrow(
+    EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<BinaryMarketImportReq>,
 ) -> impl IntoResponse {
@@ -7039,7 +7156,7 @@ async fn post_market_import_arrow(
     }
     let src = req.source_label.unwrap_or_else(|| "ARROW_IPC_IMPORT".into());
     let mut guard = lock_state(&st);
-    match ingest_columnar_into_supervisor(&mut guard, col, "ARROW", &src) {
+    match ingest_columnar_into_supervisor(&mut guard, col, "ARROW", &src, &ctx) {
         Ok(v) => (StatusCode::OK, Json(v)),
         Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": e}))),
     }
@@ -7603,16 +7720,28 @@ pub fn build_router_with_auth_config(state: SharedSupervisor, auth_cfg: Loopback
 /// Builds the full Enterprise Multi-Tenant HTTP + WebSocket router backed by `EnterpriseRuntime`.
 /// Supports SaaS Pooled, SaaS Silo, On-Premises Air-Gapped, and Local Desktop topologies cleanly.
 pub fn build_enterprise_router(runtime: Arc<EnterpriseRuntime>) -> Router {
-    let allowed_origins = [
-        HeaderValue::from_static("http://127.0.0.1:8787"),
-        HeaderValue::from_static("http://localhost:8787"),
-        HeaderValue::from_static("http://127.0.0.1:5173"),
-        HeaderValue::from_static("http://localhost:5173"),
-        HeaderValue::from_static("tauri://localhost"),
-        HeaderValue::from_static("http://tauri.localhost"),
-    ];
+    let mut cors_origins: Vec<HeaderValue> = runtime
+        .allowed_origins
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
+    if runtime.deployment_mode == DeploymentMode::DesktopLocal || cors_origins.is_empty() {
+        for static_origin in [
+            "http://127.0.0.1:8787",
+            "http://localhost:8787",
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            "tauri://localhost",
+            "http://tauri.localhost",
+        ] {
+            let hv = HeaderValue::from_static(static_origin);
+            if !cors_origins.contains(&hv) {
+                cors_origins.push(hv);
+            }
+        }
+    }
     let cors = CorsLayer::new()
-        .allow_origin(allowed_origins)
+        .allow_origin(cors_origins)
         .allow_methods(Any)
         .allow_headers(Any);
 

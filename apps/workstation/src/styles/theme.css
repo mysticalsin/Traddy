@@ -726,7 +726,7 @@ tr:last-child td {
     flex-shrink: 0;
   }
   .topbar-left .select {
-    max-width: 148px;
+    max-width: 170px;
     padding: 3px 6px;
     font-size: 11px;
   }
