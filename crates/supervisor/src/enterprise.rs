@@ -132,6 +132,8 @@ pub struct EnterpriseRuntime {
     pub legacy_auth: LoopbackAuthConfig,
     pub tenants: DashMap<TenantId, SharedSupervisor>,
     pub metrics: Arc<EnterpriseMetrics>,
+    /// Bounded, tenant-filtered W3C trace spans recorded by the security middleware.
+    pub traces: Arc<crate::enterprise_identity::TraceSpanCollector>,
 }
 
 fn derive_deterministic_or_env_signing_key(env_var: &str, domain_tag: &[u8]) -> SigningKey {
@@ -256,6 +258,7 @@ impl EnterpriseRuntime {
             legacy_auth,
             tenants,
             metrics: Arc::new(EnterpriseMetrics::default()),
+            traces: Arc::new(crate::enterprise_identity::TraceSpanCollector::default()),
         })
     }
 
@@ -403,6 +406,7 @@ impl EnterpriseRuntime {
             legacy_auth: LoopbackAuthConfig::default(),
             tenants,
             metrics: Arc::new(EnterpriseMetrics::default()),
+            traces: Arc::new(crate::enterprise_identity::TraceSpanCollector::default()),
         })
     }
 
@@ -628,6 +632,23 @@ fn required_permission(method: &Method, path: &str) -> Permission {
     }
     if path.starts_with("/api/v1/tenants/crypto-shred") {
         return Permission::ManageTenantKeys;
+    }
+    if path.starts_with("/api/v1/tenants/") && path.ends_with("/lifecycle") {
+        return Permission::ManageTenants;
+    }
+    if path.starts_with("/api/v1/scim/") {
+        // SCIM provisioning reads expose the tenant's identity directory: admin-only.
+        return Permission::ManageApiKeys;
+    }
+    if path.starts_with("/api/v1/auth/jwks") {
+        return if *method == Method::GET {
+            Permission::ReadTelemetry
+        } else {
+            Permission::ManageTenantKeys
+        };
+    }
+    if path == "/api/v1/copilot/ask" || path == "/api/v1/telemetry/traces" {
+        return Permission::ReadTelemetry;
     }
     if path.starts_with("/api/v1/flags") {
         return if *method == Method::GET {
@@ -1079,9 +1100,25 @@ pub async fn enterprise_security_middleware(
     req.extensions_mut()
         .insert(TenantRuntimeHandle(tenant_engine));
     req.extensions_mut().insert(WsAuthEpoch(auth_revocation_epoch));
+
+    let span_tenant = verified_ctx.tenant_id.as_str().to_string();
     req.extensions_mut().insert(verified_ctx);
 
+    let span_start = Instant::now();
+    let span_started_at_ms = chrono::Utc::now().timestamp_millis();
     let mut res = next.run(req).await;
+    let (trace_id, span_id) =
+        crate::enterprise_identity::TraceSpanCollector::split_traceparent(&traceparent);
+    runtime.traces.record(crate::enterprise_identity::TraceSpan {
+        trace_id,
+        span_id,
+        tenant_id: span_tenant,
+        method: method.as_str().to_string(),
+        path: path.chars().take(256).collect(),
+        status: res.status().as_u16(),
+        duration_us: span_start.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
+        started_at_ms: span_started_at_ms,
+    });
     attach_security_headers(&mut res, &traceparent, &request_id, is_api || is_metrics);
     res
 }

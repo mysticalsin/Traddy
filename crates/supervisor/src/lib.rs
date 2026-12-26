@@ -6,6 +6,7 @@
 //! -> Hash-Chained AuditLedger -> HindsightMemory & KnowledgeGraph -> 12-Workspace UI.
 
 pub mod enterprise;
+pub mod enterprise_identity;
 pub mod ralph;
 
 pub use enterprise::{EnterpriseContext, EnterpriseRuntime, TenantState};
@@ -17,7 +18,7 @@ use axum::{
     },
     http::{HeaderValue, StatusCode},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use ralph::{
@@ -53,7 +54,7 @@ use traddy_domain::{
 };
 use traddy_tenancy::{AuthMethod, KmsProvider, RequestContext};
 use traddy_indicators::{
-    compute_wave_quality, default_tolerance, swing_to_level, CausalSwingDetector, IncrementalAtr,
+    compute_microstructure_footprint, compute_wave_quality, default_tolerance, swing_to_level, CausalSwingDetector, IncrementalAtr,
     LevelMap, LevelReactionKind,
 };
 use traddy_inference::{
@@ -2668,6 +2669,19 @@ impl SupervisorEngine {
             }
         }
 
+        // Causal microstructure footprint over the last 20 closed M5 bars; uses visible (closed,
+        // <= virtual clock) M1 sub-bars via the intrabar tick rule when present, else the CLV proxy.
+        let microstructure = {
+            let m5_tail = &m5_vis[m5_vis.len().saturating_sub(20)..];
+            let m1_vis = twin.visible_bars(Timeframe::M1);
+            let m1_tail = &m1_vis[m1_vis.len().saturating_sub(20 * 5 + 5)..];
+            compute_microstructure_footprint(
+                m5_tail,
+                if m1_tail.is_empty() { None } else { Some(m1_tail) },
+                inst.tick_size.to_f64().unwrap_or(0.01),
+            )
+        };
+
         let snapshot = MarketStateSnapshot {
             schema_version: "1.1.0".into(),
             snapshot_id: format!("SNAP-{}-{}", symbol, twin.cursor_index),
@@ -2696,6 +2710,7 @@ impl SupervisorEngine {
             active_news_context: active_news,
             confluence,
             uncertainty: if recent_proposal.is_some() { 0.28 } else { 0.74 },
+            microstructure: Some(microstructure),
         };
 
         let fvgs = fsm.active_fvgs().into_iter().cloned().collect();
@@ -3094,8 +3109,17 @@ async fn post_replay_control(
     EnterpriseContext(ctx): EnterpriseContext,
     TenantState(st): TenantState,
     Json(req): Json<ReplayControlReq>,
-) -> impl IntoResponse {
-    let mut guard = lock_state(&st);
+) -> axum::response::Response {
+    replay_control_core(&st, &ctx, req)
+}
+
+/// Shared replay-control core used by both `POST /api/replay/control` and `/ws/stream` control frames.
+fn replay_control_core(
+    st: &SharedSupervisor,
+    ctx: &RequestContext,
+    req: ReplayControlReq,
+) -> axum::response::Response {
+    let mut guard = lock_state(st);
     if let Some(ref sym_raw) = req.symbol {
         match resolve_canonical_twin_symbol(&guard, Some(sym_raw)) {
             Ok(resolved) => {
@@ -5521,6 +5545,10 @@ async fn handle_ws_stream(
                     return true;
                 }
             }
+            // SCIM deactivation revokes the principal itself (every credential, incl. JWTs)
+            if rt.auth.is_principal_deactivated(&ctx.tenant_id, &ctx.principal_id) {
+                return true;
+            }
         }
         false
     };
@@ -5629,6 +5657,22 @@ async fn handle_ws_stream(
                             break;
                         }
                     }
+                    Some(Ok(Message::Text(txt))) => {
+                        if is_session_revoked(&mut last_revocation_epoch) {
+                            rt.metrics
+                                .ws_revocation_kicks_total
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let _ = socket.send(Message::Close(Some(CloseFrame {
+                                code: 4401,
+                                reason: "credential revoked".into(),
+                            }))).await;
+                            break;
+                        }
+                        let reply = handle_ws_control_frame(&state, &ctx, &txt).await;
+                        if socket.send(Message::Text(reply.to_string())).await.is_err() {
+                            break;
+                        }
+                    }
                     Some(Err(_)) => break,
                     _ => {}
                 }
@@ -5638,6 +5682,84 @@ async fn handle_ws_stream(
     rt.metrics
         .ws_connections_active
         .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Bidirectional `/ws/stream` control protocol (JSON text frames, max 4 KiB):
+/// `{"op":"replay_play"|"replay_pause"|"replay_step"|"replay_speed"|"subscribe"|"ping", ...}`.
+/// Replay mutations require the same `SubmitPaperOrder` permission as `POST /api/replay/control`.
+async fn handle_ws_control_frame(
+    state: &SharedSupervisor,
+    ctx: &RequestContext,
+    txt: &str,
+) -> serde_json::Value {
+    if txt.len() > 4096 {
+        return serde_json::json!({"event": "CONTROL_ERROR", "error": "control frame exceeds 4096 bytes"});
+    }
+    let frame: serde_json::Value = match serde_json::from_str(txt) {
+        Ok(v) => v,
+        Err(_) => return serde_json::json!({"event": "CONTROL_ERROR", "error": "control frame must be JSON"}),
+    };
+    let op = frame.get("op").and_then(|o| o.as_str()).unwrap_or("").to_string();
+    let action = match op.as_str() {
+        "ping" => return serde_json::json!({"event": "CONTROL_ACK", "op": "ping", "pong": true}),
+        "subscribe" => {
+            return serde_json::json!({
+                "event": "CONTROL_ACK",
+                "op": "subscribe",
+                "topics": ["SUPERVISOR_EVENT", "TELEMETRY_TICK"],
+                "tenant_id": ctx.tenant_id,
+            })
+        }
+        "replay_play" => "resume",
+        "replay_pause" => "pause",
+        "replay_step" => "step",
+        "replay_speed" => "speed",
+        _ => {
+            return serde_json::json!({"event": "CONTROL_ERROR", "op": op, "error": "unknown control op"})
+        }
+    };
+    if let Err(e) = traddy_governance::authorize(
+        ctx,
+        traddy_governance::Permission::SubmitPaperOrder,
+        &ctx.tenant_id,
+    ) {
+        return serde_json::json!({"event": "CONTROL_ERROR", "op": op, "status": 403, "error": e.to_string()});
+    }
+    let req = ReplayControlReq {
+        action: action.to_string(),
+        symbol: None,
+        steps: frame
+            .get("steps")
+            .and_then(|s| s.as_u64())
+            .map(|s| s.clamp(1, 500) as usize),
+        index: None,
+        timestamp_ms: None,
+        session: None,
+        speed: frame
+            .get("speed")
+            .and_then(|s| s.as_u64())
+            .map(|s| s.clamp(1, 64) as u32),
+    };
+    let resp = replay_control_core(state, ctx, req);
+    let status = resp.status().as_u16();
+    let body = axum::body::to_bytes(resp.into_body(), 4 * 1024 * 1024)
+        .await
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let summary = serde_json::json!({
+        "symbol": body.get("symbol"),
+        "cursor_index": body.get("cursor_index"),
+        "total_bars": body.get("total_bars"),
+        "virtual_clock_ms": body.get("virtual_clock_ms"),
+        "execution_events": body.get("execution_events").and_then(|e| e.as_array()).map(|a| a.len()),
+    });
+    serde_json::json!({
+        "event": if status < 400 { "CONTROL_ACK" } else { "CONTROL_ERROR" },
+        "op": op,
+        "status": status,
+        "result": summary,
+    })
 }
 
 #[derive(Deserialize)]
@@ -7756,6 +7878,35 @@ pub fn build_enterprise_router(runtime: Arc<EnterpriseRuntime>) -> Router {
         .route("/metrics", get(enterprise::get_metrics))
         // Enterprise Multi-Tenant Identity, KMS, Four-Eyes Governance, Legal Hold & Compliance APIs
         .route("/api/v1/tenants/me", get(enterprise::get_tenant_me))
+        // OIDC JWKS (public discovery doc + rotation), SCIM 2.0, tenant directory, traces, Copilot
+        .route("/.well-known/jwks.json", get(enterprise_identity::get_public_jwks))
+        .route("/api/v1/auth/jwks", get(enterprise_identity::get_jwks_summary))
+        .route("/api/v1/auth/jwks/rotate", post(enterprise_identity::post_jwks_rotate))
+        .route("/api/v1/auth/jwks/keys", post(enterprise_identity::post_jwks_register_external))
+        .route(
+            "/api/v1/scim/v2/Users",
+            get(enterprise_identity::scim_list_users).post(enterprise_identity::scim_create_user),
+        )
+        .route(
+            "/api/v1/scim/v2/Users/:id",
+            get(enterprise_identity::scim_get_user)
+                .patch(enterprise_identity::scim_patch_user)
+                .delete(enterprise_identity::scim_delete_user),
+        )
+        .route(
+            "/api/v1/scim/v2/Groups",
+            get(enterprise_identity::scim_list_groups).post(enterprise_identity::scim_create_group),
+        )
+        .route(
+            "/api/v1/scim/v2/Groups/:id",
+            get(enterprise_identity::scim_get_group)
+                .patch(enterprise_identity::scim_patch_group)
+                .delete(enterprise_identity::scim_delete_group),
+        )
+        .route("/api/v1/tenants", get(enterprise_identity::get_tenants))
+        .route("/api/v1/tenants/:id/lifecycle", patch(enterprise_identity::patch_tenant_lifecycle))
+        .route("/api/v1/telemetry/traces", get(enterprise_identity::get_telemetry_traces))
+        .route("/api/v1/copilot/ask", post(enterprise_identity::post_copilot_ask))
         .route("/api/v1/tenants/crypto-shred", post(enterprise::post_tenant_crypto_shred))
         .route("/api/v1/auth/api-keys", get(enterprise::get_api_keys).post(enterprise::post_api_key))
         .route("/api/v1/auth/revoke", post(enterprise::post_auth_revoke))
