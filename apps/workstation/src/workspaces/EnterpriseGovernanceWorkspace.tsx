@@ -276,10 +276,28 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Enterprise Governance, Compliance & SRE Operations</h1>
-          <p className="page-subtitle">
-            Multi-tenant isolation · Cryptographic Four-Eyes Maker-Checker · SEC 17a-4 Legal Holds & WORM · SIEM CEF/ECS · Live Revocation
-          </p>
+          <h1 className="page-title">
+            Enterprise Governance.{" "}
+            <span className="page-title-muted">
+              Compliance, Four-Eyes, and SRE control plane.
+            </span>
+          </h1>
+          <div className="ag-dot-strip">
+            <span className="ag-dot-stat">
+              <span className="ag-dot ok" />
+              <strong>{livez?.status || "ALIVE"}</strong> / {readyz?.status || "READY"}
+            </span>
+            <span className="ag-dot-stat">
+              <span className={`ag-dot ${pendingCount > 0 ? "warn" : "ok"}`} />
+              <strong>{pendingCount}</strong> pending approvals
+            </span>
+            <span className="ag-dot-stat">
+              <strong>{legalHolds.length}</strong> legal holds
+            </span>
+            <span className="ag-dot-stat">
+              RevEpoch <strong>#{tenantMe?.revocation_epoch ?? 0}</strong> · WORM Ed25519
+            </span>
+          </div>
         </div>
         <div className="row">
           <button className="btn small" onClick={handleVerifyAudit}>
@@ -490,7 +508,7 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
             </button>
           </div>
           <div className="table-wrap">
-            <table>
+            <table className="compact-table wrap-cells">
               <thead>
                 <tr>
                   <th>Hold ID</th>
@@ -507,14 +525,20 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
                     </td>
                   </tr>
                 ) : (
-                  legalHolds.map((h) => (
-                    <tr key={h.hold_id}>
-                      <td className="mono" style={{ fontSize: 11 }}>{h.hold_id}</td>
-                      <td>{h.reason}</td>
-                      <td className="mono" style={{ fontSize: 11 }}>{h.placed_by}</td>
-                      <td><span className="tag warn mono">ACTIVE HOLD</span></td>
-                    </tr>
-                  ))
+                  legalHolds.map((h) => {
+                    const rawHold = String(h.hold_id || "");
+                    const shortHold = rawHold.length > 14 ? `${rawHold.slice(0, 12)}…` : rawHold;
+                    return (
+                      <tr key={h.hold_id}>
+                        <td className="mono" style={{ fontSize: 10.5, whiteSpace: "nowrap" }} title={rawHold}>
+                          {shortHold}
+                        </td>
+                        <td>{h.reason}</td>
+                        <td className="mono" style={{ fontSize: 10.5 }}>{h.placed_by}</td>
+                        <td style={{ whiteSpace: "nowrap" }}><span className="tag warn mono">ACTIVE HOLD</span></td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -717,7 +741,7 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
             )}
           </div>
           <div className="table-wrap">
-            <table>
+            <table className="compact-table wrap-cells">
               <thead>
                 <tr>
                   <th>Feature Flag</th>

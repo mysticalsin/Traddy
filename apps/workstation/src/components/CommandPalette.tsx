@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Search } from "lucide-react";
 import type { WorkspaceId } from "../types";
 
 export interface PaletteCommand {
@@ -42,34 +43,38 @@ export const CommandPalette: React.FC<{
       aria-label="Command Palette"
     >
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-        <input
-          autoFocus
-          className="palette-input"
-          placeholder="Jump to workspace, switch symbol, toggle theme, open settings..."
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setSelectedIdx(0);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              onClose();
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setSelectedIdx((i) => (filtered.length ? (i + 1) % filtered.length : 0));
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setSelectedIdx((i) =>
-                filtered.length ? (i - 1 + filtered.length) % filtered.length : 0,
-              );
-            } else if (e.key === "Enter" && filtered[clampedIdx]) {
-              e.preventDefault();
-              filtered[clampedIdx]!.action();
-              onClose();
-            }
-          }}
-        />
+        <div className="palette-header">
+          <Search size={15} style={{ color: "var(--muted)", flexShrink: 0 }} />
+          <input
+            autoFocus
+            className="palette-input"
+            placeholder="Search workspaces, symbols, settings, or actions..."
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIdx(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                onClose();
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSelectedIdx((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSelectedIdx((i) =>
+                  filtered.length ? (i - 1 + filtered.length) % filtered.length : 0,
+                );
+              } else if (e.key === "Enter" && filtered[clampedIdx]) {
+                e.preventDefault();
+                filtered[clampedIdx]!.action();
+                onClose();
+              }
+            }}
+          />
+          <span className="kbd mono">ESC</span>
+        </div>
         <div className="palette-list">
           {filtered.map((cmd, idx) => (
             <button
@@ -81,24 +86,26 @@ export const CommandPalette: React.FC<{
                 onClose();
               }}
             >
-              <span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                 <span
-                  className="mono"
+                  className="tag"
                   style={{
-                    marginRight: 8,
                     fontSize: 10,
-                    opacity: idx === clampedIdx ? 0.85 : 0.6,
+                    padding: "1px 7px",
+                    opacity: idx === clampedIdx ? 0.95 : 0.72,
                   }}
                 >
                   {cmd.group}
                 </span>
-                {cmd.label}
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {cmd.label}
+                </span>
               </span>
-              {cmd.shortcut && <span className="nav-shortcut mono">{cmd.shortcut}</span>}
+              {cmd.shortcut && <span className="kbd mono">{cmd.shortcut}</span>}
             </button>
           ))}
           {filtered.length === 0 && (
-            <div style={{ padding: 14 }} className="text-muted">
+            <div style={{ padding: 16, textAlign: "center" }} className="text-muted">
               No matching commands
             </div>
           )}

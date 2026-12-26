@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import "@fontsource-variable/inter/opsz.css";
 import "./styles/theme.css";
 import { App } from "./App";
 

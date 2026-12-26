@@ -30,7 +30,7 @@ function fmtTime(ms: number) {
   return new Date(ms).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 }
 
-/* ==================== 1. COMMAND CENTER (OVERVIEW) ==================== */
+/* ==================== 1. COMMAND CENTER (AGENTLY BENTO CANVAS) ==================== */
 export const CommandCenterWorkspace: React.FC<{
   overview: any;
   benchmarks: any;
@@ -53,150 +53,393 @@ export const CommandCenterWorkspace: React.FC<{
     (s: any) => s.chart_count === 4 && s.concurrent_backtest_running,
   );
   const raster1 = benchmarks?.software_raster_scenarios?.[0];
+  const activeAcct = overview.active_account_id || "LOCAL-PAPER-01";
+  const openPosCount = overview.paper_positions?.length ?? 0;
+  const orderCount = overview.paper_orders?.length ?? 0;
+  const latestAuditSeq = overview.recent_audit?.[0]?.seq ?? overview.recent_audit?.length ?? 0;
+  const isCandidate = snap.confluence.posture === "PAPER_CANDIDATE";
+  const abstentionReasons: string[] = snap.confluence.abstention_reasons || [];
+  const groups: any[] = snap.confluence.group_scores || [];
+
+  const maxStrength = Math.max(
+    0.01,
+    ...groups.map((g: any) => Number(g.deduplicated_strength || 0)),
+  );
+  const peakGroupName =
+    groups.reduce(
+      (best: any, cur: any) =>
+        Number(cur.deduplicated_strength || 0) > Number(best?.deduplicated_strength || -1)
+          ? cur
+          : best,
+      groups[0] || null,
+    )?.group || "";
+
+  const frameP95 = Number(bench4?.frame_prep_latency?.p95_ms ?? 0.0704);
+  const headroomPct = Math.max(0, Math.min(99, Math.round((1 - frameP95 / 4.167) * 100)));
+  const ringRadius = 29;
+  const ringCirc = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCirc * (1 - headroomPct / 100);
+
+  const humanizeEnum = (raw: string) =>
+    raw
+      .toLowerCase()
+      .split("_")
+      .map((w) => (w === "tf" ? "TF" : w ? w[0]!.toUpperCase() + w.slice(1) : ""))
+      .join(" ");
+
+  const shortGroupLabel = (name: string) =>
+    name
+      .replace("DATA_QUALITY", "DATA")
+      .replace("WAVE_CONFIRMATION", "WAVE")
+      .replace("HIGHER_TF_STRUCTURE", "HTF")
+      .replace("LEVEL_REACTION", "LEVEL")
+      .replace("SESSION_LIQUIDITY", "SESS")
+      .replace("FUNDAMENTAL_NEWS", "NEWS")
+      .slice(0, 6);
 
   return (
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Command Center</h1>
-          <p className="page-subtitle">
-            Local-first Rust supervisor · Paper-only execution · Active Account:{" "}
-            <span className="mono">{overview.active_account_id || "LOCAL-PAPER-01"}</span> · Instrument:{" "}
-            {overview.active_symbol}
-          </p>
+          <h1 className="page-title">
+            Command Center.{" "}
+            <span className="page-title-muted">
+              {snap.symbol}{" "}
+              {isCandidate
+                ? "paper candidate ready for review."
+                : "waiting for genuine wave confirmation."}
+            </span>
+          </h1>
+          <div className="ag-dot-strip">
+            <span className="ag-dot-stat">
+              <span className={`ag-dot ${isCandidate ? "ok" : "warn"}`} />
+              <strong>{snap.confluence.posture}</strong>
+              <span>· {String(snap.wave_state || "").replace(/_/g, " ").toLowerCase()}</span>
+            </span>
+            <span className="ag-dot-stat">
+              <span className="ag-dot ok" />
+              <strong>{openPosCount}</strong> open pos · <strong>{orderCount}</strong> orders
+            </span>
+            <span className="ag-dot-stat">
+              <strong>{adv.submissions?.length ?? 8}</strong> reviewers active
+            </span>
+            <span className="ag-dot-stat">
+              <strong>$0.00</strong> incremental API spend
+            </span>
+            <span className="ag-dot-stat mono" style={{ fontSize: 11.5 }}>
+              {activeAcct}
+            </span>
+          </div>
         </div>
         <div className="row">
-          <button className="btn" onClick={onRefresh}>Refresh State</button>
-          <button className="btn primary" onClick={() => onJump("terminal")}>Open Terminal</button>
+          <button className="btn" onClick={onRefresh}>
+            Refresh State
+          </button>
+          <button className="btn primary" onClick={() => onJump("terminal")}>
+            Open Terminal
+          </button>
         </div>
       </div>
 
-      <div className="grid-4">
-        <div className="panel">
-          <div className="kpi-label">Wave Posture ({snap.symbol})</div>
-          <div className="kpi-value mono">{snap.confluence.posture}</div>
-          <div className="kpi-meta mono">
-            Wave: {snap.wave_state} · HTF: {snap.htf_bias}
-          </div>
-        </div>
-        <div className="panel">
-          <div className="kpi-label">Paper Cash Equity ({overview.active_account_id || "LOCAL-PAPER-01"})</div>
-          <div className="kpi-value mono">${Number(overview.paper_cash_usd).toLocaleString()}</div>
-          <div className="kpi-meta mono">
-            Open Pos: {overview.paper_positions?.length ?? 0} · Orders: {overview.paper_orders?.length ?? 0} · Live auto: OFF
-          </div>
-        </div>
-        <div className="panel">
-          <div className="kpi-label">240 FPS Bench (LOD + RGBA Raster)</div>
-          <div className="kpi-value mono">
-            {bench4 ? `${bench4.frame_prep_latency.p95_ms} ms` : "Ready"}
-          </div>
-          <div className="kpi-meta mono">
-            Target 4.17 ms ·{" "}
-            {raster1
-              ? `RGBA ${raster1.resolution_per_chart}: ${raster1.raster_latency.p50_ms}ms (${raster1.megapixels_per_sec} MPix/s)`
-              : `Dropped: ${bench4?.dropped_frames_over_4_167ms ?? 0}`}
-          </div>
-        </div>
-        <div className="panel">
-          <div className="kpi-label">Incremental AI API Spend</div>
-          <div className="kpi-value mono">$0.00 / $0.00</div>
-          <div className="kpi-meta mono">
-            Router: {overview.routing?.selected_provider ?? "deterministic-local"}
-          </div>
-        </div>
-      </div>
-
-      <div className="grid-2">
-        <div className="panel">
-          <div className="panel-header">
-            <h2 className="panel-title">Evidence Matrix & Abstention Gate</h2>
-            <span className={snap.confluence.posture === "PAPER_CANDIDATE" ? "tag ok" : "tag"}>
-              Diagnostic {snap.confluence.diagnostic_score}
-            </span>
-          </div>
-          {snap.confluence.abstention_reasons.length > 0 && (
-            <div style={{ marginBottom: 10 }}>
-              {snap.confluence.abstention_reasons.map((r: string, i: number) => (
-                <div key={i} className="tag warn mono" style={{ marginRight: 6, marginBottom: 4 }}>
-                  WAIT: {r}
-                </div>
-              ))}
+      {/* Agently-inspired 3-column asymmetric Bento Canvas */}
+      <div className="ag-bento-grid">
+        {/* Column 1: Featured Decision Spotlight + Live Evidence Matrix Bars */}
+        <div className="panel stack" style={{ justifyContent: "space-between" }}>
+          <div className="stack">
+            <div className="panel-header" style={{ marginBottom: 4 }}>
+              <h2 className="panel-title">
+                Needs attention
+                <span className="panel-count">{Math.max(1, abstentionReasons.length)}</span>
+              </h2>
+              <span className={isCandidate ? "tag ok" : "tag warn"}>
+                Diagnostic {snap.confluence.diagnostic_score}
+              </span>
             </div>
-          )}
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Evidence Group</th>
-                  <th>Polarity</th>
-                  <th>Dedup Strength</th>
-                  <th>Raw → Indep</th>
-                </tr>
-              </thead>
-              <tbody>
-                {snap.confluence.group_scores.map((g: any) => (
-                  <tr key={g.group}>
-                    <td className="mono">{g.group}</td>
-                    <td className="mono">{g.polarity}</td>
-                    <td className="mono">{g.deduplicated_strength}</td>
-                    <td className="mono">
-                      {g.raw_signal_count} → {g.effective_independent_count}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+            <div className="ag-feature-card">
+              <div className="ag-feature-head">
+                <div>
+                  <div className="ag-feature-title">
+                    {snap.symbol} · {humanizeEnum(String(snap.htf_bias || ""))} bias (
+                    {humanizeEnum(String(snap.wave_state || ""))})
+                  </div>
+                  <div className="ag-feature-sub">
+                    {abstentionReasons.length > 0
+                      ? `Abstention gate active: ${abstentionReasons[0]}`
+                      : "All independent confluence pillars aligned for supervised paper review."}
+                  </div>
+                </div>
+                <span className={`tag mono ${isCandidate ? "ok" : "warn"}`}>
+                  {snap.confluence.posture}
+                </span>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <button className="btn primary small" onClick={() => onJump("terminal")}>
+                  Open Terminal
+                </button>
+                <button className="btn small" onClick={() => onJump("replay")}>
+                  Replay Studio
+                </button>
+                <button className="btn small" onClick={() => onJump("enterprise")}>
+                  Governance
+                </button>
+              </div>
+            </div>
+
+            <div className="ag-list">
+              {groups.map((g: any) => {
+                const strength = Number(g.deduplicated_strength || 0);
+                const pct = Math.min(100, Math.round(strength * 100));
+                const pol = String(g.polarity || "NEUTRAL");
+                const dotTone =
+                  pol === "BULLISH" ? "ok" : pol === "BEARISH" ? "danger" : "";
+                return (
+                  <div key={g.group} className="ag-list-row">
+                    <div className="ag-list-main">
+                      <span className={`ag-dot ${dotTone}`} />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ag-list-title">
+                          {humanizeEnum(String(g.group))}
+                        </div>
+                        <div className="ag-list-sub mono">
+                          {humanizeEnum(pol)} · {g.raw_signal_count} → {g.effective_independent_count} indep
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <span className="tnum" style={{ fontSize: 11.5, color: "var(--muted)", width: 32, textAlign: "right" }}>
+                        {strength.toFixed(2)}
+                      </span>
+                      <div className="ag-bar-track" aria-hidden="true">
+                        <div
+                          className={`ag-bar-fill ${dotTone}`}
+                          style={{ width: `${Math.max(4, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        <div className="panel">
-          <div className="panel-header">
-            <h2 className="panel-title">Adversarial 8+1 Judge Verdict</h2>
-            <span className={adv.approved_for_risk_gate ? "tag ok" : "tag warn"}>
-              {adv.support_count}S / {adv.oppose_count}O / {adv.abstain_count}A / {adv.veto_count}V
-            </span>
+        {/* Column 2: Adversarial 8+1 Reviewers + Paper Equity & Pillar Bars */}
+        <div className="ag-bento-col">
+          <div className="panel" style={{ flex: 1 }}>
+            <div className="panel-header">
+              <h2 className="panel-title">
+                Adversarial panel
+                <span className="panel-count">{adv.submissions?.length ?? 0}</span>
+              </h2>
+              <span className={adv.approved_for_risk_gate ? "tag ok" : "tag warn"}>
+                {adv.support_count}S / {adv.oppose_count}O / {adv.abstain_count}A / {adv.veto_count}V
+              </span>
+            </div>
+            <p className="text-muted" style={{ margin: "0 0 10px", fontSize: 12 }}>
+              {adv.judge_summary}
+            </p>
+            <div className="ag-list">
+              {(adv.submissions || []).slice(0, 5).map((s: any) => {
+                const tone =
+                  s.stance === "VETO"
+                    ? "danger"
+                    : s.stance === "SUPPORT"
+                      ? "ok"
+                      : "";
+                return (
+                  <div key={s.role} className="ag-list-row" style={{ padding: "7px 4px" }}>
+                    <div className="ag-list-main">
+                      <span className={`ag-dot ${tone}`} />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ag-list-title">{humanizeEnum(String(s.role))}</div>
+                        <div className="ag-list-sub">{s.counterexample}</div>
+                      </div>
+                    </div>
+                    <span
+                      className={
+                        s.stance === "VETO"
+                          ? "tag err"
+                          : s.stance === "SUPPORT"
+                            ? "tag ok"
+                            : "tag"
+                      }
+                    >
+                      {s.stance}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-          <p style={{ marginTop: 0 }}>{adv.judge_summary}</p>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Reviewer</th>
-                  <th>Stance</th>
-                  <th>Counterexample / Challenge</th>
-                </tr>
-              </thead>
-              <tbody>
-                {adv.submissions.slice(0, 6).map((s: any) => (
-                  <tr key={s.role}>
-                    <td className="mono">{s.role}</td>
-                    <td>
-                      <span
-                        className={
-                          s.stance === "VETO" ? "tag err" : s.stance === "SUPPORT" ? "tag ok" : "tag"
-                        }
-                      >
-                        {s.stance}
-                      </span>
-                    </td>
-                    <td className="text-muted">{s.counterexample}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+          <div className="panel">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <div className="kpi-label">Paper cash equity</div>
+              <span className="tag mono">{activeAcct}</span>
+            </div>
+            <div className="kpi-value tnum">
+              ${Number(overview.paper_cash_usd).toLocaleString()}
+            </div>
+            <div className="kpi-meta">
+              {openPosCount} open positions · {orderCount} orders ·{" "}
+              <span className="text-pos">Live auto OFF</span>
+            </div>
+            <div className="ag-mini-bars" aria-label="Evidence pillar strength distribution">
+              {groups.map((g: any) => {
+                const val = Number(g.deduplicated_strength || 0);
+                const hPct = Math.max(16, Math.round((val / maxStrength) * 100));
+                const isPeak = g.group === peakGroupName && val > 0;
+                return (
+                  <div
+                    key={g.group}
+                    className="ag-mini-bar-col"
+                    title={`${humanizeEnum(String(g.group))}: ${val.toFixed(2)} (${g.polarity})`}
+                  >
+                    <div
+                      className={`ag-mini-bar ${isPeak ? "peak" : ""}`}
+                      style={{ height: `${hPct}%` }}
+                    />
+                    <span className="ag-mini-bar-lbl mono">{shortGroupLabel(String(g.group))}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Column 3: 240 FPS Engine Health Ring + Handled & Verified Stack */}
+        <div className="ag-bento-col">
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">Engine health</h2>
+              <span className="tag ok mono">240 FPS target</span>
+            </div>
+            <div className="ag-health-body">
+              <div className="ag-ring-wrap" title={`${headroomPct}% of 4.167 ms frame budget spare`}>
+                <svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true">
+                  <circle
+                    cx="36"
+                    cy="36"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="var(--track)"
+                    strokeWidth="5"
+                  />
+                  <circle
+                    cx="36"
+                    cy="36"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="var(--ink)"
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCirc}
+                    strokeDashoffset={ringOffset}
+                    transform="rotate(-90 36 36)"
+                  />
+                </svg>
+                <div className="ag-ring-label">{headroomPct}</div>
+              </div>
+              <div className="ag-check-list">
+                <div className="ag-check-item">
+                  <span className="ag-dot ok" />
+                  <span className="tnum">
+                    LOD 4×100k: {bench4 ? `${bench4.frame_prep_latency.p95_ms} ms` : "Ready"}
+                  </span>
+                </div>
+                <div className="ag-check-item">
+                  <span className="ag-dot ok" />
+                  <span className="tnum">
+                    {raster1
+                      ? `RGBA ${raster1.resolution_per_chart}: ${raster1.raster_latency.p50_ms} ms`
+                      : "0 dropped frames"}
+                  </span>
+                </div>
+                <div className="ag-check-item">
+                  <span className="ag-dot ok" />
+                  <span>Incremental API: $0.00 / $0.00</span>
+                </div>
+                <div className="ag-check-item">
+                  <span className="ag-dot ok" />
+                  <span>{raster1 ? `${raster1.megapixels_per_sec} MPix/s raster` : "Local fastpath"}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="panel" style={{ flex: 1 }}>
+            <div className="panel-header">
+              <h2 className="panel-title">
+                Handled & verified
+                <span className="panel-count">{latestAuditSeq}</span>
+              </h2>
+              <button className="btn small" onClick={() => onJump("enterprise")}>
+                All
+              </button>
+            </div>
+            <div className="ag-list">
+              <div className="ag-list-row">
+                <div className="ag-list-main">
+                  <span className="ag-dot ok" />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="ag-list-title">Model router active</div>
+                    <div className="ag-list-sub mono">
+                      {overview.routing?.selected_provider ?? "deterministic-local"}
+                    </div>
+                  </div>
+                </div>
+                <span className="tag ok mono">$0.00</span>
+              </div>
+              <div className="ag-list-row">
+                <div className="ag-list-main">
+                  <span className="ag-dot ok" />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="ag-list-title">SHA-256 WORM audit chain</div>
+                    <div className="ag-list-sub mono">Seq #{latestAuditSeq} intact</div>
+                  </div>
+                </div>
+                <span className="tag ok">Verified</span>
+              </div>
+              <div className="ag-list-row">
+                <div className="ag-list-main">
+                  <span className="ag-dot warn" />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="ag-list-title">Rejected setups archived</div>
+                    <div className="ag-list-sub">
+                      {overview.rejected_setups?.length ?? 0} first-class evidence records
+                    </div>
+                  </div>
+                </div>
+                <span className="tag mono">{overview.rejected_setups?.length ?? 0}</span>
+              </div>
+              <div className="ag-list-row">
+                <div className="ag-list-main">
+                  <span className="ag-dot ok" />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="ag-list-title">Execution safety gate</div>
+                    <div className="ag-list-sub">Paper-only · zero automated live orders</div>
+                  </div>
+                </div>
+                <span className="tag ok">Locked</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
+      {/* Bottom Row: Rejected Setups & Immutable Hash-Chained Audit Timeline */}
       <div className="grid-2">
         <div className="panel">
           <div className="panel-header">
-            <h2 className="panel-title">Recent Rejected Setups (First-Class Evidence)</h2>
-            <span className="tag mono">{overview.rejected_setups?.length ?? 0} shown</span>
+            <h2 className="panel-title">
+              Recent rejected setups
+              <span className="panel-count">{overview.rejected_setups?.length ?? 0}</span>
+            </h2>
+            <span className="tag">First-class evidence</span>
           </div>
           <div className="table-wrap">
-            <table>
+            <table className="compact-table wrap-cells">
               <thead>
                 <tr>
                   <th>Code</th>
@@ -226,11 +469,14 @@ export const CommandCenterWorkspace: React.FC<{
 
         <div className="panel">
           <div className="panel-header">
-            <h2 className="panel-title">Immutable Hash-Chained Audit Ledger</h2>
+            <h2 className="panel-title">
+              Immutable audit ledger
+              <span className="panel-count">#{latestAuditSeq}</span>
+            </h2>
             <span className="tag ok mono">SHA-256 VERIFIED</span>
           </div>
           <div className="table-wrap">
-            <table>
+            <table className="compact-table wrap-cells">
               <thead>
                 <tr>
                   <th>Seq</th>

@@ -13,6 +13,7 @@ import {
   Lock,
   Moon,
   NotebookPen,
+  Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -500,8 +501,9 @@ export const App: React.FC = () => {
       <header className="topbar">
         <div className="topbar-left">
           <div className="brand">
-            <span>TRADDY</span>
-            <span className="brand-version mono">NEON SWARM V8</span>
+            <span className="brand-mark" aria-hidden="true">T</span>
+            <span>Traddy</span>
+            <span className="brand-version mono">V8</span>
           </div>
           <select
             aria-label="Active Instrument"
@@ -523,10 +525,29 @@ export const App: React.FC = () => {
                 : "Synthetic Replay · Paper-Only Default"
             }
           >
+            <span className={`ag-dot ${market?.is_synthetic === false ? "ok" : "warn"}`} />
             {market?.is_synthetic === false
               ? "REAL OHLCV CSV · PAPER ONLY"
               : "SYNTHETIC · PAPER ONLY"}
           </span>
+        </div>
+
+        <div className="topbar-center">
+          <button
+            className="omnibar-trigger"
+            onClick={() => setPaletteOpen(true)}
+            title="Command Palette (Ctrl/Cmd+K)"
+            aria-label="Search commands or workspaces"
+          >
+            <span className="omnibar-trigger-left">
+              <Search size={13} />
+              <span>Search or jump…</span>
+            </span>
+            <span className="kbd mono">⌘K</span>
+          </button>
+        </div>
+
+        <div className="topbar-right">
           <span className="provenance-pill ok mono" title="Default incremental API budget is $0.00">
             API $0.00
           </span>
@@ -548,17 +569,15 @@ export const App: React.FC = () => {
                 : "WebSocket telemetry channel"
             }
           >
+            <span className={`ag-dot ${wsStatus === "live" ? "ok" : "warn"}`} />
             {wsStatus === "live"
               ? `WS LIVE · #${wsTick?.audit_chain_verified_count ?? 0}`
               : wsStatus === "connecting"
                 ? "WS SYNC"
                 : "HTTP POLL"}
           </span>
-        </div>
-
-        <div className="topbar-right">
           <button
-            className="btn small"
+            className="btn small topbar-compact-cmd"
             onClick={() => setPaletteOpen(true)}
             title="Command Palette (Ctrl/Cmd+K)"
           >
@@ -608,11 +627,31 @@ export const App: React.FC = () => {
                     {ICONS[item.id]}
                     <span>{item.label}</span>
                   </span>
-                  <span className="nav-shortcut mono">{item.keyHint}</span>
+                  <span className="kbd nav-shortcut mono">{item.keyHint}</span>
                 </button>
               ))}
             </React.Fragment>
           ))}
+          <div className="sidebar-footer">
+            <button
+              className="sidebar-profile-btn"
+              onClick={() => setWorkspace("enterprise")}
+              title="Open Enterprise Governance & Tenant Ops"
+            >
+              <span className="sidebar-avatar" aria-hidden="true">
+                {(tenantInfo?.tenant_id || "T").slice(0, 1).toUpperCase()}
+              </span>
+              <span className="sidebar-profile-meta">
+                <span className="sidebar-profile-name">
+                  {tenantInfo?.principal_id || "local-desktop-operator"}
+                </span>
+                <span className="sidebar-profile-sub mono">
+                  {String(tenantInfo?.deployment_mode || "desktop_local").replace(/_/g, " ")} ·{" "}
+                  {tenantInfo?.tenant_id || "default"}
+                </span>
+              </span>
+            </button>
+          </div>
         </nav>
         <div
           className={`sidebar-resizer ${draggingSidebar ? "dragging" : ""}`}

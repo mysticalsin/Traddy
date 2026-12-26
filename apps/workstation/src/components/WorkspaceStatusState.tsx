@@ -12,10 +12,10 @@ export interface WorkspaceStatusStateProps {
 }
 
 const DEFAULT_TITLES: Record<WorkspaceStatusKind, string> = {
-  loading: "LOADING TELEMETRY",
-  empty: "NO RECORDS MATCHING FILTER",
-  error: "ACTION FAILED — FAIL-CLOSED",
-  stale: "STALE FEED / DATA WARNING",
+  loading: "Loading telemetry",
+  empty: "No matching records",
+  error: "Action failed — fail-closed",
+  stale: "Stale feed warning",
 };
 
 export const WorkspaceStatusState: React.FC<WorkspaceStatusStateProps> = ({
@@ -26,12 +26,21 @@ export const WorkspaceStatusState: React.FC<WorkspaceStatusStateProps> = ({
   onRetry,
   retryLabel = "Retry",
 }) => {
+  const dotClass =
+    kind === "error"
+      ? "danger"
+      : kind === "stale"
+        ? "warn"
+        : kind === "loading"
+          ? "ok"
+          : "";
+
   const borderColor =
     kind === "error"
-      ? "var(--negative)"
+      ? "rgba(238, 120, 103, 0.34)"
       : kind === "stale"
-        ? "var(--warning)"
-        : "var(--border-strong)";
+        ? "rgba(232, 186, 138, 0.34)"
+        : "var(--border)";
 
   return (
     <div
@@ -39,8 +48,10 @@ export const WorkspaceStatusState: React.FC<WorkspaceStatusStateProps> = ({
       data-status-kind={kind}
       style={{
         border: `1px solid ${borderColor}`,
-        background: "var(--surface-subtle)",
-        padding: "14px 16px",
+        background: "var(--surface)",
+        borderRadius: "var(--radius-outer)",
+        boxShadow: "var(--card-shadow)",
+        padding: "14px 18px",
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
@@ -50,18 +61,25 @@ export const WorkspaceStatusState: React.FC<WorkspaceStatusStateProps> = ({
     >
       <div style={{ minWidth: 0 }}>
         <div
-          className="mono"
           style={{
-            fontSize: 10,
-            letterSpacing: "0.08em",
-            textTransform: "uppercase",
-            color: kind === "error" ? "var(--negative)" : kind === "stale" ? "var(--warning)" : "var(--muted)",
-            marginBottom: 4,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 7,
+            fontSize: 12,
+            fontWeight: 560,
+            color:
+              kind === "error"
+                ? "var(--negative)"
+                : kind === "stale"
+                  ? "var(--warning)"
+                  : "var(--ink)",
+            marginBottom: 3,
           }}
         >
-          {title || DEFAULT_TITLES[kind]}
+          <span className={`ag-dot ${dotClass}`} />
+          <span>{title || DEFAULT_TITLES[kind]}</span>
         </div>
-        <div style={{ fontSize: 12, color: "var(--ink)" }}>{detail ?? message ?? ""}</div>
+        <div style={{ fontSize: 12.5, color: "var(--muted)" }}>{detail ?? message ?? ""}</div>
       </div>
       {onRetry && (
         <button type="button" className="btn small" onClick={onRetry}>

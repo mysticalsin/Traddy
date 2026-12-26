@@ -529,8 +529,16 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(entSrc).toContain("tenantMe?.kms_keys");
     expect(entSrc).toContain("title={rawKeyId}");
     expect(cssSrc).toContain("--ease-out:");
+    expect(cssSrc).toContain("--frame:");
+    expect(cssSrc).toContain("--sheet:");
+    expect(cssSrc).toContain("--hi:");
+    expect(cssSrc).toContain("--float:");
+    expect(cssSrc).toContain("Inter Variable");
+    expect(cssSrc).toContain(".ag-bento-grid");
     expect(cssSrc).toContain("transform: scale(0.97)");
     expect(cssSrc).toContain("@media (hover: hover) and (pointer: fine)");
+    const mainSrc = fs.readFileSync(path.resolve(__dirname, "../main.tsx"), "utf8");
+    expect(mainSrc).toContain("@fontsource-variable/inter/opsz.css");
   });
 });
 
