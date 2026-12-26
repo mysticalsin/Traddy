@@ -501,12 +501,23 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(appSrc).toContain('aria-label="13 Workspaces"');
     expect(appSrc).toContain("api.issueWsTicket()");
     expect(appSrc).toContain("ticket=${encodeURIComponent(grant.ticket)}");
+    expect(appSrc).toContain("}, [authTokenVersion]);");
+    expect(appSrc).toContain(".catch(() => setTenantInfo(null))");
+    expect(appSrc).toContain("onAuthTokenChanged=");
+    expect(appSrc).toContain("onResetPreferences={resetUiPreferences}");
+    const settingsSrc = fs.readFileSync(
+      path.resolve(__dirname, "../components/SettingsModal.tsx"),
+      "utf8",
+    );
+    expect(settingsSrc).toContain("Reset UI Preferences");
+    expect(settingsSrc).toContain("onAuthTokenChanged()");
     expect(entSrc).toContain("disabled={isSelfMaker}");
     expect(entSrc).toContain("Four-Eyes Separation of Duties");
     expect(entSrc).toContain("res?.legal_hold?.hold_id");
     expect(entSrc).toContain("res?.verified_entries");
     expect(entSrc).toContain("res?.secret_once");
     expect(entSrc).toContain("tenantMe?.kms_keys");
+    expect(entSrc).toContain("title={rawKeyId}");
     expect(cssSrc).toContain("--ease-out:");
     expect(cssSrc).toContain("transform: scale(0.97)");
     expect(cssSrc).toContain("@media (hover: hover) and (pointer: fine)");

@@ -5,7 +5,9 @@ export const SettingsModal: React.FC<{
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
-}> = ({ open, onClose, onSaved }) => {
+  onAuthTokenChanged?: () => void;
+  onResetPreferences?: () => void;
+}> = ({ open, onClose, onSaved, onAuthTokenChanged, onResetPreferences }) => {
   const [settings, setSettings] = useState<any>(null);
   const [secStatus, setSecStatus] = useState<any>(null);
   const [watchdog, setWatchdog] = useState<any>(null);
@@ -42,6 +44,9 @@ export const SettingsModal: React.FC<{
 
   useEffect(() => {
     if (!open) return;
+    setBearerTokenInput(
+      typeof window !== "undefined" ? window.sessionStorage.getItem("traddy_bearer_token") || "" : "",
+    );
     loadHealth();
   }, [open]);
 
@@ -319,12 +324,17 @@ export const SettingsModal: React.FC<{
                 const tok = bearerTokenInput.trim();
                 if (tok) {
                   window.sessionStorage.setItem("traddy_bearer_token", tok);
-                  setOpsMsg("Saved Enterprise Bearer token in sessionStorage (tab-scoped, never persisted to disk).");
+                  setOpsMsg("Saved Enterprise Bearer token in sessionStorage; re-handshaking WebSocket & tenant context.");
                 } else {
                   window.sessionStorage.removeItem("traddy_bearer_token");
-                  setOpsMsg("Cleared sessionStorage Enterprise Bearer token.");
+                  setOpsMsg("Cleared sessionStorage Enterprise Bearer token; re-handshaking WebSocket & tenant context.");
                 }
-                onSaved();
+                if (onAuthTokenChanged) {
+                  onAuthTokenChanged();
+                } else {
+                  onSaved();
+                }
+                loadHealth();
               }}
             >
               Save Bearer Token
@@ -334,11 +344,29 @@ export const SettingsModal: React.FC<{
         </div>
 
         <div className="panel stack" style={{ background: "var(--surface-subtle)" }}>
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <div className="kpi-label">Hindsight Memory Hygiene & Snapshot Export</div>
-            <button className="btn small" onClick={exportHindsight}>
-              Download Hindsight JSON
-            </button>
+          <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+            <div className="kpi-label">Hindsight Memory Hygiene & Workstation UI Defaults</div>
+            <div className="row" style={{ gap: 8 }}>
+              <button
+                className="btn small"
+                onClick={() => {
+                  if (onResetPreferences) {
+                    onResetPreferences();
+                  } else {
+                    localStorage.removeItem("traddy_theme");
+                    localStorage.removeItem("traddy_sidebar_width");
+                    localStorage.removeItem("traddy_terminal_layout");
+                    document.documentElement.setAttribute("data-theme", "dark");
+                  }
+                  setStatusMsg("Reset local UI preferences (Dark Mode default restored; localStorage cleared).");
+                }}
+              >
+                Reset UI Preferences
+              </button>
+              <button className="btn small" onClick={exportHindsight}>
+                Download Hindsight JSON
+              </button>
+            </div>
           </div>
           {exportInfo && <div className="mono text-pos" style={{ fontSize: 11 }}>{exportInfo}</div>}
         </div>

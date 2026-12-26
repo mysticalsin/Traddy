@@ -1147,6 +1147,37 @@ async fn section14_enterprise_security_regressions_revocation_flags_four_eyes_si
     assert!(beta_silo_body.contains("SILO_TENANT_MISMATCH"));
 
     silo_server.abort();
+
+    // 8. Pass 3 LOW-2: Programmatic SaasSilo runtime without `.with_silo_tenant(...)` MUST fail closed 403!
+    let unpinned_silo_rt = Arc::new(
+        EnterpriseRuntime::for_enterprise(
+            DeploymentMode::SaasSilo,
+            bind_addr,
+            &workspace_root,
+            None,
+            TEST_ISSUER,
+            TEST_AUDIENCE,
+            Some(TEST_HS256_SECRET.to_vec()),
+            None,
+            Some(TEST_MASTER_KEK),
+            None,
+            None,
+        )
+        .expect("boot unpinned SaasSilo"),
+    );
+    let unpinned_app = build_enterprise_router(unpinned_silo_rt);
+    let unpinned_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let unpinned_addr = unpinned_listener.local_addr().unwrap();
+    let unpinned_server = tokio::spawn(async move { axum::serve(unpinned_listener, unpinned_app).await.unwrap() });
+    let (unpinned_code, _, unpinned_body) =
+        send_http(unpinned_addr, "GET", "/api/v1/tenants/me", None, Some(&alpha_admin), &[]).await;
+    assert_eq!(
+        unpinned_code, 403,
+        "Unpinned SaasSilo MUST fail closed 403 even for valid JWT: {unpinned_body}"
+    );
+    assert!(unpinned_body.contains("SILO_TENANT_UNCONFIGURED"));
+    unpinned_server.abort();
+
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

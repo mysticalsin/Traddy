@@ -148,10 +148,33 @@ export const App: React.FC = () => {
     principal_id: string;
   } | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "warn" | "danger" } | null>(null);
+  const [authTokenVersion, setAuthTokenVersion] = useState(0);
 
   const showToast = useCallback((msg: string, tone: "ok" | "warn" | "danger" = "ok") => {
     setToast({ msg, tone });
   }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      localStorage.setItem("traddy_theme", next);
+      return next;
+    });
+  }, []);
+
+  const resetUiPreferences = useCallback(() => {
+    localStorage.removeItem("traddy_theme");
+    localStorage.removeItem("traddy_symbol");
+    localStorage.removeItem("traddy_profile_id");
+    localStorage.removeItem("traddy_sidebar_width");
+    localStorage.removeItem("traddy_terminal_layout");
+    setTheme("dark");
+    setSymbol("XAUUSD");
+    setProfileId("tv_recovered_2021_provisional");
+    setSidebarWidth(224);
+    document.documentElement.setAttribute("data-theme", "dark");
+    showToast("UI preferences reset to fresh-install Dark Mode defaults", "ok");
+  }, [showToast]);
 
   useEffect(() => {
     if (!toast) return;
@@ -163,7 +186,6 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("traddy_theme", theme);
   }, [theme]);
 
   useEffect(() => {
@@ -197,10 +219,12 @@ export const App: React.FC = () => {
     };
   }, [draggingSidebar]);
 
-  // Resilient live WebSocket telemetry connection to /ws/stream (uses single-use ?ticket= in enterprise Bearer mode)
+  // Resilient live WebSocket telemetry connection to /ws/stream (re-handshakes with single-use ?ticket= whenever Bearer token changes)
   useEffect(() => {
     let closed = false;
     let ws: WebSocket | null = null;
+    setWsStatus("connecting");
+    setWsTick(null);
     const connect = async () => {
       try {
         const { wsUrl } = resolveSupervisorEndpoints(
@@ -248,7 +272,7 @@ export const App: React.FC = () => {
         ws.close();
       }
     };
-  }, []);
+  }, [authTokenVersion]);
 
   const loadCore = useCallback(async () => {
     try {
@@ -274,8 +298,8 @@ export const App: React.FC = () => {
           principal_id: me?.principal_id || "local-desktop-operator",
         }),
       )
-      .catch(() => {});
-  }, [loadCore, symbol, newsRegime, newsSurprise]);
+      .catch(() => setTenantInfo(null));
+  }, [loadCore, symbol, newsRegime, newsSurprise, authTokenVersion]);
 
   // Intent hover prefetch for snappy workspace switching
   const prefetchWorkspace = useCallback(
@@ -427,7 +451,7 @@ export const App: React.FC = () => {
         label: `Switch Shell Theme to ${theme === "dark" ? "Light" : "Dark"} Mode`,
         group: "Display",
         shortcut: "T",
-        action: () => setTheme((prev) => (prev === "dark" ? "light" : "dark")),
+        action: toggleTheme,
       },
       ...["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"].map((sym) => ({
         id: `sym-${sym}`,
@@ -436,7 +460,7 @@ export const App: React.FC = () => {
         action: () => setSymbol(sym),
       })),
     ],
-    [theme],
+    [theme, toggleTheme],
   );
 
   const groups = ["Core", "Research", "Practice", "Governance", "Intelligence"];
@@ -523,7 +547,7 @@ export const App: React.FC = () => {
           </button>
           <button
             className="btn small"
-            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+            onClick={toggleTheme}
             aria-label="Toggle Light/Dark Theme"
           >
             {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />}
@@ -691,6 +715,7 @@ export const App: React.FC = () => {
         )}
         {workspace === "enterprise" && (
           <EnterpriseGovernanceWorkspace
+            key={`ent-${authTokenVersion}`}
             onToast={showToast}
             onTenantInfoLoaded={setTenantInfo}
           />
@@ -729,6 +754,8 @@ export const App: React.FC = () => {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onSaved={loadCore}
+        onAuthTokenChanged={() => setAuthTokenVersion((v) => v + 1)}
+        onResetPreferences={resetUiPreferences}
       />
     </div>
   );

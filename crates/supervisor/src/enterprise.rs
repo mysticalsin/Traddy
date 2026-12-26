@@ -940,7 +940,7 @@ pub async fn enterprise_security_middleware(
         return res;
     };
 
-    // 5a. Enforce strict single-tenant pinning in `SaasSilo` deployments when `TRADDY_TENANT_SILO_ID` is configured
+    // 5a. Enforce strict single-tenant pinning in `SaasSilo` deployments (fail closed if unconfigured!)
     if runtime.deployment_mode == DeploymentMode::SaasSilo {
         if let Some(ref silo_tid) = runtime.silo_tenant_id {
             if verified_ctx.tenant_id != *silo_tid {
@@ -959,6 +959,21 @@ pub async fn enterprise_security_middleware(
                 attach_security_headers(&mut res, &traceparent, &request_id, true);
                 return res;
             }
+        } else {
+            runtime
+                .metrics
+                .http_403_total
+                .fetch_add(1, Ordering::Relaxed);
+            let mut res = (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error_code": "SILO_TENANT_UNCONFIGURED",
+                    "error": "SaasSilo deployment requires an explicit pinned silo_tenant_id (TRADDY_TENANT_SILO_ID); failing closed"
+                })),
+            )
+                .into_response();
+            attach_security_headers(&mut res, &traceparent, &request_id, true);
+            return res;
         }
     }
 

@@ -648,29 +648,50 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
                     </td>
                   </tr>
                 ) : (
-                  apiKeys.map((k) => (
-                    <tr key={k.key_id}>
-                      <td className="mono" style={{ fontSize: 11 }}>{k.key_id}</td>
-                      <td>{k.label}</td>
-                      <td className="mono" style={{ fontSize: 10.5 }}>
-                        {(k.roles || []).join(", ")}
-                      </td>
-                      <td>
-                        <span className={`tag mono ${k.revoked_at_ms ? "danger" : "ok"}`}>
-                          {k.revoked_at_ms ? "REVOKED" : "ACTIVE"}
-                        </span>
-                      </td>
-                      <td>
-                        <button
-                          className="btn small danger"
-                          disabled={Boolean(k.revoked_at_ms)}
-                          onClick={() => handleRevokeKey(k.key_id)}
+                  apiKeys.map((k) => {
+                    const rawKeyId = String(k.key_id || "");
+                    const shortKeyId =
+                      rawKeyId.length > 14 ? `${rawKeyId.slice(0, 12)}…` : rawKeyId;
+                    return (
+                      <tr key={k.key_id}>
+                        <td
+                          className="mono"
+                          style={{ fontSize: 10.5, whiteSpace: "nowrap" }}
+                          title={rawKeyId}
                         >
-                          Revoke
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                          {shortKeyId}
+                        </td>
+                        <td
+                          style={{
+                            maxWidth: 130,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                          title={k.label}
+                        >
+                          {k.label}
+                        </td>
+                        <td className="mono" style={{ fontSize: 10.5, whiteSpace: "nowrap" }}>
+                          {(k.roles || []).join(", ")}
+                        </td>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <span className={`tag mono ${k.revoked_at_ms ? "danger" : "ok"}`}>
+                            {k.revoked_at_ms ? "REVOKED" : "ACTIVE"}
+                          </span>
+                        </td>
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <button
+                            className="btn small danger"
+                            disabled={Boolean(k.revoked_at_ms)}
+                            onClick={() => handleRevokeKey(k.key_id)}
+                          >
+                            Revoke
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
