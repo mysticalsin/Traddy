@@ -65,3 +65,4 @@ subtle = "2.6"
 base64 = "0.22"
 dashmap = "6.1"
 url = "2.5"
+postgres = { version = "0.19", features = ["with-serde_json-1"] }

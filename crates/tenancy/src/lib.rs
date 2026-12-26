@@ -11,7 +11,9 @@
 
 pub mod auth;
 pub mod context;
+pub mod identity;
 pub mod kms;
+pub mod pg_rls;
 pub mod quota;
 
 pub use auth::{
@@ -20,9 +22,18 @@ pub use auth::{
 pub use context::{
     is_valid_traceparent, normalize_or_generate_traceparent, AuthMethod, RequestContext, Role,
 };
+pub use identity::{
+    principal_revocation_marker, JwkPublicInfo, JwkStatus, JwksKeyRing, ScimDeactivation,
+    ScimGroup, ScimUser, ScimUserInput, SCIM_GROUP_SCHEMA, SCIM_LIST_SCHEMA, SCIM_PATCH_SCHEMA,
+    SCIM_USER_SCHEMA,
+};
 pub use kms::{
     DekClass, EncryptedEnvelope, ExternalKmsAdapterConfig, KmsProvider, LocalEnvelopeKms,
     TenantKeyStatus,
+};
+pub use pg_rls::{
+    canonical_json_string, compute_worm_audit_hash_v2, PgApiKeyRecord, PgPaperOrderSummary,
+    PgRlsError, PgTenantPool, PG_AUDIT_GENESIS_HASH,
 };
 pub use quota::{
     RateLimitDecision, TenantDirectory, TenantLifecycleState, TenantQuotaPolicy, TenantRateLimiter,

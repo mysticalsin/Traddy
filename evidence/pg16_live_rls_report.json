@@ -1,0 +1,382 @@
+{
+  "dataset_scale": {
+    "breakdown": {
+      "audit_events": 2510,
+      "auth_api_keys": 1000,
+      "auth_revoked_tokens": 1200,
+      "governance_proposals": 1500,
+      "hindsight_memories": 2000,
+      "paper_orders": 2500,
+      "reconciled_operational_rows": 125
+    },
+    "tenants_seeded": [
+      "bank_alpha",
+      "bank_beta",
+      "bank_gamma",
+      "bank_delta",
+      "bank_epsilon"
+    ],
+    "total_seeded_rows": 10835
+  },
+  "elapsed_ms": 19165,
+  "engine": {
+    "docker_image": "postgres:16-alpine",
+    "enable_seqscan": "on",
+    "rolbypassrls": false,
+    "rolsuper": false,
+    "runtime_role": "traddy_app",
+    "server_version": "PostgreSQL 16.16 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
+    "server_version_num": 160016
+  },
+  "gate": "Wave 1A — Live PostgreSQL 16 Runtime FORCE RLS, SEC 17a-4 WORM & EXPLAIN ANALYZE Verification",
+  "isolation_and_security_proofs": {
+    "cross_tenant_spoof_insert_blocked_sqlstate": "42501",
+    "cross_tenant_spoof_update_blocked_sqlstate": "42501",
+    "direct_unscoped_api_key_table_select_rows": 0,
+    "revoke_delete_on_kms_tenant_deks_blocked_sqlstate": "42501",
+    "revoke_delete_on_tenants_blocked_sqlstate": "42501",
+    "security_definer_api_key_lookup_under_force_rls": "VERIFIED",
+    "unqualified_select_bank_alpha_foreign_rows": 0,
+    "unqualified_select_bank_alpha_rows": 500,
+    "unqualified_select_bank_beta_foreign_rows": 0,
+    "unqualified_select_bank_beta_rows": 500,
+    "unscoped_tx_zero_row_tables": [
+      [
+        "paper_orders",
+        0
+      ],
+      [
+        "audit_events",
+        0
+      ],
+      [
+        "auth_api_keys",
+        0
+      ],
+      [
+        "auth_revoked_tokens",
+        0
+      ],
+      [
+        "governance_proposals",
+        0
+      ],
+      [
+        "hindsight_memories",
+        0
+      ],
+      [
+        "tenant_audit_heads",
+        0
+      ]
+    ]
+  },
+  "migrations_applied": [
+    "0001_enterprise_core.sql",
+    "0002_indexes_and_constraints.sql",
+    "0003_rls_policies.sql",
+    "0004_rls_worm_hardening.sql"
+  ],
+  "migrations_idempotent_reapply_verified": true,
+  "query_plan_audit": {
+    "all_queries_use_index_scans": true,
+    "plans": [
+      {
+        "actual_rows_root": 25,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.088,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "idx_pg_paper_orders_tenant_updated"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.497,
+        "query_id": "q01_paper_orders_rls_unqualified_recent",
+        "relations_scanned": [
+          "paper_orders"
+        ],
+        "sql": "SELECT order_id, tenant_id, symbol, status FROM paper_orders ORDER BY updated_at_ms DESC LIMIT $1",
+        "table_target": "paper_orders",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 25,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.081,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "idx_pg_paper_orders_tenant_acct_updated"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.253,
+        "query_id": "q02_paper_orders_by_account_updated_desc",
+        "relations_scanned": [
+          "paper_orders"
+        ],
+        "sql": "SELECT order_id, symbol, status, payload_json FROM paper_orders WHERE account_id = $1 ORDER BY updated_at_ms DESC LIMIT $2",
+        "table_target": "paper_orders",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 1,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.051,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "paper_orders_tenant_id_account_id_idempotency_key_key"
+        ],
+        "node_types": [
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.23,
+        "query_id": "q03_paper_orders_idempotency_unique_lookup",
+        "relations_scanned": [
+          "paper_orders"
+        ],
+        "sql": "SELECT order_id, status FROM paper_orders WHERE account_id = $1 AND idempotency_key = $2",
+        "table_target": "paper_orders",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 25,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.098,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "idx_pg_paper_orders_tenant_sym_status_updated"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.148,
+        "query_id": "q04_paper_orders_by_symbol_and_status",
+        "relations_scanned": [
+          "paper_orders"
+        ],
+        "sql": "SELECT order_id, account_id, updated_at_ms FROM paper_orders WHERE symbol = $1 AND status = $2 ORDER BY updated_at_ms DESC LIMIT $3",
+        "table_target": "paper_orders",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 50,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.078,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "audit_events_default_tenant_id_seq_idx"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 1.209,
+        "query_id": "q05_audit_events_rls_unqualified_recent_seq",
+        "relations_scanned": [
+          "audit_events_default"
+        ],
+        "sql": "SELECT seq, tenant_id, category, entry_hash FROM audit_events ORDER BY seq DESC LIMIT $1",
+        "table_target": "audit_events",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 25,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.12,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "audit_events_default_tenant_id_category_seq_idx"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.387,
+        "query_id": "q06_audit_events_by_category_seq_desc",
+        "relations_scanned": [
+          "audit_events_default"
+        ],
+        "sql": "SELECT seq, timestamp_ms, summary, entry_hash FROM audit_events WHERE category = $1 ORDER BY seq DESC LIMIT $2",
+        "table_target": "audit_events",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 25,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.087,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "audit_events_default_tenant_id_actor_seq_idx"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.249,
+        "query_id": "q07_audit_events_by_actor_seq_desc",
+        "relations_scanned": [
+          "audit_events_default"
+        ],
+        "sql": "SELECT seq, category, entry_hash FROM audit_events WHERE actor = $1 ORDER BY seq DESC LIMIT $2",
+        "table_target": "audit_events",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 25,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.097,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "idx_pg_auth_api_keys_tenant_active"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.688,
+        "query_id": "q08_auth_api_keys_active_partial_idx",
+        "relations_scanned": [
+          "auth_api_keys"
+        ],
+        "sql": "SELECT key_id, principal_id, label, created_at_ms FROM auth_api_keys WHERE revoked_at_ms IS NULL ORDER BY created_at_ms DESC LIMIT $1",
+        "table_target": "auth_api_keys",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 1,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.051,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "auth_revoked_tokens_pkey"
+        ],
+        "node_types": [
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.99,
+        "query_id": "q09_auth_revoked_tokens_pk_lookup",
+        "relations_scanned": [
+          "auth_revoked_tokens"
+        ],
+        "sql": "SELECT revoked_at_ms, expires_at_ms, reason FROM auth_revoked_tokens WHERE token_id = $1 AND expires_at_ms > $2",
+        "table_target": "auth_revoked_tokens",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 25,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.098,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "idx_pg_gov_proposals_tenant_status_created"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.531,
+        "query_id": "q10_governance_proposals_pending_for_tenant",
+        "relations_scanned": [
+          "governance_proposals"
+        ],
+        "sql": "SELECT proposal_id, action_kind, maker_sub, created_at_ms FROM governance_proposals WHERE status = 'PENDING_APPROVAL' ORDER BY created_at_ms DESC LIMIT $1",
+        "table_target": "governance_proposals",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 50,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.103,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "idx_pg_hindsight_tenant_event_time"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.332,
+        "query_id": "q11_hindsight_memories_temporal_asc",
+        "relations_scanned": [
+          "hindsight_memories"
+        ],
+        "sql": "SELECT id, bank, event_time_ms FROM hindsight_memories ORDER BY event_time_ms ASC LIMIT $1",
+        "table_target": "hindsight_memories",
+        "uses_index_access": true
+      },
+      {
+        "actual_rows_root": 25,
+        "enable_seqscan": "on",
+        "execution_time_ms": 0.092,
+        "has_seq_scan": false,
+        "indexes_used": [
+          "idx_pg_hindsight_tenant_bank_outcome_desc"
+        ],
+        "node_types": [
+          "Limit",
+          "Index Scan"
+        ],
+        "planning_time_ms": 0.408,
+        "query_id": "q12_hindsight_memories_causal_bank_window",
+        "relations_scanned": [
+          "hindsight_memories"
+        ],
+        "sql": "SELECT id, event_time_ms, outcome_available_at_ms, payload_json FROM hindsight_memories WHERE bank = $1 AND outcome_available_at_ms <= $2 ORDER BY outcome_available_at_ms DESC LIMIT $3",
+        "table_target": "hindsight_memories",
+        "uses_index_access": true
+      }
+    ],
+    "queries_audited": 12,
+    "seq_scans_detected": 0
+  },
+  "rls_coverage": {
+    "force_rls_tenant_tables": [
+      "actual_broker_fills",
+      "audit_events",
+      "audit_events_default",
+      "audit_legal_holds",
+      "audit_retention_anchors",
+      "audit_retention_policy",
+      "auth_api_keys",
+      "auth_revoked_tokens",
+      "blind_practice_sessions",
+      "forward_tv_alerts",
+      "governance_proposals",
+      "hindsight_memories",
+      "ingested_rule_cards",
+      "journal_annotations",
+      "kms_tenant_deks",
+      "mt_readonly_snapshots",
+      "paper_account_metrics_v2",
+      "paper_closed_trades",
+      "paper_orders",
+      "paper_positions",
+      "playbooks",
+      "provider_policies",
+      "ralph_iterations",
+      "raw_ingest_manifests",
+      "siem_outbox",
+      "supervisor_kv",
+      "tenant_audit_heads"
+    ],
+    "force_rls_tenant_tables_count": 27,
+    "v_rls_coverage_violations_count": 0
+  },
+  "sec_17a4_worm_proofs": {
+    "archival_delete_after_retention_expiry_without_hold_rows": 1,
+    "concurrent_8_thread_for_update_hash_chain_verified_events": 508,
+    "superuser_unscoped_delete_default_6yr_floor_code": "SEC_17A4_WORM_RETENTION_FLOOR_UNMET",
+    "superuser_unscoped_delete_under_legal_hold_code": "SEC_17A4_WORM_LEGAL_HOLD_ACTIVE",
+    "superuser_unscoped_delete_within_retention_floor_code": "SEC_17A4_WORM_RETENTION_FLOOR_UNMET",
+    "superuser_unscoped_update_blocked_code": "SEC_17A4_WORM_IMMUTABLE",
+    "traddy_app_delete_audit_events_blocked_sqlstate": "42501",
+    "traddy_app_update_audit_events_blocked_sqlstate": "42501"
+  },
+  "status": "PASSED"
+}

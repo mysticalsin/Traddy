@@ -284,6 +284,30 @@ impl TenantDirectory {
         Self::get_locked(&guard, tenant_id)
     }
 
+    /// Lists every provisioned tenant (bounded by `limit`), ordered by tenant_id.
+    /// Callers MUST enforce SuperAdmin authorization before exposing cross-tenant rows.
+    pub fn list_tenants(&self, limit: usize) -> Result<Vec<TenantRecord>, TenancyError> {
+        let guard = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let ids: Vec<String> = {
+            let mut stmt = guard
+                .prepare("SELECT tenant_id FROM tenants ORDER BY tenant_id LIMIT ?1")
+                .map_err(|e| TenancyError::Storage(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![limit.min(10_000) as i64], |r| r.get::<_, String>(0))
+                .map_err(|e| TenancyError::Storage(e.to_string()))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| TenancyError::Storage(e.to_string()))?
+        };
+        let mut out = Vec::with_capacity(ids.len());
+        for raw in ids {
+            let tid = TenantId::new(&raw).map_err(|e| TenancyError::Storage(e.to_string()))?;
+            if let Some(rec) = Self::get_locked(&guard, &tid)? {
+                out.push(rec);
+            }
+        }
+        Ok(out)
+    }
+
     fn get_locked(
         conn: &Connection,
         tenant_id: &TenantId,

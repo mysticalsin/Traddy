@@ -40,6 +40,8 @@ pub struct TenantJwtClaims {
 struct JwtHeader {
     alg: String,
     typ: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kid: Option<String>,
 }
 
 /// Metadata for a provisioned scoped API key (secret material is NEVER returned after creation).
@@ -66,8 +68,8 @@ pub struct WsTicketGrant {
 }
 
 #[derive(Debug, Clone)]
-struct StoredWsTicket {
-    ctx: RequestContext,
+pub(crate) struct StoredWsTicket {
+    pub(crate) ctx: RequestContext,
     expires_at_ms: i64,
     revocation_epoch: u64,
 }
@@ -119,13 +121,16 @@ pub fn validate_enterprise_boot_policy(
 
 /// Enterprise AuthN verifier with live SQLite-backed API keys & token revocations + atomic epoch.
 pub struct AuthService {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
     issuer: String,
     audience: String,
     hs256_secret: Option<Zeroizing<Vec<u8>>>,
     ed25519_verifying_key: Option<VerifyingKey>,
-    revocation_epoch: Arc<AtomicU64>,
-    ws_tickets: DashMap<String, StoredWsTicket>,
+    pub(crate) revocation_epoch: Arc<AtomicU64>,
+    pub(crate) ws_tickets: DashMap<String, StoredWsTicket>,
+    /// Rotating Ed25519 JWKS key ring (kid-addressed). Deliberately NOT counted by
+    /// `has_jwt_verifier()` so desktop-local frictionless mode is unaffected.
+    pub(crate) jwks: crate::identity::JwksKeyRing,
 }
 
 impl AuthService {
@@ -229,6 +234,8 @@ impl AuthService {
             }
         }
 
+        Self::init_identity_schema(&conn)?;
+
         Ok(Self {
             conn: Mutex::new(conn),
             issuer,
@@ -237,6 +244,7 @@ impl AuthService {
             ed25519_verifying_key,
             revocation_epoch: Arc::new(AtomicU64::new(1)),
             ws_tickets: DashMap::new(),
+            jwks: crate::identity::JwksKeyRing::new(),
         })
     }
 
@@ -288,6 +296,7 @@ impl AuthService {
         let header = JwtHeader {
             alg: "HS256".into(),
             typ: "JWT".into(),
+            kid: None,
         };
         let header_b64 = URL_SAFE_NO_PAD.encode(
             serde_json::to_vec(&header).map_err(|e| TenancyError::AuthFailed(e.to_string()))?,
@@ -311,6 +320,7 @@ impl AuthService {
         let header = JwtHeader {
             alg: "EdDSA".into(),
             typ: "JWT".into(),
+            kid: None,
         };
         let header_b64 = URL_SAFE_NO_PAD.encode(
             serde_json::to_vec(&header).map_err(|e| TenancyError::AuthFailed(e.to_string()))?,
@@ -589,6 +599,9 @@ impl AuthService {
         if self.is_token_revoked(&tenant_id, &key_id) {
             return Err(TenancyError::TokenRevoked(key_id));
         }
+        if self.is_principal_deactivated(&tenant_id, &principal_id) {
+            return Err(TenancyError::TokenRevoked(key_id));
+        }
 
         Ok(RequestContext::verified(
             tenant_id,
@@ -637,9 +650,14 @@ impl AuthService {
                 AuthMethod::TenantJwtHs256
             }
             "EdDSA" => {
-                let vk = self.ed25519_verifying_key.as_ref().ok_or_else(|| {
-                    TenancyError::AuthFailed("Ed25519 verifier not configured".into())
-                })?;
+                let vk: VerifyingKey = match header.kid.as_deref() {
+                    Some(kid) => self.jwks.verifier_for(kid, now_ms).ok_or_else(|| {
+                        TenancyError::AuthFailed("unknown or retired JWKS kid".into())
+                    })?,
+                    None => *self.ed25519_verifying_key.as_ref().ok_or_else(|| {
+                        TenancyError::AuthFailed("Ed25519 verifier not configured".into())
+                    })?,
+                };
                 let sig_arr: [u8; 64] = sig_bytes
                     .try_into()
                     .map_err(|_| TenancyError::AuthFailed("invalid Ed25519 signature length".into()))?;
@@ -684,6 +702,9 @@ impl AuthService {
         let tenant_id = TenantId::new(&claims.tid)
             .map_err(|e| TenancyError::AuthFailed(format!("invalid tid claim: {e}")))?;
         if self.is_token_revoked(&tenant_id, &claims.jti) {
+            return Err(TenancyError::TokenRevoked(claims.jti));
+        }
+        if self.is_principal_deactivated(&tenant_id, &claims.sub) {
             return Err(TenancyError::TokenRevoked(claims.jti));
         }
 

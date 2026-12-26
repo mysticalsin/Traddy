@@ -24,6 +24,7 @@ base64.workspace = true
 hex.workspace = true
 rand.workspace = true
 dashmap.workspace = true
+postgres.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
