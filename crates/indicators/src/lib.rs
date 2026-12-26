@@ -751,6 +751,527 @@ pub fn default_tolerance(atr: f64) -> Decimal {
     Decimal::from_f64_retain((atr * 0.25 * 100.0).round() / 100.0).unwrap_or(dec!(0.50))
 }
 
+/// Quantized price bucket in the institutional orderflow footprint imbalance ladder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FootprintPriceBin {
+    pub price_low: f64,
+    pub price_high: f64,
+    pub buy_vol: f64,
+    pub sell_vol: f64,
+    pub delta: f64,
+    pub imbalance_ratio: f64,
+    pub diagonal_buy_imbalance: bool,
+    pub diagonal_sell_imbalance: bool,
+}
+
+/// Orderflow & Microstructure Footprint Imbalance Engine output.
+///
+/// Ontological honesty & provenance invariants:
+/// - `hypothesis_only` is ALWAYS `true` and `provenance` is ALWAYS `"RESEARCH_HYPOTHESIS"`.
+/// - `delta_estimation_method` explicitly distinguishes `"M1_INTRABAR_TICK_RULE"` (when overlapping
+///   closed M1 bars exist) from `"OHLCV_CLV_PROXY"` (close-location value `(2*C - H - L)/(H - L + eps)`).
+/// - Strictly observational/diagnostic: never fabricated as an instructor rule and never silently
+///   mutates verified ICC `WaveStateMachine` trade signals.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MicrostructureFootprintState {
+    pub hypothesis_only: bool,
+    pub provenance: String,
+    pub delta_estimation_method: String,
+    pub last_bar_delta: f64,
+    pub cvd_20: f64,
+    pub cvd_slope: f64,
+    pub price_cvd_divergence: Option<String>,
+    pub poc_price: f64,
+    pub vah_price: f64,
+    pub val_price: f64,
+    pub stacked_imbalance_count: usize,
+    pub absorption_score: f64,
+    pub vpin_toxicity_0_1: f64,
+    pub bins: Vec<FootprintPriceBin>,
+}
+
+impl Default for MicrostructureFootprintState {
+    fn default() -> Self {
+        Self {
+            hypothesis_only: true,
+            provenance: "RESEARCH_HYPOTHESIS".to_string(),
+            delta_estimation_method: "OHLCV_CLV_PROXY".to_string(),
+            last_bar_delta: 0.0,
+            cvd_20: 0.0,
+            cvd_slope: 0.0,
+            price_cvd_divergence: None,
+            poc_price: 0.0,
+            vah_price: 0.0,
+            val_price: 0.0,
+            stacked_imbalance_count: 0,
+            absorption_score: 0.0,
+            vpin_toxicity_0_1: 0.0,
+            bins: Vec::new(),
+        }
+    }
+}
+
+/// Computes strictly causal Orderflow & Microstructure Footprint Imbalance state over up to 20
+/// closed bars, utilizing overlapping closed M1 sub-bars via the intrabar tick rule when available
+/// and transparently falling back to the OHLCV Close-Location-Value (CLV) proxy otherwise.
+pub fn compute_microstructure_footprint(
+    bars: &[Candle],
+    m1_bars: Option<&[Candle]>,
+    tick_size: f64,
+) -> MicrostructureFootprintState {
+    let closed_bars: Vec<&Candle> = bars.iter().filter(|b| b.is_closed).collect();
+    if closed_bars.is_empty() {
+        return MicrostructureFootprintState::default();
+    }
+
+    let eff_tick = if tick_size.is_finite() && tick_size > 0.0 {
+        tick_size
+    } else {
+        0.01
+    };
+    let eps = (eff_tick * 1e-6).max(1e-9);
+    let last_close_ms = closed_bars.last().map_or(0, |b| b.close_time_ms);
+    let window = &closed_bars[closed_bars.len().saturating_sub(20)..];
+
+    // Filter M1 bars causally (strictly closed and <= last_close_ms) and ensure chronological order
+    let causal_m1: Vec<&Candle> = match m1_bars {
+        Some(slice) => {
+            let mut v: Vec<&Candle> = slice
+                .iter()
+                .filter(|m| m.is_closed && m.close_time_ms <= last_close_ms)
+                .collect();
+            v.sort_by_key(|m| m.close_time_ms);
+            v
+        }
+        None => Vec::new(),
+    };
+
+    #[derive(Clone, Copy)]
+    struct VolumeSlice {
+        low: f64,
+        high: f64,
+        buy_vol: f64,
+        sell_vol: f64,
+    }
+
+    let mut bar_deltas = Vec::with_capacity(window.len());
+    let mut bar_vols = Vec::with_capacity(window.len());
+    let mut bar_ranges = Vec::with_capacity(window.len());
+    let mut bar_closes = Vec::with_capacity(window.len());
+    let mut bar_opens = Vec::with_capacity(window.len());
+    let mut elem_slices: Vec<VolumeSlice> = Vec::with_capacity(window.len() * 5);
+    let mut last_bar_used_m1 = false;
+    let mut prev_m1_tick_dir = 0.0f64;
+
+    for (w_idx, bar) in window.iter().enumerate() {
+        let b_open = bar.open.to_f64().unwrap_or(0.0);
+        let b_high = bar.high.to_f64().unwrap_or(b_open);
+        let b_low = bar.low.to_f64().unwrap_or(b_open);
+        let b_close = bar.close.to_f64().unwrap_or(b_open);
+        let b_vol = bar.volume.to_f64().unwrap_or(0.0).max(0.0);
+
+        bar_opens.push(b_open);
+        bar_closes.push(b_close);
+        bar_ranges.push((b_high - b_low).max(0.0));
+        bar_vols.push(b_vol);
+
+        // Locate overlapping M1 bars in O(log M): m.close_time_ms in (bar.open_time_ms, bar.close_time_ms]
+        let m1_start = causal_m1.partition_point(|m| m.close_time_ms <= bar.open_time_ms);
+        let m1_end = causal_m1.partition_point(|m| m.close_time_ms <= bar.close_time_ms);
+        let overlapping_m1 = if m1_end > m1_start {
+            &causal_m1[m1_start..m1_end]
+        } else {
+            &[]
+        };
+
+        if !overlapping_m1.is_empty() {
+            if w_idx + 1 == window.len() {
+                last_bar_used_m1 = true;
+            }
+            let mut bar_buy = 0.0f64;
+            let mut bar_sell = 0.0f64;
+            for (j, m1) in overlapping_m1.iter().enumerate() {
+                let mo = m1.open.to_f64().unwrap_or(0.0);
+                let mh = m1.high.to_f64().unwrap_or(mo);
+                let ml = m1.low.to_f64().unwrap_or(mo);
+                let mc = m1.close.to_f64().unwrap_or(mo);
+                let mv = m1.volume.to_f64().unwrap_or(0.0).max(0.0);
+                let prev_mc = if j > 0 {
+                    overlapping_m1[j - 1].close.to_f64().unwrap_or(mo)
+                } else if m1_start > 0 {
+                    causal_m1[m1_start - 1].close.to_f64().unwrap_or(mo)
+                } else {
+                    mo
+                };
+
+                let tick_dir = if mc > mo + eps {
+                    1.0
+                } else if mc < mo - eps {
+                    -1.0
+                } else if mc > prev_mc + eps {
+                    1.0
+                } else if mc < prev_mc - eps {
+                    -1.0
+                } else {
+                    prev_m1_tick_dir
+                };
+                if tick_dir.abs() > 0.0 {
+                    prev_m1_tick_dir = tick_dir;
+                }
+                let clv_m1 = ((2.0 * mc - mh - ml) / ((mh - ml).max(0.0) + eps)).clamp(-1.0, 1.0);
+                let signed_frac = (0.70 * tick_dir + 0.30 * clv_m1).clamp(-1.0, 1.0);
+                let buy_frac = 0.5 * (1.0 + signed_frac);
+                let buy_v = mv * buy_frac;
+                let sell_v = mv * (1.0 - buy_frac);
+                bar_buy += buy_v;
+                bar_sell += sell_v;
+                elem_slices.push(VolumeSlice {
+                    low: ml.min(mh),
+                    high: mh.max(ml),
+                    buy_vol: buy_v,
+                    sell_vol: sell_v,
+                });
+            }
+            bar_deltas.push(bar_buy - bar_sell);
+        } else {
+            // OHLCV Close-Location-Value proxy: CLV = (2*C - H - L) / (H - L + eps)
+            let clv = ((2.0 * b_close - b_high - b_low) / ((b_high - b_low).max(0.0) + eps))
+                .clamp(-1.0, 1.0);
+            let buy_frac = 0.5 * (1.0 + clv);
+            let buy_v = b_vol * buy_frac;
+            let sell_v = b_vol * (1.0 - buy_frac);
+            bar_deltas.push(buy_v - sell_v);
+            elem_slices.push(VolumeSlice {
+                low: b_low.min(b_high),
+                high: b_high.max(b_low),
+                buy_vol: buy_v,
+                sell_vol: sell_v,
+            });
+        }
+    }
+
+    let delta_estimation_method = if last_bar_used_m1 {
+        "M1_INTRABAR_TICK_RULE".to_string()
+    } else {
+        "OHLCV_CLV_PROXY".to_string()
+    };
+
+    let last_bar_delta = bar_deltas.last().copied().unwrap_or(0.0);
+    let mut cvd_series = Vec::with_capacity(bar_deltas.len());
+    let mut running_cvd = 0.0f64;
+    for &d in &bar_deltas {
+        running_cvd += d;
+        cvd_series.push(running_cvd);
+    }
+    let cvd_20 = running_cvd;
+
+    // OLS slope of cumulative volume delta across the window
+    let w_len = cvd_series.len();
+    let cvd_slope = if w_len >= 2 {
+        let x_mean = (w_len - 1) as f64 / 2.0;
+        let y_mean = cvd_series.iter().sum::<f64>() / w_len as f64;
+        let mut num = 0.0f64;
+        let mut den = 0.0f64;
+        for (i, &y) in cvd_series.iter().enumerate() {
+            let dx = i as f64 - x_mean;
+            num += dx * (y - y_mean);
+            den += dx * dx;
+        }
+        if den > 1e-12 {
+            num / den
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+
+    let mean_vol = (bar_vols.iter().sum::<f64>() / w_len.max(1) as f64).max(eps);
+    let mean_range = (bar_ranges.iter().sum::<f64>() / w_len.max(1) as f64).max(eff_tick);
+
+    // Price vs CVD divergence classification (mutually exclusive by construction):
+    // - "BULLISH_ABSORPTION": net price falls while estimated CVD rises (passive sellers absorbed).
+    // - "BEARISH_EXHAUSTION": net price rises while estimated CVD falls (aggressive buying fading).
+    let price_cvd_divergence = if w_len >= 4 {
+        let price_net = bar_closes[w_len - 1] - bar_closes[0];
+        if price_net < -0.25 * mean_range && cvd_slope > 0.02 * mean_vol {
+            Some("BULLISH_ABSORPTION".to_string())
+        } else if price_net > 0.25 * mean_range && cvd_slope < -0.02 * mean_vol {
+            Some("BEARISH_EXHAUSTION".to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // Build 10-bin quantized price footprint ladder across [min_low, max_high]
+    let num_bins = 10usize;
+    let raw_min_low = elem_slices
+        .iter()
+        .map(|s| s.low)
+        .fold(f64::INFINITY, f64::min);
+    let raw_max_high = elem_slices
+        .iter()
+        .map(|s| s.high)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let min_span = eff_tick * (num_bins as f64);
+    let (base_low, base_high) = if !raw_min_low.is_finite() || !raw_max_high.is_finite() {
+        (0.0, min_span)
+    } else if raw_max_high - raw_min_low < min_span {
+        let mid = 0.5 * (raw_max_high + raw_min_low);
+        (mid - 0.5 * min_span, mid + 0.5 * min_span)
+    } else {
+        (raw_min_low, raw_max_high)
+    };
+    let bin_width = ((base_high - base_low) / num_bins as f64).max(eps);
+
+    let mut buy_bins = vec![0.0f64; num_bins];
+    let mut sell_bins = vec![0.0f64; num_bins];
+
+    for sl in &elem_slices {
+        let span = sl.high - sl.low;
+        if span <= eps {
+            let idx = (((sl.low - base_low) / bin_width).floor() as isize)
+                .clamp(0, (num_bins - 1) as isize) as usize;
+            buy_bins[idx] += sl.buy_vol;
+            sell_bins[idx] += sl.sell_vol;
+        } else {
+            let mut overlaps = [0.0f64; 10];
+            let mut ov_sum = 0.0f64;
+            for (k, ov_slot) in overlaps.iter_mut().enumerate() {
+                let lo_k = base_low + (k as f64) * bin_width;
+                let hi_k = if k + 1 == num_bins {
+                    base_high
+                } else {
+                    base_low + ((k + 1) as f64) * bin_width
+                };
+                let ov = (sl.high.min(hi_k) - sl.low.max(lo_k)).max(0.0);
+                *ov_slot = ov;
+                ov_sum += ov;
+            }
+            if ov_sum > 0.0 {
+                for k in 0..num_bins {
+                    if overlaps[k] > 0.0 {
+                        let w = overlaps[k] / ov_sum;
+                        buy_bins[k] += sl.buy_vol * w;
+                        sell_bins[k] += sl.sell_vol * w;
+                    }
+                }
+            } else {
+                let idx = (((0.5 * (sl.low + sl.high) - base_low) / bin_width).floor() as isize)
+                    .clamp(0, (num_bins - 1) as isize) as usize;
+                buy_bins[idx] += sl.buy_vol;
+                sell_bins[idx] += sl.sell_vol;
+            }
+        }
+    }
+
+    let total_profile_vol: f64 = (0..num_bins).map(|k| buy_bins[k] + sell_bins[k]).sum();
+    let min_active_bin_vol = (total_profile_vol / (num_bins as f64 * 20.0)).max(1e-6);
+    let vol_floor = (total_profile_vol * 1e-4).max(1e-9);
+
+    let mut bins = Vec::with_capacity(num_bins);
+    for k in 0..num_bins {
+        let p_lo = base_low + (k as f64) * bin_width;
+        let p_hi = if k + 1 == num_bins {
+            base_high
+        } else {
+            base_low + ((k + 1) as f64) * bin_width
+        };
+        let bv = buy_bins[k];
+        let sv = sell_bins[k];
+        // 3:1 diagonal footprint comparison: Ask[k] (buy_vol[k]) vs Bid[k-1] (sell_vol[k-1]),
+        // and Bid[k] (sell_vol[k]) vs Ask[k+1] (buy_vol[k+1]).
+        let diag_buy_ratio = if k > 0 {
+            bv / sell_bins[k - 1].max(vol_floor)
+        } else {
+            1.0
+        };
+        let diag_sell_ratio = if k + 1 < num_bins {
+            sv / buy_bins[k + 1].max(vol_floor)
+        } else {
+            1.0
+        };
+        let diagonal_buy_imbalance = k > 0 && bv >= min_active_bin_vol && diag_buy_ratio >= 3.0;
+        let diagonal_sell_imbalance =
+            k + 1 < num_bins && sv >= min_active_bin_vol && diag_sell_ratio >= 3.0;
+
+        let raw_ratio = if diagonal_buy_imbalance {
+            diag_buy_ratio
+        } else if diagonal_sell_imbalance {
+            diag_sell_ratio
+        } else if bv + sv <= 1e-12 {
+            0.0
+        } else {
+            bv.max(sv) / bv.min(sv).max(vol_floor)
+        };
+
+        bins.push(FootprintPriceBin {
+            price_low: p_lo,
+            price_high: p_hi,
+            buy_vol: bv,
+            sell_vol: sv,
+            delta: bv - sv,
+            imbalance_ratio: raw_ratio.min(99.0),
+            diagonal_buy_imbalance,
+            diagonal_sell_imbalance,
+        });
+    }
+
+    // Count stacked diagonal imbalances (contiguous runs of >= 2 adjacent same-side diagonal imbalances)
+    let mut stacked_imbalance_count = 0usize;
+    let mut buy_run = 0usize;
+    let mut sell_run = 0usize;
+    for b in &bins {
+        if b.diagonal_buy_imbalance {
+            buy_run += 1;
+        } else {
+            if buy_run >= 2 {
+                stacked_imbalance_count += buy_run;
+            }
+            buy_run = 0;
+        }
+        if b.diagonal_sell_imbalance {
+            sell_run += 1;
+        } else {
+            if sell_run >= 2 {
+                stacked_imbalance_count += sell_run;
+            }
+            sell_run = 0;
+        }
+    }
+    if buy_run >= 2 {
+        stacked_imbalance_count += buy_run;
+    }
+    if sell_run >= 2 {
+        stacked_imbalance_count += sell_run;
+    }
+
+    // Volume Profile: Point of Control (POC) + 70% Value Area (VAL <= POC <= VAH)
+    let mut poc_idx = num_bins / 2;
+    let mut best_vol = -1.0f64;
+    for (k, bin) in bins.iter().enumerate() {
+        let tot = bin.buy_vol + bin.sell_vol;
+        if tot > best_vol {
+            best_vol = tot;
+            poc_idx = k;
+        }
+    }
+    let mut lo_idx = poc_idx;
+    let mut hi_idx = poc_idx;
+    let mut va_vol = bins[poc_idx].buy_vol + bins[poc_idx].sell_vol;
+    let target_va_vol = 0.70 * total_profile_vol;
+    while va_vol < target_va_vol && (lo_idx > 0 || hi_idx + 1 < num_bins) {
+        let up_v = if hi_idx + 1 < num_bins {
+            bins[hi_idx + 1].buy_vol + bins[hi_idx + 1].sell_vol
+        } else {
+            -1.0
+        };
+        let dn_v = if lo_idx > 0 {
+            bins[lo_idx - 1].buy_vol + bins[lo_idx - 1].sell_vol
+        } else {
+            -1.0
+        };
+        if up_v >= dn_v && hi_idx + 1 < num_bins {
+            hi_idx += 1;
+            va_vol += up_v.max(0.0);
+        } else if lo_idx > 0 {
+            lo_idx -= 1;
+            va_vol += dn_v.max(0.0);
+        } else {
+            break;
+        }
+    }
+    let val_price = bins[lo_idx].price_low;
+    let vah_price = bins[hi_idx].price_high.max(val_price);
+    let poc_price = (0.5 * (bins[poc_idx].price_low + bins[poc_idx].price_high))
+        .clamp(val_price, vah_price);
+
+    // Key-Level Absorption Ratio in [0.0, 1.0]: effort (relative volume & wick rejection near extremes) vs net body move
+    let recent_k = w_len.min(5);
+    let mut abs_acc = 0.0f64;
+    for i in (w_len - recent_k)..w_len {
+        let rel_vol = bar_vols[i] / mean_vol;
+        let rng = bar_ranges[i].max(eps);
+        let body = (bar_closes[i] - bar_opens[i]).abs();
+        let wick_frac = (1.0 - (body / rng)).clamp(0.0, 1.0);
+        let near_va_edge = {
+            let px = bar_closes[i];
+            let dist_edge = (px - val_price).abs().min((px - vah_price).abs());
+            if dist_edge <= mean_range {
+                1.25
+            } else {
+                0.85
+            }
+        };
+        let effort_vs_result = (rel_vol * (0.35 + 0.65 * wick_frac) * near_va_edge)
+            / (0.5 + (body / mean_range));
+        abs_acc += effort_vs_result;
+    }
+    let mean_effort = abs_acc / recent_k.max(1) as f64;
+    let absorption_score = (1.0 - (-0.45 * mean_effort).exp()).clamp(0.0, 1.0);
+
+    // Easley-Lopez de Prado volume-clock bucketed VPIN-lite Flow Toxicity in [0.0, 1.0]
+    let vpin_toxicity_0_1 = if total_profile_vol <= 1e-12 {
+        0.0
+    } else {
+        let n_vpin_buckets = 8usize;
+        let bucket_cap = total_profile_vol / n_vpin_buckets as f64;
+        let mut bucket_buy = 0.0f64;
+        let mut bucket_sell = 0.0f64;
+        let mut bucket_fill = 0.0f64;
+        let mut abs_imb_sum = 0.0f64;
+
+        for sl in &elem_slices {
+            let mut rem_buy = sl.buy_vol;
+            let mut rem_sell = sl.sell_vol;
+            let mut rem_tot = rem_buy + rem_sell;
+            while rem_tot > 1e-12 {
+                let space = (bucket_cap - bucket_fill).max(0.0);
+                if rem_tot >= space && space > 1e-12 {
+                    let frac = space / rem_tot;
+                    bucket_buy += rem_buy * frac;
+                    bucket_sell += rem_sell * frac;
+                    abs_imb_sum += (bucket_buy - bucket_sell).abs();
+                    rem_buy *= 1.0 - frac;
+                    rem_sell *= 1.0 - frac;
+                    rem_tot = rem_buy + rem_sell;
+                    bucket_buy = 0.0;
+                    bucket_sell = 0.0;
+                    bucket_fill = 0.0;
+                } else {
+                    bucket_buy += rem_buy;
+                    bucket_sell += rem_sell;
+                    bucket_fill += rem_tot;
+                    break;
+                }
+            }
+        }
+        if bucket_fill > 1e-12 {
+            abs_imb_sum += (bucket_buy - bucket_sell).abs();
+        }
+        (abs_imb_sum / total_profile_vol).clamp(0.0, 1.0)
+    };
+
+    MicrostructureFootprintState {
+        hypothesis_only: true,
+        provenance: "RESEARCH_HYPOTHESIS".to_string(),
+        delta_estimation_method,
+        last_bar_delta,
+        cvd_20,
+        cvd_slope,
+        price_cvd_divergence,
+        poc_price,
+        vah_price,
+        val_price,
+        stacked_imbalance_count,
+        absorption_score,
+        vpin_toxicity_0_1,
+        bins,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -952,5 +1473,167 @@ mod tests {
                 }
             }
         }
+
+        #[test]
+        fn microstructure_footprint_invariants_hold_for_arbitrary_ohlcv(
+            bases in proptest::collection::vec(1000i64..50_000i64, 5..30),
+            ranges in proptest::collection::vec(2i64..400i64, 5..30),
+            vols in proptest::collection::vec(10i64..5000i64, 5..30),
+            clv_pct in proptest::collection::vec(0i64..100i64, 5..30),
+        ) {
+            let n = bases.len().min(ranges.len()).min(vols.len()).min(clv_pct.len());
+            let mut bars = Vec::with_capacity(n);
+            for i in 0..n {
+                let lo = Decimal::new(bases[i], 2);
+                let span = Decimal::new(ranges[i], 2);
+                let hi = lo + span;
+                let close = lo + (span * Decimal::from(clv_pct[i])) / dec!(100);
+                let open = lo + span / dec!(2);
+                bars.push(Candle {
+                    symbol: "XAUUSD".into(),
+                    timeframe: Timeframe::M5,
+                    open_time_ms: (i as i64) * 300_000,
+                    close_time_ms: ((i as i64) + 1) * 300_000,
+                    open,
+                    high: hi,
+                    low: lo,
+                    close,
+                    volume: Decimal::from(vols[i]),
+                    spread_ticks: 8,
+                    is_closed: true,
+                    source: "PROP".into(),
+                    is_synthetic: true,
+                });
+            }
+            let fp = compute_microstructure_footprint(&bars, None, 0.01);
+            proptest::prop_assert!(fp.hypothesis_only);
+            proptest::prop_assert_eq!(fp.provenance.as_str(), "RESEARCH_HYPOTHESIS");
+            proptest::prop_assert_eq!(fp.delta_estimation_method.as_str(), "OHLCV_CLV_PROXY");
+            proptest::prop_assert!((8..=12).contains(&fp.bins.len()));
+            proptest::prop_assert!(fp.val_price <= fp.poc_price && fp.poc_price <= fp.vah_price);
+            proptest::prop_assert!(fp.vpin_toxicity_0_1.is_finite() && (0.0..=1.0).contains(&fp.vpin_toxicity_0_1));
+            proptest::prop_assert!(fp.absorption_score.is_finite() && (0.0..=1.0).contains(&fp.absorption_score));
+        }
+    }
+
+    #[test]
+    fn microstructure_footprint_distinguishes_m1_tick_rule_vs_clv_proxy_and_ignores_future_m1() {
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 24, 42);
+        let fp_clv = compute_microstructure_footprint(&bars, None, 0.01);
+        assert!(fp_clv.hypothesis_only);
+        assert_eq!(fp_clv.provenance, "RESEARCH_HYPOTHESIS");
+        assert_eq!(fp_clv.delta_estimation_method, "OHLCV_CLV_PROXY");
+        assert!((8..=12).contains(&fp_clv.bins.len()));
+        assert!(fp_clv.val_price <= fp_clv.poc_price && fp_clv.poc_price <= fp_clv.vah_price);
+        assert!((0.0..=1.0).contains(&fp_clv.vpin_toxicity_0_1));
+        assert!((0.0..=1.0).contains(&fp_clv.absorption_score));
+
+        // Construct overlapping M1 sub-bars for the final M5 bar with strong aggressive buying
+        let last = bars.last().unwrap();
+        let mut m1_bars = Vec::new();
+        for k in 0..5i64 {
+            let t_open = last.open_time_ms + k * 60_000;
+            let t_close = t_open + 60_000;
+            let base = last.low + Decimal::new(k * 20, 2);
+            m1_bars.push(Candle {
+                symbol: "XAUUSD".into(),
+                timeframe: Timeframe::M1,
+                open_time_ms: t_open,
+                close_time_ms: t_close,
+                open: base,
+                high: base + dec!(0.60),
+                low: base,
+                close: base + dec!(0.58), // Strong uptick M1 close near high
+                volume: dec!(400),
+                spread_ticks: 6,
+                is_closed: true,
+                source: "M1_TEST".into(),
+                is_synthetic: true,
+            });
+        }
+        let fp_m1 = compute_microstructure_footprint(&bars, Some(&m1_bars), 0.01);
+        assert!(fp_m1.hypothesis_only);
+        assert_eq!(fp_m1.provenance, "RESEARCH_HYPOTHESIS");
+        assert_eq!(fp_m1.delta_estimation_method, "M1_INTRABAR_TICK_RULE");
+        assert!(fp_m1.last_bar_delta > 0.0);
+        assert!((fp_m1.last_bar_delta - fp_clv.last_bar_delta).abs() > 1.0);
+        assert!(fp_m1.val_price <= fp_m1.poc_price && fp_m1.poc_price <= fp_m1.vah_price);
+        assert!((0.0..=1.0).contains(&fp_m1.vpin_toxicity_0_1));
+
+        // Appending future M1 bars (close_time_ms > last.close_time_ms) MUST be strictly ignored (zero lookahead!)
+        let mut m1_with_future = m1_bars.clone();
+        m1_with_future.push(Candle {
+            symbol: "XAUUSD".into(),
+            timeframe: Timeframe::M1,
+            open_time_ms: last.close_time_ms,
+            close_time_ms: last.close_time_ms + 60_000,
+            open: dec!(2700.00),
+            high: dec!(2750.00),
+            low: dec!(2600.00),
+            close: dec!(2601.00),
+            volume: dec!(999_999),
+            spread_ticks: 50,
+            is_closed: true,
+            source: "FUTURE_LEAK".into(),
+            is_synthetic: true,
+        });
+        let fp_m1_future = compute_microstructure_footprint(&bars, Some(&m1_with_future), 0.01);
+        assert_eq!(fp_m1, fp_m1_future);
+    }
+
+    #[test]
+    fn microstructure_footprint_detects_stacked_diagonal_imbalances_and_divergence() {
+        // Price climbs monotonically in price across 8 bars while closing near bar lows on heavy volume -> negative CVD slope while price rises => BEARISH_EXHAUSTION
+        let mut bars = Vec::new();
+        for i in 0..8i64 {
+            let base = dec!(2650.00) + Decimal::new(i * 100, 2); // +1.00 higher each bar
+            bars.push(Candle {
+                symbol: "XAUUSD".into(),
+                timeframe: Timeframe::M5,
+                open_time_ms: i * 300_000,
+                close_time_ms: (i + 1) * 300_000,
+                open: base + dec!(1.80),
+                high: base + dec!(2.00),
+                low: base,
+                close: base + dec!(0.10), // CLV strongly negative (-0.90) despite rising price!
+                volume: dec!(1000),
+                spread_ticks: 8,
+                is_closed: true,
+                source: "DIV_TEST".into(),
+                is_synthetic: true,
+            });
+        }
+        let fp = compute_microstructure_footprint(&bars, None, 0.01);
+        assert!(fp.cvd_20 < 0.0);
+        assert!(fp.cvd_slope < 0.0);
+        assert_eq!(
+            fp.price_cvd_divergence.as_deref(),
+            Some("BEARISH_EXHAUSTION")
+        );
+        assert!(fp.vpin_toxicity_0_1 > 0.70 && fp.vpin_toxicity_0_1 <= 1.0);
+
+        // One-sided aggressive staircase rally -> stacked 3:1 diagonal buy imbalances
+        let mut rally = Vec::new();
+        for i in 0..10i64 {
+            let lo = dec!(2650.00) + Decimal::new(i * 100, 2);
+            rally.push(Candle {
+                symbol: "XAUUSD".into(),
+                timeframe: Timeframe::M5,
+                open_time_ms: i * 300_000,
+                close_time_ms: (i + 1) * 300_000,
+                open: lo,
+                high: lo + dec!(1.00),
+                low: lo,
+                close: lo + dec!(0.99), // ~99% buy volume in every price bin!
+                volume: dec!(1500),
+                spread_ticks: 6,
+                is_closed: true,
+                source: "RALLY_TEST".into(),
+                is_synthetic: true,
+            });
+        }
+        let fp_rally = compute_microstructure_footprint(&rally, None, 0.01);
+        assert!(fp_rally.stacked_imbalance_count >= 2);
+        assert!(fp_rally.bins.iter().any(|b| b.diagonal_buy_imbalance));
     }
 }

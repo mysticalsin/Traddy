@@ -32,9 +32,10 @@ use traddy_strategy::confluence::{
     AblationMode, ConfluenceEngine, DecisionPosture, EvidenceGroupKind, Polarity, RawSignal,
 };
 use traddy_strategy::evolution::{
-    build_chronological_splits, compute_exact_two_sided_p_value, BaselineComparisonRow,
-    CostSensitivityCell, EvolutionCandidateResult, ExecutionStressRow, NestedEvolutionReport,
-    RegimeStratificationRow, ResearchSplitPlan, WalkForwardFoldOutcome,
+    build_chronological_splits, compute_cscv_pbo, compute_deflated_sharpe_ratio,
+    compute_exact_two_sided_p_value, BaselineComparisonRow, CostSensitivityCell,
+    EvolutionCandidateResult, ExecutionStressRow, NestedEvolutionReport, RegimeStratificationRow,
+    ResearchSplitPlan, WalkForwardFoldMetric, WalkForwardFoldOutcome, WalkForwardStabilityReport,
 };
 use traddy_strategy::rules::RuleRegistry;
 use traddy_strategy::wave::WaveStateMachine;
@@ -1559,6 +1560,7 @@ pub fn run_nested_walk_forward_and_evolution(
     let mut all_evaluated: Vec<EvolutionCandidateResult> = Vec::new();
     let mut best_genome = initial_population[0].clone();
     let mut fold_outcomes = Vec::new();
+    let mut wf_fold_metrics: Vec<WalkForwardFoldMetric> = Vec::new();
 
     for fold in &split_plan.folds {
         if fold.train_end <= research_bars.len()
@@ -1576,6 +1578,25 @@ pub fn run_nested_walk_forward_and_evolution(
             let train_rep = eval_genome_on_slice(&fold_best, train_slice);
             let (oos_r, oos_mean, oos_dd) =
                 eval_oos_window(&fold_best, fold.val_start, fold.val_end);
+            let train_r: Vec<f64> = train_rep.trades.iter().map(|t| t.r_multiple).collect();
+            let is_exp = mean_or_zero(&train_r);
+            let oos_exp = mean_or_zero(&oos_r);
+            wf_fold_metrics.push(WalkForwardFoldMetric {
+                fold_index: fold.fold_index,
+                is_bars: train_slice.len(),
+                oos_bars: fold.val_end - fold.val_start,
+                is_trades: train_r.len(),
+                oos_trades: oos_r.len(),
+                is_expectancy_r: round_to(is_exp, 4),
+                oos_expectancy_r: round_to(oos_exp, 4),
+                is_sharpe: round_to(per_trade_sharpe(&train_r), 4),
+                oos_sharpe: round_to(per_trade_sharpe(&oos_r), 4),
+                fold_wfe: if is_exp.abs() > 1e-9 {
+                    round_to(oos_exp / is_exp, 4)
+                } else {
+                    0.0
+                },
+            });
             fold_outcomes.push(WalkForwardFoldOutcome {
                 fold_index: fold.fold_index,
                 train_bars: train_slice.len(),
@@ -1653,62 +1674,16 @@ pub fn run_nested_walk_forward_and_evolution(
 
     // Empirical Regime Stratification using rolling 14-bar ATR and 14-bar Kaufman Directional Efficiency Ratio
     // (NOT arbitrary chronological thirds): classifies each bar into HIGH_VOLATILITY, TRENDING, or CONSOLIDATION.
+    // Strictly causal: each bar's label depends only on bars at or before it (see `causal_regime_labels`).
     let full_best_rep = eval_genome_on_slice(&best_genome, research_bars);
-    let mut atr_vals = vec![0.0f64; research_bars.len()];
-    let mut eff_vals = vec![0.0f64; research_bars.len()];
-    for i in 0..research_bars.len() {
-        let win_start = i.saturating_sub(13);
-        let mut tr_sum = 0.0f64;
-        let mut path_sum = 0.0f64;
-        for k in win_start..=i {
-            let hi = research_bars[k].high.to_f64().unwrap_or(0.0);
-            let lo = research_bars[k].low.to_f64().unwrap_or(0.0);
-            let prev_c = if k > 0 {
-                research_bars[k - 1].close.to_f64().unwrap_or(lo)
-            } else {
-                research_bars[k].open.to_f64().unwrap_or(lo)
-            };
-            let tr = (hi - lo).max((hi - prev_c).abs()).max((lo - prev_c).abs());
-            tr_sum += tr;
-            if k > win_start {
-                let c_cur = research_bars[k].close.to_f64().unwrap_or(0.0);
-                let c_prev = research_bars[k - 1].close.to_f64().unwrap_or(0.0);
-                path_sum += (c_cur - c_prev).abs();
-            }
-        }
-        let cnt = (i - win_start + 1) as f64;
-        atr_vals[i] = tr_sum / cnt;
-        let net_move = (research_bars[i].close.to_f64().unwrap_or(0.0)
-            - research_bars[win_start].close.to_f64().unwrap_or(0.0))
-        .abs();
-        eff_vals[i] = if path_sum > 1e-9 {
-            (net_move / path_sum).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-    }
-    let mut sorted_atr = atr_vals.clone();
-    sorted_atr.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let atr_p75 = if sorted_atr.is_empty() {
-        0.0
-    } else {
-        sorted_atr[((sorted_atr.len() - 1) * 75) / 100]
-    };
-
-    let mut bar_regime: Vec<&'static str> = Vec::with_capacity(research_bars.len());
+    let bar_regime = causal_regime_labels(research_bars);
     let mut regime_bar_counts: [usize; 3] = [0; 3]; // [TRENDING, CONSOLIDATION, HIGH_VOL]
-    for i in 0..research_bars.len() {
-        let lbl = if atr_vals[i] > atr_p75 && atr_p75 > 0.0 {
-            regime_bar_counts[2] += 1;
-            "HIGH_VOLATILITY_REGIME"
-        } else if eff_vals[i] >= 0.32 {
-            regime_bar_counts[0] += 1;
-            "TRENDING_REGIME"
-        } else {
-            regime_bar_counts[1] += 1;
-            "CONSOLIDATION_REGIME"
-        };
-        bar_regime.push(lbl);
+    for lbl in &bar_regime {
+        match *lbl {
+            "TRENDING_REGIME" => regime_bar_counts[0] += 1,
+            "CONSOLIDATION_REGIME" => regime_bar_counts[1] += 1,
+            _ => regime_bar_counts[2] += 1,
+        }
     }
 
     let regime_specs = [
@@ -1721,13 +1696,7 @@ pub fn run_nested_walk_forward_and_evolution(
         let reg_trades: Vec<&SimulatedTrade> = full_best_rep
             .trades
             .iter()
-            .filter(|t| {
-                research_bars
-                    .iter()
-                    .position(|b| b.close_time_ms == t.entry_time_ms)
-                    .and_then(|idx| bar_regime.get(idx).copied())
-                    == Some(rname)
-            })
+            .filter(|t| regime_label_at_close_time(research_bars, &bar_regime, t.entry_time_ms) == Some(rname))
             .collect();
         let n = reg_trades.len();
         let wins = reg_trades.iter().filter(|t| t.r_multiple > 0.0).count();
@@ -1769,7 +1738,82 @@ pub fn run_nested_walk_forward_and_evolution(
             .partial_cmp(&a.fitness_score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    // Multiple-testing breadth for the Deflated Sharpe Ratio = every candidate actually evaluated.
+    let num_trials_evaluated = all_evaluated.len().max(1);
     all_evaluated.truncate(10);
+
+    // Deflated Sharpe Ratio on the selected genome's per-trade R stream.
+    let best_r: Vec<f64> = full_best_rep.trades.iter().map(|t| t.r_multiple).collect();
+
+    // CSCV PBO: re-evaluate the top-10 leaderboard on the full research slice and aggregate each
+    // candidate's R into the SAME chronological buckets so all streams share one time index.
+    const PBO_BUCKETS: usize = 40;
+    let first_ms = research_bars.first().map_or(0, |b| b.open_time_ms);
+    let last_ms = research_bars.last().map_or(0, |b| b.close_time_ms);
+    let span_ms = (last_ms - first_ms).max(1);
+    let mut candidate_streams: Vec<Vec<f64>> = Vec::with_capacity(all_evaluated.len());
+    let mut candidate_sharpes: Vec<f64> = Vec::with_capacity(all_evaluated.len());
+    for (idx, cand) in all_evaluated.iter().enumerate() {
+        let g = Genome {
+            id: format!("PBO-{idx}"),
+            generation: cand.generation,
+            partial_tp1: cand.partial_tp1_fraction,
+            tp1_rr: cand.tp1_rr,
+            tp2_rr: cand.tp2_rr,
+            limit_entry_offset_ticks: cand.limit_entry_offset_ticks,
+            enforce_sessions: cand.enforce_session_windows,
+            slippage_ticks: cand.slippage_ticks_tested,
+        };
+        let rep = eval_genome_on_slice(&g, research_bars);
+        let mut buckets = vec![0.0f64; PBO_BUCKETS];
+        let mut rs = Vec::with_capacity(rep.trades.len());
+        for t in &rep.trades {
+            let rel = (t.entry_time_ms - first_ms).clamp(0, span_ms - 1) as i128;
+            let b = ((rel * PBO_BUCKETS as i128) / span_ms as i128) as usize;
+            buckets[b.min(PBO_BUCKETS - 1)] += t.r_multiple;
+            rs.push(t.r_multiple);
+        }
+        candidate_sharpes.push(per_trade_sharpe(&rs));
+        candidate_streams.push(buckets);
+    }
+    let trials_sr_variance = if candidate_sharpes.len() >= 2 {
+        let m = mean_or_zero(&candidate_sharpes);
+        Some(
+            candidate_sharpes.iter().map(|s| (s - m).powi(2)).sum::<f64>()
+                / (candidate_sharpes.len() - 1) as f64,
+        )
+    } else {
+        None
+    };
+    let deflated_sharpe =
+        compute_deflated_sharpe_ratio(&best_r, num_trials_evaluated, trials_sr_variance);
+    let cscv_pbo = compute_cscv_pbo(&candidate_streams, 8);
+
+    let walk_forward_stability = {
+        let total_folds = wf_fold_metrics.len();
+        let positive_oos_folds = wf_fold_metrics
+            .iter()
+            .filter(|f| f.oos_trades > 0 && f.oos_expectancy_r > 0.0)
+            .count();
+        let sum_is: f64 = wf_fold_metrics.iter().map(|f| f.is_expectancy_r).sum();
+        let sum_oos: f64 = wf_fold_metrics.iter().map(|f| f.oos_expectancy_r).sum();
+        let wfe = if sum_is.abs() > 1e-9 { sum_oos / sum_is } else { 0.0 };
+        let consistent = wf_fold_metrics
+            .iter()
+            .filter(|f| (f.is_expectancy_r > 0.0) == (f.oos_expectancy_r > 0.0))
+            .count();
+        WalkForwardStabilityReport {
+            walk_forward_efficiency_wfe: round_to(wfe, 4),
+            positive_oos_folds,
+            total_folds,
+            oos_is_consistency_score: if total_folds > 0 {
+                round_to(consistent as f64 / total_folds as f64, 4)
+            } else {
+                0.0
+            },
+            fold_matrix: wf_fold_metrics,
+        }
+    };
 
     let baselines = run_baseline_comparisons(
         symbol,
@@ -1809,6 +1853,110 @@ pub fn run_nested_walk_forward_and_evolution(
         regime_breakdown,
         baselines,
         execution_stress,
+        deflated_sharpe: Some(deflated_sharpe),
+        cscv_pbo: Some(cscv_pbo),
+        walk_forward_stability: Some(walk_forward_stability),
+    }
+}
+
+fn mean_or_zero(xs: &[f64]) -> f64 {
+    if xs.is_empty() {
+        0.0
+    } else {
+        xs.iter().sum::<f64>() / xs.len() as f64
+    }
+}
+
+/// Per-trade (non-annualized) Sharpe ratio: mean(R) / sample-stdev(R); 0 when undefined.
+fn per_trade_sharpe(xs: &[f64]) -> f64 {
+    if xs.len() < 2 {
+        return 0.0;
+    }
+    let m = mean_or_zero(xs);
+    let var = xs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (xs.len() - 1) as f64;
+    if var > 1e-18 {
+        m / var.sqrt()
+    } else {
+        0.0
+    }
+}
+
+fn round_to(v: f64, dp: i32) -> f64 {
+    let f = 10f64.powi(dp);
+    (v * f).round() / f
+}
+
+/// Strictly causal per-bar regime labels: `HIGH_VOLATILITY_REGIME` when the 14-bar ATR exceeds the
+/// 75th percentile of the trailing ≤100 ATR values (inclusive of the current bar, never future bars),
+/// else `TRENDING_REGIME` when the 14-bar Kaufman efficiency ratio ≥ 0.32, else `CONSOLIDATION_REGIME`.
+/// Label `i` depends only on `bars[..=i]`, so labels on any prefix are bit-identical to the full run.
+pub fn causal_regime_labels(bars: &[Candle]) -> Vec<&'static str> {
+    const ATR_WIN: usize = 14;
+    const PCTL_WIN: usize = 100;
+    let n = bars.len();
+    let mut atr_vals = vec![0.0f64; n];
+    let mut eff_vals = vec![0.0f64; n];
+    for i in 0..n {
+        let win_start = i.saturating_sub(ATR_WIN - 1);
+        let mut tr_sum = 0.0f64;
+        let mut path_sum = 0.0f64;
+        for k in win_start..=i {
+            let hi = bars[k].high.to_f64().unwrap_or(0.0);
+            let lo = bars[k].low.to_f64().unwrap_or(0.0);
+            let prev_c = if k > 0 {
+                bars[k - 1].close.to_f64().unwrap_or(lo)
+            } else {
+                bars[k].open.to_f64().unwrap_or(lo)
+            };
+            tr_sum += (hi - lo).max((hi - prev_c).abs()).max((lo - prev_c).abs());
+            if k > win_start {
+                let c_cur = bars[k].close.to_f64().unwrap_or(0.0);
+                let c_prev = bars[k - 1].close.to_f64().unwrap_or(0.0);
+                path_sum += (c_cur - c_prev).abs();
+            }
+        }
+        atr_vals[i] = tr_sum / (i - win_start + 1) as f64;
+        let net_move = (bars[i].close.to_f64().unwrap_or(0.0)
+            - bars[win_start].close.to_f64().unwrap_or(0.0))
+        .abs();
+        eff_vals[i] = if path_sum > 1e-9 {
+            (net_move / path_sum).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+    let mut labels = Vec::with_capacity(n);
+    let mut window: Vec<f64> = Vec::with_capacity(PCTL_WIN);
+    for i in 0..n {
+        let start = (i + 1).saturating_sub(PCTL_WIN);
+        window.clear();
+        window.extend_from_slice(&atr_vals[start..=i]);
+        window.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let p75 = window[((window.len() - 1) * 75) / 100];
+        let lbl = if atr_vals[i] > p75 && p75 > 0.0 {
+            "HIGH_VOLATILITY_REGIME"
+        } else if eff_vals[i] >= 0.32 {
+            "TRENDING_REGIME"
+        } else {
+            "CONSOLIDATION_REGIME"
+        };
+        labels.push(lbl);
+    }
+    labels
+}
+
+/// O(log N) lookup of the regime label of the bar whose `close_time_ms` equals `close_time_ms`
+/// (bars are chronologically sorted by `close_time_ms`).
+fn regime_label_at_close_time(
+    bars: &[Candle],
+    labels: &[&'static str],
+    close_time_ms: i64,
+) -> Option<&'static str> {
+    let idx = bars.partition_point(|b| b.close_time_ms < close_time_ms);
+    if bars.get(idx).map(|b| b.close_time_ms) == Some(close_time_ms) {
+        labels.get(idx).copied()
+    } else {
+        None
     }
 }
 
@@ -2659,6 +2807,44 @@ mod tests {
         assert_eq!(a.mean_oos_expectancy_r, b.mean_oos_expectancy_r);
         assert_eq!(a.leaderboard[0].candidate_id, b.leaderboard[0].candidate_id);
         assert_eq!(a.leaderboard[0].fitness_score, b.leaderboard[0].fitness_score);
+
+        // Institutional overfitting diagnostics are populated, bounded and deterministic.
+        let dsr = a.deflated_sharpe.as_ref().expect("deflated sharpe attached");
+        assert!((0.0..=1.0).contains(&dsr.deflated_sharpe_dsr));
+        assert!(dsr.deflated_sharpe_dsr <= dsr.probabilistic_sharpe_psr + 1e-12);
+        assert!(dsr.num_trials >= a.leaderboard.len());
+        let pbo = a.cscv_pbo.as_ref().expect("cscv pbo attached");
+        assert!((0.0..=1.0).contains(&pbo.pbo));
+        assert_eq!(pbo.num_candidates, a.leaderboard.len());
+        let wf = a.walk_forward_stability.as_ref().expect("wf stability attached");
+        assert_eq!(wf.total_folds, a.fold_outcomes.len());
+        assert!(wf.positive_oos_folds <= wf.total_folds);
+        assert!((0.0..=1.0).contains(&wf.oos_is_consistency_score));
+        assert_eq!(a.deflated_sharpe, b.deflated_sharpe);
+        assert_eq!(a.cscv_pbo, b.cscv_pbo);
+        assert_eq!(a.walk_forward_stability, b.walk_forward_stability);
+    }
+
+    #[test]
+    fn causal_regime_labels_are_prefix_invariant_with_zero_lookahead() {
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 600, 7);
+        let full = causal_regime_labels(&bars);
+        assert_eq!(full.len(), bars.len());
+        for cutoff in [1usize, 14, 99, 100, 101, 250, 433, bars.len()] {
+            let prefix = causal_regime_labels(&bars[..cutoff]);
+            assert_eq!(prefix.as_slice(), &full[..cutoff], "lookahead at cutoff {cutoff}");
+        }
+        // Mutating future bars must never change past labels.
+        let mut mutated = bars.clone();
+        for b in mutated.iter_mut().skip(300) {
+            b.high += dec!(50);
+            b.low -= dec!(50);
+        }
+        assert_eq!(&causal_regime_labels(&mutated)[..300], &full[..300]);
+        // Every regime is reachable on 600 bars of synthetic data.
+        for r in ["TRENDING_REGIME", "CONSOLIDATION_REGIME", "HIGH_VOLATILITY_REGIME"] {
+            assert!(full.contains(&r), "regime {r} never emitted");
+        }
     }
 
     #[test]

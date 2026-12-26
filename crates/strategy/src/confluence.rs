@@ -415,4 +415,8 @@ pub struct MarketStateSnapshot {
     pub active_news_context: Vec<String>,
     pub confluence: ConfluenceAssessment,
     pub uncertainty: f64,
+    /// Orderflow/microstructure footprint diagnostics. Always `hypothesis_only` research output
+    /// (`RESEARCH_HYPOTHESIS`); never an instructor rule and never feeds the ICC wave state machine.
+    #[serde(default)]
+    pub microstructure: Option<traddy_indicators::MicrostructureFootprintState>,
 }
