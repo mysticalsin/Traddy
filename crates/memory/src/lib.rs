@@ -1764,5 +1764,78 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].record.id, "MOV-1");
     }
+
+    proptest::proptest! {
+        #[test]
+        fn causal_recall_never_leaks_future_outcomes(
+            as_of_ms in 10_000i64..1_000_000i64,
+            future_delta in 1i64..500_000i64,
+        ) {
+            let mut mem = HindsightMemory::open_in_memory("http://127.0.0.1:0").unwrap();
+            mem.retain(MemoryRecord {
+                id: "FUTURE-REC".into(),
+                bank: MemoryBank::PaperTrades,
+                instrument: Some("XAUUSD".into()),
+                timeframe: Some("M15".into()),
+                regime: None,
+                strategy_version: "1.0".into(),
+                source_hash: "h".into(),
+                event_time_ms: as_of_ms - 100,
+                outcome_available_at_ms: as_of_ms + future_delta,
+                confidence: 0.9,
+                content: "XAUUSD future outcome secret".into(),
+                tags: vec![],
+            })
+            .unwrap();
+            let hits = mem.recall(&RecallQuery {
+                text: "XAUUSD future outcome secret".into(),
+                banks: vec![MemoryBank::PaperTrades],
+                instrument: Some("XAUUSD".into()),
+                timeframe: None,
+                regime: None,
+                as_of_ms,
+                top_k: 10,
+            });
+            proptest::prop_assert!(hits.is_empty());
+        }
+
+        #[test]
+        fn tenant_scoped_memory_never_leaks_across_tenants(
+            t1 in "[a-z][a-z0-9]{2,8}",
+            t2 in "[a-z][a-z0-9]{2,8}",
+            token in "[A-Za-z0-9]{6,14}",
+        ) {
+            proptest::prop_assume!(t1 != t2);
+            let tid1 = traddy_domain::TenantId::new(&t1).unwrap();
+            let tid2 = traddy_domain::TenantId::new(&t2).unwrap();
+            let mut mem1 = HindsightMemory::open_in_memory_for_tenant(tid1, "http://127.0.0.1:0").unwrap();
+            let mem2 = HindsightMemory::open_in_memory_for_tenant(tid2, "http://127.0.0.1:0").unwrap();
+            mem1.retain(MemoryRecord {
+                id: "T1-SECRET".into(),
+                bank: MemoryBank::WaveExamples,
+                instrument: Some("XAUUSD".into()),
+                timeframe: Some("M15".into()),
+                regime: None,
+                strategy_version: "1.0".into(),
+                source_hash: "s".into(),
+                event_time_ms: 1000,
+                outcome_available_at_ms: 1000,
+                confidence: 0.9,
+                content: format!("AlphaDesk secret token {token}"),
+                tags: vec![],
+            })
+            .unwrap();
+            let hits_t2 = mem2.recall(&RecallQuery {
+                text: token,
+                banks: vec![MemoryBank::WaveExamples],
+                instrument: None,
+                timeframe: None,
+                regime: None,
+                as_of_ms: 5000,
+                top_k: 5,
+            });
+            proptest::prop_assert!(hits_t2.is_empty());
+        }
+    }
 }
 

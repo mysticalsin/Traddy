@@ -2642,4 +2642,128 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, PaperBrokerError::DuplicateIdempotencyKey(_)));
     }
+
+    proptest::proptest! {
+        #[test]
+        fn idempotent_order_submission_never_duplicates_order(
+            key in "[a-z0-9_-]{4,20}",
+            qty_tenths in 1i64..20i64,
+        ) {
+            let mut broker = PaperBroker::open_in_memory(dec!(50_000)).unwrap();
+            let qty = Decimal::new(qty_tenths, 1);
+            let o1 = broker
+                .submit_validated_paper_order(
+                    &key,
+                    "ACC-PROP",
+                    "XAUUSD",
+                    Side::Buy,
+                    OrderType::Market,
+                    qty,
+                    dec!(2640),
+                    dec!(2680),
+                    "ev-prop",
+                    10_000,
+                )
+                .unwrap();
+            let o2 = broker.submit_validated_paper_order(
+                &key,
+                "ACC-PROP",
+                "XAUUSD",
+                Side::Buy,
+                OrderType::Market,
+                qty,
+                dec!(2640),
+                dec!(2680),
+                "ev-prop",
+                10_100,
+            );
+            proptest::prop_assert!(!o1.order_id.is_empty());
+            proptest::prop_assert!(matches!(o2, Err(PaperBrokerError::DuplicateIdempotencyKey(_))));
+            proptest::prop_assert_eq!(broker.order_count(), 1);
+        }
+
+        #[test]
+        fn unknown_order_always_blocks_new_submissions_until_reconciled(
+            k1 in "[a-z0-9]{4,12}",
+            k2 in "[a-z0-9]{4,12}",
+        ) {
+            proptest::prop_assume!(k1 != k2);
+            let mut broker = PaperBroker::open_in_memory(dec!(50_000)).unwrap();
+            let o1 = broker
+                .submit_validated_paper_order(
+                    &k1,
+                    "ACC-LOCK",
+                    "XAUUSD",
+                    Side::Buy,
+                    OrderType::Market,
+                    dec!(1),
+                    dec!(2640),
+                    dec!(2680),
+                    "ev-1",
+                    10_000,
+                )
+                .unwrap();
+            broker.mark_unknown(&o1.order_id, "disconnect", 10_100).unwrap();
+            proptest::prop_assert!(broker.has_unknown_order("ACC-LOCK"));
+            let blocked = broker.submit_validated_paper_order(
+                &k2,
+                "ACC-LOCK",
+                "XAUUSD",
+                Side::Buy,
+                OrderType::Market,
+                dec!(1),
+                dec!(2640),
+                dec!(2680),
+                "ev-2",
+                10_200,
+            );
+            proptest::prop_assert!(matches!(blocked, Err(PaperBrokerError::UnknownOrderLock(_))));
+        }
+
+        #[test]
+        fn long_gap_through_stop_never_fills_better_than_bar_open(
+            gap_below_sl in 1i64..40i64,
+        ) {
+            let reg = InstrumentRegistry::canonical();
+            let xau = reg.resolve("XAUUSD").unwrap();
+            let mut broker = PaperBroker::open_in_memory(dec!(100_000)).unwrap();
+            let ord = broker
+                .submit_validated_paper_order(
+                    "gap-prop-1",
+                    "ACC-GAP",
+                    "XAUUSD",
+                    Side::Buy,
+                    OrderType::Market,
+                    dec!(1),
+                    dec!(2640),
+                    dec!(2690),
+                    "ev-gap",
+                    10_000,
+                )
+                .unwrap();
+            broker
+                .apply_fill_and_open_position(&ord.order_id, dec!(1), dec!(2650), dec!(0), dec!(0), 10_100)
+                .unwrap();
+            let gap_open = dec!(2640) - Decimal::new(gap_below_sl, 0);
+            let bar = Candle {
+                symbol: "XAUUSD".into(),
+                timeframe: Timeframe::M15,
+                open_time_ms: 20_000,
+                close_time_ms: 30_000,
+                open: gap_open,
+                high: gap_open + dec!(2),
+                low: gap_open - dec!(5),
+                close: gap_open - dec!(1),
+                volume: dec!(100),
+                spread_ticks: 10,
+                is_closed: true,
+                source: "TEST".into(),
+                is_synthetic: true,
+            };
+            broker.process_closed_bar(&bar, xau, dec!(0), 0, true).unwrap();
+            let closed = broker.list_closed_trades();
+            proptest::prop_assert_eq!(closed.len(), 1);
+            proptest::prop_assert!(closed[0].exit_price <= gap_open);
+        }
+    }
 }

@@ -269,7 +269,13 @@ impl MakerCheckerStore {
                 GovernanceError::ProposalNotFound(proposal_id.to_string())
             })?;
 
-            // 1. Tenant isolation + RBAC check
+            // 1. Strict same-tenant isolation (no cross-tenant Four-Eyes approval even for SuperAdmin) + RBAC check
+            if prop.tenant_id != ctx.tenant_id {
+                return Err(GovernanceError::CrossTenantForbidden {
+                    actor_tenant: ctx.tenant_id.to_string(),
+                    target_tenant: prop.tenant_id.to_string(),
+                });
+            }
             authorize(ctx, Permission::ApproveFourEyesProposal, &prop.tenant_id)?;
 
             // 2. Cryptographic Separation of Duties: Maker CANNOT approve their own proposal!
@@ -363,6 +369,12 @@ impl MakerCheckerStore {
             let mut prop = Self::load_locked(&guard, proposal_id)?.ok_or_else(|| {
                 GovernanceError::ProposalNotFound(proposal_id.to_string())
             })?;
+            if prop.tenant_id != ctx.tenant_id {
+                return Err(GovernanceError::CrossTenantForbidden {
+                    actor_tenant: ctx.tenant_id.to_string(),
+                    target_tenant: prop.tenant_id.to_string(),
+                });
+            }
             authorize(ctx, Permission::ApproveFourEyesProposal, &prop.tenant_id)?;
             if prop.status != ProposalStatus::PendingApproval {
                 return Err(GovernanceError::InvalidStateTransition {

@@ -1887,5 +1887,59 @@ mod tests {
             prop_assert!(serde_json::from_str::<serde_json::Value>(&serialized).is_ok());
             prop_assert!(!serialized.contains(&secret));
         }
+
+        #[test]
+        fn aead_chacha20_poly1305_roundtrip_and_aad_tamper_rejected(
+            key in prop::array::uniform32(any::<u8>()),
+            nonce in prop::array::uniform12(any::<u8>()),
+            aad in prop::collection::vec(any::<u8>(), 1..64),
+            pt in prop::collection::vec(any::<u8>(), 0..256),
+        ) {
+            let (ct, tag) = chacha20_poly1305_encrypt(&key, &nonce, &aad, &pt);
+            let dec = chacha20_poly1305_decrypt(&key, &nonce, &aad, &ct, &tag).unwrap();
+            prop_assert_eq!(dec, pt);
+            let mut wrong_aad = aad.clone();
+            wrong_aad[0] ^= 0xFF;
+            prop_assert!(chacha20_poly1305_decrypt(&key, &nonce, &wrong_aad, &ct, &tag).is_err());
+        }
+
+        #[test]
+        fn active_legal_hold_always_blocks_audit_prune(
+            tenant_suffix in "[a-z0-9]{2,10}",
+            age_ms in 10_000i64..10_000_000i64,
+        ) {
+            let tid = TenantId::new(format!("lh_{tenant_suffix}")).unwrap();
+            let mut ledger = AuditLedger::open_in_memory().unwrap();
+            ledger
+                .append_for_tenant(&tid, 1_000, "sys", "ORDER", "ev", &serde_json::json!({"ok": true}), "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01")
+                .unwrap();
+            ledger
+                .place_legal_hold(&tid, "SEC-17A4", "Litigation hold", "counsel@bank.com", 2_000)
+                .unwrap();
+            let res = ledger.prune_retention_for_tenant(&tid, 0, 100, 1_000 + age_ms);
+            let blocked = matches!(res, Err(AuditError::LegalHoldActive { .. }));
+            prop_assert!(blocked);
+        }
+
+        #[test]
+        fn audit_chain_detects_any_payload_tampering(
+            msg in "[A-Za-z0-9 _-]{4,32}",
+            tamper in "[A-Za-z0-9]{4,16}",
+        ) {
+            prop_assume!(msg != tamper);
+            let mut ledger = AuditLedger::open_in_memory().unwrap();
+            ledger
+                .append(10_000, "actor", "RISK", &msg, &serde_json::json!({"k": msg}))
+                .unwrap();
+            prop_assert_eq!(ledger.verify_chain().unwrap(), 1);
+            ledger
+                .connection()
+                .execute(
+                    "UPDATE audit_events SET summary = ?1 WHERE seq = 1",
+                    rusqlite::params![tamper],
+                )
+                .unwrap();
+            prop_assert!(ledger.verify_chain().is_err());
+        }
     }
 }

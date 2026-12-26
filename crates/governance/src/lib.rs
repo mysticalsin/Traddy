@@ -149,9 +149,10 @@ mod tests {
             .execute_approved_proposal(&checker, &prop.proposal_id, 3, &prop.payload_sha256, 13_000)
             .unwrap();
         assert_eq!(executed.status, ProposalStatus::Executed);
+        let replay = store.execute_approved_proposal(&checker, &prop.proposal_id, 3, &prop.payload_sha256, 14_000);
         assert!(matches!(
-            store.execute_approved_proposal(&checker, &prop.proposal_id, 3, &prop.payload_sha256, 14_000),
-            Err(GovernanceError::InvalidStateTransition { .. })
+            replay,
+            Err(GovernanceError::InvalidStateTransition { ref current, .. }) if current == "EXECUTED"
         ));
     }
 
@@ -242,6 +243,67 @@ mod tests {
             let res = store.approve_proposal(&maker_ctx, &prop.proposal_id, &prop.payload_sha256, 1500);
             let is_self_denied = matches!(res, Err(GovernanceError::SelfApprovalForbidden { .. }));
             prop_assert!(is_self_denied);
+        }
+
+        #[test]
+        fn cross_tenant_checker_can_never_approve_proposal(
+            t1 in "[a-z][a-z0-9]{2,10}",
+            t2 in "[a-z][a-z0-9]{2,10}",
+        ) {
+            prop_assume!(t1 != t2);
+            let store = MakerCheckerStore::open_in_memory().unwrap();
+            let maker = ctx(&t1, "maker@t1", vec![Role::TenantAdmin]);
+            let attacker = ctx(&t2, "checker@t2", vec![Role::SuperAdmin, Role::RiskOfficer]);
+            let prop = store
+                .create_proposal(
+                    &maker,
+                    ProposalActionKind::PolicyMutation,
+                    "policy",
+                    1,
+                    &serde_json::json!({"max_risk": 0.5}),
+                    60_000,
+                    1000,
+                )
+                .unwrap();
+            let res = store.approve_proposal(&attacker, &prop.proposal_id, &prop.payload_sha256, 1500);
+            let is_cross = matches!(res, Err(GovernanceError::CrossTenantForbidden { .. }));
+            prop_assert!(is_cross);
+        }
+
+        #[test]
+        fn toctou_payload_hash_mismatch_always_rejected(
+            wrong_hash in "[0-9a-f]{64}",
+        ) {
+            let store = MakerCheckerStore::open_in_memory().unwrap();
+            let maker = ctx("alpha_bank", "alice@alpha", vec![Role::TenantAdmin]);
+            let checker = ctx("alpha_bank", "bob@alpha", vec![Role::RiskOfficer]);
+            let prop = store
+                .create_proposal(
+                    &maker,
+                    ProposalActionKind::FeatureFlagMutation,
+                    "flags",
+                    1,
+                    &serde_json::json!({"flag": "ui_dark"}),
+                    60_000,
+                    1000,
+                )
+                .unwrap();
+            prop_assume!(wrong_hash != prop.payload_sha256);
+            let res = store.approve_proposal(&checker, &prop.proposal_id, &wrong_hash, 1500);
+            let is_hash_err = matches!(res, Err(GovernanceError::PayloadHashMismatch { .. }));
+            prop_assert!(is_hash_err);
+        }
+
+        #[test]
+        fn rbac_non_superadmin_never_crosses_tenant_boundary(
+            t1 in "[a-z][a-z0-9]{2,10}",
+            t2 in "[a-z][a-z0-9]{2,10}",
+        ) {
+            prop_assume!(t1 != t2);
+            let actor = ctx(&t1, "admin@t1", vec![Role::TenantAdmin, Role::RiskOfficer, Role::ComplianceAuditor]);
+            let target = TenantId::new(&t2).unwrap();
+            prop_assert!(authorize(&actor, Permission::ReadTelemetry, &target).is_err());
+            prop_assert!(authorize(&actor, Permission::ApproveFourEyesProposal, &target).is_err());
         }
     }
 }

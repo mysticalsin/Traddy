@@ -18,6 +18,7 @@ members = [
     "crates/supervisor",
     "crates/render-bench",
     "crates/desktop",
+    "crates/dst-harness",
 ]
 exclude = ["src-tauri"]
 

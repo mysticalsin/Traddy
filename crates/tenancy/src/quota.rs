@@ -189,7 +189,8 @@ impl TenantDirectory {
         .map_err(|e| TenancyError::Storage(e.to_string()))?;
 
         // Ensure default local tenant exists in ACTIVE state for desktop compatibility.
-        let default_quota = serde_json::to_string(&TenantQuotaPolicy::default()).unwrap();
+        let default_quota = serde_json::to_string(&TenantQuotaPolicy::default())
+            .map_err(|e| TenancyError::Storage(e.to_string()))?;
         conn.execute(
             "INSERT OR IGNORE INTO tenants (tenant_id, display_name, tier, state, quota_json, created_at_ms, updated_at_ms)
              VALUES ('default', 'Default Local Organization', 'desktop_local', 'ACTIVE', ?1, 0, 0)",

@@ -908,12 +908,30 @@ impl RiskGate {
         }
 
         // Exact ICC Section 4.1 lot sizing + spread + stop slippage + gap buffer + round-trip fees, rounded strictly DOWN
-        let max_risk_pct = limits.max_risk_pct_per_trade.unwrap();
+        let (
+            Some(max_risk_pct),
+            Some(max_trade_loss_usd),
+            Some(raw_slippage_ticks),
+            Some(mut max_qty),
+            Some(mut max_leverage),
+            Some(config_max_exposure_usd),
+        ) = (
+            limits.max_risk_pct_per_trade,
+            limits.max_trade_loss_usd,
+            limits.max_slippage_ticks,
+            limits.max_position_quantity,
+            limits.max_leverage,
+            limits.max_exposure_usd,
+        ) else {
+            return RiskDecision::Vetoed(vec![RiskVeto {
+                code: "MISSING_RISK_LIMITS".into(),
+                reason: "One or more required fail-closed risk limits are absent".into(),
+            }]);
+        };
         let eff_risk_pct = intent.requested_risk_pct.min(max_risk_pct).max(Decimal::ZERO);
-        let max_trade_loss_usd = limits.max_trade_loss_usd.unwrap();
         let budget_usd = ((account.equity_usd * eff_risk_pct) / dec!(100)).min(max_trade_loss_usd);
 
-        let slippage_ticks = limits.max_slippage_ticks.unwrap().max(0);
+        let slippage_ticks = raw_slippage_ticks.max(0);
         let slippage_price = Decimal::from(slippage_ticks) * instrument.tick_size;
         let gap_buffer_ticks = (slippage_ticks / 2).max(1);
         let gap_buffer_price = Decimal::from(gap_buffer_ticks) * instrument.tick_size;
@@ -931,7 +949,6 @@ impl RiskGate {
             }]);
         }
 
-        let mut max_qty = limits.max_position_quantity.unwrap();
         if let Some(policy_cap) = policy.and_then(|p| p.max_contracts) {
             max_qty = max_qty.min(policy_cap);
         }
@@ -946,13 +963,12 @@ impl RiskGate {
         }
 
         // Enforce open exposure + proposed notional against BOTH user max_exposure_usd AND fail-closed leverage cap
-        let mut max_leverage = limits.max_leverage.unwrap();
         if let Some(p_lev) = policy.and_then(|p| p.max_exposure_leverage) {
             max_leverage = max_leverage.min(p_lev);
         }
         let proposed_notional = instrument.notional_usd(intent.entry_price, qty);
         let max_exposure_by_lev = account.equity_usd * max_leverage;
-        let max_exposure_usd = max_exposure_by_lev.min(limits.max_exposure_usd.unwrap());
+        let max_exposure_usd = max_exposure_by_lev.min(config_max_exposure_usd);
         if account.open_exposure_usd + proposed_notional > max_exposure_usd {
             return RiskDecision::Vetoed(vec![RiskVeto {
                 code: "EXPOSURE_LEVERAGE_LIMIT_EXCEEDED".into(),
@@ -1573,6 +1589,90 @@ mod tests {
                 prop_assert!(sizing.quantity <= limits.max_position_quantity.unwrap());
                 prop_assert!(sizing.estimated_risk_usd <= limits.max_trade_loss_usd.unwrap() + dec!(5));
             }
+        }
+
+        #[test]
+        fn kill_switch_always_vetoes_any_trade_intent(stop_pts in 1i64..40i64, risk_bps in 10i64..200i64) {
+            let reg = InstrumentRegistry::canonical();
+            let xau = reg.resolve("XAUUSD").unwrap();
+            let policies = FundedAccountRegistry::default_verified_templates();
+            let limits = RiskLimitsConfig::icc_paper_sandbox();
+            let mut intent = sample_intent();
+            intent.stop_loss = intent.entry_price - Decimal::new(stop_pts, 0);
+            intent.take_profit = intent.entry_price + Decimal::new(stop_pts * 3, 0);
+            intent.requested_risk_pct = Decimal::new(risk_bps, 2);
+
+            let dec = RiskGate::evaluate(
+                &intent,
+                xau,
+                &sample_quote(10_000),
+                10_000,
+                &sample_account(),
+                &limits,
+                policies.get("LOCAL-PAPER-01"),
+                true,
+            );
+            match dec {
+                RiskDecision::Vetoed(v) => prop_assert!(v.iter().any(|x| x.code == "KILL_SWITCH_ACTIVE")),
+                RiskDecision::Approved(_) => prop_assert!(false, "kill switch must never approve"),
+            }
+        }
+
+        #[test]
+        fn automated_live_order_attempt_always_vetoed(stop_pts in 1i64..40i64) {
+            let reg = InstrumentRegistry::canonical();
+            let xau = reg.resolve("XAUUSD").unwrap();
+            let policies = FundedAccountRegistry::default_verified_templates();
+            let limits = RiskLimitsConfig::icc_paper_sandbox();
+            let mut intent = sample_intent();
+            intent.stop_loss = intent.entry_price - Decimal::new(stop_pts, 0);
+            intent.take_profit = intent.entry_price + Decimal::new(stop_pts * 3, 0);
+            intent.is_live_order_attempt = true;
+
+            let dec = RiskGate::evaluate(
+                &intent,
+                xau,
+                &sample_quote(10_000),
+                10_000,
+                &sample_account(),
+                &limits,
+                policies.get("LOCAL-PAPER-01"),
+                false,
+            );
+            match dec {
+                RiskDecision::Vetoed(v) => prop_assert!(v.iter().any(|x| x.code == "AUTOMATED_LIVE_FORBIDDEN")),
+                RiskDecision::Approved(_) => prop_assert!(false, "automated live order must never approve"),
+            }
+        }
+
+        #[test]
+        fn topstep_v4_never_approves_remote_or_cross_firm_copy(
+            remote in any::<bool>(),
+            copy in any::<bool>(),
+            stop_pts in 2i64..30i64,
+        ) {
+            prop_assume!(remote || copy);
+            let reg = InstrumentRegistry::canonical();
+            let xau = reg.resolve("XAUUSD").unwrap();
+            let policies = FundedAccountRegistry::default_verified_templates();
+            let limits = RiskLimitsConfig::icc_paper_sandbox();
+            let mut intent = sample_intent();
+            intent.stop_loss = intent.entry_price - Decimal::new(stop_pts, 0);
+            intent.take_profit = intent.entry_price + Decimal::new(stop_pts * 3, 0);
+            intent.is_remote_trigger = remote;
+            intent.is_cross_firm_copy = copy;
+
+            let dec = RiskGate::evaluate(
+                &intent,
+                xau,
+                &sample_quote(10_000),
+                10_000,
+                &sample_account(),
+                &limits,
+                policies.get("TOPSTEPX-COMBINE-RO"),
+                false,
+            );
+            prop_assert!(matches!(dec, RiskDecision::Vetoed(_)));
         }
     }
 }

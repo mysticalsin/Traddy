@@ -2518,6 +2518,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "traddy-dst-harness"
+version = "0.8.0"
+dependencies = [
+ "chrono",
+ "rayon",
+ "rust_decimal",
+ "rust_decimal_macros",
+ "serde",
+ "serde_json",
+ "traddy-audit",
+ "traddy-domain",
+ "traddy-governance",
+ "traddy-memory",
+ "traddy-paper-broker",
+ "traddy-risk",
+ "traddy-tenancy",
+]
+
+[[package]]
 name = "traddy-governance"
 version = "0.8.0"
 dependencies = [

@@ -1,0 +1,155 @@
+{
+  "generated_at_utc": "2026-12-26T11:14:21.984223+00:00",
+  "overall_status": "PASSED",
+  "tla_tlc": {
+    "all_passed": true,
+    "specs_passed": 4,
+    "specs_total": 4,
+    "total_states_generated": 13394,
+    "total_distinct_states": 3355,
+    "specs": [
+      {
+        "spec": "PaperOrderFsm",
+        "tla_file": "formal/tla/PaperOrderFsm.tla",
+        "cfg_file": "formal/tla/PaperOrderFsm.cfg",
+        "status": "PASSED",
+        "returncode": 0,
+        "states_generated": 11311,
+        "distinct_states": 2744,
+        "search_depth": 10,
+        "elapsed_ms": 1638.18,
+        "error_excerpt": null
+      },
+      {
+        "spec": "MakerCheckerSoD",
+        "tla_file": "formal/tla/MakerCheckerSoD.tla",
+        "cfg_file": "formal/tla/MakerCheckerSoD.cfg",
+        "status": "PASSED",
+        "returncode": 0,
+        "states_generated": 72,
+        "distinct_states": 56,
+        "search_depth": 5,
+        "elapsed_ms": 1193.91,
+        "error_excerpt": null
+      },
+      {
+        "spec": "LegalHoldAuditWorm",
+        "tla_file": "formal/tla/LegalHoldAuditWorm.tla",
+        "cfg_file": "formal/tla/LegalHoldAuditWorm.cfg",
+        "status": "PASSED",
+        "returncode": 0,
+        "states_generated": 1884,
+        "distinct_states": 510,
+        "search_depth": 20,
+        "elapsed_ms": 1258.19,
+        "error_excerpt": null
+      },
+      {
+        "spec": "TenantIsolation",
+        "tla_file": "formal/tla/TenantIsolation.tla",
+        "cfg_file": "formal/tla/TenantIsolation.cfg",
+        "status": "PASSED",
+        "returncode": 0,
+        "states_generated": 127,
+        "distinct_states": 45,
+        "search_depth": 7,
+        "elapsed_ms": 1655.8,
+        "error_excerpt": null
+      }
+    ]
+  },
+  "z3_smt": {
+    "engine": "z3-solver",
+    "all_proved": true,
+    "theorems_proved": 6,
+    "theorems_total": 6,
+    "proofs": [
+      {
+        "theorem": "risk_gate_max_loss_bound",
+        "description": "Floor-rounded RiskGate position sizing never exceeds max_trade_loss_usd across all positive reals",
+        "status": "PROVED_UNSAT",
+        "result": "unsat",
+        "counterexample": null,
+        "elapsed_ms": 92.166
+      },
+      {
+        "theorem": "topstep_v4_hard_override",
+        "description": "TopstepX remote trigger, cross-firm copy, live attempt, or kill switch is unconditionally vetoed",
+        "status": "PROVED_UNSAT",
+        "result": "unsat",
+        "counterexample": null,
+        "elapsed_ms": 4.134
+      },
+      {
+        "theorem": "rbac_abac_escalation_freedom",
+        "description": "No non-SuperAdmin can cross tenant boundaries and no Viewer/Trader can escalate to GovernanceApprove",
+        "status": "PROVED_UNSAT",
+        "result": "unsat",
+        "counterexample": null,
+        "elapsed_ms": 12.243
+      },
+      {
+        "theorem": "hindsight_zero_future_leakage",
+        "description": "Causal recall/calibration at as_of_ms never admits items with future outcome_available_at_ms",
+        "status": "PROVED_UNSAT",
+        "result": "unsat",
+        "counterexample": null,
+        "elapsed_ms": 6.654
+      },
+      {
+        "theorem": "four_eyes_separation_of_duties",
+        "description": "Four-Eyes execution requires distinct same-tenant checker, exact TOCTOU hash/version match, and single use",
+        "status": "PROVED_UNSAT",
+        "result": "unsat",
+        "counterexample": null,
+        "elapsed_ms": 9.36
+      },
+      {
+        "theorem": "legal_hold_and_retention_floor_safety",
+        "description": "Audit retention prune cannot delete rows under active legal hold or younger than statutory retention floor",
+        "status": "PROVED_UNSAT",
+        "result": "unsat",
+        "counterexample": null,
+        "elapsed_ms": 9.83
+      }
+    ],
+    "total_elapsed_ms": 469.71
+  },
+  "rust_bfs_mirror": {
+    "generated_at_utc": "2026-12-26T11:14:15.286657605+00:00",
+    "all_passed": true,
+    "total_distinct_states": 3355,
+    "total_transitions_checked": 13390,
+    "elapsed_ms": 2,
+    "machines": [
+      {
+        "machine": "PaperOrderFsm",
+        "distinct_states": 2744,
+        "transitions_checked": 11310,
+        "invariant_violations": 0,
+        "status": "PASSED"
+      },
+      {
+        "machine": "MakerCheckerSoD",
+        "distinct_states": 56,
+        "transitions_checked": 71,
+        "invariant_violations": 0,
+        "status": "PASSED"
+      },
+      {
+        "machine": "LegalHoldAuditWorm",
+        "distinct_states": 510,
+        "transitions_checked": 1883,
+        "invariant_violations": 0,
+        "status": "PASSED"
+      },
+      {
+        "machine": "TenantIsolation",
+        "distinct_states": 45,
+        "transitions_checked": 126,
+        "invariant_violations": 0,
+        "status": "PASSED"
+      }
+    ]
+  }
+}

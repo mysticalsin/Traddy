@@ -1,0 +1,81 @@
+{
+  "generated_at_utc": "2026-12-26T11:14:15.284323836+00:00",
+  "scenarios_requested": 1000,
+  "scenarios_passed": 1000,
+  "scenarios_failed": 0,
+  "elapsed_ms": 665,
+  "regimes": [
+    {
+      "regime": "FlashCrash15Pct",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 0,
+      "fills_observed": 100
+    },
+    {
+      "regime": "SpreadBlowout50x",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 100,
+      "fills_observed": 0
+    },
+    {
+      "regime": "GapThroughStopLoss",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 0,
+      "fills_observed": 100
+    },
+    {
+      "regime": "SameBarSlTpWhipsaw",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 0,
+      "fills_observed": 100
+    },
+    {
+      "regime": "ZeroLiquidityPartialFill",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 0,
+      "fills_observed": 0
+    },
+    {
+      "regime": "StaleQuoteFeed",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 100,
+      "fills_observed": 0
+    },
+    {
+      "regime": "DuplicateAlertReplay5x",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 400,
+      "fills_observed": 100
+    },
+    {
+      "regime": "TopstepV4ForbiddenTrigger",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 100,
+      "fills_observed": 0
+    },
+    {
+      "regime": "NewsBlackoutExtremeSpike",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 100,
+      "fills_observed": 0
+    },
+    {
+      "regime": "KillSwitchAndDrawdownBreach",
+      "scenarios_run": 100,
+      "scenarios_passed": 100,
+      "vetoes_observed": 100,
+      "fills_observed": 0
+    }
+  ],
+  "failures": [],
+  "status": "PASSED"
+}

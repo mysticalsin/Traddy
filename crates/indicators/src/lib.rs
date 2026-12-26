@@ -900,4 +900,57 @@ mod tests {
         assert_eq!(gap.zone_low, dec!(102));
         assert_eq!(gap.zone_high, dec!(105));
     }
+
+    proptest::proptest! {
+        #[test]
+        fn ema_always_stays_within_observed_price_convex_hull(
+            prices in proptest::collection::vec(100i64..10_000i64, 8..40),
+        ) {
+            let mut ema = IncrementalEma::new(5);
+            let mut min_p = f64::INFINITY;
+            let mut max_p = f64::NEG_INFINITY;
+            for p in prices {
+                let d = (p as f64) / 10.0;
+                min_p = min_p.min(d);
+                max_p = max_p.max(d);
+                if let Some(v) = ema.update(d) {
+                    proptest::prop_assert!(v.is_finite());
+                    proptest::prop_assert!(v >= min_p - 1e-6 && v <= max_p + 1e-6);
+                }
+            }
+        }
+
+        #[test]
+        fn atr_is_strictly_non_negative_for_valid_ohlc(
+            bases in proptest::collection::vec(500i64..5000i64, 16..32),
+            spreads in proptest::collection::vec(1i64..100i64, 16..32),
+        ) {
+            let mut atr = IncrementalAtr::new(14);
+            let n = bases.len().min(spreads.len());
+            for i in 0..n {
+                let c = Decimal::new(bases[i], 1);
+                let sp = Decimal::new(spreads[i], 1);
+                let h = c + sp;
+                let l = (c - sp).max(dec!(0.1));
+                let bar = Candle {
+                    symbol: "XAUUSD".into(),
+                    timeframe: Timeframe::M15,
+                    open_time_ms: (i as i64) * 900_000,
+                    close_time_ms: ((i as i64) + 1) * 900_000,
+                    open: c,
+                    high: h,
+                    low: l,
+                    close: c,
+                    volume: dec!(100),
+                    spread_ticks: 10,
+                    is_closed: true,
+                    source: "PROP".into(),
+                    is_synthetic: true,
+                };
+                if let Some(val) = atr.update(&bar) {
+                    proptest::prop_assert!(val.is_finite() && val >= 0.0);
+                }
+            }
+        }
+    }
 }

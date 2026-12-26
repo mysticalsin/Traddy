@@ -1,0 +1,24 @@
+[package]
+name = "traddy-dst-harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "traddy-dst-harness"
+path = "src/main.rs"
+
+[dependencies]
+traddy-domain = { path = "../domain" }
+traddy-tenancy = { path = "../tenancy" }
+traddy-risk = { path = "../risk" }
+traddy-paper-broker = { path = "../paper-broker" }
+traddy-audit = { path = "../audit" }
+traddy-governance = { path = "../governance" }
+traddy-memory = { path = "../memory" }
+chrono = { workspace = true }
+rayon = { workspace = true }
+rust_decimal = { workspace = true }
+rust_decimal_macros = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

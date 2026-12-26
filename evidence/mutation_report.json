@@ -1,0 +1,193 @@
+{
+  "generated_at_utc": "2026-12-26T11:18:28.524272+00:00",
+  "status": "PASSED",
+  "total_mutants": 18,
+  "killed": 18,
+  "survived": 0,
+  "errors": 0,
+  "overall_kill_rate_pct": 100.0,
+  "tier1_safety_kill_rate_pct": 100.0,
+  "total_elapsed_s": 36.93,
+  "mutants": [
+    {
+      "id": "M01_BOOT_AUTH_GUARD",
+      "tier": "tier1_safety",
+      "crate": "traddy-tenancy",
+      "file": "crates/tenancy/src/auth.rs",
+      "description": "Disable fail-closed enterprise boot AuthN guard",
+      "outcome": "KILLED",
+      "killed_by": "test tests::fail_closed_boot_guard_rejects_enterprise_or_non_loopback_without_auth_and_kms ... FAILED",
+      "elapsed_ms": 2088.0
+    },
+    {
+      "id": "M02_BOOT_KMS_GUARD",
+      "tier": "tier1_safety",
+      "crate": "traddy-tenancy",
+      "file": "crates/tenancy/src/auth.rs",
+      "description": "Disable fail-closed enterprise boot KMS guard",
+      "outcome": "KILLED",
+      "killed_by": "test tests::fail_closed_boot_guard_rejects_enterprise_or_non_loopback_without_auth_and_kms ... FAILED",
+      "elapsed_ms": 1816.3
+    },
+    {
+      "id": "M03_AIRGAP_EGRESS_GUARD",
+      "tier": "tier1_safety",
+      "crate": "traddy-tenancy",
+      "file": "crates/tenancy/src/auth.rs",
+      "description": "Disable on-prem air-gapped external egress prohibition",
+      "outcome": "KILLED",
+      "killed_by": "test tests::fail_closed_boot_guard_rejects_enterprise_or_non_loopback_without_auth_and_kms ... FAILED",
+      "elapsed_ms": 1771.6
+    },
+    {
+      "id": "M04_JWT_LIVE_REVOCATION",
+      "tier": "tier1_safety",
+      "crate": "traddy-tenancy",
+      "file": "crates/tenancy/src/auth.rs",
+      "description": "Disable live JWT credential revocation check",
+      "outcome": "KILLED",
+      "killed_by": "test tests::jwt_hs256_ed25519_api_keys_live_revocation_and_single_use_ws_tickets ... FAILED",
+      "elapsed_ms": 1780.0
+    },
+    {
+      "id": "M05_KMS_GDPR_CRYPTO_SHRED",
+      "tier": "tier1_safety",
+      "crate": "traddy-tenancy",
+      "file": "crates/tenancy/src/kms.rs",
+      "description": "Disable GDPR crypto-shredded DEK recreation barrier",
+      "outcome": "KILLED",
+      "killed_by": "test tests::envelope_kms_isolates_tenants_rotates_and_crypto_shreds_without_breaking_audit_dek ... FAILED",
+      "elapsed_ms": 2064.3
+    },
+    {
+      "id": "M06_FOUR_EYES_SOD_SELF_APPROVAL",
+      "tier": "tier1_safety",
+      "crate": "traddy-governance",
+      "file": "crates/governance/src/maker_checker.rs",
+      "description": "Disable Four-Eyes Maker != Checker Separation of Duties guard",
+      "outcome": "KILLED",
+      "killed_by": "test tests::maker_can_never_self_approve_any_principal_or_tenant ... FAILED",
+      "elapsed_ms": 2529.6
+    },
+    {
+      "id": "M07_FOUR_EYES_TOCTOU_HASH",
+      "tier": "tier1_safety",
+      "crate": "traddy-governance",
+      "file": "crates/governance/src/maker_checker.rs",
+      "description": "Disable Four-Eyes TOCTOU payload_sha256 binding on approval",
+      "outcome": "KILLED",
+      "killed_by": "test tests::four_eyes_maker_checker_blocks_self_approval_toctou_cross_tenant_and_double_exec ... FAILED",
+      "elapsed_ms": 1510.6
+    },
+    {
+      "id": "M08_FOUR_EYES_SINGLE_USE_EXECUTE",
+      "tier": "tier1_safety",
+      "crate": "traddy-governance",
+      "file": "crates/governance/src/maker_checker.rs",
+      "description": "Disable Four-Eyes single-use atomic status=APPROVED check",
+      "outcome": "KILLED",
+      "killed_by": "test tests::four_eyes_maker_checker_blocks_self_approval_toctou_cross_tenant_and_double_exec ... FAILED",
+      "elapsed_ms": 1633.9
+    },
+    {
+      "id": "M09_FOUR_EYES_APPROVE_TENANT_ISOLATION",
+      "tier": "tier1_safety",
+      "crate": "traddy-governance",
+      "file": "crates/governance/src/maker_checker.rs",
+      "description": "Disable strict same-tenant guard on Four-Eyes approval (DST regression lock)",
+      "outcome": "KILLED",
+      "killed_by": "test tests::cross_tenant_checker_can_never_approve_proposal ... FAILED",
+      "elapsed_ms": 1563.6
+    },
+    {
+      "id": "M10_FOUR_EYES_VERSION_CONFLICT",
+      "tier": "tier1_safety",
+      "crate": "traddy-governance",
+      "file": "crates/governance/src/maker_checker.rs",
+      "description": "Disable optimistic resource_version drift check on Four-Eyes execution",
+      "outcome": "KILLED",
+      "killed_by": "test tests::four_eyes_maker_checker_blocks_self_approval_toctou_cross_tenant_and_double_exec ... FAILED",
+      "elapsed_ms": 1636.5
+    },
+    {
+      "id": "M11_RBAC_CROSS_TENANT_ABAC",
+      "tier": "tier1_safety",
+      "crate": "traddy-governance",
+      "file": "crates/governance/src/rbac.rs",
+      "description": "Disable RBAC/ABAC cross-tenant isolation guard",
+      "outcome": "KILLED",
+      "killed_by": "test tests::rbac_non_superadmin_never_crosses_tenant_boundary ... FAILED",
+      "elapsed_ms": 1955.8
+    },
+    {
+      "id": "M12_SAFETY_FEATURE_FLAG_BLOCKLIST",
+      "tier": "tier1_safety",
+      "crate": "traddy-governance",
+      "file": "crates/governance/src/flags.rs",
+      "description": "Disable safety-critical feature flag substring blocklist",
+      "outcome": "KILLED",
+      "killed_by": "test tests::siem_outbox_signed_attestation_pack_and_safety_flags ... FAILED",
+      "elapsed_ms": 1667.9
+    },
+    {
+      "id": "M13_RISK_KILL_SWITCH_VETO",
+      "tier": "tier1_safety",
+      "crate": "traddy-risk",
+      "file": "crates/risk/src/lib.rs",
+      "description": "Disable emergency supervisor kill-switch veto in RiskGate",
+      "outcome": "KILLED",
+      "killed_by": "test tests::kill_switch_always_vetoes_any_trade_intent ... FAILED",
+      "elapsed_ms": 1100.4
+    },
+    {
+      "id": "M14_RISK_AUTOMATED_LIVE_FORBIDDEN",
+      "tier": "tier1_safety",
+      "crate": "traddy-risk",
+      "file": "crates/risk/src/lib.rs",
+      "description": "Disable permanent automated real-money submission prohibition",
+      "outcome": "KILLED",
+      "killed_by": "test tests::automated_live_order_attempt_always_vetoed ... FAILED",
+      "elapsed_ms": 1075.4
+    },
+    {
+      "id": "M15_RISK_TOPSTEP_V4_REMOTE_OVERRIDE",
+      "tier": "tier1_safety",
+      "crate": "traddy-risk",
+      "file": "crates/risk/src/lib.rs",
+      "description": "Disable mandatory Topstep V4 remote order trigger veto",
+      "outcome": "KILLED",
+      "killed_by": "test tests::topstep_remote_trigger_and_live_funded_hard_denied ... FAILED",
+      "elapsed_ms": 1005.1
+    },
+    {
+      "id": "M16_AUDIT_LEGAL_HOLD_BARRIER",
+      "tier": "tier1_safety",
+      "crate": "traddy-audit",
+      "file": "crates/audit/src/lib.rs",
+      "description": "Disable SEC 17a-4 atomic Legal Hold prune barrier",
+      "outcome": "KILLED",
+      "killed_by": "test tests::legal_hold_and_statutory_retention_block_pruning_and_worm_anchor_verifies ... FAILED",
+      "elapsed_ms": 4680.9
+    },
+    {
+      "id": "M17_AUDIT_HASH_CHAIN_TAMPER_CHECK",
+      "tier": "tier1_safety",
+      "crate": "traddy-audit",
+      "file": "crates/audit/src/lib.rs",
+      "description": "Disable cryptographic audit ledger hash-chain tamper check",
+      "outcome": "KILLED",
+      "killed_by": "test tests::audit_chain_detects_any_payload_tampering ... FAILED",
+      "elapsed_ms": 4511.9
+    },
+    {
+      "id": "M18_BROKER_UNKNOWN_ORDER_LOCK",
+      "tier": "tier1_safety",
+      "crate": "traddy-paper-broker",
+      "file": "crates/paper-broker/src/lib.rs",
+      "description": "Disable PaperBroker UNKNOWN order safety lock",
+      "outcome": "KILLED",
+      "killed_by": "test tests::unknown_state_blocks_new_orders_until_reconciled ... FAILED",
+      "elapsed_ms": 2519.7
+    }
+  ]
+}

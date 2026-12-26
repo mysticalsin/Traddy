@@ -297,6 +297,13 @@ mod tests {
         assert_eq!(shredded, 2);
         assert!(kms.decrypt_for_tenant(&t_alpha, &env_data).is_err());
         assert!(kms.decrypt_for_tenant(&t_alpha, &env_v2).is_err());
+        assert!(
+            matches!(
+                kms.encrypt_for_tenant(&t_alpha, DekClass::TenantData, b"post-shred write", 3_500),
+                Err(TenancyError::Crypto(_))
+            ),
+            "Crypto-shredded tenant MUST explicitly reject new TenantData DEK creation with Crypto error"
+        );
         assert_eq!(
             kms.decrypt_for_tenant(&t_alpha, &env_audit).unwrap(),
             b"SEC 17a-4 audit log",
@@ -366,6 +373,74 @@ mod tests {
             b in prop::collection::vec(any::<u8>(), 0..64),
         ) {
             prop_assert_eq!(constant_time_eq_fixed(&a, &b), a == b);
+        }
+
+        #[test]
+        fn gdpr_crypto_shred_destroys_tenant_data_but_preserves_regulatory_audit(
+            tenant_suffix in "[a-z0-9]{2,10}",
+            data_pt in prop::collection::vec(any::<u8>(), 1..128),
+            audit_pt in prop::collection::vec(any::<u8>(), 1..128),
+        ) {
+            let kek = LocalEnvelopeKms::derive_master_kek_hkdf(b"proptest-gdpr-kek-material-01").unwrap();
+            let kms = LocalEnvelopeKms::open_in_memory(kek).unwrap();
+            let tid = TenantId::new(format!("gdpr_{tenant_suffix}")).unwrap();
+            let data_env = kms.encrypt_for_tenant(&tid, DekClass::TenantData, &data_pt, 1000).unwrap();
+            let audit_env = kms.encrypt_for_tenant(&tid, DekClass::RegulatoryAudit, &audit_pt, 1000).unwrap();
+
+            kms.crypto_shred_tenant_data(&tid, 2000).unwrap();
+            prop_assert!(kms.decrypt_for_tenant(&tid, &data_env).is_err());
+            let recovered_audit = kms.decrypt_for_tenant(&tid, &audit_env).unwrap();
+            prop_assert_eq!(recovered_audit, audit_pt);
+        }
+
+        #[test]
+        fn gcra_rate_limiter_never_exceeds_burst_capacity_at_same_timestamp(
+            burst in 1u32..25u32,
+            attempts in 1usize..60usize,
+        ) {
+            let policy = TenantQuotaPolicy {
+                requests_per_sec: 10,
+                burst_capacity: burst,
+                max_concurrent_ws: 4,
+                max_storage_mb: 100,
+                max_llm_budget_usd_cents: 0,
+            };
+            let limiter = TenantRateLimiter::new(policy);
+            let tid = TenantId::new("burst_tenant").unwrap();
+            let mut allowed = 0u32;
+            for _ in 0..attempts {
+                if limiter.check_and_consume(&tid, 1_000_000).allowed {
+                    allowed += 1;
+                }
+            }
+            prop_assert!(allowed <= burst);
+            prop_assert_eq!(allowed, burst.min(attempts as u32));
+        }
+
+        #[test]
+        fn revoked_jwt_is_immediately_rejected_and_advances_epoch(
+            jti_suffix in "[a-z0-9]{4,16}",
+        ) {
+            let secret = b"enterprise-proptest-hs256-secret-32b!";
+            let auth = AuthService::open_in_memory("traddy-test", "traddy-api", Some(secret.to_vec()), None).unwrap();
+            let tid = TenantId::new("rev_bank").unwrap();
+            let claims = TenantJwtClaims {
+                sub: "trader@rev.bank".into(),
+                tid: tid.to_string(),
+                roles: vec![Role::Trader],
+                jti: format!("jti_{jti_suffix}"),
+                iat: 1_000,
+                nbf: None,
+                exp: 100_000,
+                iss: "traddy-test".into(),
+                aud: "traddy-api".into(),
+            };
+            let jwt = AuthService::sign_hs256_jwt(&claims, secret).unwrap();
+            prop_assert!(auth.authenticate_bearer(&jwt, 2_000_000, None).is_ok());
+            let before = auth.current_revocation_epoch();
+            auth.revoke_credential(&tid, &claims.jti, "compromised", 2_000_500, 86_400_000).unwrap();
+            prop_assert!(auth.current_revocation_epoch() > before);
+            prop_assert!(auth.authenticate_bearer(&jwt, 2_001_000, None).is_err());
         }
     }
 }

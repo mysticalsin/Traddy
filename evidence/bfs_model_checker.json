@@ -1,0 +1,37 @@
+{
+  "generated_at_utc": "2026-12-26T11:14:15.286657605+00:00",
+  "all_passed": true,
+  "total_distinct_states": 3355,
+  "total_transitions_checked": 13390,
+  "elapsed_ms": 2,
+  "machines": [
+    {
+      "machine": "PaperOrderFsm",
+      "distinct_states": 2744,
+      "transitions_checked": 11310,
+      "invariant_violations": 0,
+      "status": "PASSED"
+    },
+    {
+      "machine": "MakerCheckerSoD",
+      "distinct_states": 56,
+      "transitions_checked": 71,
+      "invariant_violations": 0,
+      "status": "PASSED"
+    },
+    {
+      "machine": "LegalHoldAuditWorm",
+      "distinct_states": 510,
+      "transitions_checked": 1883,
+      "invariant_violations": 0,
+      "status": "PASSED"
+    },
+    {
+      "machine": "TenantIsolation",
+      "distinct_states": 45,
+      "transitions_checked": 126,
+      "invariant_violations": 0,
+      "status": "PASSED"
+    }
+  ]
+}

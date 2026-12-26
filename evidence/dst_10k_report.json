@@ -1,0 +1,49 @@
+{
+  "bug_injection_self_test": {
+    "all_faults_caught": true,
+    "cases": [
+      {
+        "detected": true,
+        "detected_invariant": "CROSS_TENANT_BROKER_ISOLATION",
+        "detected_seed": 0,
+        "fault_mode": "CrossTenantLeak"
+      },
+      {
+        "detected": true,
+        "detected_invariant": "FOUR_EYES_SOD_SELF_APPROVAL_BLOCKED",
+        "detected_seed": 0,
+        "fault_mode": "SelfApprovalBypass"
+      },
+      {
+        "detected": true,
+        "detected_invariant": "DOUBLE_ENTRY_CASH_CONSERVATION",
+        "detected_seed": 0,
+        "fault_mode": "CashConservationDrift"
+      }
+    ]
+  },
+  "dst_chaos": {
+    "elapsed_ms": 60742,
+    "failures": [],
+    "fault_mode": "None",
+    "generated_at_utc": "2026-12-26T11:14:14.614765348+00:00",
+    "invariants_checked": [
+      "CROSS_TENANT_BROKER_ISOLATION",
+      "IDEMPOTENCY_EXACT_ONCE",
+      "UNKNOWN_LOCK_ENFORCED",
+      "DOUBLE_ENTRY_CASH_CONSERVATION",
+      "WAL_DURABILITY_PARITY",
+      "FOUR_EYES_SOD_AND_SINGLE_USE",
+      "LEGAL_HOLD_AND_WORM_INTEGRITY",
+      "KMS_AAD_AND_GDPR_SPLIT",
+      "LIVE_REVOCATION_RBAC_GCRA_CAUSAL_MEMORY"
+    ],
+    "seeds_failed": 0,
+    "seeds_passed": 10000,
+    "seeds_requested": 10000,
+    "status": "PASSED",
+    "throughput_seeds_per_sec": 164.63,
+    "total_operations_executed": 205078,
+    "wal_crash_reopen_cycles": 100
+  }
+}
