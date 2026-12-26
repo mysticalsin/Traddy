@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-12-25T18:42:00Z",
+  "updated_at_utc": "2026-12-26T12:55:08Z",
   "requirements": [
     {
       "id": "V8-R01",
@@ -141,10 +141,90 @@
     {
       "id": "V8-R18",
       "spec": "QUALITY_SCORECARD.md & PROTOCOL §14",
-      "area": "Independent Final Audit (Pass 5 — Post Waves 11–18B)",
-      "requirement": "Fresh independent code/security/quant/perf auditor + visual browser QA auditor inspect actual code (commit 28ec175), reproduce 127/127 tests/benchmarks/UI across Dark 1440x900 & Light 1024x768, and issue zero-defect PASS sign-off (0 Critical / 0 High / 0 Medium / 0 Low)",
+      "area": "Independent Final Audit (V8 Baseline + Enterprise Pass 5)",
+      "requirement": "Fresh independent code/security/formal/infra auditor + visual browser QA auditor inspect actual code (commit c78038d), reproduce 180/180 tests/formal/mutation/DB/benchmarks/UI across Dark 1440x900 & Light 1024x768, and issue zero-defect PASS sign-off (0 Critical / 0 High / 0 Medium / 0 Low)",
       "status": "VERIFIED_PASS",
       "evidence": ["evidence/QA_AUDIT_REPORT.md", "QUALITY_SCORECARD.json", "EVIDENCE_MANIFEST.json"]
+    },
+    {
+      "id": "ENT-G01",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 1",
+      "area": "Cross-Tenant Isolation (HTTP, WS, Broker, Memory, KG, Backups, MCP)",
+      "requirement": "Strict tenant partitioning across all 7 SQLite WAL stores, APIs, WebSocket streams, backups, and Cloudflare MCP pre-DO BOLA/auth + DO SQLite + batched D1",
+      "status": "VERIFIED_PASS",
+      "evidence": ["crates/supervisor/src/enterprise.rs", "crates/supervisor/tests/enterprise_multitenancy_security.rs", "services/cloudflare-mcp/src/index.ts", "services/cloudflare-mcp/test/mcp.test.ts"]
+    },
+    {
+      "id": "ENT-G02",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 2",
+      "area": "Fail-Closed Topologies, Live Revocation & SRE Probes",
+      "requirement": "Fail-closed boot/runtime for SaasPooled, SaasSilo (403 SILO_TENANT_UNCONFIGURED/MISMATCH), and OnPremAirGapped; single-use 15s WS ?ticket=; live WS Close 4401 kick; GCRA per-tenant 429; dynamic CORS; O(1) /api/livez, /api/readyz drain (503), Prometheus /metrics",
+      "status": "VERIFIED_PASS",
+      "evidence": ["crates/tenancy/src/lib.rs", "crates/supervisor/src/enterprise.rs", "crates/supervisor/tests/enterprise_multitenancy_security.rs"]
+    },
+    {
+      "id": "ENT-G03",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 3",
+      "area": "Audited Cryptography, KMS GDPR Split, Four-Eyes & SEC 17a-4 Compliance",
+      "requirement": "Zero hand-rolled crypto (RustCrypto audited crates only), AES-256-GCM AAD envelope KMS (TENANT_DATA vs REGULATORY_AUDIT split), Four-Eyes Maker-Checker canonical SHA-256 TOCTOU + SoD + single-use execution, atomic Legal Holds blocking audit prune, Ed25519 Attestation Pack, SIEM CEF/ECS, CycloneDX 1.5 SBOM (334 components)",
+      "status": "VERIFIED_PASS",
+      "evidence": ["crates/tenancy/src/kms.rs", "crates/governance/src/lib.rs", "crates/audit/src/lib.rs", "evidence/SBOM.cdx.json"]
+    },
+    {
+      "id": "ENT-G04",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 4",
+      "area": "P0/P1 Ontological Bug Elimination (ONT-01..ONT-14)",
+      "requirement": "JSON-safe DLP redaction, causal replay calibration (zero future leakage), M1 return honesty, atomic PaperBroker transactions & reconcile_unknown_with_price, ForwardPaperLedger, config.schema.json parity, ONT-14 UI precision & synthetic ARIA honesty",
+      "status": "VERIFIED_PASS",
+      "evidence": ["crates/audit/src/lib.rs", "crates/inference/src/lib.rs", "crates/paper-broker/src/lib.rs", "crates/domain/src/lib.rs", "apps/workstation/src/__tests__/workstation.test.ts"]
+    },
+    {
+      "id": "ENT-G05",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 5",
+      "area": "EXPLAIN QUERY PLAN Indexing & PG16 FORCE RLS Blueprints",
+      "requirement": "Zero unindexed full table scans and zero temp B-trees across all 31 audited queries over 7 WAL stores (10,550 seeded rows / 5 tenants); verified PostgreSQL 16 FORCE ROW LEVEL SECURITY + WORM SQL migrations",
+      "status": "VERIFIED_PASS",
+      "evidence": ["crates/supervisor/tests/db_query_plan_gate.rs", "evidence/db_query_plan_report.json", "deploy/postgres/"]
+    },
+    {
+      "id": "ENT-G06",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 6",
+      "area": "10,000-Seed DST Chaos, Bug Injection & 1,000-Scenario Stress",
+      "requirement": "10,000 deterministic chaos seeds (205,078 ops, 100 WAL reopen cycles), 3/3 bug-injection self-tests caught, and 1,000 degenerate stress scenarios passing",
+      "status": "VERIFIED_PASS",
+      "evidence": ["crates/dst-harness/src/lib.rs", "evidence/dst_10k_report.json", "evidence/degenerate_1k_report.json"]
+    },
+    {
+      "id": "ENT-G07",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 7",
+      "area": "Formal Verification (TLA+ TLC + Z3 SMT + Rust BFS + 27 Proptests)",
+      "requirement": "4 executed TLA+ TLC specs (13,394 states / 3,355 distinct matching Rust BFS 1:1), 6/6 Z3 SMT theorems PROVED_UNSAT, 27 proptest! property suites, and acyclic 18-crate DAG boundary checker",
+      "status": "VERIFIED_PASS",
+      "evidence": ["formal/tla/", "formal/z3/verify_enterprise_invariants.py", "evidence/formal_verification.json", "evidence/bfs_model_checker.json", "scripts/check_architecture_boundaries.py"]
+    },
+    {
+      "id": "ENT-G08",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 8",
+      "area": "Targeted Tier-1 Safety Mutation Testing",
+      "requirement": "Automated mutation gate >=90% overall and 100% Tier-1 safety kill rate across risk, tenancy, governance, and broker invariants (18/18 killed = 100.0%)",
+      "status": "VERIFIED_PASS",
+      "evidence": ["scripts/run_mutation_gate.py", "evidence/mutation_report.json"]
+    },
+    {
+      "id": "ENT-G09",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 9",
+      "area": "Layer-Cached Distroless Containers, Hardened Helm & Air-Gap Packaging",
+      "requirement": "5-stage BuildKit distroless non-root Dockerfile (64.48 MB, 3.78x rebuild speedup), Dockerfile.mcp, fail-closed container smoke tests, PVC-backed Helm StatefulSet with NetworkPolicy & ServiceMonitor, CI workflow, and verified air-gap bundle scripts",
+      "status": "VERIFIED_PASS",
+      "evidence": ["Dockerfile", "Dockerfile.mcp", "deploy/helm/traddy/", "deploy/airgap/", "evidence/docker_layer_cache_report.json", ".github/workflows/ci.yml"]
+    },
+    {
+      "id": "ENT-G10",
+      "spec": "ENTERPRISE_MASTER_PLAN.md Gate 10",
+      "area": "13th Enterprise Ops Console, Reactive Auth/Reset UX & Dual Pass 5 Audit",
+      "requirement": "13 monochrome workspaces including Enterprise Governance & Ops Console, reactive in-tab Bearer token WS ?ticket= & state purge, Reset UI Preferences, Emil Design Eng polish, dual-viewport Playwright E2E, and Pass 5 dual independent 0/0/0/0 PASS",
+      "status": "VERIFIED_PASS",
+      "evidence": ["apps/workstation/src/workspaces/EnterpriseGovernanceWorkspace.tsx", "apps/workstation/src/App.tsx", "evidence/browser_bench_exp019.json", "evidence/QA_AUDIT_REPORT.md"]
     }
   ]
 }

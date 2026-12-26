@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-12-25T07:24:36.511222+00:00",
+  "updated_at_utc": "2026-12-26T12:55:08Z",
   "divisions": [
     {
       "division": "D01-Source-Recovery",
@@ -143,7 +143,58 @@
         "QUALITY_SCORECARD.json",
         "evidence/QA_AUDIT_REPORT.md"
       ],
-      "status": "ACTIVE"
+      "status": "VERIFIED_PASS"
+    },
+    {
+      "division": "D15-Enterprise-MultiTenancy-Governance",
+      "owner": "enterprise-tenancy-agent",
+      "reviewer": "section14-enterprise-code-auditor",
+      "deliverables": [
+        "crates/tenancy",
+        "crates/governance",
+        "crates/supervisor/src/enterprise.rs",
+        "crates/supervisor/tests/enterprise_multitenancy_security.rs",
+        "apps/workstation/src/workspaces/EnterpriseGovernanceWorkspace.tsx"
+      ],
+      "status": "VERIFIED_PASS"
+    },
+    {
+      "division": "D16-Database-Indexing-PG16-RLS",
+      "owner": "database-performance-agent",
+      "reviewer": "section14-enterprise-code-auditor",
+      "deliverables": [
+        "crates/supervisor/tests/db_query_plan_gate.rs",
+        "evidence/db_query_plan_report.json",
+        "deploy/postgres/"
+      ],
+      "status": "VERIFIED_PASS"
+    },
+    {
+      "division": "D17-Formal-DST-Chaos-Mutation",
+      "owner": "formal-verification-agent",
+      "reviewer": "section14-enterprise-code-auditor",
+      "deliverables": [
+        "crates/dst-harness",
+        "formal/tla/",
+        "formal/z3/verify_enterprise_invariants.py",
+        "scripts/run_mutation_gate.py",
+        "scripts/check_architecture_boundaries.py"
+      ],
+      "status": "VERIFIED_PASS"
+    },
+    {
+      "division": "D18-Containers-Helm-AirGap-CI",
+      "owner": "enterprise-infra-agent",
+      "reviewer": "section14-enterprise-code-auditor",
+      "deliverables": [
+        "Dockerfile",
+        "Dockerfile.mcp",
+        "deploy/helm/traddy/",
+        "deploy/airgap/",
+        ".github/workflows/ci.yml",
+        "evidence/docker_layer_cache_report.json"
+      ],
+      "status": "VERIFIED_PASS"
     }
   ]
 }

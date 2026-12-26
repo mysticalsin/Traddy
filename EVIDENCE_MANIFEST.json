@@ -1,48 +1,45 @@
 {
-  "schema_version": "1.0.0",
-  "generated_at_utc": "2026-12-25T19:11:00Z",
-  "platform": "Traddy — Neon Swarm V8 Ultimate Edition",
-  "release_candidate_status": "SECTION_14_PASS_5_INDEPENDENTLY_VERIFIED_PASS",
+  "schema_version": "2.0.0",
+  "generated_at_utc": "2026-12-26T12:55:08Z",
+  "platform": "Traddy — Neon Swarm V8 Enterprise Edition",
+  "release_candidate_status": "ENTERPRISE_SECTION_14_PASS_5_INDEPENDENTLY_VERIFIED_PASS",
+  "audited_commit": "c78038d",
   "independent_audits": {
-    "code_test_security_performance_audit_pass3": {
+    "v8_baseline_pass5": {
       "verdict": "PASS",
-      "audited_commit": "cff66bf",
+      "audited_commit": "28ec175",
       "critical_defects": 0,
       "high_defects": 0,
       "medium_defects": 0,
       "low_defects": 0,
+      "tests_reproduced": "127/127 passed (102 Rust + 19 Vitest + 6 Cloudflare MCP)",
       "report_path": "evidence/QA_AUDIT_REPORT.md"
     },
-    "visual_browser_qa_audit_pass3": {
-      "verdict": "PASS",
-      "audited_commit": "cff66bf",
-      "critical_defects": 0,
-      "high_defects": 0,
-      "medium_defects": 0,
-      "low_defects": 0,
-      "viewports_verified": ["1440x900 (Dark)", "1024x768 (Light)"],
-      "report_path": "evidence/QA_AUDIT_REPORT.md"
-    },
-    "section_14_pass4_post_waves_11_17": {
-      "verdict": "FAIL_REMEDIATED_IN_WAVE_18B",
-      "audited_commit": "a25c0aa",
-      "code_findings": "0 Critical / 4 High / 4 Medium / 5 Low (ALL 13 fixed & regression-tested)",
-      "visual_findings": "0 Critical / 0 High / 0 Medium / 1 Low (FIXED: .tabs wrap)",
+    "enterprise_pass1_to_pass4_remediation_history": {
+      "pass1_commit": "ef54194",
+      "pass1_remediated_in": "1984e5e",
+      "pass2_commit": "1984e5e",
+      "pass2_remediated_in": "4c4128d",
+      "pass3_commit": "4c4128d",
+      "pass3_remediated_in": "07a9e95",
+      "pass4_commit": "07a9e95",
+      "pass4_remediated_in": "c78038d",
       "report_path": "FAILURES.md"
     },
-    "code_test_security_performance_audit_pass5": {
+    "enterprise_code_security_formal_infra_audit_pass5": {
       "verdict": "PASS",
-      "audited_commit": "28ec175",
+      "audited_commit": "c78038d",
+      "enterprise_gates_passed": "10/10",
       "critical_defects": 0,
       "high_defects": 0,
       "medium_defects": 0,
       "low_defects": 0,
-      "tests_reproduced": "127/127 passed (102 Rust + 19 Vitest + 6 Cloudflare MCP), 0 Clippy warnings, 0 tsc errors",
+      "tests_reproduced": "180/180 passed (151 Rust across 18 crates + 21 Vitest + 8 Cloudflare MCP), 0 Clippy warnings, 0 tsc errors, 18-crate DAG 0 violations",
       "report_path": "evidence/QA_AUDIT_REPORT.md"
     },
-    "visual_browser_qa_audit_pass5": {
+    "enterprise_visual_browser_qa_audit_pass5": {
       "verdict": "PASS",
-      "audited_commit": "28ec175",
+      "audited_commit": "c78038d",
       "critical_defects": 0,
       "high_defects": 0,
       "medium_defects": 0,
@@ -52,70 +49,115 @@
     }
   },
   "automated_verification_suites": {
-    "total_tests_passed": 127,
+    "total_tests_passed": 180,
     "total_tests_failed": 0,
     "rust_workspace_tests": {
       "command": "cargo test --workspace",
-      "passed": 102,
+      "passed": 151,
       "failed": 0,
-      "crates": 15,
-      "unit_tests": 80,
-      "failure_injection_integration_tests": 22
+      "crates": 18,
+      "includes_enterprise_security_e2e": 5,
+      "includes_db_query_plan_gate": 2,
+      "includes_dst_harness_tests": 4,
+      "includes_failure_injection_tests": 22,
+      "includes_proptest_suites": 27
     },
     "rust_strict_clippy": {
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
       "warnings": 0,
       "errors": 0
     },
+    "architecture_dag_boundary_gate": {
+      "command": "python3 scripts/check_architecture_boundaries.py",
+      "workspace_crates": 18,
+      "dag_acyclic": true,
+      "violations": 0
+    },
     "cloudflare_mcp_tests": {
       "command": "pnpm --dir services/cloudflare-mcp test && pnpm --dir services/cloudflare-mcp exec tsc --noEmit",
-      "passed": 6,
+      "passed": 8,
       "failed": 0,
-      "includes_json_rpc_2_0_d1_r2_queue_and_scoped_tokens": true
+      "includes_pre_do_bola_auth_do_sqlite_and_batched_d1": true
     },
     "workstation_ui_tests_and_build": {
-      "command": "pnpm --dir apps/workstation test && pnpm --dir apps/workstation build",
-      "passed": 19,
+      "command": "pnpm --dir apps/workstation test && pnpm --dir apps/workstation exec tsc --noEmit && pnpm --dir apps/workstation build",
+      "passed": 21,
       "failed": 0,
-      "bundle_gzip_kb": 108.65
+      "bundle_gzip_kb": 116.07
     },
-    "preflight_inventory": {
-      "command": "./preflight.sh --json",
-      "exit_code": 0
+    "formal_verification_suite": {
+      "tla_tlc_specs_passed": "4/4",
+      "tla_tlc_states_generated": 13394,
+      "tla_tlc_distinct_states": 3355,
+      "rust_bfs_matches_tlc_1_to_1": true,
+      "z3_smt_theorems_proved_unsat": "6/6",
+      "report_paths": ["evidence/formal_verification.json", "evidence/bfs_model_checker.json"]
+    },
+    "dst_chaos_and_degenerate_stress": {
+      "dst_seeds_passed": 10000,
+      "dst_seeds_failed": 0,
+      "dst_total_operations": 205078,
+      "dst_wal_reopen_cycles": 100,
+      "bug_injection_self_tests_caught": "3/3",
+      "degenerate_stress_scenarios_passed": 1000,
+      "report_paths": ["evidence/dst_10k_report.json", "evidence/degenerate_1k_report.json"]
+    },
+    "tier1_mutation_gate": {
+      "command": "python3 scripts/run_mutation_gate.py",
+      "killed": 18,
+      "total": 18,
+      "kill_rate_pct": 100.0,
+      "tier1_safety_kill_rate_pct": 100.0,
+      "report_path": "evidence/mutation_report.json"
+    },
+    "database_query_plan_gate": {
+      "queries_audited": 31,
+      "wal_stores_audited": 7,
+      "seeded_rows": 10550,
+      "tenants": 5,
+      "unindexed_scans": 0,
+      "temp_btrees": 0,
+      "report_path": "evidence/db_query_plan_report.json"
+    },
+    "docker_layer_cache_and_airgap": {
+      "image_tag": "traddy-enterprise:0.8.0",
+      "runtime_base": "gcr.io/distroless/cc-debian12:nonroot",
+      "image_size_mb": 64.48,
+      "cold_build_sec": 269.95,
+      "incremental_1line_rust_and_ui_sec": 71.36,
+      "rebuild_speedup_x": 3.78,
+      "container_smoke_passed": true,
+      "airgap_bundle_verified": true,
+      "report_path": "evidence/docker_layer_cache_report.json"
     },
     "render_bench_wgsl_and_rgba8": {
       "command": "target/release/traddy-render-bench --out BENCHMARKS.json",
       "wgsl_shader_valid": true,
       "wgsl_instance_bytes": 32,
-      "lod_4x100k_concurrent_p95_ms": 0.1036,
-      "raster_4x640x360_p99_ms": 1.36,
+      "lod_4x100k_concurrent_p95_ms": 0.0704,
+      "raster_1280x720_p50_ms": 0.623,
+      "raster_4x640x360_p99_ms": 1.0435,
       "raster_4x640x360_dropped_frames": 0,
-      "rust_100k_indicators_ms": 53.55,
-      "hindsight_2k_recall_p95_ms": 0.4963,
-      "cold_parquet_vs_warm_lod_speedup_x": 71.3,
+      "rust_100k_indicators_ms": 44.54,
+      "hindsight_2k_recall_p95_ms": 0.2373,
+      "cold_parquet_vs_warm_lod_speedup_x": 61.2,
       "bounded_queue_dropped": 0,
-      "experiments_per_hour_estimate": 97946.5,
-      "peak_rss_mb": 46.91
+      "experiments_per_hour_estimate": 94674.3,
+      "peak_rss_mb": 48.47
     },
     "playwright_chromium_e2e_bench": {
       "command": "python3 tests/bench_browser_e2e.py evidence/browser_bench_exp019.json",
       "passed": true,
+      "workspaces_tested": 13,
       "viewports_verified": ["1440x900 (dark)", "1024x768 (light)"],
-      "cold_boot_to_kpis_ms": 836.52,
-      "workspace_nav_p50_ms": 53.87,
+      "cold_boot_to_kpis_ms": 808.28,
+      "workspace_nav_p50_ms": 51.04,
       "horizontal_overflow_count_dark": 0,
       "horizontal_overflow_count_light_1024": 0,
       "console_errors": 0,
       "page_errors": 0,
-      "wave17_interactive_checks_passed": 6,
-      "chromium_js_heap_used_mb": 9.48,
+      "chromium_js_heap_used_mb": 9.77,
       "report_path": "evidence/browser_bench_exp019.json"
-    },
-    "ralph_cli_orchestrator_verification": {
-      "command": "target/release/traddy_ralph --root . --max-iters 3 --out evidence/ralph_orchestrator_report.json",
-      "iterations_executed": 2,
-      "termination_state": "HALTED_EXTERNAL_BLOCKERS_ONLY",
-      "report_path": "evidence/ralph_orchestrator_report.json"
     }
   },
   "durable_swarm_memory_files": [
@@ -135,6 +177,8 @@
     "NEXT_ITERATION.md"
   ],
   "reproducible_artifacts": {
+    "enterprise_master_plan": "docs/ENTERPRISE_MASTER_PLAN.md",
+    "qa_audit_report": "evidence/QA_AUDIT_REPORT.md",
     "source_manifest": "evidence/SOURCE_MANIFEST.json",
     "course_coverage_report": "evidence/COURSE_COVERAGE_REPORT.md",
     "recovered_chart_profiles": "config/chart_profiles.json",
@@ -146,18 +190,29 @@
     "oss_reuse_decision_matrix": "research/REUSE_DECISION_MATRIX.md",
     "oss_benchmark_comparison": "evidence/OSS_BENCHMARK_COMPARISON.md",
     "upstream_clone_inspection": "evidence/UPSTREAM_INSPECTION.md",
-    "compiled_cyclonedx_sbom": "evidence/SBOM.cdx.json",
+    "compiled_cyclonedx_sbom_334_components": "evidence/SBOM.cdx.json",
+    "db_query_plan_report": "evidence/db_query_plan_report.json",
+    "dst_10k_report": "evidence/dst_10k_report.json",
+    "degenerate_1k_report": "evidence/degenerate_1k_report.json",
+    "formal_verification_report": "evidence/formal_verification.json",
+    "bfs_model_checker_report": "evidence/bfs_model_checker.json",
+    "mutation_gate_report": "evidence/mutation_report.json",
+    "docker_layer_cache_report": "evidence/docker_layer_cache_report.json",
+    "postgres_16_rls_migrations": "deploy/postgres/",
+    "helm_chart": "deploy/helm/traddy/",
+    "airgap_packaging": "deploy/airgap/",
+    "enterprise_dockerfile": "Dockerfile",
+    "mcp_dockerfile": "Dockerfile.mcp",
     "wgsl_candlestick_shader": "crates/render-bench/shaders/candlesticks.wgsl",
     "benchmarks_measured": "BENCHMARKS.json",
     "browser_e2e_benchmark": "evidence/browser_bench_exp019.json",
     "experiments_ledger": "EXPERIMENTS.jsonl",
-    "ralph_orchestrator_report": "evidence/ralph_orchestrator_report.json",
     "pine_script_v6_canonical": "strategies/pine/icc_canonical_wave_v6.pine",
     "pine_rust_parity_fixture": "tests/fixtures/pine_rust_parity.json",
     "mt4_readonly_exporter": "adapters/metatrader/TraddyReadOnlyExporter.mq4",
     "mt5_readonly_exporter": "adapters/metatrader/TraddyReadOnlyExporter.mq5",
     "cloudflare_mcp_worker": "services/cloudflare-mcp/src/index.ts",
-    "cloudflare_d1_migration": "services/cloudflare-mcp/migrations/0001_mcp_schema.sql",
+    "cloudflare_d1_migrations": "services/cloudflare-mcp/migrations/",
     "tauri_macos_config": "src-tauri/tauri.conf.json",
     "tauri_macos_entrypoint": "src-tauri/src/main.rs"
   },
@@ -167,8 +222,12 @@
     "topstep_remote_mcp_orders_hard_denied": true,
     "topstep_live_funded_projectx_api_denied": true,
     "default_incremental_api_budget_usd": 0.0,
-    "rfc8439_aead_wal_backup_verified": true,
-    "hindsight_loopback_ssrf_guard": true,
+    "audited_crypto_only_zero_hand_rolled": true,
+    "fail_closed_enterprise_and_silo_boot": true,
+    "live_ws_revocation_close_4401": true,
+    "four_eyes_toctou_canonical_sha256_and_sod": true,
+    "sec_17a4_legal_hold_blocks_prune": true,
+    "gdpr_crypto_shred_preserves_regulatory_audit_dek": true,
     "sci_fabricated_rules_count": 0,
     "cuebanks_fabricated_rules_count": 0,
     "news_only_trades_count": 0,

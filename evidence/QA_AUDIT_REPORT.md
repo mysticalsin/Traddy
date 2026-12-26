@@ -1,59 +1,65 @@
 # Section 14 Independent Final QA & Security Audit Report (`evidence/QA_AUDIT_REPORT.md`)
 
-**Platform:** Traddy — Neon Swarm V8 Ultimate Edition (`/home/antigravity/mysticalsin/Traddy`)  
-**Audited Release Candidate Commit:** `28ec175` (codebase unchanged in sign-off metadata commit)  
-**Audit Protocol:** Autonomous Continuous Engineering Protocol §14 (Fresh Independent Code, Security, Quant & Performance Audit + Fresh Independent Visual & Interactive Browser QA Audit)  
-**Final Release Gate Verdict:** **`PASS` — 0 Critical | 0 High | 0 Medium | 0 Low**
+**Platform:** Traddy — Neon Swarm V8 Enterprise Edition (`/home/antigravity/mysticalsin/Traddy`)  
+**Audited Enterprise Release Candidate Commit:** `c78038d` (local `main`, clean working tree)  
+**Audit Protocol:** Autonomous Continuous Engineering Protocol §14 (Dual Independent Audits: Code/Security/Formal/Infra Auditor + Browser Visual & Interactive UI QA Auditor) against all 10 Mandatory Enterprise Acceptance Gates (`docs/ENTERPRISE_MASTER_PLAN.md`)  
+**Final Release Gate Verdict:** **`PASS` — 0 Critical | 0 High | 0 Medium | 0 Low** (10/10 Enterprise Gates PASS)
 
 ---
 
-## Audit Pass Progression
+## 1. Enterprise Audit Pass Progression (Passes 1–5)
 
-| Pass | Independent Code, Security, Quant & Perf Audit | Independent Visual & Interactive Browser QA Audit | Action Taken |
-|---|---|---|---|
-| **Pass 1** (`803327e`) | `FAIL` — 0 Critical, 6 High, 6 Medium, 5 Low | `FAIL` — 0 Critical, 3 High, 4 Medium, 3 Low | Remediated all 27 findings + `BacktestLabWorkspace` React #310 hook catch (`2281d5c`) |
-| **Pass 2** (`2281d5c`) | `FAIL` — 0 Critical, 2 High, 2 Medium, 2 Low | `FAIL` — 0 Critical, 0 High, 1 Medium, 1 Low | Remediated all 8 findings: strictly per-fold causal nested WF, canonical `InstrumentSpec::notional_usd`, uppercase symbol normalization, HTTP `422` on `get_news` & `post_replay_control`, full touched-provider CLI merge, Funded capability enum, widened Knowledge Graph channels, `"1 drill"` grammar (`cff66bf`) |
-| **Pass 3** (`cff66bf`) | **`PASS` — 0 Critical / 0 High / 0 Medium / 0 Low** | **`PASS` — 0 Critical / 0 High / 0 Medium / 0 Low** | Signed off pre-Wave 11 baseline |
-| **Pass 4** (`a25c0aa`, post-Waves 11–18A) | `FAIL` — 0 Critical, 4 High, 4 Medium, 5 Low | `FAIL` — 0 Critical, 0 High, 0 Medium, 1 Low | Remediated ALL 14 findings + added dedicated regression tests (`28ec175`): DuckDB SQL sandbox + `SET enable_external_access=false`/`SET lock_configuration=true` + `session` col, `/ws/stream` loopback `Origin` CSWSH + scoped Bearer/`?token=` auth, `PRAGMA wal_checkpoint(TRUNCATE)` on all 4 SQLite stores prior to AEAD backup + cold-restore test, Parquet/Arrow `is_synthetic` preservation, WGSL non-degenerate quad winding + area proof, 1× slippage accounting on Market/Stop bar fills, `UnverifiedMissingSource` / empty-criteria rule-approval block (`CUE-U01`), `AuditLedger` post-full-prune anchor recovery + atomic prune tx, `pending_delayed` guard + `cost_sensitivity` genome forwarding, HTTP `422` for `NASDAQ_UNRESOLVED` on `/api/paper/order`, MCP strict object `params.arguments` (`-32602`) + `schema.sql` sync, OSS scorecard/matrix reconciliation, and Strategy IDE `.tabs` clean wrapping |
-| **Pass 5** (`28ec175`, Final) | **`PASS` — 0 Critical / 0 High / 0 Medium / 0 Low** | **`PASS` — 0 Critical / 0 High / 0 Medium / 0 Low** | **Both independent Section 14 Pass 5 auditors signed off cleanly (`127/127` tests, `0` warnings, `0` console/page errors, `0` overflow across Dark `1440×900` & Light `1024×768`); Protocol §15 Termination Gate satisfied** |
-
----
-
-## Pass 5 Independent Code, Security, Quant & Performance Verification (`PASS` — `28ec175`)
-
-- **Automated Test Suites (`127 / 127` PASSED, `0` FAILED):**
-  - `cargo test --workspace`: **102 / 102 passed** (`80` unit tests across 15 crates + `22` integration/failure-injection tests in `crates/supervisor/tests/failure_injection.rs`).
-  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings, 0 errors**.
-  - `pnpm --dir apps/workstation test && pnpm --dir apps/workstation build`: **19 / 19 Vitest passed**, `tsc -b && vite build` clean (`377.35 kB` / `108.65 kB` gzip).
-  - `pnpm --dir services/cloudflare-mcp test && pnpm --dir services/cloudflare-mcp exec tsc --noEmit`: **6 / 6 passed**, `0` TypeScript errors.
-- **All 13 Pass 4 Code Findings Independently Verified Resolved (`28ec175`):**
-  - `[H-01]` DuckDB/embedded read-only SQL sandbox (`validate_readonly_select_sql` + `CREATE TEMP TABLE bars` with `session` + `SET enable_external_access = false; SET lock_configuration = true;` + unique temp file + fail-closed exit handling).
-  - `[H-02]` `/ws/stream` loopback/Tauri `Origin` CSWSH check (`403` even when auth disabled, prefix-spoof resistant) + `scoped_loopback_auth_middleware` Bearer/`?token=` guard (`401` on missing/revoked/invalid tokens).
-  - `[H-03]` All 4 SQLite WAL stores (`AuditLedger`, `PaperBroker`, `HindsightMemory`, `SupervisorStateStore`) run `PRAGMA wal_checkpoint(TRUNCATE)` under lock before `post_ops_backup` reads `.db` files; cold-directory restore integration test proves fresh WAL writes survive with zero `-wal` sidecars.
-  - `[H-04]` `ColumnarBars::to_candles` and `ingest_columnar_into_supervisor` preserve `is_synthetic` faithfully on both synthetic and real Parquet/Arrow round-trips.
-  - `[M-01]` `crates/render-bench/shaders/candlesticks.wgsl` quad winding fixed (`quad_idx == 2u || quad_idx == 4u || quad_idx == 5u`); mathematical unit test verifies both triangles have area `0.5` and cover all 4 corners.
-  - `[M-02]` `PaperBroker::process_closed_bar` charges slippage strictly 1× via `fill_px` (no double cash deduction), verified by Market & Stop unit tests.
-  - `[M-03]` `review_rule_card` hard-blocks `UnverifiedMissingSource`, missing `source_sha256`, and empty `entry_criteria`/`exit_criteria` (`CUE-U01-LEVEL-REACTION` and `SCI-U01-MISSING` remain permanently non-executable).
-  - `[M-04]` `AuditLedger::init` recovers `(pruned_through_seq + 1, anchor_hash)` after full retention prune; `prune_retention` wraps `DELETE` + `INSERT OR REPLACE` inside `BEGIN IMMEDIATE ... COMMIT`.
-  - `[L-01]`..`[L-05]` `pending_delayed` guard, `cost_sensitivity` evolved genome forwarding, HTTP `422` for `NASDAQ_UNRESOLVED` on `/api/paper/order`, Cloudflare MCP non-object `params.arguments` `-32602` + `schema.sql` sync, and 65-repo OSS scorecard/decision matrix reconciliation all verified cleanly.
-- **Public-Repo Hygiene & Live Benchmark Reproduction:**
-  - `git ls-files` (`123` tracked files): **0** private/forbidden files (`.xlsx`, `.pdf`, `.tpl`, `.ex4`, `.ex5`, `.db`, `.sqlite*`, `-wal`, `-shm`, `.env`) and **0** real secrets.
-  - Live release `traddy-render-bench` reproduction matched committed `BENCHMARKS.json` (`wgsl_shader_validation.valid=true`, `4×100k` concurrent LOD `0.0908–0.1036 ms` p95, `4×640×360` RGBA8 raster `1.36–1.37 ms` p99 with `0` drops, `46.9 MB` peak RSS). Explicit Apple Silicon macOS + 240 Hz Metal caveat and all 6 external source blockers honestly disclosed.
+| Pass | Audited Commit | Independent Code, Security, Formal & Infra Audit | Independent Visual & Interactive Browser QA Audit | Action Taken |
+|---|---|---|---|---|
+| **V8 Baseline (Prior)** | `28ec175` | **`PASS` — 0/0/0/0** (`127/127` tests, 15 crates, 12 workspaces) | **`PASS` — 0/0/0/0** | Pre-Enterprise V8 baseline completed |
+| **Enterprise Pass 1** | `ef54194` | `FAIL` — 0 Critical, 3 High, 10 Medium, 3 Low | `FAIL` — 0 Critical, 1 High, 2 Medium, 2 Low | Remediated all 17 code/security/DB/UI/Helm/Compose findings + regenerated `db_query_plan_report.json`, `mutation_report.json`, `SBOM.cdx.json` (334 components), `BENCHMARKS.json`, `browser_bench_exp019.json` (`1984e5e`) |
+| **Enterprise Pass 2** | `1984e5e` | `FAIL` — 0 Critical, 1 High, 3 Medium, 2 Low | `FAIL` — 0 Critical, 1 High, 1 Medium, 1 Low | Remediated all findings (`4c4128d`): Four-Eyes TOCTOU canonical SHA-256 + live `resource_version` binding, threaded `EnterpriseContext` into all 7 remaining HTTP handlers, `post_auth_revoke` relative TTL + empty `token_id` 400, dynamic enterprise `CorsLayer`, `SaasSilo` `from_env` fail-closed guard, UI `?ticket=` WS handshake + Settings Bearer token UI, `DesktopLocal` `Mint Key` non-lockout via `has_jwt_verifier()` + pre-provisioned KMS DEKs, `170px` topbar select |
+| **Enterprise Pass 3** | `4c4128d` | `FAIL` — **0 Critical, 0 High, 0 Medium**, 2 Low | `FAIL` — **0 Critical, 0 High**, 1 Medium, 1 Low | Remediated all 4 polish items (`07a9e95`): programmatic `SaasSilo` fail-closed `403 SILO_TENANT_UNCONFIGURED`, `authTokenVersion` WS/`tenantMe` reactivity, `Settings -> Reset UI Preferences` control, compact truncated `Scoped API Keys` table |
+| **Enterprise Pass 4** | `07a9e95` | `FAIL` — **0 Critical, 0 High, 0 Medium**, 3 Low (Gates 1–9 PASS) | **`PASS` — 0 Critical / 0 High / 0 Medium / 0 Low** | Remediated all 3 React state/preference `Low` items (`c78038d`): global `T` shortcut calls `toggleTheme()`, removed unconditional `localStorage` `useEffect`s in `App.tsx` & `WorkspacesPrimary.tsx` + `uiResetVersion` key on `TerminalWorkspace`, `handleAuthTokenChanged` purges all 21 parent tenant states + `<main key="auth-${authTokenVersion}">` purges all child state + `authTokenVersion` in secondary workspace loader |
+| **Enterprise Pass 5 (Final)** | **`c78038d`** | **`PASS` — 0 Critical / 0 High / 0 Medium / 0 Low** (10/10 Gates) | **`PASS` — 0 Critical / 0 High / 0 Medium / 0 Low** | **BOTH independent Section 14 Pass 5 auditors signed off cleanly with ZERO defects across all 10 Mandatory Enterprise Acceptance Gates** |
 
 ---
 
-## Pass 5 Independent Visual & Interactive Browser QA Verification (`PASS` — `28ec175`)
+## 2. Independent Automated & Formal Verification Results (`c78038d`)
 
-- **Viewports & Themes Verified:** Dark `1440×900` and Light `1024×768` against live `http://127.0.0.1:8787`.
-- **Console Errors / Uncaught Page Errors:** **0 / 0**.
-- **Horizontal Page Overflow:** **0 / 12** workspaces in Dark `1440×900` AND **0 / 12** workspaces in Light `1024×768`.
-- **Pass 4 Visual Finding (`[VIS-L-01]`) Verified Resolved:**
-  - Strategy IDE 6-tab bar (`Pine Strategy`, `Pine Indicator`, `Rust`, `IR Diff`, `Rule AST`, `Debugger & Backtest`) wraps cleanly into 2 unclipped rows at Dark `1440×900` (`right=1301.16 <= 1390.0`, `bottom=406.75 <= 407.75`) and 1 unclipped row at Light `1024×768` (`right=820.50 <= 974.0`); tab switching verified across `Pine Indicator`, `Rule AST`, and `Debugger & Backtest`.
-- **All 12 Workspaces & Wave 17 Interactive Controls Verified:**
-  - **Trading Terminal (`2`):** `4-Quad` (4 canvases) & `1-Chart` switching, drawing toolbar, Risk-Gated Ticket.
-  - **Market Structure (`3`):** 8-scenario Wave benchmark (`F1 100.0%`), read-only SQL console (`1 row(s) · 2.41 ms`).
-  - **Macro & News (`4`):** 33-indicator Sami catalog + honest `N/A (M5)` 1m column.
-  - **Backtest & Evolution (`6`):** Parallel Rayon Parameter Grid Sweep (`Execute Sweep`), Simple Baselines, 6-Scenario Execution Stress.
-  - **Replay & Coach (`7`):** Dual 15m/5m canvases, `+1 Bar (5m)` cursor step, Guided Blind Practice.
-  - **TradeZella Journal (`8`), Funded Accounts (`9`), Library (`0`), Swarm (`-`), Hindsight Memory (`=`), Settings (`,`):** Cross-filtered calendar/equity curve + Weekly AI Coach, all 5 canonical policies + What-If Simulator (`PAYOUT_ELIGIBLE`), `SCI & CUE BANKS: 0 FABRICATED EXECUTABLE RULES`, 11-Entity / 26-Node Knowledge Graph SVG (105 `<text>` elements, **0 overlaps, 0 clipped** in both Dark `1440×900` and Light `1024×768`), `Public-Only ACL` toggle, and Settings modal AEAD Backup + Security Status controls.
+| Verification Gate | Exact Executed Result |
+|---|---|
+| `cargo test --workspace` | **151 / 151 passed** (18 crates: unit tests, `27` `proptest!`, `5/5` `enterprise_multitenancy_security`, `2/2` `db_query_plan_gate`, `4/4` `traddy-dst-harness`, `22/22` `failure_injection`) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | **0 warnings, 0 errors** |
+| `pnpm --dir apps/workstation test && tsc --noEmit && build` | **21 / 21 Vitest passed**, **0 TS errors**, Vite build clean (`406.59 kB` / `116.07 kB` gzip) |
+| `pnpm --dir services/cloudflare-mcp test && tsc --noEmit` | **8 / 8 passed**, **0 TS errors** |
+| **Total Automated Unit + Integration Tests** | **180 / 180 PASSED (`0` failed)** |
+| `python3 scripts/check_architecture_boundaries.py` | **PASSED** (`18` crates, acyclic DAG, `0` violations, `0` hand-rolled crypto, `0` prod `.unwrap()` in `tenancy`/`governance`/`risk`) |
+| `python3 formal/z3/verify_enterprise_invariants.py` | **6 / 6 `PROVED_UNSAT`** (`risk_gate_max_loss_bound`, `topstep_v4_hard_override`, `rbac_abac_escalation_freedom`, `hindsight_zero_future_leakage`, `four_eyes_separation_of_duties`, `legal_hold_and_retention_floor_safety`) |
+| Java `tlc2.TLC` on `formal/tla/*.tla` | **4 / 4 specs PASSED, `0` errors** (`13,394` states generated / `3,355` distinct states matching Rust BFS `evidence/bfs_model_checker.json` 1:1) |
+| `python3 scripts/run_mutation_gate.py` | **18 / 18 killed (`100.0%` overall, `100.0%` Tier-1 safety)** |
+| `evidence/db_query_plan_report.json` | **31 / 31 queries across 7 WAL stores (`10,550` rows / `5` tenants): `0` unindexed `SCAN`, `0` `USE TEMP B-TREE`** |
+| `evidence/dst_10k_report.json` & `degenerate_1k_report.json` | **10,000 / 10,000 DST chaos seeds** (`205,078` ops, `100` WAL cycles, `3/3` fault self-tests caught) + **1,000 / 1,000 degenerate stress** |
+| `evidence/docker_layer_cache_report.json` | **PASSED**: `64.48 MB` distroless non-root image, **`3.78×`** BuildKit layer-cache speedup (`269.95s -> 71.36s`), fail-closed exit-2 & authenticated runtime smoke tests passing, air-gap bundle verified |
+| `evidence/SBOM.cdx.json` | **CycloneDX 1.5**: `334` compiled components (`325` Cargo + `9` npm); `0` private binaries or secrets in Git |
 
+---
+
+## 3. Mandatory Enterprise Acceptance Gates Sign-Off (10/10 PASS)
+
+| Gate | Requirement | Verdict |
+|---|---|---|
+| **Gate 1** | Cross-Tenant Isolation Proof (HTTP, WS, Broker, Memory, KG, Backups, Cloudflare MCP) | **PASS** |
+| **Gate 2** | Fail-Closed Deployment (`SaasPooled`/`SaasSilo`/`OnPremAirGapped`) & Live WS Close `4401` Revocation | **PASS** |
+| **Gate 3** | Audited Crypto Only, Envelope KMS GDPR Split, Four-Eyes TOCTOU/SoD, Legal Holds, Ed25519 Attestation, SBOM | **PASS** |
+| **Gate 4** | P0/P1 Ontological Bug Elimination (`ONT-01`..`ONT-14`) | **PASS** |
+| **Gate 5** | `EXPLAIN QUERY PLAN` (`0` scans / `0` temp B-trees) & PostgreSQL 16 `FORCE RLS` Blueprints | **PASS** |
+| **Gate 6** | 10,000-Seed DST Chaos + Bug-Injection Self-Test + 1,000-Scenario Degenerate Stress | **PASS** |
+| **Gate 7** | Executed Formal Verification (4 TLA+ TLC Specs + 6 Z3 SMT Proofs + Rust BFS 1:1 Parity) | **PASS** |
+| **Gate 8** | Targeted Tier-1 Safety Mutation Testing (`18/18` = `100%` killed) | **PASS** |
+| **Gate 9** | 5-Stage BuildKit Layer-Cached Distroless Containers, Hardened Helm StatefulSet & Air-Gap Bundle | **PASS** |
+| **Gate 10** | Dual-Viewport Playwright + Independent Pass 5 Code & Visual Browser QA (`0/0/0/0`) | **PASS** |
+
+---
+
+## 4. Independent Browser Visual & Interactive QA Evidence (`PASS` — `c78038d`)
+
+- **Fresh-Install Dark Mode Default & Reset (`1440×900`):** Verified `Settings -> Reset UI Preferences` restores Dark Mode (`html[data-theme="dark"]`), `XAUUSD`, and `2-Stack` immediately in-place (converting live `4-Quad` / `USDJPY` without reload) AND persists as true fresh-install defaults across hard reload with `0` console errors and `0` failed HTTP requests. Keyboard `T` toggle verified persisting across reload.
+- **Enterprise Ops (13th Workspace, `1440×900`):** Pre-provisioned KMS DEKs (`TENANT_DATA v1 · ACTIVE`, `REGULATORY_AUDIT v1 · ACTIVE`), `Mint Key` (`0` HTTP `401`s, one-time secret banner, truncated Key ID with tooltip, `544.5px / 544.5px` = `0px` table overflow, `Revoke` button `36.28px` clearance inside card), live `Revoke` -> `REVOKED` (`RevEpoch #2`), `Place Hold`, `Submit Proposal` (SoD self-approval button `disabled`), `Verify Chain` (`5` immutable events), `Sign Attestation Pack` (Ed25519 + 6 frameworks), and `/metrics` (`401=0`, `403=0`, `429=0`).
+- **Workstation Precision & Honesty (`1440×900`):** `USDJPY` 3dp formatting + `0.450`/`1.350` auto-scaled SL/TP offsets + `2-Stack`/`4-Quad` zero bleed; Swarm `SYNTHETIC DEMO ARIA` honest badge; Recall exact 6 canonical `MarketRegime` values.
+- **Light Mode Compact Responsive (`1024×768`):** `XAUUSD · Spot Gold` select `170px` unclipped, `TENANT default` + `WS LIVE · #7` cleanly separated from `⌘K` by `+122.44px`, `Kill Switch` right edge `1014px <= 1024px`, `0px` horizontal page overflow, `0` console errors, `0` failed HTTP requests.
