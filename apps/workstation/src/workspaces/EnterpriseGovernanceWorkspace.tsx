@@ -24,16 +24,16 @@ export const EnterpriseGovernanceWorkspace: React.FC<EnterpriseGovernanceWorkspa
   onToast,
   onTenantInfoLoaded,
 }) => {
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !api.peek("/api/v1/tenants/me") || !api.peek("/api/v1/flags"));
   const [loadError, setLoadError] = useState("");
-  const [tenantMe, setTenantMe] = useState<any>(null);
-  const [livez, setLivez] = useState<any>(null);
-  const [readyz, setReadyz] = useState<any>(null);
+  const [tenantMe, setTenantMe] = useState<any>(() => api.peek("/api/v1/tenants/me") ?? null);
+  const [livez, setLivez] = useState<any>(() => api.peek("/api/livez") ?? null);
+  const [readyz, setReadyz] = useState<any>(() => api.peek("/api/readyz") ?? null);
   const [metricsRaw, setMetricsRaw] = useState<string>("");
-  const [proposals, setProposals] = useState<any[]>([]);
-  const [legalHolds, setLegalHolds] = useState<any[]>([]);
-  const [apiKeys, setApiKeys] = useState<any[]>([]);
-  const [flags, setFlags] = useState<any[]>([]);
+  const [proposals, setProposals] = useState<any[]>(() => api.peek("/api/v1/governance/proposals")?.proposals || []);
+  const [legalHolds, setLegalHolds] = useState<any[]>(() => api.peek("/api/v1/governance/legal-holds")?.active_holds || []);
+  const [apiKeys, setApiKeys] = useState<any[]>(() => api.peek("/api/v1/auth/api-keys")?.api_keys || []);
+  const [flags, setFlags] = useState<any[]>(() => api.peek("/api/v1/flags")?.flags || []);
   const [auditVerifyResult, setAuditVerifyResult] = useState<any>(null);
   const [attestationPack, setAttestationPack] = useState<any>(null);
   const [siemPreview, setSiemPreview] = useState<any>(null);

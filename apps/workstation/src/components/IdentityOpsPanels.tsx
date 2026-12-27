@@ -48,11 +48,23 @@ const LIFECYCLE_NEXT: Record<string, string[]> = {
 };
 
 export const IdentityOpsPanels: React.FC<IdentityOpsPanelsProps> = ({ onToast }) => {
-  const [jwks, setJwks] = useState<Loadable<any>>(empty());
-  const [users, setUsers] = useState<Loadable<any[]>>(empty());
-  const [groups, setGroups] = useState<Loadable<any[]>>(empty());
-  const [tenants, setTenants] = useState<Loadable<any>>(empty());
-  const [traces, setTraces] = useState<Loadable<any>>(empty());
+  const [jwks, setJwks] = useState<Loadable<any>>(() => ({ data: api.peek("/api/v1/auth/jwks") ?? null, error: "" }));
+  const [users, setUsers] = useState<Loadable<any[]>>(() => ({
+    data: api.peek("/api/v1/scim/v2/Users")?.Resources ?? null,
+    error: "",
+  }));
+  const [groups, setGroups] = useState<Loadable<any[]>>(() => ({
+    data: api.peek("/api/v1/scim/v2/Groups")?.Resources ?? null,
+    error: "",
+  }));
+  const [tenants, setTenants] = useState<Loadable<any>>(() => ({
+    data: api.peek("/api/v1/tenants") ?? null,
+    error: "",
+  }));
+  const [traces, setTraces] = useState<Loadable<any>>(() => ({
+    data: api.peek("/api/v1/telemetry/traces?limit=120") ?? null,
+    error: "",
+  }));
   const [newUser, setNewUser] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [busy, setBusy] = useState(false);

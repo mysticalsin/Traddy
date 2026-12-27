@@ -19,7 +19,8 @@ import {
   ShieldCheck,
   Sun,
 } from "lucide-react";
-import { api } from "./api";
+import { api, clearApiCache } from "./api";
+import { prewarmWebGl2Pool } from "./components/CanvasChart";
 import { resolveSupervisorEndpoints } from "./utils/format";
 import { CommandPalette, type NavItemDef, type PaletteCommand } from "./components/CommandPalette";
 import { SettingsModal } from "./components/SettingsModal";
@@ -160,10 +161,17 @@ export const App: React.FC = () => {
   }, []);
 
   const toggleTheme = useCallback(() => {
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
     setTheme((prev) => {
       const next = prev === "dark" ? "light" : "dark";
       localStorage.setItem("traddy_theme", next);
       return next;
+    });
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        root.classList.remove("theme-switching");
+      });
     });
   }, []);
 
@@ -178,6 +186,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handleAuthTokenChanged = useCallback(() => {
+    clearApiCache();
     setOverview(null);
     setMarket(null);
     setDataQuality(null);
@@ -230,13 +239,17 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  // Drag-resizable sidebar splitter (persists width explicitly on drag)
+  // Drag-resizable sidebar splitter (persists width explicitly on drag with zero text selection)
   useEffect(() => {
     if (!draggingSidebar) return;
+    document.body.classList.add("resizing-col");
     const onMove = (e: MouseEvent) => {
-      const next = Math.max(
-        176,
-        Math.min(340, sidebarDragRef.current.startW + (e.clientX - sidebarDragRef.current.startX)),
+      e.preventDefault();
+      const next = Math.round(
+        Math.max(
+          176,
+          Math.min(340, sidebarDragRef.current.startW + (e.clientX - sidebarDragRef.current.startX)),
+        ),
       );
       localStorage.setItem("traddy_sidebar_width", String(next));
       setSidebarWidth(next);
@@ -244,9 +257,12 @@ export const App: React.FC = () => {
     const onUp = () => setDraggingSidebar(false);
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
     return () => {
+      document.body.classList.remove("resizing-col");
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
     };
   }, [draggingSidebar]);
 
@@ -274,14 +290,20 @@ export const App: React.FC = () => {
         if (closed) return;
         ws = new WebSocket(finalWsUrl);
         ws.onopen = () => {
-          if (!closed) setWsStatus("live");
+          if (!closed) setWsStatus((s) => (s === "live" ? s : "live"));
         };
         ws.onmessage = (ev) => {
           if (closed) return;
           try {
             const msg = JSON.parse(ev.data);
-            setWsTick(msg);
-            setWsStatus("live");
+            setWsTick((prev: any) =>
+              prev &&
+              prev.audit_chain_verified_count === msg?.audit_chain_verified_count &&
+              prev.storage_mode === msg?.storage_mode
+                ? prev
+                : msg,
+            );
+            setWsStatus((s) => (s === "live" ? s : "live"));
           } catch {
             // ignore non-JSON frames
           }
@@ -332,25 +354,98 @@ export const App: React.FC = () => {
       .catch(() => setTenantInfo(null));
   }, [loadCore, symbol, newsRegime, newsSurprise, authTokenVersion]);
 
-  // Intent hover prefetch for snappy workspace switching
+  // Intent hover/focus prefetch for snappy zero-flicker workspace switching across all 13 views
   const prefetchWorkspace = useCallback(
     (id: WorkspaceId) => {
-      if (id === "backtest" && !backtest) {
-        api.backtest(symbol).then(setBacktest).catch(() => {});
+      if (id === "terminal" || id === "replay") {
+        prewarmWebGl2Pool(id === "terminal" ? 4 : 2);
+      } else if (id === "market") {
+        if (!dataQuality) api.marketDataQuality(symbol).then(setDataQuality).catch(() => {});
+      } else if (id === "backtest") {
+        if (!backtest) api.backtest(symbol).then(setBacktest).catch(() => {});
+        if (!evolution) api.evolution(symbol).then(setEvolution).catch(() => {});
+        if (!experiments) api.experiments().then(setExperiments).catch(() => {});
+      } else if (id === "journal") {
+        if (!backtest) api.backtest(symbol).then(setBacktest).catch(() => {});
+        if (!actualFills) api.actualFills().then(setActualFills).catch(() => {});
+        api.journalAnnotations().then((d) => setAnnotations(d.by_trade_id || {})).catch(() => {});
+        api.journalPlaybooks().then((d) => setPlaybooks(d.playbooks || [])).catch(() => {});
       } else if (id === "memory" && !memory) {
         api.memory().then(setMemory).catch(() => {});
       } else if (id === "swarm" && !swarm) {
         api.swarm().then(setSwarm).catch(() => {});
+        api.swarmCalibration().then(setCalibration).catch(() => {});
+        api.adapterStatus().then(setAdapterStatus).catch(() => {});
+        api.observationStatus().then(setObservationStatus).catch(() => {});
+        api.orchestrator().then(setOrchestrator).catch(() => {});
       } else if (id === "funded-accounts" && !funded) {
         api.fundedAccounts().then(setFunded).catch(() => {});
+        api.adapterStatus().then(setAdapterStatus).catch(() => {});
       } else if (id === "library" && !library) {
         api.library().then(setLibrary).catch(() => {});
       } else if (id === "strategy-ide" && !ideData) {
         api.strategyIde().then(setIdeData).catch(() => {});
+      } else if (id === "enterprise") {
+        Promise.all([
+          api.tenantMe(),
+          api.livez(),
+          api.readyz(),
+          api.listGovernanceProposals(),
+          api.listLegalHolds(),
+          api.listApiKeys(),
+          api.listFeatureFlags(),
+          api.jwksSummary(),
+          api.scimListUsers(),
+          api.scimListGroups(),
+          api.listTenants(),
+          api.traces(120),
+        ]).catch(() => {});
       }
     },
-    [symbol, backtest, memory, swarm, funded, library, ideData],
+    [symbol, dataQuality, backtest, evolution, experiments, actualFills, memory, swarm, funded, library, ideData],
   );
+
+  // Post-paint idle warm-up: pre-compiles 2 WebGL2 contexts and hydrates secondary SWR caches in parallel (lock-free backend)
+  useEffect(() => {
+    let cancelled = false;
+    prewarmWebGl2Pool(2);
+    const t = window.setTimeout(() => {
+      if (cancelled) return;
+      api.marketDataQuality(symbol).then((d) => !cancelled && setDataQuality(d)).catch(() => {});
+      api.strategyIde().then((d) => !cancelled && setIdeData(d)).catch(() => {});
+      api.fundedAccounts().then((d) => !cancelled && setFunded(d)).catch(() => {});
+      api.adapterStatus().then((d) => !cancelled && setAdapterStatus(d)).catch(() => {});
+      api.library().then((d) => !cancelled && setLibrary(d)).catch(() => {});
+      api.memory().then((d) => !cancelled && setMemory(d)).catch(() => {});
+      api.backtest(symbol).then((d) => !cancelled && setBacktest(d)).catch(() => {});
+      api.evolution(symbol).then((d) => !cancelled && setEvolution(d)).catch(() => {});
+      api.experiments().then((d) => !cancelled && setExperiments(d)).catch(() => {});
+      api.actualFills().then((d) => !cancelled && setActualFills(d)).catch(() => {});
+      api.journalAnnotations().then((d) => !cancelled && setAnnotations(d.by_trade_id || {})).catch(() => {});
+      api.journalPlaybooks().then((d) => !cancelled && setPlaybooks(d.playbooks || [])).catch(() => {});
+      api.swarm().then((d) => !cancelled && setSwarm(d)).catch(() => {});
+      api.swarmCalibration().then((d) => !cancelled && setCalibration(d)).catch(() => {});
+      api.observationStatus().then((d) => !cancelled && setObservationStatus(d)).catch(() => {});
+      api.orchestrator().then((d) => !cancelled && setOrchestrator(d)).catch(() => {});
+      Promise.all([
+        api.livez(),
+        api.readyz(),
+        api.listGovernanceProposals(),
+        api.listLegalHolds(),
+        api.listApiKeys(),
+        api.listFeatureFlags(),
+        api.jwksSummary(),
+        api.scimListUsers(),
+        api.scimListGroups(),
+        api.listTenants(),
+        api.traces(120),
+      ]).catch(() => {});
+    }, 60);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [symbol, authTokenVersion]);
 
   // Lazy-load secondary workspace datasets when entered
   useEffect(() => {
@@ -638,6 +733,7 @@ export const App: React.FC = () => {
                   className={`nav-item ${workspace === item.id ? "active" : ""}`}
                   onClick={() => setWorkspace(item.id)}
                   onMouseEnter={() => prefetchWorkspace(item.id)}
+                  onFocus={() => prefetchWorkspace(item.id)}
                 >
                   <span className="nav-item-left">
                     {ICONS[item.id]}
@@ -652,6 +748,8 @@ export const App: React.FC = () => {
             <button
               className="sidebar-profile-btn"
               onClick={() => setWorkspace("enterprise")}
+              onMouseEnter={() => prefetchWorkspace("enterprise")}
+              onFocus={() => prefetchWorkspace("enterprise")}
               title="Open Enterprise Governance & Tenant Ops"
             >
               <span className="sidebar-avatar" aria-hidden="true">
@@ -676,7 +774,12 @@ export const App: React.FC = () => {
           aria-label="Resize navigation sidebar"
           title="Drag to resize sidebar"
           onMouseDown={(e) => {
-            sidebarDragRef.current = { startX: e.clientX, startW: sidebarWidth };
+            e.preventDefault();
+            const wrapW = e.currentTarget.parentElement?.getBoundingClientRect().width;
+            sidebarDragRef.current = {
+              startX: e.clientX,
+              startW: wrapW && wrapW > 0 ? Math.round(wrapW) : sidebarWidth,
+            };
             setDraggingSidebar(true);
           }}
         />

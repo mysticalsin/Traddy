@@ -55,7 +55,6 @@ export const ReplayWorkspace: React.FC<{
   const [blindStepping, setBlindStepping] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [speedMult, setSpeedMult] = useState<1 | 2 | 5 | 10>(1);
-  const [syncTs, setSyncTs] = useState<number | null>(null);
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT" | "STOP">("MARKET");
   const [limitPrice, setLimitPrice] = useState("");
   const [statusNote, setStatusNote] = useState("");
@@ -406,8 +405,7 @@ export const ReplayWorkspace: React.FC<{
                 profile={profile}
                 layers={{ ...DEFAULT_LAYERS, sessions: false, news: false }}
                 height={330}
-                syncTimestampMs={syncTs}
-                onHoverTimestamp={setSyncTs}
+                syncGroup="replay-blind"
                 hideTimestamps={true}
               />
               <CanvasChart
@@ -417,8 +415,7 @@ export const ReplayWorkspace: React.FC<{
                 profile={profile}
                 layers={{ ...DEFAULT_LAYERS, sessions: false, news: false }}
                 height={330}
-                syncTimestampMs={syncTs}
-                onHoverTimestamp={setSyncTs}
+                syncGroup="replay-blind"
                 hideTimestamps={true}
               />
             </div>
@@ -538,8 +535,7 @@ export const ReplayWorkspace: React.FC<{
               tradeMarkers={tradeMarkers}
               layers={DEFAULT_LAYERS}
               height={340}
-              syncTimestampMs={syncTs}
-              onHoverTimestamp={setSyncTs}
+              syncGroup="replay"
             />
             <CanvasChart
               title={`${symbol} · 5m Synchronized Execution (Future Hidden)`}
@@ -552,8 +548,7 @@ export const ReplayWorkspace: React.FC<{
               tradeMarkers={tradeMarkers}
               layers={DEFAULT_LAYERS}
               height={340}
-              syncTimestampMs={syncTs}
-              onHoverTimestamp={setSyncTs}
+              syncGroup="replay"
             />
           </div>
 

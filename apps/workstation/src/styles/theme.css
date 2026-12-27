@@ -1169,11 +1169,12 @@ tr:last-child td {
 }
 
 .chart-hud-controls {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  gap: 4px 5px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .layer-chip {
@@ -2181,4 +2182,36 @@ tr:last-child td {
   .ag-chart-float-pill.dodge-right {
     transform: translateY(58px);
   }
+}
+
+/* ==================== INSTANT THEME SWITCH & INTERACTION SMOOTHNESS ==================== */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
+.workspace-main {
+  padding-bottom: 72px;
+}
+
+.ag-notch-tray {
+  transform-origin: bottom center;
+}
+
+.btn,
+.nav-item,
+.layer-chip,
+.ag-notch-pill,
+.omnibar-trigger,
+.ag-segmented-btn,
+.ag-switch {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.resizing-col,
+body.resizing-col * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: col-resize !important;
 }

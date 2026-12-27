@@ -18,26 +18,114 @@ function getAuthHeaders(): Record<string, string> {
   return {};
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = { ...getAuthHeaders() };
-  if (init?.body) {
-    headers["content-type"] = "application/json";
-  }
-  const res = await fetch(`${getApiBase()}${path}`, {
-    ...init,
-    headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
-  });
-  const text = await res.text();
-  let data: any = null;
+interface SwrEntry {
+  data: unknown;
+  ts: number;
+}
+
+const MAX_SWR_ENTRIES = 128;
+const FRESH_GET_TTL_MS = 1800;
+const swrGetCache = new Map<string, SwrEntry>();
+const inflightGetMap = new Map<string, Promise<unknown>>();
+
+function getAuthScopeKey(): string {
+  if (typeof window === "undefined") return "anon";
   try {
-    data = text ? JSON.parse(text) : null;
+    const token = window.sessionStorage.getItem("traddy_bearer_token")?.trim() || "";
+    if (!token) return "local";
+    // Fast FNV-1a 32-bit fingerprint so raw token material is never stored in Map keys
+    let h = 0x811c9dc5;
+    for (let i = 0; i < token.length; i++) {
+      h ^= token.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return `tok_${(h >>> 0).toString(16)}`;
   } catch {
-    data = { error: `HTTP ${res.status}: ${text.slice(0, 140)}` };
+    return "local";
   }
-  if (!res.ok) {
-    throw new Error(data?.error || JSON.stringify(data?.vetoes || data));
+}
+
+function bypassShortCircuit(path: string): boolean {
+  return (
+    path.startsWith("/api/livez") ||
+    path.startsWith("/api/readyz") ||
+    path.startsWith("/metrics") ||
+    path.startsWith("/api/v1/telemetry/traces") ||
+    path.startsWith("/api/v1/compliance/")
+  );
+}
+
+export function clearApiCache(): void {
+  swrGetCache.clear();
+  inflightGetMap.clear();
+}
+
+export function peekApiCache<T = any>(path: string): T | undefined {
+  const entry = swrGetCache.get(`${getAuthScopeKey()}::${path}`);
+  return entry ? (entry.data as T) : undefined;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
+  const cacheKey = `${getAuthScopeKey()}::${path}`;
+
+  if (method === "GET" && !bypassShortCircuit(path)) {
+    const hit = swrGetCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts <= FRESH_GET_TTL_MS) {
+      return hit.data as T;
+    }
   }
-  return data as T;
+
+  if (method === "GET") {
+    const inflight = inflightGetMap.get(cacheKey);
+    if (inflight) {
+      return inflight as Promise<T>;
+    }
+  } else {
+    // Immediately invalidate cached GET snapshots on any state-mutating request
+    swrGetCache.clear();
+  }
+
+  const exec = (async (): Promise<T> => {
+    const headers: Record<string, string> = { ...getAuthHeaders() };
+    if (init?.body) {
+      headers["content-type"] = "application/json";
+    }
+    const res = await fetch(`${getApiBase()}${path}`, {
+      ...init,
+      headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
+    });
+    const text = await res.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { error: `HTTP ${res.status}: ${text.slice(0, 140)}` };
+    }
+    if (!res.ok) {
+      throw new Error(data?.error || JSON.stringify(data?.vetoes || data));
+    }
+    if (method === "GET") {
+      if (swrGetCache.size >= MAX_SWR_ENTRIES) {
+        const oldest = swrGetCache.keys().next().value;
+        if (oldest !== undefined) swrGetCache.delete(oldest);
+      }
+      swrGetCache.set(cacheKey, { data, ts: Date.now() });
+    } else {
+      swrGetCache.clear();
+    }
+    return data as T;
+  })();
+
+  if (method === "GET") {
+    inflightGetMap.set(cacheKey, exec);
+    exec.finally(() => {
+      if (inflightGetMap.get(cacheKey) === exec) {
+        inflightGetMap.delete(cacheKey);
+      }
+    });
+  }
+  return exec;
 }
 
 async function requestText(path: string): Promise<string> {
@@ -51,6 +139,8 @@ async function requestText(path: string): Promise<string> {
 
 export const api = {
   apiBase: getApiBase,
+  clearCache: clearApiCache,
+  peek: peekApiCache,
   health: () => request<any>("/api/health"),
   toggleKillSwitch: (engaged: boolean, reason: string) =>
     request<any>("/api/kill-switch", {

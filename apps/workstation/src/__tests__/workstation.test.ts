@@ -566,5 +566,34 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(primSrc).toContain("<OverfitDiagnosticsPanel");
     expect(primSrc).toContain("<MicrostructurePanel");
   });
+
+  it("enforces pooled WebGL2, zero-rerender crosshair sync bus, tenant-safe SWR cache, and crisp theme switch", () => {
+    const read = (p: string) => fs.readFileSync(path.resolve(__dirname, p), "utf8");
+    const chartSrc = read("../components/CanvasChart.tsx");
+    expect(chartSrc).toContain("WEBGL2_CANVAS_POOL");
+    expect(chartSrc).toContain("prewarmWebGl2Pool");
+    expect(chartSrc).toContain("SYNC_GROUP_BUS");
+    expect(chartSrc).toContain("ResizeObserver");
+    const primSrc = read("../workspaces/WorkspacesPrimary.tsx");
+    expect(primSrc).toContain('syncGroup="terminal"');
+    const secSrc = read("../workspaces/WorkspacesSecondary.tsx");
+    expect(secSrc).toContain('syncGroup="replay"');
+    const apiSrc = read("../api.ts");
+    expect(apiSrc).toContain("swrGetCache");
+    expect(apiSrc).toContain("inflightGetMap");
+    expect(apiSrc).toContain("clearApiCache");
+    expect(apiSrc).toContain("getAuthScopeKey");
+    const appSrc = read("../App.tsx");
+    expect(appSrc).toContain("clearApiCache()");
+    expect(appSrc).toContain("theme-switching");
+    expect(appSrc).toContain("resizing-col");
+    const cssSrc = read("../styles/theme.css");
+    expect(cssSrc).toContain("html.theme-switching *");
+    expect(cssSrc).toContain("transform-origin: bottom center");
+    expect(cssSrc).toContain("body.resizing-col");
+    expect(cssSrc).not.toContain("flex-wrap: nowrap;\n  flex-shrink: 0;");
+    const viteSrc = read("../../vite.config.ts");
+    expect(viteSrc).toContain("vendor-react");
+  });
 });
 

@@ -95,6 +95,7 @@ export interface CanvasChartProps {
   height?: number;
   syncTimestampMs?: number | null;
   onHoverTimestamp?: (tsMs: number | null) => void;
+  syncGroup?: string;
   hideTimestamps?: boolean;
   showDrawingToolbar?: boolean;
   drawingStorageKey?: string;
@@ -336,6 +337,81 @@ function initWebGl2CandleRenderer(canvas: HTMLCanvasElement): WebGl2CandleState 
   }
 }
 
+interface PooledWebGl2Slot {
+  canvas: HTMLCanvasElement;
+  state: WebGl2CandleState;
+}
+
+const MAX_WEBGL2_POOL_SLOTS = 4;
+const WEBGL2_CANVAS_POOL: PooledWebGl2Slot[] = [];
+let webgl2Unsupported = false;
+let webgl2PrewarmScheduled = false;
+
+function buildPooledWebGl2Slot(): PooledWebGl2Slot | null {
+  if (webgl2Unsupported || typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.style.cssText =
+    "position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;";
+  const state = initWebGl2CandleRenderer(canvas);
+  if (!state) {
+    webgl2Unsupported = true;
+    return null;
+  }
+  return { canvas, state };
+}
+
+function releasePooledWebGl2Slot(slot: PooledWebGl2Slot | null): void {
+  if (!slot) return;
+  if (slot.canvas.parentNode) {
+    slot.canvas.parentNode.removeChild(slot.canvas);
+  }
+  if (!slot.state.gl.isContextLost() && WEBGL2_CANVAS_POOL.length < MAX_WEBGL2_POOL_SLOTS) {
+    WEBGL2_CANVAS_POOL.push(slot);
+  }
+}
+
+/**
+ * Incrementally pre-warms reusable WebGL2 candlestick contexts during browser idle periods
+ * (1 context per idle slice) so entering Terminal or Replay mounts in <16ms with zero shader stall.
+ */
+export function prewarmWebGl2Pool(targetSlots = 2): void {
+  if (webgl2Unsupported || typeof window === "undefined" || webgl2PrewarmScheduled) return;
+  const cap = Math.min(MAX_WEBGL2_POOL_SLOTS, Math.max(1, targetSlots));
+  if (WEBGL2_CANVAS_POOL.length >= cap) return;
+  webgl2PrewarmScheduled = true;
+  const scheduleIdle = (fn: () => void) => {
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback;
+    if (typeof ric === "function") {
+      ric(fn, { timeout: 600 });
+    } else {
+      window.setTimeout(fn, 48);
+    }
+  };
+  const step = () => {
+    if (WEBGL2_CANVAS_POOL.length < cap && !webgl2Unsupported) {
+      const slot = buildPooledWebGl2Slot();
+      if (slot) WEBGL2_CANVAS_POOL.push(slot);
+    }
+    if (WEBGL2_CANVAS_POOL.length < cap && !webgl2Unsupported) {
+      scheduleIdle(step);
+    } else {
+      webgl2PrewarmScheduled = false;
+    }
+  };
+  scheduleIdle(step);
+}
+
+type SyncGroupListener = (tsMs: number | null, sender: object) => void;
+const SYNC_GROUP_BUS = new Map<string, Set<SyncGroupListener>>();
+
+function publishSyncGroup(group: string, tsMs: number | null, sender: object): void {
+  const listeners = SYNC_GROUP_BUS.get(group);
+  if (!listeners) return;
+  listeners.forEach((fn) => fn(tsMs, sender));
+}
+
 interface HandleHit {
   markerId: string;
   field: DraggableMarkerField;
@@ -360,6 +436,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   height = 360,
   syncTimestampMs = null,
   onHoverTimestamp,
+  syncGroup,
   hideTimestamps = false,
   showDrawingToolbar = false,
   drawingStorageKey,
@@ -374,6 +451,8 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   const effectiveSymbol = symbol || bars[0]?.symbol || title.split(" ")[0];
   const priceDp = priceDecimals ?? priceDecimalsForSymbol(effectiveSymbol);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const pooledSlotRef = useRef<PooledWebGl2Slot | null>(null);
   const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -385,9 +464,72 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   const floatPillRef = useRef<HTMLDivElement | null>(null);
 
   const webglStateRef = useRef<WebGl2CandleState | null>(null);
-  const webglInitAttemptedRef = useRef<boolean>(false);
   const frameSamplesRef = useRef<number[]>([]);
   const lodScratchRef = useRef<LodScratchBuffers | null>(null);
+  const [stageWidth, setStageWidth] = useState<number>(0);
+  const [glReadyTick, setGlReadyTick] = useState<number>(0);
+
+  // Acquire a pre-compiled WebGL2 slot from the 4-slot pool synchronously if ready (0.01ms),
+  // or render frame 1 immediately via 2D LOD and attach a freshly compiled slot off the critical path.
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl || webgl2Unsupported) return;
+    let cancelled = false;
+    let idleTimer: number | null = null;
+
+    const attachSlot = (slot: PooledWebGl2Slot) => {
+      pooledSlotRef.current = slot;
+      webglCanvasRef.current = slot.canvas;
+      webglStateRef.current = slot.state;
+      stageEl.insertBefore(slot.canvas, stageEl.firstChild);
+    };
+
+    const ready = WEBGL2_CANVAS_POOL.pop();
+    if (ready && !ready.state.gl.isContextLost()) {
+      attachSlot(ready);
+      setGlReadyTick((n) => n + 1);
+    } else {
+      idleTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        const fresh = WEBGL2_CANVAS_POOL.pop() || buildPooledWebGl2Slot();
+        if (fresh && !cancelled) {
+          attachSlot(fresh);
+          setGlReadyTick((n) => n + 1);
+        }
+      }, 16);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      const slot = pooledSlotRef.current;
+      pooledSlotRef.current = null;
+      webglCanvasRef.current = null;
+      webglStateRef.current = null;
+      releasePooledWebGl2Slot(slot);
+    };
+  }, []);
+
+  // Coalesced ResizeObserver so sidebar splitter drag & multi-chart grid switches reflow smoothly
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let raf: number | null = null;
+    const ro = new ResizeObserver((entries) => {
+      const nextW = Math.floor(entries[0]?.contentRect.width ?? 0);
+      if (nextW <= 0) return;
+      if (raf !== null) window.cancelAnimationFrame(raf);
+      raf = window.requestAnimationFrame(() => {
+        raf = null;
+        setStageWidth((prev) => (prev === nextW ? prev : nextW));
+      });
+    });
+    ro.observe(el);
+    return () => {
+      if (raf !== null) window.cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, []);
 
   const scaleRef = useRef<{
     minP: number;
@@ -643,11 +785,52 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     ctx.stroke();
   }, []);
 
-  // Imperatively updates the top overlay HUD canvas + floating magnetic OHLCV/microstructure pill (ZERO React setState on mousemove!)
+  const syncGroupSenderRef = useRef<object>({});
+  const busSyncTsRef = useRef<number | null>(null);
+
+  const overlayEnvRef = useRef({
+    barCache,
+    effectiveSymbol,
+    hideTimestamps,
+    isMarkerDraggable,
+    magnetOn,
+    microstructure,
+    priceDp,
+    profile,
+    syncTimestampMs,
+    tradeMarkers,
+  });
+  overlayEnvRef.current = {
+    barCache,
+    effectiveSymbol,
+    hideTimestamps,
+    isMarkerDraggable,
+    magnetOn,
+    microstructure,
+    priceDp,
+    profile,
+    syncTimestampMs,
+    tradeMarkers,
+  };
+
+  // Imperatively updates the top overlay HUD canvas + floating magnetic OHLCV/microstructure pill (ZERO React setState or static redraw on mousemove!)
   const renderOverlayHud = useCallback(() => {
     overlayRafRef.current = null;
     const overlay = overlayCanvasRef.current;
     if (!overlay) return;
+    const {
+      barCache,
+      effectiveSymbol,
+      hideTimestamps,
+      isMarkerDraggable,
+      magnetOn,
+      microstructure,
+      priceDp,
+      profile,
+      syncTimestampMs,
+      tradeMarkers,
+    } = overlayEnvRef.current;
+    const effectiveSyncTs = syncTimestampMs !== null ? syncTimestampMs : busSyncTsRef.current;
     const sc = scaleRef.current;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetW = Math.floor(sc.width * dpr);
@@ -668,13 +851,13 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
 
     const ptr = pointerRef.current;
 
-    // Resolve active bar index (local pointer hover or binary-searched syncTimestampMs)
+    // Resolve active bar index (local pointer hover or binary-searched sync timestamp)
     let activeLocalIdx: number | null = null;
     if (ptr.inside && ptr.localBarIdx !== null && ptr.localBarIdx >= 0 && ptr.localBarIdx < curSliceLen) {
       activeLocalIdx = ptr.localBarIdx;
-    } else if (syncTimestampMs !== null) {
-      const nearestGlobal = binarySearchNearestTime(barCache.closeTimeMs, sc.startIdx, sc.endIdx, syncTimestampMs);
-      const diff = Math.abs(barCache.closeTimeMs[nearestGlobal]! - syncTimestampMs);
+    } else if (effectiveSyncTs !== null) {
+      const nearestGlobal = binarySearchNearestTime(barCache.closeTimeMs, sc.startIdx, sc.endIdx, effectiveSyncTs);
+      const diff = Math.abs(barCache.closeTimeMs[nearestGlobal]! - effectiveSyncTs);
       if (diff <= 3_600_000) {
         activeLocalIdx = nearestGlobal - sc.startIdx;
       }
@@ -939,18 +1122,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
         }
       }
     }
-  }, [
-    barCache,
-    effectiveSymbol,
-    hideTimestamps,
-    isMarkerDraggable,
-    magnetOn,
-    microstructure,
-    priceDp,
-    profile,
-    syncTimestampMs,
-    tradeMarkers,
-  ]);
+  }, []);
 
   const scheduleOverlayHud = useCallback(() => {
     if (overlayRafRef.current !== null) return;
@@ -969,24 +1141,18 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     };
   }, []);
 
-  // Main static/viewport layer render (WebGL2 Instanced Candlesticks + HiDPI 2D Overlays & Pixel-Column LOD)
+  // Main static/viewport layer render (Pooled WebGL2 Instanced Candlesticks + HiDPI 2D Overlays & Pixel-Column LOD)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const t0 = performance.now();
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = canvas.clientWidth || 720;
+    const width = stageWidth > 0 ? stageWidth : canvas.clientWidth || 720;
     const targetW = Math.floor(width * dpr);
     const targetH = Math.floor(height * dpr);
     if (canvas.width !== targetW) canvas.width = targetW;
     if (canvas.height !== targetH) canvas.height = targetH;
 
-    // Initialize WebGL2 instanced candle context once if supported
-    if (!webglInitAttemptedRef.current && webglCanvasRef.current) {
-      webglInitAttemptedRef.current = true;
-      webglStateRef.current = initWebGl2CandleRenderer(webglCanvasRef.current);
-    }
     const glState = webglStateRef.current;
     const webglCanvas = webglCanvasRef.current;
     let usedWebGl2 = false;
@@ -996,6 +1162,8 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       if (webglCanvas.height !== targetH) webglCanvas.height = targetH;
       usedWebGl2 = true;
     }
+
+    const t0 = performance.now();
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -1635,6 +1803,8 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     pendingAnchor,
     revealSplitGlobalIdx,
     priceDp,
+    stageWidth,
+    glReadyTick,
     drawPerfSparkline,
     renderOverlayHud,
   ]);
@@ -1643,6 +1813,32 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   useEffect(() => {
     scheduleOverlayHud();
   }, [syncTimestampMs, magnetOn, microstructure, scheduleOverlayHud]);
+
+  // Direct pub-sub crosshair linking across sibling charts (ZERO parent React re-renders on hover)
+  useEffect(() => {
+    if (!syncGroup) return;
+    let groupSet = SYNC_GROUP_BUS.get(syncGroup);
+    if (!groupSet) {
+      groupSet = new Set();
+      SYNC_GROUP_BUS.set(syncGroup, groupSet);
+    }
+    const senderToken = syncGroupSenderRef.current;
+    const listener: SyncGroupListener = (tsMs, sender) => {
+      if (sender === senderToken) return;
+      if (busSyncTsRef.current !== tsMs) {
+        busSyncTsRef.current = tsMs;
+        scheduleOverlayHud();
+      }
+    };
+    groupSet.add(listener);
+    return () => {
+      groupSet?.delete(listener);
+      if (groupSet && groupSet.size === 0) {
+        SYNC_GROUP_BUS.delete(syncGroup);
+      }
+      busSyncTsRef.current = null;
+    };
+  }, [syncGroup, scheduleOverlayHud]);
 
   const hitTestDraggableMarker = (mouseY: number): HandleHit | null => {
     if (activeTool !== "pointer") return null;
@@ -1753,6 +1949,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     <div className="chart-box">
       {/* DOM-first full-size chart stage (CSS order: 2) ensures Playwright locator("canvas").first always targets full chart bounds */}
       <div
+        ref={stageRef}
         className="chart-stage"
         style={{
           position: "relative",
@@ -1761,18 +1958,6 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
           order: 2,
         }}
       >
-        <canvas
-          ref={webglCanvasRef}
-          aria-hidden="true"
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: `${height}px`,
-            display: "block",
-            pointerEvents: "none",
-          }}
-        />
         <canvas
           ref={canvasRef}
           style={{
@@ -1922,9 +2107,10 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
                 ptr.snappedLabel = snap.label;
 
                 const hoveredTs = barCache.closeTimeMs[sc.startIdx + idx]!;
-                if (onHoverTimestamp && lastEmittedSyncTsRef.current !== hoveredTs) {
+                if (lastEmittedSyncTsRef.current !== hoveredTs) {
                   lastEmittedSyncTsRef.current = hoveredTs;
-                  onHoverTimestamp(hoveredTs);
+                  if (syncGroup) publishSyncGroup(syncGroup, hoveredTs, syncGroupSenderRef.current);
+                  if (onHoverTimestamp) onHoverTimestamp(hoveredTs);
                 }
               } else {
                 ptr.localBarIdx = null;
@@ -1944,9 +2130,10 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
             ptr.hoveredHandle = null;
             ptr.draggingHandle = null;
             e.currentTarget.style.cursor = activeTool === "pointer" ? "crosshair" : "cell";
-            if (onHoverTimestamp && lastEmittedSyncTsRef.current !== null) {
+            if (lastEmittedSyncTsRef.current !== null) {
               lastEmittedSyncTsRef.current = null;
-              onHoverTimestamp(null);
+              if (syncGroup) publishSyncGroup(syncGroup, null, syncGroupSenderRef.current);
+              if (onHoverTimestamp) onHoverTimestamp(null);
             }
             scheduleOverlayHud();
           }}

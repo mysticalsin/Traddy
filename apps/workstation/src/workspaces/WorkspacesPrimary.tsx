@@ -543,7 +543,6 @@ export const TerminalWorkspace: React.FC<{
     { symbol: "USDJPY", tf: "M5" },
   ]);
   const [siblingMarkets, setSiblingMarkets] = useState<Record<string, any>>({});
-  const [syncTs, setSyncTs] = useState<number | null>(null);
   const [linkedViewport, setLinkedViewport] = useState(true);
   const [sharedVisibleCount, setSharedVisibleCount] = useState<number>(60);
   const [sharedPanOffset, setSharedPanOffset] = useState<number>(0);
@@ -828,8 +827,7 @@ export const TerminalWorkspace: React.FC<{
             tradeMarkers={paneMarkers}
             layers={layers}
             height={chartHeight}
-            syncTimestampMs={syncTs}
-            onHoverTimestamp={setSyncTs}
+            syncGroup="terminal"
             showDrawingToolbar={idx === 0}
             drawingStorageKey={`traddy_drawings_${spec.symbol}_${spec.tf}`}
             linkedVisibleCount={linkedViewport ? sharedVisibleCount : undefined}
