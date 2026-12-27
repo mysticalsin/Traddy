@@ -1343,389 +1343,6 @@ fn parse_timestamp_ms(raw: &str) -> Option<i64> {
     None
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn digital_twin_never_leaks_future_bars_and_checkpoints_identically() {
-        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 200, 42);
-        let report = validate_bar_series(&bars);
-        assert!(report.is_clean);
-        assert_eq!(report.duplicate_count, 0);
-
-        let mut twin = MarketDigitalTwin::new("XAUUSD", bars.clone(), 42).unwrap();
-        twin.seek_index(50);
-        let clock = twin.virtual_clock_ms;
-
-        // Every visible M5, M15, H1 bar MUST have close_time_ms <= virtual_clock_ms
-        for tf in [Timeframe::M5, Timeframe::M15, Timeframe::H1] {
-            let vis = twin.visible_bars(tf);
-            assert!(vis.iter().all(|b| b.is_closed && b.close_time_ms <= clock));
-        }
-
-        // Checkpoint -> advance -> restore yields bit-identical state
-        let cp = twin.checkpoint();
-        let vis_before = twin.visible_bars(Timeframe::M15);
-        twin.step(25);
-        assert_ne!(twin.cursor_index, cp.cursor_index);
-        twin.restore(&cp).unwrap();
-        assert_eq!(twin.cursor_index, cp.cursor_index);
-        assert_eq!(twin.visible_bars(Timeframe::M15), vis_before);
-    }
-
-    #[test]
-    fn identical_seed_produces_identical_dataset_hash() {
-        let a = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 120, 7);
-        let b = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 120, 7);
-        assert_eq!(
-            validate_bar_series(&a).dataset_sha256,
-            validate_bar_series(&b).dataset_sha256
-        );
-    }
-
-    #[test]
-    fn ohlcv_csv_parser_ingests_real_tradingview_format_and_flags_corrupt_ohlc() {
-        // Include a leading blank line before the header to verify Audit LOW-4 fix
-        let clean_csv = "\n\
-time,open,high,low,close,volume
-2026-12-20T13:00:00Z,2650.00,2654.20,2649.10,2653.50,412
-2026-12-20T13:05:00Z,2653.50,2657.00,2652.80,2656.40,518
-1797772200,2656.40,2659.10,2655.90,2658.20,390
-";
-        let (bars, rep) =
-            parse_ohlcv_csv("XAUUSD", Timeframe::M5, clean_csv, "TRADINGVIEW_EXPORT").unwrap();
-        assert_eq!(bars.len(), 3);
-        assert!(rep.is_clean);
-        assert!(bars.iter().all(|b| !b.is_synthetic));
-        assert_eq!(bars[0].source, "TRADINGVIEW_EXPORT");
-        assert_eq!(bars[2].open_time_ms, 1_797_772_200_000);
-
-        // Audit LOW-1 fix: sample format-test fixtures remain explicitly flagged synthetic
-        let (sample_bars, _) =
-            parse_ohlcv_csv("XAUUSD", Timeframe::M5, clean_csv, "FORMAT_TEST_SAMPLE").unwrap();
-        assert!(sample_bars.iter().all(|b| b.is_synthetic));
-
-        let dirty_csv = "time,open,high,low,close,volume\n2026-12-20T13:00:00Z,2650.00,2640.00,2649.00,2651.00,10\n";
-        let (_, bad_rep) =
-            parse_ohlcv_csv("XAUUSD", Timeframe::M5, dirty_csv, "DIRTY_TEST").unwrap();
-        assert!(!bad_rep.is_clean);
-        assert_eq!(bad_rep.invalid_ohlc_count, 1);
-    }
-
-    #[test]
-    fn binary_columnar_codec_round_trips_and_detects_bit_flip_corruption() {
-        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 256, 42);
-        let col = ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &bars);
-        let encoded = col.to_binary_bytes();
-        assert!(encoded.starts_with(b"TRDYCOL2"));
-
-        let decoded = ColumnarBars::from_binary_bytes(&encoded).unwrap();
-        assert_eq!(decoded.symbol, col.symbol);
-        assert_eq!(decoded.timeframe, col.timeframe);
-        assert_eq!(decoded.dataset_sha256, col.dataset_sha256);
-        assert_eq!(decoded.open_times_ms, col.open_times_ms);
-        assert_eq!(decoded.closes, col.closes);
-
-        // Flip 1 bit inside payload -> 64-bit frame checksum MUST fail closed
-        let mut corrupted = encoded.clone();
-        corrupted[20] ^= 0x01;
-        assert!(ColumnarBars::from_binary_bytes(&corrupted).is_err());
-
-        // Crafted payload with unknown timeframe duration & valid recomputed checksum -> MUST fail closed
-        let mut bad_tf = Vec::new();
-        bad_tf.extend_from_slice(b"TRDYCOL2");
-        bad_tf.extend_from_slice(&3u32.to_le_bytes());
-        bad_tf.extend_from_slice(b"MNQ");
-        bad_tf.extend_from_slice(&12_345i64.to_le_bytes()); // unknown timeframe
-        bad_tf.push(1u8);
-        bad_tf.extend_from_slice(&0u32.to_le_bytes());
-        bad_tf.extend_from_slice(&0u64.to_le_bytes());
-        let csum = ColumnarBars::frame_checksum64(&bad_tf);
-        bad_tf.extend_from_slice(&csum.to_le_bytes());
-        assert!(ColumnarBars::from_binary_bytes(&bad_tf).is_err());
-
-        // Crafted overflow row count (u64::MAX) with valid recomputed checksum -> MUST fail closed without panic
-        let mut bad_overflow = Vec::new();
-        bad_overflow.extend_from_slice(b"TRDYCOL2");
-        bad_overflow.extend_from_slice(&3u32.to_le_bytes());
-        bad_overflow.extend_from_slice(b"MNQ");
-        bad_overflow.extend_from_slice(&300_000i64.to_le_bytes());
-        bad_overflow.push(1u8);
-        bad_overflow.extend_from_slice(&0u32.to_le_bytes());
-        bad_overflow.extend_from_slice(&u64::MAX.to_le_bytes());
-        let csum2 = ColumnarBars::frame_checksum64(&bad_overflow);
-        bad_overflow.extend_from_slice(&csum2.to_le_bytes());
-        assert!(ColumnarBars::from_binary_bytes(&bad_overflow).is_err());
-    }
-
-    #[test]
-    fn twin_uses_instrument_aware_spreads_all_timeframes_and_sealed_holdout_slicing() {
-        let xag_bars = generate_synthetic_icc_dataset("XAGUSD", dec!(31.50), 400, 11);
-        let mnq_bars = generate_synthetic_icc_dataset("MNQ", dec!(21000.00), 400, 11);
-        let mut xag_twin = MarketDigitalTwin::new("XAGUSD", xag_bars, 11).unwrap();
-        let mut mnq_twin = MarketDigitalTwin::new("MNQ", mnq_bars, 11).unwrap();
-
-        xag_twin.seek_index(300);
-        mnq_twin.synchronize_clock(xag_twin.virtual_clock_ms);
-        assert_eq!(mnq_twin.virtual_clock_ms, xag_twin.virtual_clock_ms);
-
-        // XAGUSD tick_size=0.001, spread_ticks=12 -> exact 0.012 spread (NOT hardcoded 0.10!)
-        let xag_q = xag_twin.current_quote();
-        assert_eq!(xag_q.spread(), dec!(0.012));
-
-        // MNQ tick_size=0.25, spread_ticks=12 -> exact 3.00 spread
-        let mnq_q = mnq_twin.current_quote();
-        assert_eq!(mnq_q.spread(), dec!(3.00));
-
-        // All timeframes strictly respect hidden-future barrier
-        for tf in [
-            Timeframe::M5,
-            Timeframe::M15,
-            Timeframe::M30,
-            Timeframe::H1,
-            Timeframe::H4,
-            Timeframe::D1,
-        ] {
-            let vis = xag_twin.visible_bars(tf);
-            assert!(vis.iter().all(|b| b.is_closed && b.close_time_ms <= xag_twin.virtual_clock_ms));
-        }
-        assert!(!xag_twin.visible_bars(Timeframe::M30).is_empty());
-        assert!(!xag_twin.visible_bars(Timeframe::H4).is_empty());
-
-        // step_collecting returns exact revealed sequence
-        let revealed = xag_twin.step_collecting(4);
-        assert_eq!(revealed.len(), 4);
-        assert_eq!(revealed.last().unwrap().close_time_ms, xag_twin.virtual_clock_ms);
-
-        // Research slice strictly excludes final 20% holdout
-        let research = xag_twin.research_bars_excluding_holdout(0.20);
-        assert_eq!(research.len(), 320);
-    }
-
-    #[test]
-    fn arrow_ipc_and_parquet_round_trip_and_rollover_staleness_checks() {
-        let mut bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 320, 42);
-        let col = ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &bars);
-
-        // 1. Standard Apache Arrow IPC (`ARROW1`) round-trip & corruption rejection
-        let arrow_bytes = col.to_arrow_ipc_bytes().expect("serialize Arrow IPC");
-        assert!(arrow_bytes.starts_with(b"ARROW1"));
-        let dec_arrow = ColumnarBars::from_arrow_ipc_bytes(&arrow_bytes).expect("decode Arrow IPC");
-        assert_eq!(dec_arrow.symbol, col.symbol);
-        assert_eq!(dec_arrow.timeframe, col.timeframe);
-        assert_eq!(dec_arrow.dataset_sha256, col.dataset_sha256);
-        assert_eq!(dec_arrow.open_times_ms, col.open_times_ms);
-        assert_eq!(dec_arrow.closes, col.closes);
-        assert!(ColumnarBars::from_arrow_ipc_bytes(b"NOT_ARROW_DATA").is_err());
-
-        // 2. Standard Snappy Apache Parquet (`PAR1`) round-trip & corruption rejection
-        let pq_bytes = col.to_parquet_bytes().expect("serialize Parquet");
-        assert!(pq_bytes.starts_with(b"PAR1"));
-        assert!(pq_bytes.ends_with(b"PAR1"));
-        let dec_pq = ColumnarBars::from_parquet_bytes(&pq_bytes).expect("decode Parquet");
-        assert_eq!(dec_pq.symbol, col.symbol);
-        assert_eq!(dec_pq.timeframe, col.timeframe);
-        assert_eq!(dec_pq.dataset_sha256, col.dataset_sha256);
-        assert_eq!(dec_pq.open_times_ms, col.open_times_ms);
-        assert_eq!(dec_pq.closes, col.closes);
-        let mut bad_pq = pq_bytes.clone();
-        bad_pq[0] = b'X';
-        assert!(ColumnarBars::from_parquet_bytes(&bad_pq).is_err());
-
-        // 3. Rollover price-jump gap detection (+5% jump on bar 20)
-        let prev_c = bars[19].close;
-        bars[20].open = (prev_c * dec!(1.05)).round_dp(2);
-        bars[20].high = bars[20].open + dec!(2.00);
-        bars[20].low = bars[20].open - dec!(1.00);
-        bars[20].close = bars[20].open + dec!(0.50);
-        let rollover_rep = validate_bar_series(&bars);
-        assert!(!rollover_rep.is_clean);
-        assert!(rollover_rep.rollover_jump_count >= 1);
-        assert!(rollover_rep.rollover_jump_indices.contains(&20));
-
-        // 4. Staleness & cross-source disagreement fail closed
-        let clean_bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 64, 9);
-        let last_close_ms = clean_bars.last().unwrap().close_time_ms;
-        let q1 = Quote {
-            symbol: "XAUUSD".into(),
-            bid: dec!(2650.00),
-            ask: dec!(2650.20),
-            event_time_ms: last_close_ms,
-            ingestion_time_ms: last_close_ms + 5,
-            source: "FEED_A".into(),
-            is_synthetic: true,
-        };
-        let q2 = Quote {
-            symbol: "XAUUSD".into(),
-            bid: dec!(2665.00), // > 56 bps divergence!
-            ask: dec!(2665.20),
-            event_time_ms: last_close_ms,
-            ingestion_time_ms: last_close_ms + 5,
-            source: "FEED_B".into(),
-            is_synthetic: true,
-        };
-        let dq = validate_bar_series_with_options(
-            &clean_bars,
-            Some(last_close_ms + 60_000),
-            10_000,
-            3.0,
-            Some((&q1, &q2)),
-            25.0,
-        );
-        assert!(!dq.is_clean);
-        assert!(dq.is_stale);
-        assert!(dq.cross_source_exceeded);
-        assert!(dq.cross_source_disagreement_bps.unwrap() > 50.0);
-    }
-
-    #[test]
-    fn wave14_twin_m1_ticks_session_seek_next_news_and_replay_equivalence() {
-        let m5 = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 384, 42);
-        let mut twin_step = MarketDigitalTwin::new("XAUUSD", m5.clone(), 42).unwrap();
-        let mut twin_seek = MarketDigitalTwin::new("XAUUSD", m5.clone(), 42).unwrap();
-
-        // 1. Replay equivalence: stepping 1 bar x 90 times MUST equal direct seek_index(90) across all TFs!
-        assert!(!twin_step.has_m1_bars());
-        for _ in 0..90 {
-            let _ = twin_step.step_collecting(1);
-        }
-        twin_seek.seek_index(90);
-        assert_eq!(twin_step.virtual_clock_ms, twin_seek.virtual_clock_ms);
-        assert_eq!(twin_step.visible_bars(Timeframe::M5), twin_seek.visible_bars(Timeframe::M5));
-        assert_eq!(twin_step.visible_bars(Timeframe::M15), twin_seek.visible_bars(Timeframe::M15));
-        assert_eq!(twin_step.visible_bars(Timeframe::H1), twin_seek.visible_bars(Timeframe::H1));
-
-        // 2. Sub-bar deterministic ticks are explicitly flagged synthetic
-        let ticks = twin_step.current_bar_ticks();
-        assert_eq!(ticks.len(), 4);
-        assert!(ticks.iter().all(|t| t.is_synthetic_subbar));
-
-        // 3. seek_session & seek_next_news land on exact DST session / macro release bars!
-        let ny_idx = twin_step.seek_session(traddy_domain::SessionKind::NewYorkOpen);
-        assert!(ny_idx.is_some());
-        assert_eq!(
-            traddy_domain::classify_session(twin_step.virtual_clock_ms),
-            traddy_domain::SessionKind::NewYorkOpen
-        );
-
-        let future_news = twin_step.virtual_clock_ms + 3_600_000;
-        let news_idx = twin_step.seek_next_news(&[future_news]).unwrap();
-        assert!(twin_step.all_m5_bars_for_sealed_audit()[news_idx].close_time_ms >= future_news);
-
-        // 4. Genuine M1 twin preserves real 1-minute bars cleanly
-        let m1_start = 1_793_620_800_000i64;
-        let m1_bars: Vec<Candle> = (0..60i64)
-            .map(|i| Candle {
-                symbol: "XAUUSD".into(),
-                timeframe: Timeframe::M1,
-                open_time_ms: m1_start + i * 60_000,
-                close_time_ms: m1_start + (i + 1) * 60_000,
-                open: dec!(2650.00) + Decimal::from(i) * dec!(0.10),
-                high: dec!(2650.50) + Decimal::from(i) * dec!(0.10),
-                low: dec!(2649.80) + Decimal::from(i) * dec!(0.10),
-                close: dec!(2650.20) + Decimal::from(i) * dec!(0.10),
-                volume: dec!(50),
-                spread_ticks: 8,
-                is_closed: true,
-                source: "REAL_M1_TEST".into(),
-                is_synthetic: false,
-            })
-            .collect();
-        let mut m1_twin = MarketDigitalTwin::new_with_m1("XAUUSD", m1_bars, 1).unwrap();
-        assert!(m1_twin.has_m1_bars());
-        m1_twin.seek_index(5);
-        let vis_m1 = m1_twin.visible_m1_bars().unwrap();
-        assert!(!vis_m1.is_empty());
-        assert!(vis_m1.iter().all(|b| b.close_time_ms <= m1_twin.virtual_clock_ms));
-    }
-
-    #[test]
-    fn wave16_parquet_arrow_to_candles_sql_analytics_splits_and_revisions() {
-        let bars = generate_synthetic_icc_dataset("QQQ", dec!(500.00), 120, 7);
-        let col = ColumnarBars::from_candles("QQQ", Timeframe::M5, &bars);
-
-        // 1. Round-trip Parquet & Arrow IPC back into validated Candles (preserving is_synthetic provenance!)
-        let pq = col.to_parquet_bytes().unwrap();
-        let ipc = col.to_arrow_ipc_bytes().unwrap();
-        let from_pq = ColumnarBars::from_parquet_bytes(&pq).unwrap().to_candles("PARQUET_IMPORT").unwrap();
-        let from_ipc = ColumnarBars::from_arrow_ipc_bytes(&ipc).unwrap().to_candles("ARROW_IMPORT").unwrap();
-        assert_eq!(from_pq.len(), 120);
-        assert_eq!(from_ipc.len(), 120);
-        assert!(from_pq.iter().all(|c| c.is_synthetic), "synthetic Parquet round-trip must preserve is_synthetic=true");
-        assert!(from_ipc.iter().all(|c| c.is_synthetic), "synthetic Arrow IPC round-trip must preserve is_synthetic=true");
-
-        let mut real_bars = bars.clone();
-        for b in &mut real_bars {
-            b.is_synthetic = false;
-        }
-        let real_col = ColumnarBars::from_candles("QQQ", Timeframe::M5, &real_bars);
-        let real_pq = ColumnarBars::from_parquet_bytes(&real_col.to_parquet_bytes().unwrap())
-            .unwrap()
-            .to_candles("REAL_PARQUET")
-            .unwrap();
-        let real_ipc = ColumnarBars::from_arrow_ipc_bytes(&real_col.to_arrow_ipc_bytes().unwrap())
-            .unwrap()
-            .to_candles("REAL_ARROW")
-            .unwrap();
-        assert!(real_pq.iter().all(|c| !c.is_synthetic), "real Parquet round-trip must preserve is_synthetic=false");
-        assert!(real_ipc.iter().all(|c| !c.is_synthetic), "real Arrow IPC round-trip must preserve is_synthetic=false");
-
-        // 2. Bar-revision detector catches retroactive closed-bar mutation fail-closed
-        let mut revised = bars.clone();
-        revised[10].close += dec!(1.25);
-        let rev_rep = detect_bar_revisions(&bars, &revised);
-        assert_eq!(rev_rep.revised_bar_count, 1);
-        assert!(!rev_rep.revision_clean);
-
-        // 3. Unadjusted 2:1 equity/ETF split detector catches 50% overnight drop
-        let mut split_bars = bars.clone();
-        for b in &mut split_bars[60..] {
-            b.open *= dec!(0.5);
-            b.high *= dec!(0.5);
-            b.low *= dec!(0.5);
-            b.close *= dec!(0.5);
-        }
-        let split_rep = detect_corporate_action_splits(&split_bars, true);
-        assert_eq!(split_rep.suspected_split_count, 1);
-        assert!(!split_rep.split_clean);
-
-        // 4. Read-only SQL analytics over Parquet-decoded dataset (including multiline + session column + strict sandbox!)
-        let sql_res = run_historical_sql_query(
-            &col,
-            "SELECT\n  symbol, COUNT(*) AS n, ROUND(AVG(close), 2) AS avg_close, ROUND(MAX(high) - MIN(low), 2) AS span\nFROM bars\nGROUP BY symbol",
-            50,
-        )
-        .unwrap();
-        assert_eq!(sql_res.row_count, 1);
-        assert_eq!(sql_res.rows[0]["n"], serde_json::json!(120));
-        let sess_res = run_historical_sql_query(
-            &col,
-            "SELECT session, COUNT(*) AS n FROM bars GROUP BY session",
-            20,
-        )
-        .unwrap();
-        assert!(sess_res.row_count >= 1);
-        assert!(run_historical_sql_query(&col, "DROP TABLE bars", 10).is_err());
-        assert!(run_historical_sql_query(&col, "SELECT * FROM bars; DELETE FROM bars", 10).is_err());
-        assert!(run_historical_sql_query(&col, "SELECT * FROM read_text('/etc/passwd')", 10).is_err());
-        assert!(run_historical_sql_query(&col, "SELECT\n*\nFROM\nread_parquet('/etc/hosts')", 10).is_err());
-        assert!(run_historical_sql_query(&col, "SELECT * FROM glob('/etc/*')", 10).is_err());
-        assert!(run_historical_sql_query(&col, "SELECT * FROM duckdb_settings()", 10).is_err());
-        assert!(run_historical_sql_query(&col, "SELECT * FROM pragma_version()", 10).is_err());
-        assert!(run_historical_sql_query(&col, "SELECT * FROM bars -- comment", 10).is_err());
-        assert!(run_historical_sql_query(&col, "SELECT /* bypass */ * FROM bars", 10).is_err());
-        assert!(run_historical_sql_query(&col, "WITH a AS (SELECT * FROM bars) SELECT * FROM '/etc/passwd'", 10).is_err());
-
-        // 5. Real 3-way columnar format benchmark (Parquet vs Arrow IPC vs TRDYCOL2)
-        let bench = benchmark_columnar_formats(&col).unwrap();
-        assert!(bench.parquet_bytes > 0);
-        assert!(bench.arrow_ipc_bytes > 0);
-        assert!(bench.trdycol2_bytes > 0);
-        assert_eq!(bench.row_count, 120);
-    }
-}
-
 impl ColumnarBars {
     /// Converts Arrow/Parquet-decoded `ColumnarBars` back into canonical validated `Vec<Candle>`.
     pub fn to_candles(&self, source_label: &str) -> Result<Vec<Candle>, MarketDataError> {
@@ -2353,4 +1970,386 @@ pub fn benchmark_columnar_formats(bars: &ColumnarBars) -> Result<ColumnarFormatB
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digital_twin_never_leaks_future_bars_and_checkpoints_identically() {
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 200, 42);
+        let report = validate_bar_series(&bars);
+        assert!(report.is_clean);
+        assert_eq!(report.duplicate_count, 0);
+
+        let mut twin = MarketDigitalTwin::new("XAUUSD", bars.clone(), 42).unwrap();
+        twin.seek_index(50);
+        let clock = twin.virtual_clock_ms;
+
+        // Every visible M5, M15, H1 bar MUST have close_time_ms <= virtual_clock_ms
+        for tf in [Timeframe::M5, Timeframe::M15, Timeframe::H1] {
+            let vis = twin.visible_bars(tf);
+            assert!(vis.iter().all(|b| b.is_closed && b.close_time_ms <= clock));
+        }
+
+        // Checkpoint -> advance -> restore yields bit-identical state
+        let cp = twin.checkpoint();
+        let vis_before = twin.visible_bars(Timeframe::M15);
+        twin.step(25);
+        assert_ne!(twin.cursor_index, cp.cursor_index);
+        twin.restore(&cp).unwrap();
+        assert_eq!(twin.cursor_index, cp.cursor_index);
+        assert_eq!(twin.visible_bars(Timeframe::M15), vis_before);
+    }
+
+    #[test]
+    fn identical_seed_produces_identical_dataset_hash() {
+        let a = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 120, 7);
+        let b = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 120, 7);
+        assert_eq!(
+            validate_bar_series(&a).dataset_sha256,
+            validate_bar_series(&b).dataset_sha256
+        );
+    }
+
+    #[test]
+    fn ohlcv_csv_parser_ingests_real_tradingview_format_and_flags_corrupt_ohlc() {
+        // Include a leading blank line before the header to verify Audit LOW-4 fix
+        let clean_csv = "\n\
+time,open,high,low,close,volume
+2026-12-20T13:00:00Z,2650.00,2654.20,2649.10,2653.50,412
+2026-12-20T13:05:00Z,2653.50,2657.00,2652.80,2656.40,518
+1797772200,2656.40,2659.10,2655.90,2658.20,390
+";
+        let (bars, rep) =
+            parse_ohlcv_csv("XAUUSD", Timeframe::M5, clean_csv, "TRADINGVIEW_EXPORT").unwrap();
+        assert_eq!(bars.len(), 3);
+        assert!(rep.is_clean);
+        assert!(bars.iter().all(|b| !b.is_synthetic));
+        assert_eq!(bars[0].source, "TRADINGVIEW_EXPORT");
+        assert_eq!(bars[2].open_time_ms, 1_797_772_200_000);
+
+        // Audit LOW-1 fix: sample format-test fixtures remain explicitly flagged synthetic
+        let (sample_bars, _) =
+            parse_ohlcv_csv("XAUUSD", Timeframe::M5, clean_csv, "FORMAT_TEST_SAMPLE").unwrap();
+        assert!(sample_bars.iter().all(|b| b.is_synthetic));
+
+        let dirty_csv = "time,open,high,low,close,volume\n2026-12-20T13:00:00Z,2650.00,2640.00,2649.00,2651.00,10\n";
+        let (_, bad_rep) =
+            parse_ohlcv_csv("XAUUSD", Timeframe::M5, dirty_csv, "DIRTY_TEST").unwrap();
+        assert!(!bad_rep.is_clean);
+        assert_eq!(bad_rep.invalid_ohlc_count, 1);
+    }
+
+    #[test]
+    fn binary_columnar_codec_round_trips_and_detects_bit_flip_corruption() {
+        let bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 256, 42);
+        let col = ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &bars);
+        let encoded = col.to_binary_bytes();
+        assert!(encoded.starts_with(b"TRDYCOL2"));
+
+        let decoded = ColumnarBars::from_binary_bytes(&encoded).unwrap();
+        assert_eq!(decoded.symbol, col.symbol);
+        assert_eq!(decoded.timeframe, col.timeframe);
+        assert_eq!(decoded.dataset_sha256, col.dataset_sha256);
+        assert_eq!(decoded.open_times_ms, col.open_times_ms);
+        assert_eq!(decoded.closes, col.closes);
+
+        // Flip 1 bit inside payload -> 64-bit frame checksum MUST fail closed
+        let mut corrupted = encoded.clone();
+        corrupted[20] ^= 0x01;
+        assert!(ColumnarBars::from_binary_bytes(&corrupted).is_err());
+
+        // Crafted payload with unknown timeframe duration & valid recomputed checksum -> MUST fail closed
+        let mut bad_tf = Vec::new();
+        bad_tf.extend_from_slice(b"TRDYCOL2");
+        bad_tf.extend_from_slice(&3u32.to_le_bytes());
+        bad_tf.extend_from_slice(b"MNQ");
+        bad_tf.extend_from_slice(&12_345i64.to_le_bytes()); // unknown timeframe
+        bad_tf.push(1u8);
+        bad_tf.extend_from_slice(&0u32.to_le_bytes());
+        bad_tf.extend_from_slice(&0u64.to_le_bytes());
+        let csum = ColumnarBars::frame_checksum64(&bad_tf);
+        bad_tf.extend_from_slice(&csum.to_le_bytes());
+        assert!(ColumnarBars::from_binary_bytes(&bad_tf).is_err());
+
+        // Crafted overflow row count (u64::MAX) with valid recomputed checksum -> MUST fail closed without panic
+        let mut bad_overflow = Vec::new();
+        bad_overflow.extend_from_slice(b"TRDYCOL2");
+        bad_overflow.extend_from_slice(&3u32.to_le_bytes());
+        bad_overflow.extend_from_slice(b"MNQ");
+        bad_overflow.extend_from_slice(&300_000i64.to_le_bytes());
+        bad_overflow.push(1u8);
+        bad_overflow.extend_from_slice(&0u32.to_le_bytes());
+        bad_overflow.extend_from_slice(&u64::MAX.to_le_bytes());
+        let csum2 = ColumnarBars::frame_checksum64(&bad_overflow);
+        bad_overflow.extend_from_slice(&csum2.to_le_bytes());
+        assert!(ColumnarBars::from_binary_bytes(&bad_overflow).is_err());
+    }
+
+    #[test]
+    fn twin_uses_instrument_aware_spreads_all_timeframes_and_sealed_holdout_slicing() {
+        let xag_bars = generate_synthetic_icc_dataset("XAGUSD", dec!(31.50), 400, 11);
+        let mnq_bars = generate_synthetic_icc_dataset("MNQ", dec!(21000.00), 400, 11);
+        let mut xag_twin = MarketDigitalTwin::new("XAGUSD", xag_bars, 11).unwrap();
+        let mut mnq_twin = MarketDigitalTwin::new("MNQ", mnq_bars, 11).unwrap();
+
+        xag_twin.seek_index(300);
+        mnq_twin.synchronize_clock(xag_twin.virtual_clock_ms);
+        assert_eq!(mnq_twin.virtual_clock_ms, xag_twin.virtual_clock_ms);
+
+        // XAGUSD tick_size=0.001, spread_ticks=12 -> exact 0.012 spread (NOT hardcoded 0.10!)
+        let xag_q = xag_twin.current_quote();
+        assert_eq!(xag_q.spread(), dec!(0.012));
+
+        // MNQ tick_size=0.25, spread_ticks=12 -> exact 3.00 spread
+        let mnq_q = mnq_twin.current_quote();
+        assert_eq!(mnq_q.spread(), dec!(3.00));
+
+        // All timeframes strictly respect hidden-future barrier
+        for tf in [
+            Timeframe::M5,
+            Timeframe::M15,
+            Timeframe::M30,
+            Timeframe::H1,
+            Timeframe::H4,
+            Timeframe::D1,
+        ] {
+            let vis = xag_twin.visible_bars(tf);
+            assert!(vis.iter().all(|b| b.is_closed && b.close_time_ms <= xag_twin.virtual_clock_ms));
+        }
+        assert!(!xag_twin.visible_bars(Timeframe::M30).is_empty());
+        assert!(!xag_twin.visible_bars(Timeframe::H4).is_empty());
+
+        // step_collecting returns exact revealed sequence
+        let revealed = xag_twin.step_collecting(4);
+        assert_eq!(revealed.len(), 4);
+        assert_eq!(revealed.last().unwrap().close_time_ms, xag_twin.virtual_clock_ms);
+
+        // Research slice strictly excludes final 20% holdout
+        let research = xag_twin.research_bars_excluding_holdout(0.20);
+        assert_eq!(research.len(), 320);
+    }
+
+    #[test]
+    fn arrow_ipc_and_parquet_round_trip_and_rollover_staleness_checks() {
+        let mut bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 320, 42);
+        let col = ColumnarBars::from_candles("XAUUSD", Timeframe::M5, &bars);
+
+        // 1. Standard Apache Arrow IPC (`ARROW1`) round-trip & corruption rejection
+        let arrow_bytes = col.to_arrow_ipc_bytes().expect("serialize Arrow IPC");
+        assert!(arrow_bytes.starts_with(b"ARROW1"));
+        let dec_arrow = ColumnarBars::from_arrow_ipc_bytes(&arrow_bytes).expect("decode Arrow IPC");
+        assert_eq!(dec_arrow.symbol, col.symbol);
+        assert_eq!(dec_arrow.timeframe, col.timeframe);
+        assert_eq!(dec_arrow.dataset_sha256, col.dataset_sha256);
+        assert_eq!(dec_arrow.open_times_ms, col.open_times_ms);
+        assert_eq!(dec_arrow.closes, col.closes);
+        assert!(ColumnarBars::from_arrow_ipc_bytes(b"NOT_ARROW_DATA").is_err());
+
+        // 2. Standard Snappy Apache Parquet (`PAR1`) round-trip & corruption rejection
+        let pq_bytes = col.to_parquet_bytes().expect("serialize Parquet");
+        assert!(pq_bytes.starts_with(b"PAR1"));
+        assert!(pq_bytes.ends_with(b"PAR1"));
+        let dec_pq = ColumnarBars::from_parquet_bytes(&pq_bytes).expect("decode Parquet");
+        assert_eq!(dec_pq.symbol, col.symbol);
+        assert_eq!(dec_pq.timeframe, col.timeframe);
+        assert_eq!(dec_pq.dataset_sha256, col.dataset_sha256);
+        assert_eq!(dec_pq.open_times_ms, col.open_times_ms);
+        assert_eq!(dec_pq.closes, col.closes);
+        let mut bad_pq = pq_bytes.clone();
+        bad_pq[0] = b'X';
+        assert!(ColumnarBars::from_parquet_bytes(&bad_pq).is_err());
+
+        // 3. Rollover price-jump gap detection (+5% jump on bar 20)
+        let prev_c = bars[19].close;
+        bars[20].open = (prev_c * dec!(1.05)).round_dp(2);
+        bars[20].high = bars[20].open + dec!(2.00);
+        bars[20].low = bars[20].open - dec!(1.00);
+        bars[20].close = bars[20].open + dec!(0.50);
+        let rollover_rep = validate_bar_series(&bars);
+        assert!(!rollover_rep.is_clean);
+        assert!(rollover_rep.rollover_jump_count >= 1);
+        assert!(rollover_rep.rollover_jump_indices.contains(&20));
+
+        // 4. Staleness & cross-source disagreement fail closed
+        let clean_bars = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 64, 9);
+        let last_close_ms = clean_bars.last().unwrap().close_time_ms;
+        let q1 = Quote {
+            symbol: "XAUUSD".into(),
+            bid: dec!(2650.00),
+            ask: dec!(2650.20),
+            event_time_ms: last_close_ms,
+            ingestion_time_ms: last_close_ms + 5,
+            source: "FEED_A".into(),
+            is_synthetic: true,
+        };
+        let q2 = Quote {
+            symbol: "XAUUSD".into(),
+            bid: dec!(2665.00), // > 56 bps divergence!
+            ask: dec!(2665.20),
+            event_time_ms: last_close_ms,
+            ingestion_time_ms: last_close_ms + 5,
+            source: "FEED_B".into(),
+            is_synthetic: true,
+        };
+        let dq = validate_bar_series_with_options(
+            &clean_bars,
+            Some(last_close_ms + 60_000),
+            10_000,
+            3.0,
+            Some((&q1, &q2)),
+            25.0,
+        );
+        assert!(!dq.is_clean);
+        assert!(dq.is_stale);
+        assert!(dq.cross_source_exceeded);
+        assert!(dq.cross_source_disagreement_bps.unwrap() > 50.0);
+    }
+
+    #[test]
+    fn wave14_twin_m1_ticks_session_seek_next_news_and_replay_equivalence() {
+        let m5 = generate_synthetic_icc_dataset("XAUUSD", dec!(2650.00), 384, 42);
+        let mut twin_step = MarketDigitalTwin::new("XAUUSD", m5.clone(), 42).unwrap();
+        let mut twin_seek = MarketDigitalTwin::new("XAUUSD", m5.clone(), 42).unwrap();
+
+        // 1. Replay equivalence: stepping 1 bar x 90 times MUST equal direct seek_index(90) across all TFs!
+        assert!(!twin_step.has_m1_bars());
+        for _ in 0..90 {
+            let _ = twin_step.step_collecting(1);
+        }
+        twin_seek.seek_index(90);
+        assert_eq!(twin_step.virtual_clock_ms, twin_seek.virtual_clock_ms);
+        assert_eq!(twin_step.visible_bars(Timeframe::M5), twin_seek.visible_bars(Timeframe::M5));
+        assert_eq!(twin_step.visible_bars(Timeframe::M15), twin_seek.visible_bars(Timeframe::M15));
+        assert_eq!(twin_step.visible_bars(Timeframe::H1), twin_seek.visible_bars(Timeframe::H1));
+
+        // 2. Sub-bar deterministic ticks are explicitly flagged synthetic
+        let ticks = twin_step.current_bar_ticks();
+        assert_eq!(ticks.len(), 4);
+        assert!(ticks.iter().all(|t| t.is_synthetic_subbar));
+
+        // 3. seek_session & seek_next_news land on exact DST session / macro release bars!
+        let ny_idx = twin_step.seek_session(traddy_domain::SessionKind::NewYorkOpen);
+        assert!(ny_idx.is_some());
+        assert_eq!(
+            traddy_domain::classify_session(twin_step.virtual_clock_ms),
+            traddy_domain::SessionKind::NewYorkOpen
+        );
+
+        let future_news = twin_step.virtual_clock_ms + 3_600_000;
+        let news_idx = twin_step.seek_next_news(&[future_news]).unwrap();
+        assert!(twin_step.all_m5_bars_for_sealed_audit()[news_idx].close_time_ms >= future_news);
+
+        // 4. Genuine M1 twin preserves real 1-minute bars cleanly
+        let m1_start = 1_793_620_800_000i64;
+        let m1_bars: Vec<Candle> = (0..60i64)
+            .map(|i| Candle {
+                symbol: "XAUUSD".into(),
+                timeframe: Timeframe::M1,
+                open_time_ms: m1_start + i * 60_000,
+                close_time_ms: m1_start + (i + 1) * 60_000,
+                open: dec!(2650.00) + Decimal::from(i) * dec!(0.10),
+                high: dec!(2650.50) + Decimal::from(i) * dec!(0.10),
+                low: dec!(2649.80) + Decimal::from(i) * dec!(0.10),
+                close: dec!(2650.20) + Decimal::from(i) * dec!(0.10),
+                volume: dec!(50),
+                spread_ticks: 8,
+                is_closed: true,
+                source: "REAL_M1_TEST".into(),
+                is_synthetic: false,
+            })
+            .collect();
+        let mut m1_twin = MarketDigitalTwin::new_with_m1("XAUUSD", m1_bars, 1).unwrap();
+        assert!(m1_twin.has_m1_bars());
+        m1_twin.seek_index(5);
+        let vis_m1 = m1_twin.visible_m1_bars().unwrap();
+        assert!(!vis_m1.is_empty());
+        assert!(vis_m1.iter().all(|b| b.close_time_ms <= m1_twin.virtual_clock_ms));
+    }
+
+    #[test]
+    fn wave16_parquet_arrow_to_candles_sql_analytics_splits_and_revisions() {
+        let bars = generate_synthetic_icc_dataset("QQQ", dec!(500.00), 120, 7);
+        let col = ColumnarBars::from_candles("QQQ", Timeframe::M5, &bars);
+
+        // 1. Round-trip Parquet & Arrow IPC back into validated Candles (preserving is_synthetic provenance!)
+        let pq = col.to_parquet_bytes().unwrap();
+        let ipc = col.to_arrow_ipc_bytes().unwrap();
+        let from_pq = ColumnarBars::from_parquet_bytes(&pq).unwrap().to_candles("PARQUET_IMPORT").unwrap();
+        let from_ipc = ColumnarBars::from_arrow_ipc_bytes(&ipc).unwrap().to_candles("ARROW_IMPORT").unwrap();
+        assert_eq!(from_pq.len(), 120);
+        assert_eq!(from_ipc.len(), 120);
+        assert!(from_pq.iter().all(|c| c.is_synthetic), "synthetic Parquet round-trip must preserve is_synthetic=true");
+        assert!(from_ipc.iter().all(|c| c.is_synthetic), "synthetic Arrow IPC round-trip must preserve is_synthetic=true");
+
+        let mut real_bars = bars.clone();
+        for b in &mut real_bars {
+            b.is_synthetic = false;
+        }
+        let real_col = ColumnarBars::from_candles("QQQ", Timeframe::M5, &real_bars);
+        let real_pq = ColumnarBars::from_parquet_bytes(&real_col.to_parquet_bytes().unwrap())
+            .unwrap()
+            .to_candles("REAL_PARQUET")
+            .unwrap();
+        let real_ipc = ColumnarBars::from_arrow_ipc_bytes(&real_col.to_arrow_ipc_bytes().unwrap())
+            .unwrap()
+            .to_candles("REAL_ARROW")
+            .unwrap();
+        assert!(real_pq.iter().all(|c| !c.is_synthetic), "real Parquet round-trip must preserve is_synthetic=false");
+        assert!(real_ipc.iter().all(|c| !c.is_synthetic), "real Arrow IPC round-trip must preserve is_synthetic=false");
+
+        // 2. Bar-revision detector catches retroactive closed-bar mutation fail-closed
+        let mut revised = bars.clone();
+        revised[10].close += dec!(1.25);
+        let rev_rep = detect_bar_revisions(&bars, &revised);
+        assert_eq!(rev_rep.revised_bar_count, 1);
+        assert!(!rev_rep.revision_clean);
+
+        // 3. Unadjusted 2:1 equity/ETF split detector catches 50% overnight drop
+        let mut split_bars = bars.clone();
+        for b in &mut split_bars[60..] {
+            b.open *= dec!(0.5);
+            b.high *= dec!(0.5);
+            b.low *= dec!(0.5);
+            b.close *= dec!(0.5);
+        }
+        let split_rep = detect_corporate_action_splits(&split_bars, true);
+        assert_eq!(split_rep.suspected_split_count, 1);
+        assert!(!split_rep.split_clean);
+
+        // 4. Read-only SQL analytics over Parquet-decoded dataset (including multiline + session column + strict sandbox!)
+        let sql_res = run_historical_sql_query(
+            &col,
+            "SELECT\n  symbol, COUNT(*) AS n, ROUND(AVG(close), 2) AS avg_close, ROUND(MAX(high) - MIN(low), 2) AS span\nFROM bars\nGROUP BY symbol",
+            50,
+        )
+        .unwrap();
+        assert_eq!(sql_res.row_count, 1);
+        assert_eq!(sql_res.rows[0]["n"], serde_json::json!(120));
+        let sess_res = run_historical_sql_query(
+            &col,
+            "SELECT session, COUNT(*) AS n FROM bars GROUP BY session",
+            20,
+        )
+        .unwrap();
+        assert!(sess_res.row_count >= 1);
+        assert!(run_historical_sql_query(&col, "DROP TABLE bars", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM bars; DELETE FROM bars", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM read_text('/etc/passwd')", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT\n*\nFROM\nread_parquet('/etc/hosts')", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM glob('/etc/*')", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM duckdb_settings()", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM pragma_version()", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT * FROM bars -- comment", 10).is_err());
+        assert!(run_historical_sql_query(&col, "SELECT /* bypass */ * FROM bars", 10).is_err());
+        assert!(run_historical_sql_query(&col, "WITH a AS (SELECT * FROM bars) SELECT * FROM '/etc/passwd'", 10).is_err());
+
+        // 5. Real 3-way columnar format benchmark (Parquet vs Arrow IPC vs TRDYCOL2)
+        let bench = benchmark_columnar_formats(&col).unwrap();
+        assert!(bench.parquet_bytes > 0);
+        assert!(bench.arrow_ipc_bytes > 0);
+        assert!(bench.trdycol2_bytes > 0);
+        assert_eq!(bench.row_count, 120);
+    }
+}
 

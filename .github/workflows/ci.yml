@@ -13,59 +13,70 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Pin stable toolchain for reproducible zero-warning Clippy enforcement across runners.
+  RUST_TOOLCHAIN: 1.101.0
+
 jobs:
   rust-core-and-db-gates:
-    name: Rust Workspace, Clippy, DAG & EXPLAIN QUERY PLAN Gate
+    name: Rust Workspace, Clippy, DAG, PG16 FORCE RLS & MCP Gate
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Architecture Boundary & Static Safety Checker
         run: python3 scripts/check_architecture_boundaries.py
       - name: Clippy (-D warnings across all 18 crates)
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Workspace Tests (including 27+ proptests & multi-tenant security)
-        run: cargo test --workspace
-      - name: SQLite EXPLAIN QUERY PLAN & PG16 FORCE RLS Gate
-        run: cargo test -p traddy-supervisor --test db_query_plan_gate
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Workspace Tests (203+ tests incl. live PG16 FORCE RLS/WORM, SCIM 2.0, JWKS & traddy-mcp)
+        run: cargo test --workspace --locked
+      - name: SQLite EXPLAIN QUERY PLAN Gate
+        run: cargo test -p traddy-supervisor --test db_query_plan_gate --locked
+      - name: Native traddy-mcp Stdio Live-Order Prohibition Smoke Check
+        run: |
+          cargo build --locked -p traddy-supervisor --bin traddy-mcp
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"place_live_order","arguments":{"symbol":"XAUUSD"}}}\n' \
+            | TRADDY_ROOT="$PWD" ./target/debug/traddy-mcp --transport stdio \
+            | python3 -c 'import sys, json; lines=[json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines[1]["result"]["tools"])==24; assert lines[2]["error"]["code"]==-32601; print("PASS: traddy-mcp 24 tools, live orders barred (-32601)")'
 
   verification-fortress:
-    name: DST Chaos, Degenerate Stress, Z3 SMT & Tier-1 Mutation Gate
+    name: DST Chaos, Degenerate Stress, Z3 SMT & 20-Mutant Tier-1 Safety Gate
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.101.0
       - uses: Swatinem/rust-cache@v2
       - name: Install Z3 SMT Solver
         run: pip3 install --break-system-packages z3-solver
       - name: Run 10k-Seed DST + 1k Degenerate Stress + Rust BFS Verifier
-        run: cargo run --release -p traddy-dst-harness -- --seeds 10000 --degenerate 1000 --out-dir evidence
-      - name: Run Z3 SMT Enterprise Invariant Proofs
+        run: cargo run --release --locked -p traddy-dst-harness -- --seeds 10000 --degenerate 1000 --out-dir evidence
+      - name: Run Z3 SMT Enterprise Invariant Proofs (6/6 PROVED_UNSAT)
         run: python3 formal/z3/verify_enterprise_invariants.py
-      - name: Run Targeted Tier-1 Safety Mutation Gate (100% kill rate required)
+      - name: Run Targeted Tier-1 Safety Mutation Gate (20/20 100% kill rate required)
         run: python3 scripts/run_mutation_gate.py
 
   frontend-and-mcp:
-    name: Workstation UI & Cloudflare MCP Tests
+    name: Workstation UI (14 Workspaces) & Cloudflare MCP Tests
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
         with:
           version: 9.15.4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: |
             apps/workstation/pnpm-lock.yaml
             services/cloudflare-mcp/pnpm-lock.yaml
-      - name: Workstation Install, Test & Production Build
+      - name: Workstation Install, Typecheck, Vitest & Production Build
         run: |
           pnpm --dir apps/workstation install --frozen-lockfile
+          pnpm --dir apps/workstation exec tsc --noEmit
           pnpm --dir apps/workstation test
           pnpm --dir apps/workstation build
       - name: Cloudflare MCP Install, Typecheck & Tests
@@ -74,12 +85,43 @@ jobs:
           pnpm --dir services/cloudflare-mcp exec tsc --noEmit
           pnpm --dir services/cloudflare-mcp test
 
+  macos-apple-silicon:
+    name: Native Apple Silicon macOS Build, Tests, Render Bench & traddy-mcp
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy on Apple Silicon macOS (-D warnings)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Core Crate Tests on Apple Silicon macOS
+        run: |
+          cargo test --workspace --exclude traddy-supervisor --locked
+          cargo test -p traddy-supervisor --lib \
+            --test failure_injection \
+            --test enterprise_multitenancy_security \
+            --test enterprise_identity_wave2 \
+            --test db_query_plan_gate \
+            --test perf_and_concurrency_gate \
+            --test vibe_upgrade_gate \
+            --locked
+      - name: Native Apple Silicon Render Bench & traddy-mcp Smoke Check
+        run: |
+          cargo run --release --locked -p traddy-render-bench -- --out /tmp/macos_apple_silicon_benchmarks.json
+          cargo build --release --locked -p traddy-supervisor --bin traddy-supervisor --bin traddy-mcp
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"macos-ci","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"place_live_order","arguments":{"symbol":"XAUUSD"}}}\n' \
+            | TRADDY_ROOT="$PWD" ./target/release/traddy-mcp --transport stdio \
+            | python3 -c 'import sys, json; lines=[json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines[1]["result"]["tools"])==24; assert lines[2]["error"]["code"]==-32601; print("PASS: Apple Silicon macOS traddy-mcp 24 tools, live orders barred (-32601)")'
+
   docker-layer-cache-build:
     name: BuildKit Multi-Stage Distroless Container & Fail-Closed Smoke Test
     runs-on: ubuntu-24.04
     needs: [rust-core-and-db-gates, frontend-and-mcp]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
@@ -89,10 +131,13 @@ jobs:
           tags: traddy-enterprise:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Fail-Closed Enterprise Boot Guard Smoke Test
+      - name: Fail-Closed Enterprise Boot Guard & Distroless traddy-mcp Smoke Test
         run: |
           if docker run --rm -e TRADDY_DEPLOYMENT_MODE=saas_pooled traddy-enterprise:ci; then
             echo "ERROR: Container booted in saas_pooled without AuthN/KMS!"
             exit 1
           fi
           echo "PASS: Container refused to boot without AuthN/KMS (fail-closed)"
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci-docker","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"place_live_order","arguments":{"symbol":"XAUUSD"}}}\n' \
+            | docker run --rm -i --entrypoint /usr/local/bin/traddy-mcp traddy-enterprise:ci --transport stdio \
+            | python3 -c 'import sys, json; lines=[json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines[1]["result"]["tools"])==24; assert lines[2]["error"]["code"]==-32601; print("PASS: Distroless traddy-mcp 24 tools, live orders barred (-32601)")'

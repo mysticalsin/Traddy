@@ -57,11 +57,13 @@ RUN set -eux; \
     done; \
     for b in supervisor render-bench desktop dst-harness; do \
         echo "fn main() {}" > "crates/$b/src/main.rs"; \
-    done
+    done; \
+    mkdir -p crates/supervisor/src/bin; \
+    echo "fn main() {}" > crates/supervisor/src/bin/traddy_mcp.rs
 
 RUN --mount=type=cache,id=traddy-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=traddy-cargo-git,target=/usr/local/cargo/git \
-    cargo build --release --locked -p traddy-supervisor --bin traddy-supervisor
+    cargo build --release --locked -p traddy-supervisor --bin traddy-supervisor --bin traddy-mcp
 
 # --- Stage 4: Workspace Rust build (recompiles ONLY workspace crates on code edits) ---
 FROM rust-deps AS rust-builder
@@ -76,8 +78,8 @@ RUN find crates -type f -name '*.rs' -exec touch {} + && \
 
 RUN --mount=type=cache,id=traddy-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=traddy-cargo-git,target=/usr/local/cargo/git \
-    cargo build --release --locked -p traddy-supervisor --bin traddy-supervisor && \
-    strip /app/target/release/traddy-supervisor
+    cargo build --release --locked -p traddy-supervisor --bin traddy-supervisor --bin traddy-mcp && \
+    strip /app/target/release/traddy-supervisor /app/target/release/traddy-mcp
 
 # --- Stage 5: Hardened Distroless Non-Root Runtime (UID 65532, zero shell) ---
 FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
@@ -89,6 +91,7 @@ LABEL org.opencontainers.image.title="Traddy Enterprise Trading Intelligence Sup
 WORKDIR /srv/traddy
 
 COPY --from=rust-builder --chown=65532:65532 /app/target/release/traddy-supervisor /usr/local/bin/traddy-supervisor
+COPY --from=rust-builder --chown=65532:65532 /app/target/release/traddy-mcp /usr/local/bin/traddy-mcp
 COPY --from=rust-builder --chown=65532:65532 /app/config.example.toml /srv/traddy/config.example.toml
 COPY --from=rust-builder --chown=65532:65532 /app/config.schema.json /srv/traddy/config.schema.json
 COPY --from=rust-builder --chown=65532:65532 /app/config /srv/traddy/config
