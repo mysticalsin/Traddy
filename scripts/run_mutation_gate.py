@@ -184,6 +184,25 @@ MUTANTS = [
         "find": "        if self.has_unknown_order(account_id) {\n            return Err(PaperBrokerError::UnknownOrderLock(account_id.into()));",
         "replace": "        if false && self.has_unknown_order(account_id) {\n            return Err(PaperBrokerError::UnknownOrderLock(account_id.into()));",
     },
+    {
+        "id": "M19_MCP_LIVE_ORDER_BAR",
+        "tier": "tier1_safety",
+        "crate": "traddy-supervisor",
+        "file": "crates/supervisor/src/vibe_api.rs",
+        "description": "Disable structural live-order prohibition on traddy-mcp",
+        "find": "    if is_barred_live_order_tool(name) {\n        return Err(McpToolError::MethodNotFound(format!(",
+        "replace": "    if false && is_barred_live_order_tool(name) {\n        return Err(McpToolError::MethodNotFound(format!(",
+        "test_args": ["--test", "vibe_upgrade_gate", "traddy_mcp_stdio_roundtrip_and_live_order_prohibition"],
+    },
+    {
+        "id": "M20_XRAY_ZERO_WEIGHT_EXCLUSION",
+        "tier": "tier1_safety",
+        "crate": "traddy-risk",
+        "file": "crates/risk/src/portfolio_xray.rs",
+        "description": "Disable pre-alignment zero-weight asset exclusion in Portfolio Risk X-Ray",
+        "find": "        if asset.weight == 0.0 {\n            excluded_zero_weight_symbols.push(asset.symbol.clone());\n            continue;\n        }",
+        "replace": "        if false && asset.weight == 0.0 {\n            excluded_zero_weight_symbols.push(asset.symbol.clone());\n            continue;\n        }",
+    },
 ]
 
 
@@ -207,12 +226,13 @@ def run_mutant(m: dict) -> dict:
     t0 = time.perf_counter()
     try:
         fpath.write_text(mutated)
+        test_args = m.get("test_args", ["--lib"])
         proc = subprocess.run(
-            ["cargo", "test", "-p", m["crate"], "--lib"],
+            ["cargo", "test", "-p", m["crate"], *test_args],
             cwd=str(ROOT),
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=180,
         )
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         killed = proc.returncode != 0
@@ -260,9 +280,13 @@ def main():
     overall_pct = round((killed / total) * 100.0, 2) if total else 0.0
     tier1_pct = round((tier1_killed / len(tier1)) * 100.0, 2) if tier1 else 0.0
 
+    git_rev = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=str(ROOT), capture_output=True, text=True
+    ).stdout.strip()
     passed = errors == 0 and overall_pct >= 90.0 and tier1_pct == 100.0
     report = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "git_commit": git_rev,
         "status": "PASSED" if passed else "FAILED",
         "total_mutants": total,
         "killed": killed,
