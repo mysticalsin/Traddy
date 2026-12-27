@@ -1,4 +1,21 @@
 import { resolveSupervisorEndpoints } from "./utils/format";
+import type {
+  AlertRule,
+  AlphaZooReport,
+  DeskPreset,
+  DeskRunRecord,
+  IvObservation,
+  IvSurfaceDiagnostics,
+  McpManifestResponse,
+  OptionsLabApiResponse,
+  OptionsPayoffReport,
+  OptionsStrategySpec,
+  OutboxDelivery,
+  RiskXrayApiResponse,
+  ScheduleStateResponse,
+  ShadowAccountApiResponse,
+  StrategyCompareApiResponse,
+} from "./types";
 
 function getApiBase(): string {
   if (typeof window === "undefined") return "";
@@ -568,4 +585,128 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ question, symbol }),
     }),
+  // Vibe-Trading Quant, Risk X-Ray, Options Lab, Shadow Account, Desk Presets, Schedule & MCP
+  riskXray: (symbol: string, confidence = 0.95) =>
+    request<RiskXrayApiResponse>(vibePaths.riskXray(symbol, confidence)),
+  runRiskXray: (payload: { weights: Record<string, number>; confidence?: number }) =>
+    request<RiskXrayApiResponse>("/api/risk/xray", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  optionsLab: (symbol: string, preset = "iron_condor", altPreset = "") =>
+    request<OptionsLabApiResponse>(vibePaths.optionsLab(symbol, preset, altPreset)),
+  analyzeOptionsPayoff: (payload: {
+    primary: OptionsStrategySpec;
+    alternative?: OptionsStrategySpec | null;
+    spot_steps?: number;
+    iv_shifts?: number[];
+  }) =>
+    request<OptionsLabApiResponse | OptionsPayoffReport>("/api/options/payoff", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  diagnoseIvSurface: (payload: {
+    spot: number;
+    risk_free_rate: number;
+    dividend_yield: number;
+    observations: IvObservation[];
+  }) =>
+    request<IvSurfaceDiagnostics>("/api/options/iv-diagnostics", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  alphaZoo: (
+    symbol: string,
+    slippage_bps = 5,
+    impact_coefficient = 0.1,
+    borrow_rate = 0.03,
+  ) =>
+    request<AlphaZooReport>(vibePaths.alphaZoo(symbol, slippage_bps, impact_coefficient, borrow_rate)),
+  runAlphaBench: (payload: {
+    symbol: string;
+    capital?: number;
+    slippage_bps?: number;
+    impact_coefficient?: number;
+    borrow_rate?: number;
+    max_participation?: number;
+  }) =>
+    request<AlphaZooReport>("/api/alpha/bench", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  strategyCompare: (
+    symbol: string,
+    opts?: { a?: string; b?: string; start_idx?: number; end_idx?: number },
+  ) => request<StrategyCompareApiResponse>(vibePaths.strategyCompare(symbol, opts)),
+  journalShadow: (symbol: string, stream = "SIMULATED") =>
+    request<ShadowAccountApiResponse>(vibePaths.journalShadow(symbol, stream)),
+  deskPresets: () => request<{ presets: DeskPreset[] }>("/api/desk/presets"),
+  deskRuns: () => request<{ runs: DeskRunRecord[] }>("/api/desk/runs"),
+  runDesk: (payload: { preset_id: string; symbol: string; prompt?: string }) =>
+    request<DeskRunRecord>("/api/desk/run", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  scheduleState: () => request<ScheduleStateResponse>("/api/schedule/state"),
+  runSchedulePlaybook: (payload: { playbook_id: string; symbol: string }) =>
+    request<OutboxDelivery>("/api/schedule/playbooks/run", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  upsertScheduleAlert: (payload: {
+    id?: string;
+    name: string;
+    trigger_kind: string;
+    threshold: number;
+    channel?: string;
+    enabled: boolean;
+  }) =>
+    request<AlertRule>("/api/schedule/alerts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  evaluateScheduleAlerts: (payload: { symbol: string }) =>
+    request<{ triggered: OutboxDelivery[]; outbox_count: number }>("/api/schedule/alerts/evaluate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  mcpManifest: () => request<McpManifestResponse>("/api/mcp/manifest"),
 };
+
+export function normalizeShadowStream(stream: string): "simulated" | "paper" | "actual" {
+  const s = (stream || "").trim().toLowerCase();
+  if (s === "actual" || s.includes("actual")) return "actual";
+  if (s === "paper" || s.includes("paper")) return "paper";
+  return "simulated";
+}
+
+export const vibePaths = {
+  riskXray: (symbol: string, confidence = 0.95) =>
+    `/api/risk/xray?symbol=${encodeURIComponent(symbol)}&confidence=${encodeURIComponent(String(confidence))}`,
+  optionsLab: (symbol: string, preset = "iron_condor", altPreset = "bull_call_spread") => {
+    const qs = new URLSearchParams({ symbol, preset });
+    qs.set("alt_preset", altPreset || "none");
+    return `/api/options/lab?${qs.toString()}`;
+  },
+  alphaZoo: (
+    symbol: string,
+    slippage_bps = 5,
+    impact_coefficient = 0.1,
+    borrow_rate = 0.03,
+  ) =>
+    `/api/alpha/zoo?symbol=${encodeURIComponent(symbol)}&slippage_bps=${encodeURIComponent(String(slippage_bps))}&impact_coefficient=${encodeURIComponent(String(impact_coefficient))}&borrow_rate=${encodeURIComponent(String(borrow_rate))}`,
+  strategyCompare: (
+    symbol: string,
+    opts?: { a?: string; b?: string; start_idx?: number; end_idx?: number },
+  ) => {
+    const qs = new URLSearchParams({ symbol });
+    if (opts?.a) qs.set("a", opts.a);
+    if (opts?.b) qs.set("b", opts.b);
+    if (opts?.start_idx !== undefined) qs.set("start_idx", String(opts.start_idx));
+    if (opts?.end_idx !== undefined) qs.set("end_idx", String(opts.end_idx));
+    return `/api/strategy/compare?${qs.toString()}`;
+  },
+  journalShadow: (symbol: string, stream = "simulated") =>
+    `/api/journal/shadow?symbol=${encodeURIComponent(symbol)}&stream=${encodeURIComponent(normalizeShadowStream(stream))}`,
+};
+

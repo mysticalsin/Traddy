@@ -18,7 +18,7 @@
     ],
     "total_seeded_rows": 10835
   },
-  "elapsed_ms": 15715,
+  "elapsed_ms": 16567,
   "engine": {
     "docker_image": "postgres:16-alpine",
     "enable_seqscan": "on",
@@ -84,7 +84,7 @@
       {
         "actual_rows_root": 25,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.069,
+        "execution_time_ms": 0.082,
         "has_seq_scan": false,
         "indexes_used": [
           "idx_pg_paper_orders_tenant_updated"
@@ -93,7 +93,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 0.493,
+        "planning_time_ms": 0.424,
         "query_id": "q01_paper_orders_rls_unqualified_recent",
         "relations_scanned": [
           "paper_orders"
@@ -105,7 +105,7 @@
       {
         "actual_rows_root": 25,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.104,
+        "execution_time_ms": 0.083,
         "has_seq_scan": false,
         "indexes_used": [
           "idx_pg_paper_orders_tenant_acct_updated"
@@ -114,7 +114,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 0.266,
+        "planning_time_ms": 0.265,
         "query_id": "q02_paper_orders_by_account_updated_desc",
         "relations_scanned": [
           "paper_orders"
@@ -126,7 +126,7 @@
       {
         "actual_rows_root": 1,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.052,
+        "execution_time_ms": 0.054,
         "has_seq_scan": false,
         "indexes_used": [
           "paper_orders_tenant_id_account_id_idempotency_key_key"
@@ -134,7 +134,7 @@
         "node_types": [
           "Index Scan"
         ],
-        "planning_time_ms": 0.209,
+        "planning_time_ms": 0.248,
         "query_id": "q03_paper_orders_idempotency_unique_lookup",
         "relations_scanned": [
           "paper_orders"
@@ -146,7 +146,7 @@
       {
         "actual_rows_root": 25,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.095,
+        "execution_time_ms": 0.109,
         "has_seq_scan": false,
         "indexes_used": [
           "idx_pg_paper_orders_tenant_sym_status_updated"
@@ -155,7 +155,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 0.142,
+        "planning_time_ms": 0.156,
         "query_id": "q04_paper_orders_by_symbol_and_status",
         "relations_scanned": [
           "paper_orders"
@@ -167,7 +167,7 @@
       {
         "actual_rows_root": 50,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.078,
+        "execution_time_ms": 0.083,
         "has_seq_scan": false,
         "indexes_used": [
           "audit_events_default_tenant_id_seq_idx"
@@ -176,7 +176,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 1.1,
+        "planning_time_ms": 1.433,
         "query_id": "q05_audit_events_rls_unqualified_recent_seq",
         "relations_scanned": [
           "audit_events_default"
@@ -188,7 +188,7 @@
       {
         "actual_rows_root": 25,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.264,
+        "execution_time_ms": 0.133,
         "has_seq_scan": false,
         "indexes_used": [
           "audit_events_default_tenant_id_category_seq_idx"
@@ -197,7 +197,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 0.369,
+        "planning_time_ms": 0.325,
         "query_id": "q06_audit_events_by_category_seq_desc",
         "relations_scanned": [
           "audit_events_default"
@@ -209,7 +209,7 @@
       {
         "actual_rows_root": 25,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.081,
+        "execution_time_ms": 0.17,
         "has_seq_scan": false,
         "indexes_used": [
           "audit_events_default_tenant_id_actor_seq_idx"
@@ -218,7 +218,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 0.256,
+        "planning_time_ms": 0.317,
         "query_id": "q07_audit_events_by_actor_seq_desc",
         "relations_scanned": [
           "audit_events_default"
@@ -230,7 +230,7 @@
       {
         "actual_rows_root": 25,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.069,
+        "execution_time_ms": 0.071,
         "has_seq_scan": false,
         "indexes_used": [
           "idx_pg_auth_api_keys_tenant_active"
@@ -239,7 +239,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 0.742,
+        "planning_time_ms": 0.906,
         "query_id": "q08_auth_api_keys_active_partial_idx",
         "relations_scanned": [
           "auth_api_keys"
@@ -251,7 +251,7 @@
       {
         "actual_rows_root": 1,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.047,
+        "execution_time_ms": 0.052,
         "has_seq_scan": false,
         "indexes_used": [
           "auth_revoked_tokens_pkey"
@@ -259,7 +259,7 @@
         "node_types": [
           "Index Scan"
         ],
-        "planning_time_ms": 0.739,
+        "planning_time_ms": 0.962,
         "query_id": "q09_auth_revoked_tokens_pk_lookup",
         "relations_scanned": [
           "auth_revoked_tokens"
@@ -271,7 +271,7 @@
       {
         "actual_rows_root": 25,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.09,
+        "execution_time_ms": 0.094,
         "has_seq_scan": false,
         "indexes_used": [
           "idx_pg_gov_proposals_tenant_status_created"
@@ -280,7 +280,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 0.401,
+        "planning_time_ms": 0.48,
         "query_id": "q10_governance_proposals_pending_for_tenant",
         "relations_scanned": [
           "governance_proposals"
@@ -292,7 +292,7 @@
       {
         "actual_rows_root": 50,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.093,
+        "execution_time_ms": 0.115,
         "has_seq_scan": false,
         "indexes_used": [
           "idx_pg_hindsight_tenant_event_time"
@@ -301,7 +301,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 0.327,
+        "planning_time_ms": 0.468,
         "query_id": "q11_hindsight_memories_temporal_asc",
         "relations_scanned": [
           "hindsight_memories"
@@ -313,7 +313,7 @@
       {
         "actual_rows_root": 25,
         "enable_seqscan": "on",
-        "execution_time_ms": 0.077,
+        "execution_time_ms": 0.09,
         "has_seq_scan": false,
         "indexes_used": [
           "idx_pg_hindsight_tenant_bank_outcome_desc"
@@ -322,7 +322,7 @@
           "Limit",
           "Index Scan"
         ],
-        "planning_time_ms": 0.281,
+        "planning_time_ms": 0.365,
         "query_id": "q12_hindsight_memories_causal_bank_window",
         "relations_scanned": [
           "hindsight_memories"

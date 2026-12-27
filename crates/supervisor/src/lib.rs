@@ -8,6 +8,8 @@
 pub mod enterprise;
 pub mod enterprise_identity;
 pub mod ralph;
+pub mod vibe_api;
+pub mod vibe_desk;
 
 pub use enterprise::{EnterpriseContext, EnterpriseRuntime, TenantState};
 
@@ -852,7 +854,7 @@ pub(crate) fn lock_state(st: &SharedSupervisor) -> std::sync::MutexGuard<'_, Sup
 /// Fail-closed canonical instrument + active Digital Twin resolver.
 /// Normalizes casing (e.g. `"xauusd"` -> `"XAUUSD"`) and explicitly rejects `NASDAQ_UNRESOLVED`
 /// or unknown symbols with HTTP 422 instead of silently substituting `XAUUSD`.
-fn resolve_canonical_twin_symbol(
+pub(crate) fn resolve_canonical_twin_symbol(
     guard: &SupervisorEngine,
     requested: Option<&str>,
 ) -> Result<String, (StatusCode, Json<serde_json::Value>)> {
@@ -1018,6 +1020,7 @@ pub struct SupervisorEngine {
     pub source_manifest_json: serde_json::Value,
     pub benchmarks_json: Option<serde_json::Value>,
     pub saved_checkpoint: Option<TwinCheckpoint>,
+    pub desk_store: Arc<Mutex<vibe_desk::DeskAndScheduleStore>>,
     pipeline_cache: Mutex<HashMap<String, CachedPipelineEntry>>,
     latency_tracker: Mutex<PipelineLatencyTracker>,
     event_bus: tokio::sync::broadcast::Sender<SupervisorBusEvent>,
@@ -1526,6 +1529,12 @@ impl SupervisorEngine {
             }
         }
 
+        let desk_store = if let Some(dir) = data_dir {
+            vibe_desk::DeskAndScheduleStore::open_or_create(Path::new(dir).join("vibe_desk.json"))?
+        } else {
+            vibe_desk::DeskAndScheduleStore::new_in_memory()
+        };
+
         Ok(Self {
             tenant_id,
             workspace_root: workspace_root.to_string(),
@@ -1577,6 +1586,7 @@ impl SupervisorEngine {
             source_manifest_json: read_json("evidence/SOURCE_MANIFEST.json"),
             benchmarks_json,
             saved_checkpoint: None,
+            desk_store: Arc::new(Mutex::new(desk_store)),
             pipeline_cache: Mutex::new(HashMap::new()),
             latency_tracker: Mutex::new(PipelineLatencyTracker::default()),
             event_bus: tokio::sync::broadcast::channel(64).0,
@@ -2942,7 +2952,7 @@ fn compute_rollover_and_weekend_flags(now_ms: i64) -> (bool, bool) {
     (is_overnight, is_weekend)
 }
 
-fn build_live_account_state(guard: &SupervisorEngine, account_id: &str, now_ms: i64) -> AccountState {
+pub(crate) fn build_live_account_state(guard: &SupervisorEngine, account_id: &str, now_ms: i64) -> AccountState {
     let metrics = guard.paper_broker.account_metrics_for(account_id);
     let unrealized = guard.paper_broker.total_unrealized_pnl_usd(account_id);
     let open_exp = guard
@@ -8252,6 +8262,8 @@ pub fn build_enterprise_router(runtime: Arc<EnterpriseRuntime>) -> Router {
         .route("/api/settings", get(get_settings).post(post_settings))
         .route("/api/orchestrator", get(get_orchestrator))
         .route("/api/orchestrator/run-iteration", post(post_orchestrator_run_iteration))
+        // Vibe-Trading Upgrade Quant, Risk X-Ray, Options Lab, Shadow Account, Desk, Schedule & MCP Manifest APIs
+        .merge(vibe_api::routes())
         .route("/ws/stream", get(ws_stream))
         .nest_service(
             "/assets",

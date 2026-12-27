@@ -6,6 +6,7 @@ import { KnowledgeGraphSvg, type KgNode } from "../components/KnowledgeGraphSvg"
 import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
 import { DualRingGauge } from "../components/AgentlyPrimitives";
 import { MaeMfeScatter } from "../components/MaeMfeScatter";
+import { DeskScheduleMcpPanel, ShadowAccountPanel } from "../components/VibeUpgradePanels";
 import { DEFAULT_LAYERS } from "./WorkspacesPrimary";
 import type { Candle, ChartProfile } from "../types";
 import {
@@ -1225,6 +1226,8 @@ export const JournalWorkspace: React.FC<{
         )}
       </div>
 
+      <ShadowAccountPanel symbol={symbol} stream={filterSource} />
+
       <div className="panel">
         <div className="panel-header">
           <h2 className="panel-title">Trade Log ({filteredTrades.length}) — Click Annotate to Tag & Rate</h2>
@@ -2249,6 +2252,7 @@ export const SwarmWorkspace: React.FC<{
   observationStatus: any;
   orchestrator: any;
   adapterStatus?: any;
+  symbol?: string;
   onRefreshOrchestrator: () => void;
   onRefreshObservation: () => void;
 }> = ({
@@ -2257,6 +2261,7 @@ export const SwarmWorkspace: React.FC<{
   observationStatus,
   orchestrator,
   adapterStatus,
+  symbol = "XAUUSD",
   onRefreshOrchestrator,
   onRefreshObservation,
 }) => {
@@ -2551,6 +2556,8 @@ export const SwarmWorkspace: React.FC<{
           </table>
         </div>
       </div>
+
+      <DeskScheduleMcpPanel symbol={symbol} />
 
       <div className="grid-2">
         <div className="panel">

@@ -9,6 +9,7 @@ import { EquityChart } from "../components/EquityChart";
 import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
 import { OverfitDiagnosticsPanel } from "../components/OverfitDiagnosticsPanel";
 import { MicrostructurePanel } from "../components/MicrostructurePanel";
+import { AlphaZooAndComparePanel } from "../components/VibeUpgradePanels";
 import type { ChartProfile, StrategyIr } from "../types";
 import {
   buildSampleTvOhlcvCsv,
@@ -3217,6 +3218,8 @@ export const BacktestWorkspace: React.FC<{
           </div>
         </div>
       )}
+
+      <AlphaZooAndComparePanel symbol={symbol} />
 
       <div className="panel">
         <div className="panel-header">

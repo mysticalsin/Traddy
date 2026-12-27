@@ -22,6 +22,15 @@ import {
   type KgNode,
 } from "../components/KnowledgeGraphSvg";
 import { computeFibPriceLevels } from "../components/CanvasChart";
+import { vibePaths } from "../api";
+import {
+  corrCellStyle,
+  fmtFinite,
+  fmtPct,
+  fmtSignedNum,
+  fmtSignedPct,
+  heatCellStyle,
+} from "../workspaces/RiskOptionsWorkspace";
 
 describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
   it("preserves exact luxury monochrome dark and light shell tokens", () => {
@@ -498,7 +507,7 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
       expect(apiSrc).toContain(ep);
     }
     expect(appSrc).toContain("EnterpriseGovernanceWorkspace");
-    expect(appSrc).toContain('aria-label="13 Workspaces"');
+    expect(appSrc).toContain('aria-label="14 Workspaces"');
     expect(appSrc).toContain("api.issueWsTicket()");
     expect(appSrc).toContain("ticket=${encodeURIComponent(grant.ticket)}");
     expect(appSrc).toContain("}, [authTokenVersion]);");
@@ -595,5 +604,94 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     const viteSrc = read("../../vite.config.ts");
     expect(viteSrc).toContain("vendor-react");
   });
+
+  it("wires the Risk & Options workspace (shortcut R), all Vibe-Trading API endpoints, and modular panels", () => {
+    const read = (p: string) => fs.readFileSync(path.resolve(__dirname, p), "utf8");
+    const appSrc = read("../App.tsx");
+    const typesSrc = read("../types.ts");
+    const apiSrc = read("../api.ts");
+    const primSrc = read("../workspaces/WorkspacesPrimary.tsx");
+    const secSrc = read("../workspaces/WorkspacesSecondary.tsx");
+    const riskOptSrc = read("../workspaces/RiskOptionsWorkspace.tsx");
+    const panelsSrc = read("../components/VibeUpgradePanels.tsx");
+
+    expect(typesSrc).toContain('"risk-options"');
+    expect(appSrc).toContain('id: "risk-options"');
+    expect(appSrc).toContain('keyHint: "R"');
+    expect(appSrc).toContain("<RiskOptionsWorkspace");
+    expect(appSrc).toContain('id === "risk-options"');
+    expect(appSrc).toContain("api.riskXray(symbol, 0.95)");
+    expect(appSrc).toContain('api.optionsLab(symbol, "iron_condor", "")');
+
+    for (const ep of [
+      "/api/risk/xray",
+      "/api/options/lab",
+      "/api/options/payoff",
+      "/api/options/iv-diagnostics",
+      "/api/alpha/zoo",
+      "/api/alpha/bench",
+      "/api/strategy/compare",
+      "/api/journal/shadow",
+      "/api/desk/presets",
+      "/api/desk/runs",
+      "/api/desk/run",
+      "/api/schedule/state",
+      "/api/schedule/playbooks/run",
+      "/api/schedule/alerts",
+      "/api/schedule/alerts/evaluate",
+      "/api/mcp/manifest",
+    ]) {
+      expect(apiSrc).toContain(ep);
+    }
+
+    expect(vibePaths.riskXray("XAUUSD", 0.99)).toBe("/api/risk/xray?symbol=XAUUSD&confidence=0.99");
+    expect(vibePaths.optionsLab("XAUUSD", "iron_condor", "long_straddle")).toBe(
+      "/api/options/lab?symbol=XAUUSD&preset=iron_condor&alt_preset=long_straddle",
+    );
+    expect(vibePaths.alphaZoo("XAUUSD", 5, 0.1, 0.03)).toBe(
+      "/api/alpha/zoo?symbol=XAUUSD&slippage_bps=5&impact_coefficient=0.1&borrow_rate=0.03",
+    );
+    expect(vibePaths.strategyCompare("XAUUSD", { a: "icc", b: "ema", start_idx: 10, end_idx: 90 })).toBe(
+      "/api/strategy/compare?symbol=XAUUSD&a=icc&b=ema&start_idx=10&end_idx=90",
+    );
+    expect(vibePaths.journalShadow("XAUUSD", "ACTUAL_BROKER")).toBe(
+      "/api/journal/shadow?symbol=XAUUSD&stream=actual",
+    );
+
+    expect(primSrc).toContain("<AlphaZooAndComparePanel");
+    expect(secSrc).toContain("<ShadowAccountPanel");
+    expect(secSrc).toContain("<DeskScheduleMcpPanel");
+    expect(riskOptSrc).toContain("Test Arbitrage Injection");
+    expect(riskOptSrc).toContain("Basel VaR Traffic Light");
+    expect(panelsSrc).toContain("LOOKAHEAD BANNED · CAUSAL PREFIX");
+    expect(panelsSrc).toContain("LIVE ORDERS BARRED OFF MCP");
+    expect(panelsSrc).toContain("DRY_RUN_OUTBOX · $0.00");
+  });
+
+  it("guarantees zero-NaN / zero-Infinity formatting across all Risk & Options helpers", () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, null, undefined, ""]) {
+      expect(fmtFinite(bad)).toBe("—");
+      expect(fmtPct(bad)).toBe("—");
+      expect(fmtSignedPct(bad)).toBe("—");
+      expect(fmtSignedNum(bad)).toBe("—");
+    }
+    expect(fmtFinite(-0, 2)).toBe("0.00");
+    expect(fmtPct(0.1845, 2, true)).toBe("18.45%");
+    expect(fmtSignedPct(12.345, 1, false)).toBe("+12.3%");
+    expect(fmtSignedPct(-4.2, 2, false)).toBe("-4.20%");
+    expect(fmtSignedNum(0.0, 2)).toBe("0.00");
+    expect(fmtSignedNum(-0.0, 2)).toBe("0.00");
+    expect(fmtSignedNum(1.234, 2)).toBe("+1.23");
+
+    expect(corrCellStyle(null, "recent").background).toBe("var(--fill)");
+    expect(corrCellStyle(Number.NaN, "delta").background).toBe("var(--fill)");
+    expect(String(corrCellStyle(0.85, "recent").background)).toContain("rgba(238, 120, 103");
+    expect(String(corrCellStyle(-0.72, "recent").background)).toContain("rgba(124, 196, 154");
+
+    expect(heatCellStyle(Number.NaN, 10).background).toBe("var(--fill)");
+    expect(String(heatCellStyle(15, 30).background)).toContain("rgba(124, 196, 154");
+    expect(String(heatCellStyle(-15, 30).background)).toContain("rgba(238, 120, 103");
+  });
 });
+
 

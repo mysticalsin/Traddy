@@ -79,3 +79,46 @@ All embedded dependencies use permissive licenses (`MIT`, `Apache-2.0`, `BSD-*`,
 | Claude Code | [anthropics/claude-code](https://github.com/anthropics/claude-code) | `49394378c543` | `Proprietary-CLI` | `ADOPT_CLI_ADAPTER` |
 | Ollama | [ollama/ollama](https://github.com/ollama/ollama) | `74d2531df978` | `MIT` | `ADOPT_LOCAL_FALLBACK` |
 | llama.cpp | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | `5090ef2882aa` | `MIT` | `ADOPT_LOCAL_FALLBACK` |
+| Vibe-Trading (Data Intelligence Lab @ HKU) | [HKUDS/Vibe-Trading](https://github.com/HKUDS/Vibe-Trading) | `e3cc15a0ad9f` | `MIT` | `ADOPT_REFERENCE` |
+
+## 5. Adapted Open-Source Reference Notices (MIT License)
+
+### HKUDS/Vibe-Trading — Data Intelligence Lab @ HKU
+
+- **Upstream Repository**: [https://github.com/HKUDS/Vibe-Trading](https://github.com/HKUDS/Vibe-Trading)
+- **Organization**: Data Intelligence Lab @ HKU (`HKUDS`)
+- **Pinned Reference Commit**: `e3cc15a0ad9f`
+- **License**: `MIT`
+- **Adapted Concepts & Formulas (Clean-Room Rust Re-Engineering in Traddy)**:
+  - **Options BSM/IV Surface Diagnostics**: Black-Scholes-Merton pricing/Greeks diagnostics and implied-volatility surface analytics.
+  - **Portfolio Risk X-Ray & VaR Backtests**: Portfolio concentration/correlation risk x-ray and Basel VaR traffic-light backtest evaluation.
+  - **Lookahead-Banned Alpha Factor Zoo & Cost Replay**: Causal, lookahead-banned alpha factor screening with transaction-cost decay replay.
+  - **Shadow Account Replay**: Behavioral shadow account replay and fee/rule-adherence drag attribution.
+  - **Multi-Agent Desk Presets**: Institutional multi-agent committee presets, preset name validation, per-step attempt caps, and SHA-256 checkpoint digests (`crates/supervisor/src/vibe_desk.rs`).
+  - **Scheduled Briefs & Alert Rules Outbox**: Factual, metric-grounded scheduled research playbooks, local-first `DRY_RUN_OUTBOX` alert evaluation, and linear-time secret masking (`crates/supervisor/src/vibe_desk.rs`).
+  - **Stdio/HTTP MCP Design**: Tool schema and transport patterns for Traddy's Stdio and HTTP MCP interfaces.
+
+```text
+MIT License
+
+Copyright (c) 2026 Vibe-Trading Contributors (Data Intelligence Lab @ HKU / HKUDS)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+

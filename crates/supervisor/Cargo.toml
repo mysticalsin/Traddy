@@ -40,3 +40,7 @@ dashmap.workspace = true
 ed25519-dalek.workspace = true
 base64.workspace = true
 postgres.workspace = true
+
+[[bin]]
+name = "traddy-mcp"
+path = "src/bin/traddy_mcp.rs"

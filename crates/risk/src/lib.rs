@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use traddy_domain::{BrokerFirm, InstrumentSpec, Quote, RiskLimitsConfig, Side};
 
+pub mod portfolio_xray;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AccountStage {

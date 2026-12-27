@@ -17,6 +17,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
 } from "lucide-react";
 import { api, clearApiCache } from "./api";
@@ -43,6 +44,7 @@ import {
   SwarmWorkspace,
 } from "./workspaces/WorkspacesSecondary";
 import { EnterpriseGovernanceWorkspace } from "./workspaces/EnterpriseGovernanceWorkspace";
+import { RiskOptionsWorkspace } from "./workspaces/RiskOptionsWorkspace";
 import type { ChartProfile, WorkspaceId } from "./types";
 
 const NAV_ITEMS: NavItemDef[] = [
@@ -52,6 +54,7 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: "news", label: "News Intel", group: "Research", keyHint: "4" },
   { id: "strategy-ide", label: "Strategy IDE", group: "Research", keyHint: "5" },
   { id: "backtest", label: "Backtest Lab", group: "Research", keyHint: "6" },
+  { id: "risk-options", label: "Risk & Options", group: "Research", keyHint: "R" },
   { id: "replay", label: "Replay Studio", group: "Practice", keyHint: "7" },
   { id: "journal", label: "Journal & Coach", group: "Practice", keyHint: "8" },
   { id: "funded-accounts", label: "Funded Accounts", group: "Governance", keyHint: "9" },
@@ -72,6 +75,7 @@ const ICONS: Record<WorkspaceId, React.ReactNode> = {
   news: <BarChart3 size={14} />,
   "strategy-ide": <Code2 size={14} />,
   backtest: <Cpu size={14} />,
+  "risk-options": <SlidersHorizontal size={14} />,
   replay: <History size={14} />,
   journal: <NotebookPen size={14} />,
   "funded-accounts": <ShieldCheck size={14} />,
@@ -365,19 +369,31 @@ export const App: React.FC = () => {
         if (!backtest) api.backtest(symbol).then(setBacktest).catch(() => {});
         if (!evolution) api.evolution(symbol).then(setEvolution).catch(() => {});
         if (!experiments) api.experiments().then(setExperiments).catch(() => {});
+        api.alphaZoo(symbol).catch(() => {});
+        api.strategyCompare(symbol).catch(() => {});
+      } else if (id === "risk-options") {
+        api.riskXray(symbol, 0.95).catch(() => {});
+        api.optionsLab(symbol, "iron_condor", "").catch(() => {});
       } else if (id === "journal") {
         if (!backtest) api.backtest(symbol).then(setBacktest).catch(() => {});
         if (!actualFills) api.actualFills().then(setActualFills).catch(() => {});
         api.journalAnnotations().then((d) => setAnnotations(d.by_trade_id || {})).catch(() => {});
         api.journalPlaybooks().then((d) => setPlaybooks(d.playbooks || [])).catch(() => {});
+        api.journalShadow(symbol, "SIMULATED").catch(() => {});
       } else if (id === "memory" && !memory) {
         api.memory().then(setMemory).catch(() => {});
-      } else if (id === "swarm" && !swarm) {
-        api.swarm().then(setSwarm).catch(() => {});
-        api.swarmCalibration().then(setCalibration).catch(() => {});
-        api.adapterStatus().then(setAdapterStatus).catch(() => {});
-        api.observationStatus().then(setObservationStatus).catch(() => {});
-        api.orchestrator().then(setOrchestrator).catch(() => {});
+      } else if (id === "swarm") {
+        if (!swarm) {
+          api.swarm().then(setSwarm).catch(() => {});
+          api.swarmCalibration().then(setCalibration).catch(() => {});
+          api.adapterStatus().then(setAdapterStatus).catch(() => {});
+          api.observationStatus().then(setObservationStatus).catch(() => {});
+          api.orchestrator().then(setOrchestrator).catch(() => {});
+        }
+        api.deskPresets().catch(() => {});
+        api.deskRuns().catch(() => {});
+        api.scheduleState().catch(() => {});
+        api.mcpManifest().catch(() => {});
       } else if (id === "funded-accounts" && !funded) {
         api.fundedAccounts().then(setFunded).catch(() => {});
         api.adapterStatus().then(setAdapterStatus).catch(() => {});
@@ -427,6 +443,17 @@ export const App: React.FC = () => {
       api.swarmCalibration().then((d) => !cancelled && setCalibration(d)).catch(() => {});
       api.observationStatus().then((d) => !cancelled && setObservationStatus(d)).catch(() => {});
       api.orchestrator().then((d) => !cancelled && setOrchestrator(d)).catch(() => {});
+      Promise.all([
+        api.riskXray(symbol, 0.95),
+        api.optionsLab(symbol, "iron_condor", ""),
+        api.alphaZoo(symbol),
+        api.strategyCompare(symbol),
+        api.journalShadow(symbol, "SIMULATED"),
+        api.deskPresets(),
+        api.deskRuns(),
+        api.scheduleState(),
+        api.mcpManifest(),
+      ]).catch(() => {});
       Promise.all([
         api.livez(),
         api.readyz(),
@@ -723,7 +750,7 @@ export const App: React.FC = () => {
       </header>
 
       <div className="sidebar-wrap">
-        <nav className="sidebar" aria-label="13 Workspaces" style={{ flex: 1 }}>
+        <nav className="sidebar" aria-label="14 Workspaces" style={{ flex: 1 }}>
           {groups.map((grp) => (
             <React.Fragment key={grp}>
               <div className="nav-group-label">{grp}</div>
@@ -851,6 +878,13 @@ export const App: React.FC = () => {
             onEvolutionUpdated={setEvolution}
           />
         )}
+        {workspace === "risk-options" && (
+          <RiskOptionsWorkspace
+            key={`risk-opt-${authTokenVersion}`}
+            symbol={symbol}
+            onToast={showToast}
+          />
+        )}
         {workspace === "replay" && (
           <ReplayWorkspace
             market={market}
@@ -913,6 +947,7 @@ export const App: React.FC = () => {
             observationStatus={observationStatus}
             orchestrator={orchestrator}
             adapterStatus={adapterStatus}
+            symbol={symbol}
             onRefreshOrchestrator={() => api.orchestrator().then(setOrchestrator).catch(() => {})}
             onRefreshObservation={() => api.observationStatus().then(setObservationStatus).catch(() => {})}
           />

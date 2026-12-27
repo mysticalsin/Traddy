@@ -13,6 +13,7 @@ pub mod evolution;
 pub mod ide;
 pub mod news;
 pub mod rules;
+pub mod vibe_quant;
 pub mod wave;
 
 #[cfg(test)]
