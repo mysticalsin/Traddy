@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-12-26T12:55:08Z",
+  "updated_at_utc": "2026-12-27T10:40:30Z",
   "requirements": [
     {
       "id": "V8-R01",
@@ -401,6 +401,43 @@
         "apps/workstation/src/components/IdentityOpsPanels.tsx",
         "evidence/browser_bench_exp019.json"
       ]
+    },
+    {
+      "id": "ENT-G14",
+      "spec": "EXP-028 Full-Stack Performance & Smoothness Gate",
+      "area": "Lock-Free Compute Offload, Brotli/Gzip, Pooled WebGL2 & Zero-Rerender Crosshair Sync",
+      "requirement": "Offload compute endpoints onto spawn_blocking with tenant+content-addressed memoization (116x warm /api/evolution, 37x contention p95), Brotli/Gzip (-82.7% wire), pooled WebGL2 charts, zero-rerender SYNC_GROUP_BUS, tenant-safe SWR prefetch (0/14 loading flashes), and 0 dropped pan/zoom frames (rAF p99 16.8ms)",
+      "status": "VERIFIED_PASS",
+      "evidence": [
+        "crates/supervisor/src/lib.rs",
+        "crates/supervisor/tests/perf_and_concurrency_gate.rs",
+        "apps/workstation/src/components/CanvasChart.tsx",
+        "evidence/perf_1000x_after.json",
+        "evidence/browser_bench_exp019.json"
+      ]
+    },
+    {
+      "id": "ENT-G15",
+      "spec": "Vibe-Trading (MIT) Upgrade Pack, Native traddy-mcp & Self-Sufficient Checkpoint Gate",
+      "area": "Euler Risk X-Ray, Basel VaR, BSM Options/IV Surface, Causal Alpha Zoo, Shadow Account, Desk/Briefs, 24-Tool traddy-mcp & Fail-Closed Recovery Harness",
+      "requirement": "Pure-Rust MIT-adapted Portfolio Risk X-Ray + Basel VaR + Correlation Regimes, BSM Multi-Leg Options & No-Arbitrage IV Surface Diagnostics, 16-Factor Causal Alpha Zoo + Cost Replay + Shared-Date Compare/Decay, Shadow Account ICC Replay, 6 Institutional Desk Committees + 5 Scheduled Playbooks + Secret-Masked DRY_RUN_OUTBOX, Native 24-Tool traddy-mcp (stdio & HTTP /mcp, live orders structurally barred -32601), 14th Risk & Options Workspace (0px overflow), 20/20 Tier-1 Mutation Gate, and Fail-Closed Revision-Bound Checkpoint Gate",
+      "status": "VERIFIED_PASS",
+      "evidence": [
+        "crates/risk/src/portfolio_xray.rs",
+        "crates/strategy/src/vibe_quant.rs",
+        "crates/supervisor/src/vibe_desk.rs",
+        "crates/supervisor/src/vibe_api.rs",
+        "crates/supervisor/src/bin/traddy_mcp.rs",
+        "crates/supervisor/tests/vibe_upgrade_gate.rs",
+        "apps/workstation/src/workspaces/RiskOptionsWorkspace.tsx",
+        "apps/workstation/src/components/VibeUpgradePanels.tsx",
+        "scripts/traddy_checkpoint_gate.py",
+        "scripts/run_mutation_gate.py",
+        "evidence/mutation_report.json",
+        "evidence/checkpoint_receipt.json",
+        "THIRD_PARTY_NOTICES.md"
+      ]
     }
-  ]
+  ],
+  "verified_code_commit": "773c775"
 }

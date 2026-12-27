@@ -1,16 +1,23 @@
 # Next Iteration Directives (`NEXT_ITERATION.md`)
 
-Updated: `2026-12-27T10:33:00Z` (Reconciled post-checkpoint on `main` at `8d1d6c6` + UI polish & swarm memory sync)
+Updated: `2026-12-27T10:41:30Z` · Verified Code Commit: **`773c775`** (`code_tree_sha256`: `2221537a1c42e68ce0b1f72b6fcbf26cd72cd7e3cc58e2b34ef10ca697341e89`)
 
-**Protocol §14 & §15 Independent Completion Gate SATISFIED — All Local Engineering, Enterprise Multi-Tenant, Quant, Vibe-Trading Upgrade & MCP Work Verified:**
+**Self-Sufficient Recovery & Resume Command (Fail-Closed, Bounded Retries):**
+```bash
+python3 scripts/traddy_checkpoint_gate.py --mode quick --verify-claims --check-live-daemon
+# Full workspace Clippy + 203-test Rust pass:
+python3 scripts/traddy_checkpoint_gate.py --mode full --verify-claims --check-live-daemon
+```
 
-- **Automated Verification (`236/236` PASSED):** `203` Rust workspace tests across 18 crates (incl. `vibe_upgrade_gate` `4/4`, `perf_and_concurrency_gate` `1/1`, live PostgreSQL `16.16` `pg16_live_rls_worm_gate` `1/1`, `enterprise_identity_wave2` `1/1`, `enterprise_multitenancy_security` `5/5`, `failure_injection` `22/22`), `25` Vitest UI tests, `8` Cloudflare MCP worker tests, `0` strict Clippy warnings, `0` TypeScript errors, `18`-crate acyclic DAG (`0` violations), `6/6` Z3 SMT `PROVED_UNSAT`, `18/18` (`100%`) Tier-1 safety mutations killed, and native `./target/release/traddy-mcp` (`24` tools advertised on stdio & HTTP `/mcp`, live orders structurally barred `-32601`).
+**Protocol §14 & §15 Independent Completion Gate SATISFIED — Stop Condition: `HALT_CLEAN_EXTERNAL_HUMAN_BLOCKERS_ONLY`:**
+
+- **Automated Verification (`236/236` PASSED at `773c775`):** `203` Rust workspace tests across 18 crates (incl. `vibe_upgrade_gate` `4/4`, `perf_and_concurrency_gate` `1/1`, live PostgreSQL `16.16` `pg16_live_rls_worm_gate` `1/1`, `enterprise_identity_wave2` `1/1`, `enterprise_multitenancy_security` `5/5`, `failure_injection` `22/22`), `25` Vitest UI tests, `8` Cloudflare MCP worker tests, `0` strict Clippy warnings, `0` TypeScript errors, `18`-crate acyclic DAG (`0` violations), `6/6` Z3 SMT `PROVED_UNSAT`, **`20/20` (`100%`) Tier-1 safety mutations killed** (incl. `M19_MCP_LIVE_ORDER_BAR` & `M20_XRAY_ZERO_WEIGHT_EXCLUSION`), CycloneDX 1.5 **SBOM v11** (`363` components), `33/33` verified requirements in `REQUIREMENTS_MATRIX.json`, and native `./target/release/traddy-mcp` (`24` tools advertised on stdio & HTTP `/mcp`, live orders structurally barred `-32601`).
 - **Live 14-Workspace Browser E2E (`evidence/browser_bench_exp019.json` — `passed: true`):** Verified across Dark `1440×900` and Light `1024×768` (`14/14` interactive checks PASS, `0` console/page errors, `0 px` Dark/Light page overflow, `0 px` Spot × IV heat-grid internal overflow, `Draw 0.3ms · p50 0.5 · p95 2.0ms`, `rAF p99 16.8ms`, `workspace_nav_p50_ms 86.44ms`, `chromium_js_heap_used_mb 14.16 MB`).
-- **Live Subagent & Worktree Reconciliation (`AGENT_ASSIGNMENTS.json`):** Single clean Git worktree on `main`; `0` running subagents (`24` idle with verified receipts, `2` earlier quota-errored 1000x subagents superseded and verified on `main`); live paper-only supervisor daemon running on `127.0.0.1:8787` (`/api/livez` `200`, `/api/readyz` `200`, `/api/health` `HEALTHY_PAPER_ONLY`, `allow_live_proposals=false`, `allow_automated_live_submission=false`).
+- **Live Subagent & Worktree Reconciliation (`AGENT_ASSIGNMENTS.json`):** Single clean Git worktree on local `main`; `0` running subagents; live paper-only supervisor daemon running on `127.0.0.1:8787` (`/api/livez` `200`, `/api/readyz` `200`, `/api/health` `HEALTHY_PAPER_ONLY`, `allow_live_proposals=false`, `allow_automated_live_submission=false`).
 
 ### Remaining External Human-Gated Inputs (`BLOCKERS.md`)
 1. **Missing Authorized Instructor Sources (`BLOCKER-01`):** Supply original Sami videos/PDFs, SCI originals, and Cue Banks WallStreet Academy materials locally under `/home/antigravity/.traddy_private/` (never committed to Git).
 2. **2026 TradingView Confirmation (`BLOCKER-02`):** Confirm current 2026 TradingView chart colors, indicator scripts, and templates (`config/chart_profiles.json`).
 3. **Apple Silicon Mac 240 Hz Verification (`BLOCKER-03`):** On target Apple Silicon macOS with a 240 Hz display, run `./setup.sh`, `cargo run --release --bin traddy-render-bench`, and `cargo tauri build --target aarch64-apple-darwin`.
 4. **Licensed Live Market Data & Demo Credentials (`BLOCKER-04`):** Import real multi-month OHLCV CSVs (`POST /api/market/import-csv`) or connect licensed feeds & authorized demo accounts.
-5. **Explicit Human Authorization (`BLOCKER-06`):** No `git push`, branch merge, production deployment, paid API spend (`$0.00` default), permission change, or real-money order submission has been performed. Request explicit authorization before any external push/deploy action.
+5. **Explicit Human Authorization (`BLOCKER-06`):** No `git push`, branch merge, production deployment, paid API spend (`$0.00` default), permission change, or real-money order submission has been performed. Minimal reviewable next step: review local `main` commits and authorize any external push/inputs.

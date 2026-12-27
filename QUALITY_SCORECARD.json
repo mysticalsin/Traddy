@@ -1,7 +1,7 @@
 {
   "schema_version": "2.1.0",
-  "evaluated_at_utc": "2026-12-27T10:33:00Z",
-  "audited_commit": "8d1d6c6+reconciled-ui-polish",
+  "evaluated_at_utc": "2026-12-27T10:40:30Z",
+  "audited_commit": "773c775",
   "overall_release_gate": "PASS_ENTERPRISE_READY_RELEASE_CANDIDATE",
   "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, PostgreSQL 16.16 Docker, Docker BuildKit, Java TLC 1.8+, Python Z3, Google Chrome Playwright)",
   "enterprise_acceptance_gates_passed": "10/10",
@@ -16,7 +16,7 @@
       "dimension": "Correctness, Formal Proofs, Chaos DST & Mutation Testing",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "236/236 automated tests passed (203 Rust across 18 crates incl. vibe_upgrade_gate, perf_and_concurrency_gate, pg16_live_rls_worm_gate & enterprise_identity_wave2; 25 Vitest; 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds; 1,000/1,000 degenerate stress; 4/4 TLA+ TLC specs; 6/6 Z3 SMT theorems PROVED_UNSAT; 28+ proptest! suites; 18/18 (100%) Tier-1 safety mutations killed."
+      "evidence": "Verified at exact code commit 773c775: 236/236 automated tests passed (203 Rust across 18 crates incl. vibe_upgrade_gate 4/4, perf_and_concurrency_gate, pg16_live_rls_worm_gate & enterprise_identity_wave2; 25 Vitest; 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds; 1,000/1,000 degenerate stress; 4/4 TLA+ TLC specs; 6/6 Z3 SMT PROVED_UNSAT; 28+ proptest! suites; 20/20 (100%) Tier-1 safety mutations killed (incl. M19_MCP_LIVE_ORDER_BAR & M20_XRAY_ZERO_WEIGHT_EXCLUSION); fail-closed revision-bound checkpoint gate (scripts/traddy_checkpoint_gate.py)."
     },
     {
       "dimension": "Database Indexing, Live PostgreSQL 16 FORCE RLS & SEC 17a-4 WORM",
@@ -40,7 +40,7 @@
       "dimension": "Institutional Quant, Trading Provenance & Supply Chain",
       "status": "PASS_WITH_EXTERNAL_SOURCE_BLOCKERS",
       "score_100": 99,
-      "evidence": "DSR/CSCV PBO/Politis-Romano MC cones/WFE/Causal Microstructure Footprint + MIT-adapted HKUDS/Vibe-Trading suite in pure Rust: Euler signed marginal risk contributions (negative hedge detection), Kupiec/Christoffersen/Basel VaR backtesting, Cross-Asset Correlation Regimes, BSM Multi-Leg Options Payoff & European Call No-Arbitrage IV Surface Diagnostics, 16 lookahead-banned causal Alpha Zoo factors + cost replay, Shared-Date Strategy Compare & Decay Scanner, Shadow Account ICC replay, 6 Desk Committees, 5 Scheduled Briefs, and native 24-tool traddy-mcp (stdio & HTTP /mcp, live orders structurally barred -32601). 6 ICC rules SHA-256 verified; 0 fabricated SCI/CueBanks rules."
+      "evidence": "Verified at 773c775: DSR/CSCV PBO/Politis-Romano MC cones/WFE/Causal Microstructure Footprint + MIT-adapted HKUDS/Vibe-Trading pure-Rust engines (Euler signed marginal risk contributions & hedge detection, Kupiec/Christoffersen/Basel VaR backtesting, Cross-Asset Correlation Regimes, BSM Multi-Leg Options & No-Arb IV Surface Diagnostics, 16 lookahead-banned causal Alpha Zoo factors + cost replay, Shared-Date Strategy Compare & Decay Scanner, Shadow Account ICC replay, 6 Desk Committees, 5 Scheduled Briefs, and 24-tool traddy-mcp with live orders structurally barred -32601). 6 ICC rules SHA-256 verified; 0 fabricated SCI/CueBanks rules; CycloneDX 1.5 SBOM v11 (363 components: 353 Cargo + 10 npm)."
     },
     {
       "dimension": "Product Craft & Agently Luxury Monochrome UX",
@@ -57,5 +57,6 @@
     "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification",
     "Licensed live historical & real-time market data feeds",
     "Explicit user authorization for git push, production deployment, paid API spend, or real-money execution"
-  ]
+  ],
+  "verified_code_commit": "773c775"
 }

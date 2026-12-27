@@ -1,0 +1,131 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at_utc": "2026-12-27T16:05:43.540794+00:00",
+  "mode": "quick",
+  "max_retries": 1,
+  "git": {
+    "git_commit_full": "773c7756ee947839c4f67f5f2ba903e933012278",
+    "git_commit_short": "773c775",
+    "git_branch": "main",
+    "worktree_clean": false,
+    "dirty_file_count": 7,
+    "dirty_files": [
+      "MM EVIDENCE_MANIFEST.json",
+      "MM EXPERIMENTS.jsonl",
+      "MM NEXT_ITERATION.md",
+      "MM QUALITY_SCORECARD.json",
+      "MM REQUIREMENTS_MATRIX.json",
+      "M  evidence/SBOM.cdx.json",
+      "MM evidence/mutation_report.json"
+    ],
+    "worktree_count": 1,
+    "code_tree_sha256": "2221537a1c42e68ce0b1f72b6fcbf26cd72cd7e3cc58e2b34ef10ca697341e89"
+  },
+  "verified_code_commit": "773c775",
+  "code_tree_sha256": "2221537a1c42e68ce0b1f72b6fcbf26cd72cd7e3cc58e2b34ef10ca697341e89",
+  "live_order_prohibition_verified": true,
+  "overall_status": "PASS",
+  "stop_condition": "HALT_CLEAN_EXTERNAL_HUMAN_BLOCKERS_ONLY",
+  "failed_gates": [],
+  "total_elapsed_s": 30.54,
+  "gates": [
+    {
+      "gate": "traddy_mcp_live_order_prohibition",
+      "binary": "target/release/traddy-mcp",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 0.07,
+      "tools_count": 24,
+      "place_live_order_code": -32601,
+      "execute_live_trade_code": -32601,
+      "summary_tail": "tools=24, place_live_order=-32601, execute_live_trade=-32601"
+    },
+    {
+      "gate": "live_daemon_paper_only_guard",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 0.05,
+      "summary_tail": "livez=ALIVE readyz=READY health=HEALTHY_PAPER_ONLY live_proposals=False auto_live=False"
+    },
+    {
+      "gate": "durable_memory_and_revision_claims",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 0.04,
+      "durable_files_present": 14,
+      "durable_files_total": 14,
+      "experiments_logged": 32,
+      "missing": [],
+      "parse_errors": [],
+      "claim_violations": [],
+      "external_blockers": [
+        "Sami private course videos & PDFs (only Drive sheets recovered)",
+        "SCI original course materials (0 files in Drive; 0 fabricated rules)",
+        "Cue Banks WallStreet Academy portal content (not accessed; 0 fabricated rules)",
+        "2026 live TradingView configuration confirmation (Sep 2021 Drive markup & 13 Fib levels recovered provisionally)",
+        "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification",
+        "Licensed live historical & real-time market data feeds",
+        "Explicit user authorization for git push, production deployment, paid API spend, or real-money execution"
+      ],
+      "summary_tail": "files=14/14, experiments=32, parse_errors=0, claim_violations=0"
+    },
+    {
+      "gate": "architecture_dag_boundaries",
+      "command": "python3 scripts/check_architecture_boundaries.py",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 0.47,
+      "summary_tail": "    \"traddy-inference\",\n    \"traddy-dst-harness\",\n    \"traddy-render-bench\",\n    \"traddy-supervisor\"\n  ],\n  \"violations_count\": 0,\n  \"violations\": []\n}"
+    },
+    {
+      "gate": "z3_formal_invariants",
+      "command": "python3 formal/z3/verify_enterprise_invariants.py",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 0.24,
+      "summary_tail": "      \"description\": \"Audit retention prune cannot delete rows under active legal hold or younger than statutory retention floor\",\n      \"status\": \"PROVED_UNSAT\",\n      \"result\": \"unsat\",\n      \"counterexample\": null,\n      \"elapsed_ms\": 5.161\n    }\n  ]\n}"
+    },
+    {
+      "gate": "vibe_upgrade_and_mcp_gate",
+      "command": "cargo test -p traddy-supervisor --test vibe_upgrade_gate",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 16.21,
+      "summary_tail": "test vibe_upgrade_all_rest_endpoints_end_to_end ... ok\n\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s\n\n\n   Compiling traddy-supervisor v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/supervisor)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.12s\n     Running tests/vibe_upgrade_gate.rs (target/debug/build/traddy-supervisor/13081672d349fd08/out/vibe_upgrade_gate-13081672d349fd08)"
+    },
+    {
+      "gate": "workstation_vitest_and_typecheck",
+      "command": "bash -lc npx tsc --noEmit && npm test",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 12.27,
+      "summary_tail": "   Start at  16:05:40\n   Duration  1.38s (transform 684ms, setup 0ms, collect 898ms, tests 66ms, environment 0ms, prepare 98ms)\n\n\nnpm notice run traddy-workstation@0.8.0 npx\nnpm notice run 'tsc' --noEmit\nnpm notice run traddy-workstation@0.8.0 test\nnpm notice run vitest run"
+    },
+    {
+      "gate": "cloudflare_mcp_worker_tests",
+      "command": "npm --prefix services/cloudflare-mcp test",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 1.15,
+      "summary_tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 869.29048\n\nnpm notice run traddy-neon-swarm-mcp@0.8.0 test\nnpm notice run node --experimental-strip-types --test test/mcp.test.ts"
+    }
+  ],
+  "external_human_blockers": [
+    "Sami private course videos & PDFs (only Drive sheets recovered)",
+    "SCI original course materials (0 files in Drive; 0 fabricated rules)",
+    "Cue Banks WallStreet Academy portal content (not accessed; 0 fabricated rules)",
+    "2026 live TradingView configuration confirmation (Sep 2021 Drive markup & 13 Fib levels recovered provisionally)",
+    "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification",
+    "Licensed live historical & real-time market data feeds",
+    "Explicit user authorization for git push, production deployment, paid API spend, or real-money execution"
+  ],
+  "minimal_reviewable_next_step": "Review local main commits and explicitly authorize git push / external course or feed inputs (BLOCKER-01..04, BLOCKER-06); keep live orders barred until separate authorization."
+}
