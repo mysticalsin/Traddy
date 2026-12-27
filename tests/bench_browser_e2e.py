@@ -78,6 +78,7 @@ def main() -> int:
             ("4", "Macro & News"),
             ("5", "Strategy IDE"),
             ("6", "Backtest & Evolution"),
+            ("r", "Risk & Options"),
             ("7", "Replay & Coach"),
             ("8", "TradeZella Journal"),
             ("9", "Funded Accounts"),
@@ -315,6 +316,60 @@ def main() -> int:
             copilot_opened and copilot_answered and page.locator('[aria-label="Traddy Copilot"]').count() == 0
         )
 
+        # Vibe-Trading Upgrade Checks (Risk & Options, Alpha Zoo, Shadow Account, Desk/Briefs/MCP)
+        page.keyboard.press("r")
+        page.wait_for_timeout(450)
+        inj_btn = page.get_by_role("button", name="Test Arbitrage Injection")
+        if inj_btn.count() > 0:
+            inj_btn.first.scroll_into_view_if_needed()
+            inj_btn.first.click()
+            page.wait_for_timeout(400)
+        ro_txt = page.locator(".workspace-main").inner_text()
+        wave17_checks["risk_options_euler_and_arb"] = (
+            "Euler Sum 100.0%" in ro_txt
+            and "Basel VaR Traffic Light" in ro_txt
+            and "VIOLATION(S)" in ro_txt
+            and "NaN" not in ro_txt
+        )
+
+        page.keyboard.press("6")
+        page.wait_for_timeout(450)
+        bt_txt = page.locator(".workspace-main").inner_text()
+        wave17_checks["alpha_zoo_and_compare"] = (
+            "LOOKAHEAD BANNED" in bt_txt
+            and "Shared-Date Strategy Comparison" in bt_txt
+            and "NaN" not in bt_txt
+        )
+
+        page.keyboard.press("8")
+        page.wait_for_timeout(450)
+        j_txt = page.locator(".workspace-main").inner_text()
+        wave17_checks["journal_shadow_account"] = (
+            "Shadow Account" in j_txt
+            and "Behavioral Alpha" in j_txt
+            and "NaN" not in j_txt
+        )
+
+        page.keyboard.press("-")
+        page.wait_for_timeout(450)
+        desk_btn = page.get_by_role("button", name="Run Desk Committee")
+        if desk_btn.count() > 0:
+            desk_btn.first.scroll_into_view_if_needed()
+            desk_btn.first.click()
+            page.wait_for_timeout(450)
+        brief_btn = page.get_by_role("button", name="Run Brief Now")
+        if brief_btn.count() > 0:
+            brief_btn.first.scroll_into_view_if_needed()
+            brief_btn.first.click()
+            page.wait_for_timeout(350)
+        sw_txt = page.locator(".workspace-main").inner_text()
+        wave17_checks["swarm_desk_briefs_and_mcp"] = (
+            "Multi-Agent Institutional Desk Presets" in sw_txt
+            and "DRY_RUN_OUTBOX" in sw_txt
+            and "24 Tools" in sw_txt
+            and "LIVE ORDERS BARRED OFF MCP" in sw_txt
+        )
+
         # 6. Settings modal shortcut (,)
         page.keyboard.press(",")
         page.wait_for_timeout(250)
@@ -322,7 +377,7 @@ def main() -> int:
         page.keyboard.press("Escape")
         page.wait_for_timeout(120)
 
-        # 7. Dual-Theme & Compact Viewport Pass: Light Mode @ 1024x768 across all 13 workspaces
+        # 7. Dual-Theme & Compact Viewport Pass: Light Mode @ 1024x768 across all 14 workspaces
         page.set_viewport_size({"width": 1024, "height": 768})
         page.keyboard.press("t")
         page.wait_for_timeout(200)
@@ -348,7 +403,7 @@ def main() -> int:
 
         browser.close()
 
-    all_wave17_ok = len(wave17_checks) == 10 and all(wave17_checks.values())
+    all_wave17_ok = len(wave17_checks) == 14 and all(wave17_checks.values())
     report = {
         "experiment_id": "EXP-019",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),

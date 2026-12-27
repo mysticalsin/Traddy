@@ -683,7 +683,7 @@ export function normalizeShadowStream(stream: string): "simulated" | "paper" | "
 export const vibePaths = {
   riskXray: (symbol: string, confidence = 0.95) =>
     `/api/risk/xray?symbol=${encodeURIComponent(symbol)}&confidence=${encodeURIComponent(String(confidence))}`,
-  optionsLab: (symbol: string, preset = "iron_condor", altPreset = "bull_call_spread") => {
+  optionsLab: (symbol: string, preset = "iron_condor", altPreset = "") => {
     const qs = new URLSearchParams({ symbol, preset });
     qs.set("alt_preset", altPreset || "none");
     return `/api/options/lab?${qs.toString()}`;

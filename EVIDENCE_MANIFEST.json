@@ -1,9 +1,9 @@
 {
   "schema_version": "2.0.0",
-  "generated_at_utc": "2026-12-27T01:59:12.149722+00:00",
+  "generated_at_utc": "2026-12-27T10:33:00Z",
   "platform": "Traddy \u2014 Neon Swarm V8 Enterprise Edition",
   "release_candidate_status": "ENTERPRISE_SECTION_14_PASS_5_INDEPENDENTLY_VERIFIED_PASS",
-  "audited_commit": "HEAD-1000X-WAVE",
+  "audited_commit": "8d1d6c6+reconciled-ui-polish",
   "independent_audits": {
     "v8_baseline_pass5": {
       "verdict": "PASS",
@@ -52,11 +52,11 @@
     }
   },
   "automated_verification_suites": {
-    "total_tests_passed": 204,
+    "total_tests_passed": 236,
     "total_tests_failed": 0,
     "rust_workspace_tests": {
       "command": "cargo test --workspace",
-      "passed": 173,
+      "passed": 203,
       "failed": 0,
       "crates": 18,
       "includes_enterprise_security_e2e": 5,
@@ -66,7 +66,11 @@
       "includes_proptest_suites": 28,
       "includes_pg16_live_rls_worm_gate": 1,
       "includes_enterprise_identity_wave2": 1,
-      "includes_perf_and_concurrency_gate": 1
+      "includes_perf_and_concurrency_gate": 1,
+      "includes_vibe_upgrade_gate": 4,
+      "includes_vibe_quant_unit": 7,
+      "includes_portfolio_xray_unit": 11,
+      "includes_vibe_desk_unit": 8
     },
     "rust_strict_clippy": {
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
@@ -87,9 +91,9 @@
     },
     "workstation_ui_tests_and_build": {
       "command": "pnpm --dir apps/workstation test && pnpm --dir apps/workstation exec tsc --noEmit && pnpm --dir apps/workstation build",
-      "passed": 23,
+      "passed": 25,
       "failed": 0,
-      "bundle_gzip_kb": 140.07
+      "bundle_gzip_kb": 166.62
     },
     "formal_verification_suite": {
       "tla_tlc_specs_passed": "4/4",
@@ -160,22 +164,23 @@
     "playwright_chromium_e2e_bench": {
       "command": "python3 tests/bench_browser_e2e.py evidence/browser_bench_exp019.json",
       "passed": true,
-      "workspaces_tested": 13,
+      "workspaces_tested": 14,
       "viewports_verified": [
         "1440x900 (dark)",
         "1024x768 (light)"
       ],
-      "cold_boot_to_kpis_ms": 1129.84,
-      "workspace_nav_p50_ms": 73.37,
+      "cold_boot_to_kpis_ms": 1046.37,
+      "workspace_nav_p50_ms": 86.44,
       "horizontal_overflow_count_dark": 0,
       "horizontal_overflow_count_light_1024": 0,
       "console_errors": 0,
       "page_errors": 0,
-      "chromium_js_heap_used_mb": 14.71,
+      "chromium_js_heap_used_mb": 14.16,
       "report_path": "evidence/browser_bench_exp019.json",
-      "interactive_checks_passed": "10/10",
-      "terminal_canvas_draw_hud": "Draw 0.5ms \u00b7 p50 0.8 \u00b7 p95 4.2ms",
-      "terminal_pan_zoom_raf_p99_ms": 16.8
+      "interactive_checks_passed": "14/14",
+      "terminal_canvas_draw_hud": "Draw 0.3ms \u00b7 p50 0.5 \u00b7 p95 2.0ms",
+      "terminal_pan_zoom_raf_p99_ms": 16.8,
+      "spot_iv_heat_table_internal_overflow_px": 0
     },
     "pg16_live_rls_worm_gate": {
       "command": "cargo test -p traddy-supervisor --test pg16_live_rls_worm_gate",
@@ -190,6 +195,17 @@
       "spoof_sqlstate": "42501",
       "concurrent_chain_events_verified": 508,
       "report_path": "evidence/pg16_live_rls_report.json"
+    },
+    "native_traddy_mcp_server": {
+      "binary": "target/release/traddy-mcp",
+      "transports": [
+        "stdio",
+        "http (/mcp)"
+      ],
+      "tools_advertised": 24,
+      "live_orders_barred_off_mcp": true,
+      "live_order_rejection_code": -32601,
+      "api_cost_usd": 0.0
     }
   },
   "durable_swarm_memory_files": [

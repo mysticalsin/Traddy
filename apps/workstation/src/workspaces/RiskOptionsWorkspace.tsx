@@ -1455,7 +1455,7 @@ export const RiskOptionsWorkspace: React.FC<RiskOptionsWorkspaceProps> = ({
               </div>
 
               {/* Spot × IV Scenario Heat Grid + IV Surface No-Arbitrage Diagnostics */}
-              <div className="grid-2" style={{ marginBottom: 0 }}>
+              <div className="stack" style={{ marginBottom: 0 }}>
                 <div className="panel stack">
                   <div className="panel-header">
                     <h2 className="panel-title">Spot × IV Scenario P&L Heat Grid</h2>

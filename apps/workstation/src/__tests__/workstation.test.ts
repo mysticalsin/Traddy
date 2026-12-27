@@ -645,6 +645,9 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     }
 
     expect(vibePaths.riskXray("XAUUSD", 0.99)).toBe("/api/risk/xray?symbol=XAUUSD&confidence=0.99");
+    expect(vibePaths.optionsLab("XAUUSD")).toBe(
+      "/api/options/lab?symbol=XAUUSD&preset=iron_condor&alt_preset=none",
+    );
     expect(vibePaths.optionsLab("XAUUSD", "iron_condor", "long_straddle")).toBe(
       "/api/options/lab?symbol=XAUUSD&preset=iron_condor&alt_preset=long_straddle",
     );

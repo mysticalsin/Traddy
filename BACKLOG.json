@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-12-26T12:55:08Z",
+  "updated_at_utc": "2026-12-27T10:33:00Z",
   "backlog": [
     {
       "id": "B-01",
@@ -192,6 +192,18 @@
       "id": "B-33",
       "priority": "P0",
       "title": "1000x Wave 1C/2/3: JWKS kid rotation, SCIM 2.0 Users/Groups + immediate WS/JWT/API Key revocation, Tenant Lifecycle FSM, W3C Request Traces, $0.00 DLP Copilot (Cmd/Ctrl+J), RBAC WS control, WebGL2 chart, DecisionNotch & Section 14 Dual Final 0/0/0/0 PASS (202/202 tests)",
+      "status": "DONE"
+    },
+    {
+      "id": "B-34",
+      "priority": "P0",
+      "title": "EXP-028 Full-Stack 1000x Speed & Smoothness Pass: spawn_blocking memoization (116x), Brotli/Gzip (-82.7%), pooled WebGL2 & zero-rerender SYNC_GROUP_BUS (53e7d09..271ce94)",
+      "status": "DONE"
+    },
+    {
+      "id": "B-35",
+      "priority": "P0",
+      "title": "Vibe-Trading (MIT) Institutional Upgrade Pack: Euler Portfolio Risk X-Ray + Basel VaR + Correlation Regimes, BSM Multi-Leg Options & No-Arb IV Surface, 16-Factor Causal Alpha Zoo + Cost Replay + Strategy Compare/Decay, Shadow Account ICC Replay, 6 Desk Committees + Scheduled Briefs + Secret-Masked Outbox, Native 24-Tool traddy-mcp (live orders barred), 14th Risk & Options Workspace & UI Polish Pass (8d1d6c6 + polish)",
       "status": "DONE"
     },
     {

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "updated_at_utc": "2026-12-26T12:55:08Z",
+  "updated_at_utc": "2026-12-27T10:33:00Z",
   "divisions": [
     {
       "division": "D01-Source-Recovery",
@@ -224,6 +224,87 @@
         "apps/workstation/src/components/IdentityOpsPanels.tsx"
       ],
       "status": "VERIFIED_PASS"
+    },
+    {
+      "division": "D21-VibeTrading-Quant-Options-RiskXRay-MCP",
+      "owner": "vibe-upgrade-wave1-wave2-engineers",
+      "reviewer": "independent-browser-qa-and-principal-orchestrator",
+      "deliverables": [
+        "crates/risk/src/portfolio_xray.rs",
+        "crates/strategy/src/vibe_quant.rs",
+        "crates/supervisor/src/vibe_desk.rs",
+        "crates/supervisor/src/vibe_api.rs",
+        "crates/supervisor/src/bin/traddy_mcp.rs",
+        "crates/supervisor/tests/vibe_upgrade_gate.rs",
+        "apps/workstation/src/workspaces/RiskOptionsWorkspace.tsx",
+        "apps/workstation/src/components/VibeUpgradePanels.tsx",
+        "THIRD_PARTY_NOTICES.md"
+      ],
+      "status": "VERIFIED_PASS"
     }
-  ]
+  ],
+  "live_subagent_reconciliation": {
+    "reconciled_at_utc": "2026-12-27T10:33:00Z",
+    "total_subagents": 26,
+    "running": 0,
+    "idle_completed": 24,
+    "errored_historical_superseded": [
+      {
+        "conversation_id": "adebd7baf5a8b1fea8c8e1fb5c3494fa",
+        "role": "Wave 1A \u2014 PostgreSQL 16 Live Runtime RLS & WORM Engineer",
+        "state": "errored (historical quota exhaustion)",
+        "reconciled_status": "SUPERSEDED_AND_LANDED_IN_9f5daeb_AND_VERIFIED_IN_pg16_live_rls_worm_gate"
+      },
+      {
+        "conversation_id": "8ec53ed6afa2b9b9cc9d9cc89f8ee97f",
+        "role": "Wave 1C \u2014 Agently Primitives & WebGL2 Interactive Chart Architect",
+        "state": "errored (historical quota exhaustion)",
+        "reconciled_status": "SUPERSEDED_AND_LANDED_IN_099dc5a_b6f21b8_AND_VERIFIED_IN_EXP019"
+      }
+    ],
+    "vibe_trading_upgrade_receipts": [
+      {
+        "conversation_id": "4cc1d85f861240abf43fa64a74d47a74",
+        "role": "Rust Options, Alpha Zoo & Shadow Account Engineer",
+        "state": "idle",
+        "deliverable": "crates/strategy/src/vibe_quant.rs",
+        "receipt": "7/7 vibe_quant unit tests, 23/23 traddy-strategy tests, 0 Clippy warnings; landed in 8d1d6c6"
+      },
+      {
+        "conversation_id": "dfec8654dab8a1d6c995f0c80116af12",
+        "role": "Rust Portfolio Risk X-Ray & VaR Backtest Engineer",
+        "state": "idle",
+        "deliverable": "crates/risk/src/portfolio_xray.rs",
+        "receipt": "11/11 portfolio_xray unit tests, 22/22 traddy-risk tests, 0 Clippy warnings; landed in 8d1d6c6"
+      },
+      {
+        "conversation_id": "0593de97c09b5ae1d0d402de4f996e62",
+        "role": "Rust Desk Presets, Briefs & Attribution Engineer",
+        "state": "idle",
+        "deliverable": "crates/supervisor/src/vibe_desk.rs, THIRD_PARTY_NOTICES.md",
+        "receipt": "8/8 vibe_desk tests, 0 Clippy warnings, MIT attribution for HKUDS/Vibe-Trading; landed in 8d1d6c6"
+      },
+      {
+        "conversation_id": "adda7fa1b6bd48404e6b69c432314b84",
+        "role": "Wave 2A \u2014 Rust Supervisor APIs & Native traddy-mcp Engineer",
+        "state": "idle",
+        "deliverable": "crates/supervisor/src/vibe_api.rs, crates/supervisor/src/bin/traddy_mcp.rs, crates/supervisor/tests/vibe_upgrade_gate.rs",
+        "receipt": "Interrupted before running tests by prior day sandbox quota; verified post-checkpoint via cargo test (4/4 vibe_upgrade_gate, 203/203 Rust workspace) & cargo clippy (0 warnings after 1 useless_vec fix); landed in 8d1d6c6"
+      },
+      {
+        "conversation_id": "fc172571818f9e3d4f3c458bf7663e38",
+        "role": "Wave 2B \u2014 Agently Frontend UI & Visualization Engineer",
+        "state": "idle",
+        "deliverable": "apps/workstation/src/workspaces/RiskOptionsWorkspace.tsx, apps/workstation/src/components/VibeUpgradePanels.tsx, App.tsx, api.ts, types.ts, theme.css",
+        "receipt": "Verified 25/25 Vitest, 0 tsc errors, clean Vite build after stream normalization test alignment; landed in 8d1d6c6 + UI polish pass"
+      },
+      {
+        "conversation_id": "2837afd5f6c852288a47be95471c068a",
+        "role": "Independent Browser QA Auditor for Vibe-Trading Upgrades",
+        "state": "idle",
+        "deliverable": "Live interactive browser QA audit on http://127.0.0.1:8787",
+        "receipt": "5/5 functional areas PASS, 0 NaN, 0px page overflow; surfaced 2 UI polish items (Spot x IV grid wrap & textarea padding) remediated and verified at 0px internal overflow"
+      }
+    ]
+  }
 }

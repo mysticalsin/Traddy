@@ -1,7 +1,7 @@
 {
   "schema_version": "2.1.0",
-  "evaluated_at_utc": "2026-12-27T01:59:12.150498+00:00",
-  "audited_commit": "HEAD-1000X-WAVE",
+  "evaluated_at_utc": "2026-12-27T10:33:00Z",
+  "audited_commit": "8d1d6c6+reconciled-ui-polish",
   "overall_release_gate": "PASS_ENTERPRISE_READY_RELEASE_CANDIDATE",
   "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, PostgreSQL 16.16 Docker, Docker BuildKit, Java TLC 1.8+, Python Z3, Google Chrome Playwright)",
   "enterprise_acceptance_gates_passed": "10/10",
@@ -16,7 +16,7 @@
       "dimension": "Correctness, Formal Proofs, Chaos DST & Mutation Testing",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "202/202 automated tests passed (172 Rust across 18 crates incl. pg16_live_rls_worm_gate & enterprise_identity_wave2, 22 Vitest, 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds (205,078 ops, 100 WAL reopen cycles, 3/3 bug-injection self-tests caught); 1,000/1,000 degenerate stress scenarios; 4/4 TLA+ TLC specs (13,394 states / 3,355 distinct matching Rust BFS 1:1); 6/6 Z3 SMT theorems PROVED_UNSAT; 28+ proptest! suites; 18/18 (100.0% overall & Tier-1 safety) targeted mutations killed."
+      "evidence": "236/236 automated tests passed (203 Rust across 18 crates incl. vibe_upgrade_gate, perf_and_concurrency_gate, pg16_live_rls_worm_gate & enterprise_identity_wave2; 25 Vitest; 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds; 1,000/1,000 degenerate stress; 4/4 TLA+ TLC specs; 6/6 Z3 SMT theorems PROVED_UNSAT; 28+ proptest! suites; 18/18 (100%) Tier-1 safety mutations killed."
     },
     {
       "dimension": "Database Indexing, Live PostgreSQL 16 FORCE RLS & SEC 17a-4 WORM",
@@ -34,19 +34,19 @@
       "dimension": "Performance, WebGL2 Rendering & 240 FPS Readiness",
       "status": "PASS_WITH_MAC_HARDWARE_GATE",
       "score_100": 99,
-      "evidence": "WebGL2 GPU instanced candlestick/volume renderer with Canvas2D HUD fallback (Draw 0.4ms, p50 0.5ms in Chromium E2E) + WGSL instanced candlestick shader validated (candlesticks.wgsl, 32B GpuCandleInstance, non-degenerate quad proof); 4x100k concurrent backtest LOD prep 0.0704ms p95 (0 drops); RGBA8 raster 1280x720 p50 0.623ms (1,525.8 MPix/s) & 4x640x360 p99 1.0435ms (0 drops > 4.167ms); 100k Rust indicators 44.54ms (2.25M bars/s); Hindsight 2k recall 0.2373ms p95; EXP-019 dual-theme Playwright E2E across all 13 workspaces (boot 861.57ms, nav p50 80.37ms, 10/10 interactive checks, JS heap 15.36 MB, 0 overflow, 0 errors); peak Rust RSS 48.47 MB. Apple Metal 240 Hz display-to-glass remains hardware-gated."
+      "evidence": "EXP-028 + EXP-029 verified: warm /api/evolution 1.27ms (116x), contention /api/overview p95 8.06ms (37x), Brotli/Gzip API payload -82.7%, pooled WebGL2 candlesticks (Draw 0.3ms, p50 0.5ms, p95 2.0ms), 63-sample pan/zoom rAF p99 16.8ms (0 dropped frames), 14-workspace dual-theme Playwright E2E (14/14 interactive checks PASS, boot 1046.37ms, nav p50 86.44ms, JS heap 14.16 MB, 0px dark/light overflow, 0px Spot x IV internal heat-grid overflow, 0 errors). Apple Metal 240 Hz display-to-glass remains hardware-gated."
     },
     {
       "dimension": "Institutional Quant, Trading Provenance & Supply Chain",
       "status": "PASS_WITH_EXTERNAL_SOURCE_BLOCKERS",
       "score_100": 99,
-      "evidence": "Deflated Sharpe Ratio (DSR <= PSR), CSCV Probability of Backtest Overfitting (PBO + logit histogram), Politis-Romano 40-step MC equity cones, Walk-Forward Stability (WFE), prefix-invariant causal replay regimes, causal MAE/MFE, and causal OHLCV microstructure footprint (CVD, POC/VAH/VAL, VPIN stamped RESEARCH_HYPOTHESIS / OHLCV_CLV_PROXY). 6 ICC rules SHA-256 verified; Four-Eyes rule review; Sami 33-indicator catalog HYPOTHESIS_USER_SUPPLIED; SCI & CueBanks strictly 0 fabricated rules; 65 OSS repos reconciled; CycloneDX 1.5 SBOM v9 (evidence/SBOM.cdx.json, 350 components: 340 Cargo + 10 npm); zero hand-rolled crypto; 0 secrets or private binaries in Git."
+      "evidence": "DSR/CSCV PBO/Politis-Romano MC cones/WFE/Causal Microstructure Footprint + MIT-adapted HKUDS/Vibe-Trading suite in pure Rust: Euler signed marginal risk contributions (negative hedge detection), Kupiec/Christoffersen/Basel VaR backtesting, Cross-Asset Correlation Regimes, BSM Multi-Leg Options Payoff & European Call No-Arbitrage IV Surface Diagnostics, 16 lookahead-banned causal Alpha Zoo factors + cost replay, Shared-Date Strategy Compare & Decay Scanner, Shadow Account ICC replay, 6 Desk Committees, 5 Scheduled Briefs, and native 24-tool traddy-mcp (stdio & HTTP /mcp, live orders structurally barred -32601). 6 ICC rules SHA-256 verified; 0 fabricated SCI/CueBanks rules."
     },
     {
       "dimension": "Product Craft & Agently Luxury Monochrome UX",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "13 Agently tactile monochrome workspaces + floating DecisionNotch capsule + Cmd/Ctrl+J TraddyCopilotDrawer ($0.00 read-only, zero dangerouslySetInnerHTML) + OverfitDiagnosticsPanel + MicrostructurePanel + MaeMfeScatter + IdentityOpsPanels (JWKS/SCIM 2.0/Tenants/Traces) verified in Dark (1440x900) and Light (1024x768) by independent Section 14 Browser QA (0 Critical / 0 High / 0 Medium / 0 Low, 0 console/HTTP errors, 0px horizontal overflow)."
+      "evidence": "14 Agently tactile monochrome workspaces (incl. Risk & Options shortcut R) + DecisionNotch + Cmd/Ctrl+J TraddyCopilotDrawer ($0.00 read-only) + VibeUpgradePanels (Alpha Zoo, Shadow Account, Desk Presets, Scheduled Briefs, Local MCP Hub) verified in Dark 1440x900 and Light 1024x768 (14/14 interactive E2E checks PASS, 0 console/page errors, 0px page & Spot x IV heat-grid overflow)."
     }
   ],
   "explicit_external_blockers": [
