@@ -44,7 +44,7 @@ tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
 petgraph = { version = "0.6", features = ["serde-1"] }
 axum = { version = "0.7", features = ["ws", "macros"] }
-tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace", "compression-gzip", "compression-br", "set-header"] }
 rayon = "1.10"
 proptest = "1.5"
 rand = "0.8"

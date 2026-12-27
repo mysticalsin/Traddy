@@ -21,6 +21,7 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
+use dashmap::DashMap;
 use ralph::{
     run_cross_asset_sweep, scan_durable_memory, RalphIterationRecord, RalphOrchestratorSnapshot,
     DURABLE_SWARM_FILES,
@@ -33,10 +34,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tower_http::compression::{CompressionLayer, CompressionLevel};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
 use traddy_adapter::{
     default_adapter_registry, AdapterDescriptor, BrokerAdapter, ForwardPaperLedger,
     LocalPaperSimAdapter, MockMt5ReadOnlyAdapter, MockTopstepPolicyLockedAdapter,
@@ -3888,6 +3891,33 @@ async fn get_journal_paper_trades(TenantState(st): TenantState) -> impl IntoResp
     }))
 }
 
+fn research_memo_cache() -> &'static DashMap<String, Arc<serde_json::Value>> {
+    static CACHE: OnceLock<DashMap<String, Arc<serde_json::Value>>> = OnceLock::new();
+    CACHE.get_or_init(DashMap::new)
+}
+
+fn put_research_memo(key: String, val: serde_json::Value) -> Arc<serde_json::Value> {
+    let cache = research_memo_cache();
+    if cache.len() >= 96 {
+        cache.clear();
+    }
+    let arc = Arc::new(val);
+    cache.insert(key, Arc::clone(&arc));
+    arc
+}
+
+fn wave_cfg_fingerprint(cfg: &WaveConfig) -> String {
+    format!(
+        "{}:{}:{}:{}:{}:{}",
+        cfg.require_approved_rules as u8,
+        cfg.require_closed_bars as u8,
+        cfg.allow_wick_only_break as u8,
+        cfg.enforce_session_windows as u8,
+        cfg.indication_minutes,
+        cfg.confirmation_minutes,
+    )
+}
+
 #[derive(Serialize)]
 struct BacktestBundle {
     primary: BacktestReport,
@@ -3903,149 +3933,184 @@ async fn get_backtest(
     TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
-    let guard = lock_state(&st);
-    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
-        Ok(s) => s,
-        Err(err) => return err.into_response(),
-    };
-    let Some(twin) = guard.twins.get(&sym) else {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
-        )
-            .into_response();
-    };
-    let all_bars = twin.all_m5_bars_for_sealed_audit();
-    let cost = SimulationCostModel::default();
-    let cfg = guard.wave_config.clone();
-
-    // STRICT ZERO-LEAKAGE RESEARCH RUN: final 20% holdout + embargo gap are strictly sliced off!
-    let (ablation_matrix, split_plan) = run_research_ablation_matrix_excluding_holdout(
-        &sym,
-        all_bars,
-        3,
-        0.20,
-        12,
-        6,
-        dec!(100000),
-        &cost,
-        cfg.clone(),
-    );
-    let sealed_holdout_excluded_bars = all_bars
-        .len()
-        .saturating_sub(split_plan.sealed_holdout_start);
-    let primary = ablation_matrix
-        .iter()
-        .find(|r| r.ablation_mode == AblationMode::ConfluenceFull)
-        .cloned()
-        .unwrap_or_else(|| {
-            run_deterministic_backtest(
-                &sym,
-                twin.research_bars_excluding_holdout(0.20),
-                dec!(100000),
-                &cost,
-                AblationMode::ConfluenceFull,
-                cfg,
+    let (memo_key, sym, all_bars, research_bars, cfg, ir_hash_short) = {
+        let guard = lock_state(&st);
+        let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+            Ok(s) => s,
+            Err(err) => return err.into_response(),
+        };
+        let Some(twin) = guard.twins.get(&sym) else {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin for {sym}")})),
             )
-        });
+                .into_response();
+        };
+        let ir_hash_short = guard.strategy_ir.ir_hash()[..12].to_string();
+        let memo_key = format!(
+            "bt:{}:{}:{}:{}:{}",
+            guard.tenant_id,
+            sym,
+            twin.dataset_sha256,
+            ir_hash_short,
+            wave_cfg_fingerprint(&guard.wave_config),
+        );
+        if let Some(hit) = research_memo_cache().get(&memo_key) {
+            return Json(hit.value().as_ref().clone()).into_response();
+        }
+        (
+            memo_key,
+            sym,
+            twin.all_m5_bars_for_sealed_audit().to_vec(),
+            twin.research_bars_excluding_holdout(0.20).to_vec(),
+            guard.wave_config.clone(),
+            ir_hash_short,
+        )
+    };
 
-    let r_vals: Vec<f64> = primary.trades.iter().map(|t| t.r_multiple).collect();
-    let monte_carlo = block_bootstrap_monte_carlo(&r_vals, 2, 250, 42);
-    let coach_findings = run_ai_trading_coach(&primary.trades, primary.rejected_setup_count);
+    let computed = tokio::task::spawn_blocking(move || {
+        let cost = SimulationCostModel::default();
+        // STRICT ZERO-LEAKAGE RESEARCH RUN: final 20% holdout + embargo gap are strictly sliced off!
+        let (ablation_matrix, split_plan) = run_research_ablation_matrix_excluding_holdout(
+            &sym,
+            &all_bars,
+            3,
+            0.20,
+            12,
+            6,
+            dec!(100000),
+            &cost,
+            cfg.clone(),
+        );
+        let sealed_holdout_excluded_bars = all_bars
+            .len()
+            .saturating_sub(split_plan.sealed_holdout_start);
+        let primary = ablation_matrix
+            .iter()
+            .find(|r| r.ablation_mode == AblationMode::ConfluenceFull)
+            .cloned()
+            .unwrap_or_else(|| {
+                run_deterministic_backtest(
+                    &sym,
+                    &research_bars,
+                    dec!(100000),
+                    &cost,
+                    AblationMode::ConfluenceFull,
+                    cfg,
+                )
+            });
 
-    let wave_only_rep = ablation_matrix
-        .iter()
-        .find(|r| r.ablation_mode == AblationMode::WaveOnly);
-    let wave_r_vals: Vec<f64> = wave_only_rep
-        .map(|r| r.trades.iter().map(|t| t.r_multiple).collect())
-        .unwrap_or_default();
-    let levels_only_rep = ablation_matrix
-        .iter()
-        .find(|r| r.ablation_mode == AblationMode::LevelsOnly);
-    let levels_r_vals: Vec<f64> = levels_only_rep
-        .map(|r| r.trades.iter().map(|t| t.r_multiple).collect())
-        .unwrap_or_default();
-    let news_only_rep = ablation_matrix
-        .iter()
-        .find(|r| r.ablation_mode == AblationMode::NewsOnly);
-    let news_r_vals: Vec<f64> = news_only_rep
-        .map(|r| r.trades.iter().map(|t| t.r_multiple).collect())
-        .unwrap_or_default();
+        let r_vals: Vec<f64> = primary.trades.iter().map(|t| t.r_multiple).collect();
+        let monte_carlo = block_bootstrap_monte_carlo(&r_vals, 2, 250, 42);
+        let coach_findings = run_ai_trading_coach(&primary.trades, primary.rejected_setup_count);
 
-    let mut trials = vec![
-        TrialRecord {
-            trial_id: "TRIAL-ICC-V1-CONF".into(),
-            hypothesis_id: "HYP-ICC-CANONICAL".into(),
-            strategy_version: "1.0.0".into(),
-            strategy_hash: guard.strategy_ir.ir_hash()[..12].to_string(),
-            dataset_hash: primary.dataset_sha256[..12].to_string(),
-            raw_p_value: compute_exact_two_sided_p_value(&r_vals),
-            bonferroni_p_value: 1.0,
-            bh_fdr_adjusted_p: 1.0,
-            survives_fdr_05: false,
-            net_expectancy_r: primary.expectancy_r,
-            max_drawdown_pct: primary.max_drawdown_pct,
-            sample_size: primary.total_trades,
-            status: "SYNTHETIC_CANDIDATE_UNPROMOTED".into(),
-        },
-        TrialRecord {
-            trial_id: "TRIAL-ICC-V1-WAVE".into(),
-            hypothesis_id: "HYP-WAVE-ONLY".into(),
-            strategy_version: "1.0.0-wave".into(),
-            strategy_hash: guard.strategy_ir.ir_hash()[..12].to_string(),
-            dataset_hash: primary.dataset_sha256[..12].to_string(),
-            raw_p_value: compute_exact_two_sided_p_value(&wave_r_vals),
-            bonferroni_p_value: 1.0,
-            bh_fdr_adjusted_p: 1.0,
-            survives_fdr_05: false,
-            net_expectancy_r: wave_only_rep.map(|r| r.expectancy_r).unwrap_or(0.0),
-            max_drawdown_pct: wave_only_rep.map(|r| r.max_drawdown_pct).unwrap_or(0.0),
-            sample_size: wave_only_rep.map(|r| r.total_trades).unwrap_or(0),
-            status: "BASELINE_CHALLENGER".into(),
-        },
-        TrialRecord {
-            trial_id: "TRIAL-LEVELS-ONLY".into(),
-            hypothesis_id: "HYP-LEVELS-BASELINE".into(),
-            strategy_version: "1.0.0-levels".into(),
-            strategy_hash: "levels-baseline".into(),
-            dataset_hash: primary.dataset_sha256[..12].to_string(),
-            raw_p_value: compute_exact_two_sided_p_value(&levels_r_vals),
-            bonferroni_p_value: 1.0,
-            bh_fdr_adjusted_p: 1.0,
-            survives_fdr_05: false,
-            net_expectancy_r: levels_only_rep.map(|r| r.expectancy_r).unwrap_or(0.0),
-            max_drawdown_pct: levels_only_rep.map(|r| r.max_drawdown_pct).unwrap_or(0.0),
-            sample_size: levels_only_rep.map(|r| r.total_trades).unwrap_or(0),
-            status: "BASELINE_CHALLENGER".into(),
-        },
-        TrialRecord {
-            trial_id: "TRIAL-NEWS-ONLY".into(),
-            hypothesis_id: "HYP-NEWS-CONTEXT-ONLY".into(),
-            strategy_version: "0.0.0".into(),
-            strategy_hash: "news-abstain".into(),
-            dataset_hash: primary.dataset_sha256[..12].to_string(),
-            raw_p_value: compute_exact_two_sided_p_value(&news_r_vals),
-            bonferroni_p_value: 1.0,
-            bh_fdr_adjusted_p: 1.0,
-            survives_fdr_05: false,
-            net_expectancy_r: news_only_rep.map(|r| r.expectancy_r).unwrap_or(0.0),
-            max_drawdown_pct: news_only_rep.map(|r| r.max_drawdown_pct).unwrap_or(0.0),
-            sample_size: news_only_rep.map(|r| r.total_trades).unwrap_or(0),
-            status: "ABSTAIN_CONTEXT_ONLY".into(),
-        },
-    ];
-    apply_multiple_testing_correction(&mut trials);
+        let wave_only_rep = ablation_matrix
+            .iter()
+            .find(|r| r.ablation_mode == AblationMode::WaveOnly);
+        let wave_r_vals: Vec<f64> = wave_only_rep
+            .map(|r| r.trades.iter().map(|t| t.r_multiple).collect())
+            .unwrap_or_default();
+        let levels_only_rep = ablation_matrix
+            .iter()
+            .find(|r| r.ablation_mode == AblationMode::LevelsOnly);
+        let levels_r_vals: Vec<f64> = levels_only_rep
+            .map(|r| r.trades.iter().map(|t| t.r_multiple).collect())
+            .unwrap_or_default();
+        let news_only_rep = ablation_matrix
+            .iter()
+            .find(|r| r.ablation_mode == AblationMode::NewsOnly);
+        let news_r_vals: Vec<f64> = news_only_rep
+            .map(|r| r.trades.iter().map(|t| t.r_multiple).collect())
+            .unwrap_or_default();
 
-    Json(BacktestBundle {
-        primary,
-        ablation_matrix,
-        split_plan,
-        sealed_holdout_excluded_bars,
-        trials,
-        monte_carlo,
-        coach_findings,
+        let ds_short = primary.dataset_sha256[..12].to_string();
+        let mut trials = vec![
+            TrialRecord {
+                trial_id: "TRIAL-ICC-V1-CONF".into(),
+                hypothesis_id: "HYP-ICC-CANONICAL".into(),
+                strategy_version: "1.0.0".into(),
+                strategy_hash: ir_hash_short.clone(),
+                dataset_hash: ds_short.clone(),
+                raw_p_value: compute_exact_two_sided_p_value(&r_vals),
+                bonferroni_p_value: 1.0,
+                bh_fdr_adjusted_p: 1.0,
+                survives_fdr_05: false,
+                net_expectancy_r: primary.expectancy_r,
+                max_drawdown_pct: primary.max_drawdown_pct,
+                sample_size: primary.total_trades,
+                status: "SYNTHETIC_CANDIDATE_UNPROMOTED".into(),
+            },
+            TrialRecord {
+                trial_id: "TRIAL-ICC-V1-WAVE".into(),
+                hypothesis_id: "HYP-WAVE-ONLY".into(),
+                strategy_version: "1.0.0-wave".into(),
+                strategy_hash: ir_hash_short,
+                dataset_hash: ds_short.clone(),
+                raw_p_value: compute_exact_two_sided_p_value(&wave_r_vals),
+                bonferroni_p_value: 1.0,
+                bh_fdr_adjusted_p: 1.0,
+                survives_fdr_05: false,
+                net_expectancy_r: wave_only_rep.map(|r| r.expectancy_r).unwrap_or(0.0),
+                max_drawdown_pct: wave_only_rep.map(|r| r.max_drawdown_pct).unwrap_or(0.0),
+                sample_size: wave_only_rep.map(|r| r.total_trades).unwrap_or(0),
+                status: "BASELINE_CHALLENGER".into(),
+            },
+            TrialRecord {
+                trial_id: "TRIAL-LEVELS-ONLY".into(),
+                hypothesis_id: "HYP-LEVELS-BASELINE".into(),
+                strategy_version: "1.0.0-levels".into(),
+                strategy_hash: "levels-baseline".into(),
+                dataset_hash: ds_short.clone(),
+                raw_p_value: compute_exact_two_sided_p_value(&levels_r_vals),
+                bonferroni_p_value: 1.0,
+                bh_fdr_adjusted_p: 1.0,
+                survives_fdr_05: false,
+                net_expectancy_r: levels_only_rep.map(|r| r.expectancy_r).unwrap_or(0.0),
+                max_drawdown_pct: levels_only_rep.map(|r| r.max_drawdown_pct).unwrap_or(0.0),
+                sample_size: levels_only_rep.map(|r| r.total_trades).unwrap_or(0),
+                status: "BASELINE_CHALLENGER".into(),
+            },
+            TrialRecord {
+                trial_id: "TRIAL-NEWS-ONLY".into(),
+                hypothesis_id: "HYP-NEWS-CONTEXT-ONLY".into(),
+                strategy_version: "0.0.0".into(),
+                strategy_hash: "news-abstain".into(),
+                dataset_hash: ds_short,
+                raw_p_value: compute_exact_two_sided_p_value(&news_r_vals),
+                bonferroni_p_value: 1.0,
+                bh_fdr_adjusted_p: 1.0,
+                survives_fdr_05: false,
+                net_expectancy_r: news_only_rep.map(|r| r.expectancy_r).unwrap_or(0.0),
+                max_drawdown_pct: news_only_rep.map(|r| r.max_drawdown_pct).unwrap_or(0.0),
+                sample_size: news_only_rep.map(|r| r.total_trades).unwrap_or(0),
+                status: "ABSTAIN_CONTEXT_ONLY".into(),
+            },
+        ];
+        apply_multiple_testing_correction(&mut trials);
+
+        serde_json::to_value(BacktestBundle {
+            primary,
+            ablation_matrix,
+            split_plan,
+            sealed_holdout_excluded_bars,
+            trials,
+            monte_carlo,
+            coach_findings,
+        })
     })
-    .into_response()
+    .await;
+
+    match computed {
+        Ok(Ok(val)) => {
+            let arc = put_research_memo(memo_key, val);
+            Json(arc.as_ref().clone()).into_response()
+        }
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": "backtest worker join error"})),
+        )
+            .into_response(),
+    }
 }
 
 async fn post_backtest_sweep(
@@ -4071,15 +4136,35 @@ async fn post_backtest_sweep(
             guard.wave_config.clone(),
         )
     };
-    let report = run_parameter_sweep(&sym, &bars, dec!(100000), wave_cfg, &req);
-    Json(report).into_response()
+    match tokio::task::spawn_blocking(move || {
+        run_parameter_sweep(&sym, &bars, dec!(100000), wave_cfg, &req)
+    })
+    .await
+    {
+        Ok(report) => Json(report).into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": "parameter sweep worker error"})),
+        )
+            .into_response(),
+    }
 }
 
 async fn get_coach_report(
     TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
-    let (sym, research_bars, wave_cfg, paper_records, actual_records, ann_count, breaches, mistake_tags) = {
+    let (
+        memo_key,
+        sym,
+        research_bars,
+        wave_cfg,
+        paper_records,
+        actual_records,
+        ann_count,
+        breaches,
+        mistake_tags,
+    ) = {
         let guard = lock_state(&st);
         let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
             Ok(s) => s,
@@ -4092,9 +4177,33 @@ async fn get_coach_report(
             )
                 .into_response();
         };
-        let paper_records: Vec<CoachExternalTradeRecord> = guard
-            .paper_broker
-            .list_closed_trades()
+        let closed = guard.paper_broker.list_closed_trades();
+        let last_closed_ts = closed.last().map(|t| t.exit_time_ms).unwrap_or(0);
+        let mut mistake_tags = Vec::new();
+        let mut breaches = 0usize;
+        for ann in guard.journal_annotations.values() {
+            if !ann.mistake_tags.is_empty() || ann.rating <= 2 {
+                breaches += 1;
+            }
+            mistake_tags.extend(ann.mistake_tags.clone());
+        }
+        let memo_key = format!(
+            "coach:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+            guard.tenant_id,
+            sym,
+            twin.dataset_sha256,
+            wave_cfg_fingerprint(&guard.wave_config),
+            closed.len(),
+            last_closed_ts,
+            guard.imported_actual_fills.len(),
+            guard.journal_annotations.len(),
+            breaches,
+            mistake_tags.join(","),
+        );
+        if let Some(hit) = research_memo_cache().get(&memo_key) {
+            return Json(hit.value().as_ref().clone()).into_response();
+        }
+        let paper_records: Vec<CoachExternalTradeRecord> = closed
             .into_iter()
             .map(|t| CoachExternalTradeRecord {
                 symbol: t.symbol,
@@ -4120,15 +4229,8 @@ async fn get_coach_report(
                 }
             })
             .collect();
-        let mut mistake_tags = Vec::new();
-        let mut breaches = 0usize;
-        for ann in guard.journal_annotations.values() {
-            if !ann.mistake_tags.is_empty() || ann.rating <= 2 {
-                breaches += 1;
-            }
-            mistake_tags.extend(ann.mistake_tags.clone());
-        }
         (
+            memo_key,
             sym,
             twin.research_bars_excluding_holdout(0.20).to_vec(),
             guard.wave_config.clone(),
@@ -4140,24 +4242,39 @@ async fn get_coach_report(
         )
     };
 
-    let sim = run_deterministic_backtest(
-        &sym,
-        &research_bars,
-        dec!(100000),
-        &SimulationCostModel::default(),
-        AblationMode::ConfluenceFull,
-        wave_cfg,
-    );
-    let report = run_comprehensive_ai_coach(
-        &sim.trades,
-        &paper_records,
-        &actual_records,
-        ann_count,
-        breaches,
-        &mistake_tags,
-        sim.rejected_setup_count,
-    );
-    Json(report).into_response()
+    let computed = tokio::task::spawn_blocking(move || {
+        let sim = run_deterministic_backtest(
+            &sym,
+            &research_bars,
+            dec!(100000),
+            &SimulationCostModel::default(),
+            AblationMode::ConfluenceFull,
+            wave_cfg,
+        );
+        let report = run_comprehensive_ai_coach(
+            &sim.trades,
+            &paper_records,
+            &actual_records,
+            ann_count,
+            breaches,
+            &mistake_tags,
+            sim.rejected_setup_count,
+        );
+        serde_json::to_value(report)
+    })
+    .await;
+
+    match computed {
+        Ok(Ok(val)) => {
+            let arc = put_research_memo(memo_key, val);
+            Json(arc.as_ref().clone()).into_response()
+        }
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": "coach worker error"})),
+        )
+            .into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -4393,17 +4510,22 @@ async fn post_strategy_ide_backtest(
     TenantState(st): TenantState,
     Json(ir): Json<StrategyIr>,
 ) -> impl IntoResponse {
-    let guard = lock_state(&st);
-    let sym = guard.active_symbol.clone();
-    let Some(twin) = guard.twins.get(&sym) else {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({"error": format!("No twin loaded for {sym}")})),
+    let (sym, research_bars, mut cfg) = {
+        let guard = lock_state(&st);
+        let sym = guard.active_symbol.clone();
+        let Some(twin) = guard.twins.get(&sym) else {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin loaded for {sym}")})),
+            )
+                .into_response();
+        };
+        (
+            sym,
+            twin.research_bars_excluding_holdout(0.20).to_vec(),
+            guard.wave_config.clone(),
         )
-            .into_response();
     };
-    let research_bars = twin.research_bars_excluding_holdout(0.20);
-    let mut cfg = guard.wave_config.clone();
     cfg.enforce_session_windows = ir.effective_enforce_sessions();
     cfg.allow_wick_only_break = !ir.require_body_close;
     let cost = SimulationCostModel {
@@ -4413,21 +4535,33 @@ async fn post_strategy_ide_backtest(
         partial_tp1_fraction: Decimal::from(ir.effective_tp1_partial_pct()) / dec!(100),
         ..SimulationCostModel::default()
     };
-    let report = run_deterministic_backtest(
-        &sym,
-        research_bars,
-        dec!(100000),
-        &cost,
-        AblationMode::ConfluenceFull,
-        cfg,
-    );
-    Json(serde_json::json!({
-        "ir_hash": ir.ir_hash(),
-        "sealed_holdout_excluded": true,
-        "research_bars_used": research_bars.len(),
-        "report": report,
-    }))
-    .into_response()
+    let ir_hash = ir.ir_hash();
+    let bars_len = research_bars.len();
+    match tokio::task::spawn_blocking(move || {
+        run_deterministic_backtest(
+            &sym,
+            &research_bars,
+            dec!(100000),
+            &cost,
+            AblationMode::ConfluenceFull,
+            cfg,
+        )
+    })
+    .await
+    {
+        Ok(report) => Json(serde_json::json!({
+            "ir_hash": ir_hash,
+            "sealed_holdout_excluded": true,
+            "research_bars_used": bars_len,
+            "report": report,
+        }))
+        .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": "strategy ide backtest worker error"})),
+        )
+            .into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -4442,32 +4576,71 @@ async fn get_evolution(
     TenantState(st): TenantState,
     Query(q): Query<SymbolQuery>,
 ) -> impl IntoResponse {
-    let guard = lock_state(&st);
-    let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
-        Ok(s) => s,
-        Err(err) => return err.into_response(),
-    };
-    let Some(twin) = guard.twins.get(&sym) else {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({"error": format!("No twin for {sym}")})),
-        )
+    let (memo_key, sym, all_bars, wave_cfg, champ_reg) = {
+        let guard = lock_state(&st);
+        let sym = match resolve_canonical_twin_symbol(&guard, q.symbol.as_deref()) {
+            Ok(s) => s,
+            Err(err) => return err.into_response(),
+        };
+        let Some(twin) = guard.twins.get(&sym) else {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({"error": format!("No twin for {sym}")})),
+            )
+                .into_response();
+        };
+        let memo_key = format!(
+            "evo:{}:{}:{}:{}:2:5:42",
+            guard.tenant_id,
+            sym,
+            twin.dataset_sha256,
+            wave_cfg_fingerprint(&guard.wave_config),
+        );
+        if let Some(hit) = research_memo_cache().get(&memo_key) {
+            return Json(serde_json::json!({
+                "evolution": hit.value().as_ref(),
+                "champion_registry": guard.champion_registry,
+            }))
             .into_response();
+        }
+        (
+            memo_key,
+            sym,
+            twin.all_m5_bars_for_sealed_audit().to_vec(),
+            guard.wave_config.clone(),
+            guard.champion_registry.clone(),
+        )
     };
-    let evo = run_nested_walk_forward_and_evolution(
-        &sym,
-        twin.all_m5_bars_for_sealed_audit(),
-        dec!(100000),
-        guard.wave_config.clone(),
-        2,
-        5,
-        42,
-    );
-    Json(serde_json::json!({
-        "evolution": evo,
-        "champion_registry": guard.champion_registry,
-    }))
-    .into_response()
+
+    let computed = tokio::task::spawn_blocking(move || {
+        let evo = run_nested_walk_forward_and_evolution(
+            &sym,
+            &all_bars,
+            dec!(100000),
+            wave_cfg,
+            2,
+            5,
+            42,
+        );
+        serde_json::to_value(evo)
+    })
+    .await;
+
+    match computed {
+        Ok(Ok(evo_val)) => {
+            let arc = put_research_memo(memo_key, evo_val);
+            Json(serde_json::json!({
+                "evolution": arc.as_ref(),
+                "champion_registry": champ_reg,
+            }))
+            .into_response()
+        }
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": "evolution worker error"})),
+        )
+            .into_response(),
+    }
 }
 
 async fn post_evolution_run(
@@ -4475,39 +4648,73 @@ async fn post_evolution_run(
     TenantState(st): TenantState,
     Json(req): Json<EvolutionRunReq>,
 ) -> impl IntoResponse {
-    let mut guard = lock_state(&st);
-    let sym = match resolve_canonical_twin_symbol(&guard, req.symbol.as_deref()) {
-        Ok(s) => s,
-        Err(err) => return err.into_response(),
-    };
-    let (all_bars, ds_hash, now_ms) = match guard.twins.get(&sym) {
-        Some(twin) => (
-            twin.all_m5_bars_for_sealed_audit().to_vec(),
-            twin.dataset_sha256.clone(),
-            twin.virtual_clock_ms,
-        ),
-        None => {
+    let (memo_key, sym, all_bars, ds_hash, now_ms, wave_cfg) = {
+        let guard = lock_state(&st);
+        let sym = match resolve_canonical_twin_symbol(&guard, req.symbol.as_deref()) {
+            Ok(s) => s,
+            Err(err) => return err.into_response(),
+        };
+        let Some(twin) = guard.twins.get(&sym) else {
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(serde_json::json!({"error": format!("No twin for {sym}")})),
             )
                 .into_response();
-        }
+        };
+        let gens = req.generations.unwrap_or(2).clamp(1, 5);
+        let pop = req.population_size.unwrap_or(5).clamp(3, 12);
+        let seed = req.seed.unwrap_or(42);
+        let memo_key = format!(
+            "evo:{}:{}:{}:{}:{}:{}:{}",
+            guard.tenant_id,
+            sym,
+            twin.dataset_sha256,
+            wave_cfg_fingerprint(&guard.wave_config),
+            gens,
+            pop,
+            seed,
+        );
+        (
+            memo_key,
+            sym,
+            twin.all_m5_bars_for_sealed_audit().to_vec(),
+            twin.dataset_sha256.clone(),
+            twin.virtual_clock_ms,
+            guard.wave_config.clone(),
+        )
     };
     let gens = req.generations.unwrap_or(2).clamp(1, 5);
     let pop = req.population_size.unwrap_or(5).clamp(3, 12);
     let seed = req.seed.unwrap_or(42);
-    let evo = run_nested_walk_forward_and_evolution(
-        &sym,
-        &all_bars,
-        dec!(100000),
-        guard.wave_config.clone(),
-        gens,
-        pop,
-        seed,
-    );
+    let sym_for_worker = sym.clone();
+    let evo = match tokio::task::spawn_blocking(move || {
+        run_nested_walk_forward_and_evolution(
+            &sym_for_worker,
+            &all_bars,
+            dec!(100000),
+            wave_cfg,
+            gens,
+            pop,
+            seed,
+        )
+    })
+    .await
+    {
+        Ok(e) => e,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "evolution worker error"})),
+            )
+                .into_response();
+        }
+    };
+    if let Ok(evo_val) = serde_json::to_value(&evo) {
+        let _ = put_research_memo(memo_key, evo_val);
+    }
 
-    // Register top discovered evolutionary candidates into persistent WAL ChampionRegistry!
+    // Re-acquire lock briefly (<50us) to register top discovered evolutionary candidates & append audit!
+    let mut guard = lock_state(&st);
     let ir_hash_short = guard.strategy_ir.ir_hash()[..12].to_string();
     for cand in evo.leaderboard.iter().take(4) {
         guard.champion_registry.register_trial(TrialRecord {
@@ -4798,26 +5005,45 @@ pub fn evaluate_causal_replay_calibration_verdict(
 }
 
 async fn get_swarm_calibration(TenantState(st): TenantState) -> impl IntoResponse {
-    let canonical = run_adversarial_calibration_suite();
-    let (sym, bars, wave_cfg) = {
+    let (memo_key, sym, bars, wave_cfg) = {
         let guard = lock_state(&st);
         let s = guard.active_symbol.clone();
-        let b = guard
-            .twins
-            .get(&s)
-            .or_else(|| guard.twins.get("XAUUSD"))
+        let twin_opt = guard.twins.get(&s).or_else(|| guard.twins.get("XAUUSD"));
+        let ds_hash = twin_opt
+            .map(|t| t.dataset_sha256.clone())
+            .unwrap_or_default();
+        let mem_total: usize = guard.memory.bank_counts().values().sum();
+        let memo_key = format!(
+            "cal:{}:{}:{}:{}:{}",
+            guard.tenant_id,
+            s,
+            ds_hash,
+            wave_cfg_fingerprint(&guard.wave_config),
+            mem_total,
+        );
+        if let Some(hit) = research_memo_cache().get(&memo_key) {
+            return Json(hit.value().as_ref().clone());
+        }
+        let b = twin_opt
             .map(|t| t.research_bars_excluding_holdout(0.20).to_vec())
             .unwrap_or_default();
-        (s, b, guard.wave_config.clone())
+        (memo_key, s, b, guard.wave_config.clone())
     };
-    let replay_rep = run_deterministic_backtest(
-        &sym,
-        &bars,
-        dec!(100000),
-        &SimulationCostModel::default(),
-        AblationMode::ConfluenceFull,
-        wave_cfg,
-    );
+    let canonical = run_adversarial_calibration_suite();
+    let Ok(replay_rep) = tokio::task::spawn_blocking(move || {
+        run_deterministic_backtest(
+            &sym,
+            &bars,
+            dec!(100000),
+            &SimulationCostModel::default(),
+            AblationMode::ConfluenceFull,
+            wave_cfg,
+        )
+    })
+    .await
+    else {
+        return Json(serde_json::to_value(&canonical).unwrap_or_default());
+    };
     let mut replay_samples: Vec<(bool, bool, AdversarialVerdict)> = Vec::new();
     {
         let guard = lock_state(&st);
@@ -4867,7 +5093,8 @@ async fn get_swarm_calibration(TenantState(st): TenantState) -> impl IntoRespons
             serde_json::to_value(&replay_derived).unwrap_or_default(),
         );
     }
-    Json(val)
+    let arc = put_research_memo(memo_key, val);
+    Json(arc.as_ref().clone())
 }
 
 #[derive(Deserialize)]
@@ -7869,7 +8096,7 @@ pub fn build_enterprise_router(runtime: Arc<EnterpriseRuntime>) -> Router {
 
     let dist_dir = format!("{}/apps/workstation/dist", runtime.workspace_root);
     let index_html = format!("{dist_dir}/index.html");
-    let static_ui = ServeDir::new(dist_dir).not_found_service(ServeFile::new(index_html));
+    let static_ui = ServeDir::new(&dist_dir).not_found_service(ServeFile::new(index_html));
 
     Router::new()
         // SRE O(1) Probes & Prometheus OpenMetrics
@@ -8026,7 +8253,17 @@ pub fn build_enterprise_router(runtime: Arc<EnterpriseRuntime>) -> Router {
         .route("/api/orchestrator", get(get_orchestrator))
         .route("/api/orchestrator/run-iteration", post(post_orchestrator_run_iteration))
         .route("/ws/stream", get(ws_stream))
+        .nest_service(
+            "/assets",
+            Router::new()
+                .fallback_service(ServeDir::new(format!("{dist_dir}/assets")))
+                .layer(SetResponseHeaderLayer::if_not_present(
+                    axum::http::header::CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=31536000, immutable"),
+                )),
+        )
         .fallback_service(static_ui)
+        .layer(CompressionLayer::new().quality(CompressionLevel::Fastest))
         .layer(axum::middleware::from_fn_with_state(
             Arc::clone(&runtime),
             enterprise::enterprise_security_middleware,
