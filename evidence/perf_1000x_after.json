@@ -1,0 +1,197 @@
+{
+  "timestamp_utc": "2026-12-27T01:50:55.631844+00:00",
+  "endpoints": {
+    "routes": {
+      "/api/livez": {
+        "cold_ms": 1.237,
+        "warm_p50_ms": 0.969,
+        "warm_p95_ms": 2.387,
+        "wire_bytes": 72,
+        "content_encoding": "br"
+      },
+      "/api/overview?symbol=XAUUSD": {
+        "cold_ms": 4.688,
+        "warm_p50_ms": 1.637,
+        "warm_p95_ms": 1.773,
+        "wire_bytes": 7297,
+        "content_encoding": "br"
+      },
+      "/api/market?symbol=XAUUSD&tf=M5": {
+        "cold_ms": 4.033,
+        "warm_p50_ms": 3.393,
+        "warm_p95_ms": 3.723,
+        "wire_bytes": 17323,
+        "content_encoding": "br"
+      },
+      "/api/backtest?symbol=XAUUSD": {
+        "cold_ms": 17.799,
+        "warm_p50_ms": 3.072,
+        "warm_p95_ms": 3.588,
+        "wire_bytes": 13824,
+        "content_encoding": "br"
+      },
+      "/api/evolution?symbol=XAUUSD": {
+        "cold_ms": 144.438,
+        "warm_p50_ms": 1.485,
+        "warm_p95_ms": 2.367,
+        "wire_bytes": 3017,
+        "content_encoding": "br"
+      },
+      "/api/coach/report?symbol=XAUUSD": {
+        "cold_ms": 8.497,
+        "warm_p50_ms": 1.62,
+        "warm_p95_ms": 3.27,
+        "wire_bytes": 1258,
+        "content_encoding": "br"
+      },
+      "/api/swarm/calibration": {
+        "cold_ms": 11.29,
+        "warm_p50_ms": 1.151,
+        "warm_p95_ms": 1.518,
+        "wire_bytes": 632,
+        "content_encoding": "br"
+      },
+      "/api/news?symbol=XAUUSD": {
+        "cold_ms": 4.678,
+        "warm_p50_ms": 3.111,
+        "warm_p95_ms": 3.292,
+        "wire_bytes": 5129,
+        "content_encoding": "br"
+      },
+      "/api/memory": {
+        "cold_ms": 1.591,
+        "warm_p50_ms": 1.604,
+        "warm_p95_ms": 1.856,
+        "wire_bytes": 6152,
+        "content_encoding": "br"
+      },
+      "/api/v1/telemetry/traces?limit=120": {
+        "cold_ms": 1.568,
+        "warm_p50_ms": 1.502,
+        "warm_p95_ms": 2.052,
+        "wire_bytes": 3855,
+        "content_encoding": "br"
+      }
+    },
+    "api_sample_total_wire_bytes": 58559,
+    "compressed_routes_count": 10
+  },
+  "contention": {
+    "concurrent_heavy_max_ms": 210.586,
+    "overview_under_contention_p50_ms": 2.559,
+    "overview_under_contention_p95_ms": 12.178,
+    "overview_under_contention_max_ms": 12.178
+  },
+  "browser": {
+    "cold_boot_hydrated_ms": 420.81,
+    "vitals": {
+      "ttfb_ms": 2.5,
+      "fcp_ms": 252,
+      "cls": 0.00222,
+      "initial_js_encoded_bytes": 172791,
+      "initial_js_decoded_bytes": 485181,
+      "total_encoded_bytes": 356968,
+      "js_chunks_loaded_on_boot": 3
+    },
+    "asset_requests_count": 6,
+    "immutable_cached_assets_count": 6,
+    "compressed_assets_count": 6,
+    "first_pass_hydrated_p50_ms": 80.57,
+    "first_pass_hydrated_p95_ms": 195.97,
+    "first_pass_loading_flashes": 0,
+    "first_pass_details": [
+      {
+        "key": "1",
+        "workspace": "Command Center",
+        "hydrated_ms": 14.28,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "2",
+        "workspace": "Trading Terminal",
+        "hydrated_ms": 195.97,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "3",
+        "workspace": "Market Structure",
+        "hydrated_ms": 94.54,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "4",
+        "workspace": "Macro & News",
+        "hydrated_ms": 44.49,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "5",
+        "workspace": "Strategy IDE",
+        "hydrated_ms": 57.09,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "6",
+        "workspace": "Backtest & Evolution",
+        "hydrated_ms": 80.57,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "7",
+        "workspace": "Replay & Coach",
+        "hydrated_ms": 83.4,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "8",
+        "workspace": "TradeZella Journal",
+        "hydrated_ms": 92.93,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "9",
+        "workspace": "Funded Accounts",
+        "hydrated_ms": 55.45,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "0",
+        "workspace": "Library & Provenance",
+        "hydrated_ms": 48.31,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "g",
+        "workspace": "Enterprise Governance & Ops",
+        "hydrated_ms": 89.55,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "-",
+        "workspace": "Swarm & Adversarial",
+        "hydrated_ms": 41.29,
+        "saw_loading_flash": false
+      },
+      {
+        "key": "=",
+        "workspace": "Hindsight Memory",
+        "hydrated_ms": 89.47,
+        "saw_loading_flash": false
+      }
+    ],
+    "second_pass_hydrated_p50_ms": 58.93,
+    "second_pass_hydrated_p95_ms": 109.89,
+    "second_pass_loading_flashes": 0,
+    "quad_linked_hover_p50_ms": 33.3,
+    "quad_linked_hover_p95_ms": 36.17,
+    "quad_canvas_huds": [
+      "Draw 0.7ms \u00b7 p50 0.7 \u00b7 p95 0.9ms",
+      "Draw 0.2ms \u00b7 p50 0.2 \u00b7 p95 0.9ms",
+      "Draw 1.2ms \u00b7 p50 1.5 \u00b7 p95 1.5ms",
+      "Draw 0.4ms \u00b7 p50 4.2 \u00b7 p95 4.2ms"
+    ],
+    "sidebar_resize_canvas_reflow_exact": true,
+    "page_errors": [],
+    "console_errors": []
+  }
+}

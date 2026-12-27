@@ -1,6 +1,6 @@
 {
   "schema_version": "2.1.0",
-  "evaluated_at_utc": "2026-12-26T23:50:00Z",
+  "evaluated_at_utc": "2026-12-27T01:59:12.150498+00:00",
   "audited_commit": "HEAD-1000X-WAVE",
   "overall_release_gate": "PASS_ENTERPRISE_READY_RELEASE_CANDIDATE",
   "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, PostgreSQL 16.16 Docker, Docker BuildKit, Java TLC 1.8+, Python Z3, Google Chrome Playwright)",

@@ -85,3 +85,16 @@
 - **Independent Browser Visual & Interactive UI QA Highlights (`0 / 0 / 0 / 0`):**
   - `python3 tests/bench_browser_e2e.py evidence/browser_bench_exp019.json`: **`passed: true`** across all **13** workspaces in Dark `1440×900` & Light `1024×768` (`861.57 ms` cold boot, `80.37 ms` nav p50, `Draw 0.4ms · p50 0.5ms` WebGL2/Canvas HUD, `10/10` interactive checks, `15.36 MB` JS heap, `0` console/page errors, `0px` horizontal overflow).
   - Live interactive audit verified Decision Notch expand/collapse, `Ctrl+J` Traddy Copilot grounded cards & `Escape` close, WebGL2 Terminal candlesticks, Market State `RESEARCH HYPOTHESIS` microstructure panel, Backtest `Overfitting Diagnostics` (DSR `0.97`, PBO `64%`, WFE `0.32` rings + logit histogram + fold diverging bars), Journal MAE/MFE SVG scatter, Funded dual DD rings, Enterprise Ops JWKS/SCIM 2.0 (`qa.auditor` provision + live active toggle)/Tenant Directory/W3C Request Traces, and Light Mode `1024×768` contrast & layout integrity.
+
+---
+
+## 6. EXP-028 Full-Stack Speed, Smoothness & Concurrency Pass — Final Audit (`PASS` — `2026-12-27T01:58:37Z`)
+
+- **Final Verdict:** **`PASS` — 0 Critical | 0 High | 0 Medium | 0 Low** across **204 / 204** automated tests (`173` Rust across 18 crates incl. `perf_and_concurrency_gate`, `23` Vitest, `8` Cloudflare MCP), `0` strict Clippy warnings, `0` TS errors, `18/18` (`100.0%`) Tier-1 safety mutations killed, `6/6` Z3 `PROVED_UNSAT`, `0` DAG violations, and CycloneDX 1.5 SBOM v10 (`363` components: `353` Cargo + `10` npm).
+- **Measured Before → After Gains (`evidence/perf_1000x_after.json` & `evidence/browser_bench_exp019.json`):**
+  - `/api/evolution` warm p50: `147.259 ms` → **`1.269 ms`** (**116× faster**)
+  - `/api/overview` under heavy concurrent evolution+backtest contention p95: `298.277 ms` → **`8.064 ms`** (**37× faster**)
+  - `/api/swarm/calibration` warm p50: `7.857 ms` → **`1.028 ms`** (**7.6× faster**); `/api/coach/report` warm p50: `7.472 ms` → **`1.080 ms`** (**6.9× faster**); `/api/backtest` warm p50: `12.612 ms` → **`3.075 ms`** (**4.1× faster**)
+  - API total wire bytes (10 routes, Brotli `Fastest`): `338,155 B` → **`58,474 B`** (**82.7% reduction**, `10/10` compressed); initial JS wire bytes: `487,199 B` → **`172,796 B`** (`6/6` `/assets/*` immutable cached)
+  - 13-workspace loading/skeleton flashes: **`6` → `0`** (1st pass) and **`1` → `0`** (2nd pass); Terminal pan/zoom `rAF p99`: `33.3 ms` → **`16.8 ms`** (0 dropped frames across 61 samples); 4-Quad linked hover `p95`: `57.93 ms` → **`37.03 ms`** (`0` parent React re-renders via `SYNC_GROUP_BUS`)
+  - Independent live browser QA re-verification on `http://127.0.0.1:8787`: **`PASS (0/0/0/0)`** confirming fresh-install Dark mode default, `0/13` loading flashes, unclipped `4-Quad` `.chart-hud-controls` wrapping even after `+60px` sidebar widen, linear `218px <-> 278px` sidebar drag with exact canvas reflow and `0` text selection, crisp `T` theme switch, live Copilot cards, and live Enterprise Ops JWKS/SCIM/Tenants/Traces (`p50 217 µs · p95 2.6 ms · p99 4.0 ms`) across `1440×900` Dark & `1024×768` Light.

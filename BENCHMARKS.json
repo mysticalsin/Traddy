@@ -176,12 +176,32 @@
   },
   "playwright_e2e_exp019": {
     "workspaces_tested": 13,
-    "cold_boot_to_kpis_ms": 861.57,
-    "workspace_nav_p50_ms": 80.37,
-    "workspace_nav_p95_ms": 287.31,
-    "terminal_canvas_draw_hud": "Draw 0.4ms \u00b7 p50 0.5 \u00b7 p95 29.8ms",
-    "replay_step_input_to_present_p50_ms": 47.47,
-    "chromium_js_heap_used_mb": 15.36,
+    "cold_boot_to_kpis_ms": 1129.84,
+    "workspace_nav_p50_ms": 73.37,
+    "workspace_nav_p95_ms": 349.78,
+    "terminal_pan_zoom_raf_p50_ms": 16.7,
+    "terminal_pan_zoom_raf_p95_ms": 16.8,
+    "terminal_pan_zoom_raf_p99_ms": 16.8,
+    "terminal_canvas_draw_hud": "Draw 0.5ms \u00b7 p50 0.8 \u00b7 p95 4.2ms",
+    "replay_step_input_to_present_p50_ms": 48.1,
+    "chromium_js_heap_used_mb": 14.71,
     "interactive_checks_passed": "10/10"
+  },
+  "perf_1000x_optimization_exp028": {
+    "evolution_warm_p50_ms": 1.485,
+    "backtest_warm_p50_ms": 3.072,
+    "coach_warm_p50_ms": 1.62,
+    "calibration_warm_p50_ms": 1.151,
+    "overview_under_contention_p95_ms": 12.178,
+    "api_sample_wire_bytes_compressed": 58559,
+    "compressed_routes_count": 10,
+    "immutable_cached_assets_count": 6,
+    "cold_boot_hydrated_ms": 420.81,
+    "fcp_ms": 252,
+    "cls": 0.00222,
+    "first_pass_loading_flashes": 0,
+    "second_pass_loading_flashes": 0,
+    "quad_linked_hover_p95_ms": 36.17,
+    "sidebar_resize_canvas_reflow_exact": true
   }
 }

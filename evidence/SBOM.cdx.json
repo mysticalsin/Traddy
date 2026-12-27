@@ -1,9 +1,9 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 9,
+  "version": 10,
   "metadata": {
-    "timestamp": "2026-12-26T23:49:51.031549+00:00",
+    "timestamp": "2026-12-27T01:59:12.138103+00:00",
     "component": {
       "type": "application",
       "name": "traddy-neon-swarm-v8-enterprise",
@@ -11,6 +11,19 @@
     }
   },
   "components": [
+    {
+      "type": "library",
+      "name": "adler2",
+      "version": "2.0.1",
+      "purl": "pkg:cargo/adler2@2.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "0BSD OR MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
     {
       "type": "library",
       "name": "aead",
@@ -72,6 +85,32 @@
         {
           "license": {
             "id": "Unlicense OR MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "alloc-no-stdlib",
+      "version": "3.0.0",
+      "purl": "pkg:cargo/alloc-no-stdlib@3.0.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "alloc-stdlib",
+      "version": "0.3.0",
+      "purl": "pkg:cargo/alloc-stdlib@0.3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
           }
         }
       ]
@@ -215,6 +254,19 @@
         {
           "license": {
             "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "async-compression",
+      "version": "0.4.55",
+      "purl": "pkg:cargo/async-compression@0.4.55",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT OR Apache-2.0"
           }
         }
       ]
@@ -468,6 +520,32 @@
     },
     {
       "type": "library",
+      "name": "brotli",
+      "version": "9.1.6",
+      "purl": "pkg:cargo/brotli@9.1.6",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause AND MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "brotli-decompressor",
+      "version": "6.4.2",
+      "purl": "pkg:cargo/brotli-decompressor@6.4.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause/MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "bumpalo",
       "version": "3.20.4",
       "purl": "pkg:cargo/bumpalo@3.20.4",
@@ -624,6 +702,32 @@
     },
     {
       "type": "library",
+      "name": "compression-codecs",
+      "version": "0.4.50",
+      "purl": "pkg:cargo/compression-codecs@0.4.50",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "compression-core",
+      "version": "0.4.34",
+      "purl": "pkg:cargo/compression-core@0.4.34",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "const-oid",
       "version": "0.10.3",
       "purl": "pkg:cargo/const-oid@0.10.3",
@@ -718,6 +822,19 @@
       "name": "cpufeatures",
       "version": "0.3.2",
       "purl": "pkg:cargo/cpufeatures@0.3.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "crc32fast",
+      "version": "1.5.6",
+      "purl": "pkg:cargo/crc32fast@1.5.6",
       "licenses": [
         {
           "license": {
@@ -1099,6 +1216,19 @@
         {
           "license": {
             "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "flate2",
+      "version": "1.1.11",
+      "purl": "pkg:cargo/flate2@1.1.11",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT OR Apache-2.0"
           }
         }
       ]
@@ -1970,6 +2100,19 @@
         {
           "license": {
             "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "miniz_oxide",
+      "version": "0.9.1",
+      "purl": "pkg:cargo/miniz_oxide@0.9.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT OR Zlib OR Apache-2.0"
           }
         }
       ]
@@ -3010,6 +3153,19 @@
         {
           "license": {
             "id": "Apache-2.0 OR MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "simd-adler32",
+      "version": "0.3.10",
+      "purl": "pkg:cargo/simd-adler32@0.3.10",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
           }
         }
       ]
@@ -4414,6 +4570,19 @@
         {
           "license": {
             "id": "Unicode-3.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "zlib-rs",
+      "version": "0.6.10",
+      "purl": "pkg:cargo/zlib-rs@0.6.10",
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
           }
         }
       ]
