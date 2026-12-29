@@ -855,4 +855,491 @@ export interface RebalanceProposalReport {
   rows: RebalanceProposalRow[];
 }
 
+/* ==================== VESPER UNFAIR EDGE LIVE INTELLIGENCE & 8-SCRIPT SUITE ==================== */
 
+export type NewsPlatformBrand =
+  | "FOREXFACTORY"
+  | "MYFXBOOK"
+  | "FOREXLIVE"
+  | "WHITE_HOUSE"
+  | "FEDERAL_REGISTER"
+  | "X_OFFICIAL"
+  | "FED"
+  | "ECB"
+  | "BOE"
+  | "BOJ"
+  | "CNBC"
+  | "WIRE";
+
+export interface TonyVfiPoint {
+  open_time_ms: number;
+  close_time_ms: number;
+  ltf_k: number;
+  ltf_d: number;
+  vfi_hist: number;
+  mid_k: number;
+  macro_k: number;
+  will_centered: number;
+  sync_diff: number;
+  is_synced: boolean;
+  ema200: number | null;
+  adx14: number | null;
+  macro_uptrend: boolean;
+  diamond_up: boolean;
+  diamond_down: boolean;
+  cross_up: boolean;
+  cross_dn: boolean;
+  waterfall_buy: boolean;
+  waterfall_sell: boolean;
+  tony_buy: boolean;
+  tony_sell: boolean;
+}
+
+export interface TonyVfiSignal {
+  bar_idx: number;
+  open_time_ms: number;
+  close_time_ms: number;
+  direction: "BUY" | "SELL";
+  close_price: number;
+  ltf_k: number;
+  ltf_d: number;
+  mid_k: number;
+  macro_k: number;
+  sync_diff: number;
+  adx14: number | null;
+  had_recent_diamond: boolean;
+}
+
+export interface TonyVfiReport {
+  symbol: string;
+  timeframe: string;
+  latest: TonyVfiPoint | null;
+  points: TonyVfiPoint[];
+  recent_signals: TonyVfiSignal[];
+}
+
+export interface StructureBreakEvent {
+  tier: "INTERNAL" | "SWING";
+  kind: "BOS" | "CHOCH";
+  direction: "BUY" | "SELL";
+  level_price: number;
+  pivot_bar_idx: number;
+  pivot_time_ms: number;
+  broken_bar_idx: number;
+  broken_at_ms: number;
+}
+
+export interface StrongWeakLevel {
+  kind: "STRONG_HIGH" | "WEAK_HIGH" | "STRONG_LOW" | "WEAK_LOW";
+  price: number;
+  bar_idx: number;
+  time_ms: number;
+}
+
+export interface SmcOrderBlock {
+  id: string;
+  tier: "INTERNAL" | "SWING";
+  direction: "BUY" | "SELL";
+  formed_bar_idx: number;
+  formed_at_ms: number;
+  confirmed_at_ms: number;
+  zone_low: number;
+  zone_high: number;
+  status: "ACTIVE" | "MITIGATED" | "INVALIDATED";
+}
+
+export interface BreakerBlock {
+  id: string;
+  direction: "BUY" | "SELL";
+  formed_bar_idx: number;
+  formed_at_ms: number;
+  flipped_bar_idx: number;
+  flipped_at_ms: number;
+  zone_low: number;
+  zone_high: number;
+  status: "ACTIVE" | "MITIGATED" | "INVALIDATED";
+}
+
+export interface LiquidityPool {
+  id: string;
+  kind: "EQH" | "EQL";
+  price: number;
+  tolerance: number;
+  formed_bar_idx: number;
+  formed_at_ms: number;
+  confirmed_at_ms: number;
+  touch_count: number;
+  status: "UNSWEPT" | "SWEPT";
+  swept_bar_idx: number | null;
+  swept_at_ms: number | null;
+}
+
+export interface GhostLiquidityLine {
+  id: string;
+  session: "ASIA" | "LONDON";
+  side: "HIGH" | "LOW";
+  trading_day_key: number;
+  price: number;
+  start_bar_idx: number;
+  start_time_ms: number;
+  emitted_at_ms: number;
+  end_bar_idx: number;
+  end_time_ms: number;
+  swept: boolean;
+  swept_bar_idx: number | null;
+  swept_at_ms: number | null;
+}
+
+export interface ManipulationZone {
+  id: string;
+  kind: "BULLISH_JUDAS_SWEEP" | "BEARISH_JUDAS_SWEEP" | "STOP_HUNT_REVERSAL";
+  direction: "BUY" | "SELL";
+  formed_bar_idx: number;
+  formed_at_ms: number;
+  confirmed_at_ms: number;
+  zone_low: number;
+  zone_high: number;
+  swept_pool_price: number;
+  initial_score: number;
+  has_displacement_fvg: boolean;
+  has_choch_reclaim: boolean;
+  in_killzone: boolean;
+  status: "ACTIVE" | "MITIGATED" | "INVALIDATED";
+}
+
+export interface GoldenFibSnapshot {
+  valid: boolean;
+  direction: "BUY" | "SELL";
+  anchor_low: number;
+  anchor_high: number;
+  range_pips: number;
+  fib_levels: Array<{ ratio_pct: number; price: number }>;
+  golden_zone: [number, number];
+  auto_ote: [number, number];
+  fvg_gz_overlaps: Array<{
+    fvg_id: string;
+    direction: "BUY" | "SELL";
+    overlap_low: number;
+    overlap_high: number;
+  }>;
+  golden_zone_touched: boolean;
+  trend_score_pct: number;
+}
+
+export interface FvgQualityBox {
+  id: string;
+  direction: "BUY" | "SELL";
+  formed_bar_idx: number;
+  formed_at_ms: number;
+  zone_low: number;
+  zone_high: number;
+  fill_pct: number;
+  touch_count: number;
+  quality_score: number;
+  state: "FRESH" | "PARTIAL" | "EFFECTIVELY_FILLED" | "FILLED";
+}
+
+export interface TurkImbalanceBox {
+  id: string;
+  direction: "BUY" | "SELL";
+  formed_bar_idx: number;
+  formed_at_ms: number;
+  zone_low: number;
+  zone_high: number;
+}
+
+export interface SrProClusterZone {
+  center_price: number;
+  zone_low: number;
+  zone_high: number;
+  strength: number;
+  oldest_bar_idx: number;
+  is_support: boolean;
+}
+
+export interface ManipulationToolkitReport {
+  symbol: string;
+  timeframe: string;
+  latest_close_time_ms: number | null;
+  internal_trend: "BUY" | "SELL" | null;
+  swing_trend: "BUY" | "SELL" | null;
+  structure_breaks: StructureBreakEvent[];
+  strong_weak_levels: StrongWeakLevel[];
+  premium_discount: {
+    range_low: number;
+    range_high: number;
+    premium_zone: [number, number];
+    equilibrium_zone: [number, number];
+    discount_zone: [number, number];
+    current_pct: number;
+    classification: "PREMIUM" | "EQUILIBRIUM" | "DISCOUNT";
+  } | null;
+  order_blocks: SmcOrderBlock[];
+  breaker_blocks: BreakerBlock[];
+  liquidity_pools: LiquidityPool[];
+  ghost_liquidity_lines: GhostLiquidityLine[];
+  manipulation_zones: ManipulationZone[];
+  inducement_warnings: Array<{
+    kind: string;
+    code: string;
+    bar_idx: number;
+    observed_at_ms: number;
+    price: number;
+    detail: string;
+  }>;
+  golden_fib: GoldenFibSnapshot;
+  fvg_boxes: FvgQualityBox[];
+  turk_imbalances: TurkImbalanceBox[];
+  sr_pro_zones: SrProClusterZone[];
+  range_284_high: number | null;
+  range_284_low: number | null;
+  mtf_ema_20_50_bull: Array<boolean | null>;
+  overlays: {
+    ema50: Array<number | null>;
+    ema100: Array<number | null>;
+    ema200: Array<number | null>;
+    zlma15: Array<number | null>;
+    daily_vwap: Array<number | null>;
+    session_levels: {
+      pdh: number | null;
+      pdl: number | null;
+      pwh: number | null;
+      pwl: number | null;
+      asia_high: number | null;
+      asia_low: number | null;
+      asia_mid: number | null;
+      london_high: number | null;
+      london_low: number | null;
+      london_mid: number | null;
+      ny_high: number | null;
+      ny_low: number | null;
+      ny_mid: number | null;
+    };
+  };
+}
+
+export interface CrystalBallReport {
+  trail: string[];
+  market_phase: string;
+  hl_prob_pct: number;
+  hh_prob_pct: number;
+  ll_prob_pct: number;
+  lh_prob_pct: number;
+  matched_windows: number;
+  top_similarity_score: number;
+  ha_streak: number;
+  target_zone: [number, number] | null;
+}
+
+export interface SinNyBoxPlan {
+  trading_day_key: number;
+  box_high: number | null;
+  box_low: number | null;
+  box_mid: number | null;
+  ema50_1h: number | null;
+  daily_vwap: number | null;
+  status: string;
+  entry: number | null;
+  stop_loss: number | null;
+  take_profit_3r: number | null;
+}
+
+export interface SinIccSniperReport {
+  mode: "SNIPER" | "BALANCED" | "AGGRESSIVE";
+  active_killzone: string | null;
+  mtf_ema200_bull: boolean[];
+  zlma15: number | null;
+  ppo_slope: number;
+  rvol20: number;
+  adx14: number | null;
+  latest_signal: {
+    bar_idx: number;
+    close_time_ms: number;
+    direction: "BUY" | "SELL";
+    mode: string;
+    killzone: string | null;
+    entry: number;
+    stop_loss: number;
+    take_profit_2r: number;
+    auto_ote_zone: [number, number] | null;
+    rejection_ob_zone: [number, number];
+  } | null;
+}
+
+export interface CrystalBallSinReport {
+  symbol: string;
+  timeframe: string;
+  latest_close_time_ms: number | null;
+  crystal_ball: CrystalBallReport;
+  ny_box_plan: SinNyBoxPlan;
+  icc_sniper: SinIccSniperReport;
+}
+
+export interface InstitutionalOrderLevel {
+  level_id: string;
+  symbol: string;
+  kind: "RESTING_BID" | "RESTING_OFFER" | "STOP_CLUSTER" | "NY_CUT_OPTION_EXPIRY";
+  price: number;
+  price_decimal: string;
+  size_text: string | null;
+  note: string;
+  source_id: string;
+  source_url: string;
+  headline_id: string;
+  published_at_ms: number;
+}
+
+export interface LiveNewsHeadline {
+  headline_id: string;
+  source_id: string;
+  category: string;
+  title: string;
+  summary: string;
+  link: string;
+  published_at_ms: number;
+  fetched_at_ms: number;
+  platform_brand: string;
+  shock_tier: string;
+  affected_symbols: string[];
+  fast_edge_priority: number;
+}
+
+export interface FeedSourceHealth {
+  source_id: string;
+  platform_brand: string;
+  url: string;
+  ok: boolean;
+  http_status: number | null;
+  items_parsed: number;
+  latency_ms: number;
+  cache_hit_304: boolean;
+  error: string | null;
+}
+
+export interface FusedMacroEvent {
+  event_key: string;
+  title: string;
+  country: string;
+  release_time_ms: number;
+  impact: "HIGH" | "MEDIUM" | "LOW" | "HOLIDAY" | "UNKNOWN";
+  sources: string[];
+  actual_raw: string;
+  forecast_raw: string;
+  previous_raw: string;
+  actual_value: number | null;
+  forecast_value: number | null;
+  previous_value: number | null;
+  unit: string;
+  surprise_tempete_ac: number | null;
+  surprise_calme_ap: number | null;
+  sami_intensity: number | null;
+  sami_phase_note: string;
+  symbol_biases: Array<{
+    symbol: string;
+    direction: "BUY" | "SELL";
+    model_label: string;
+    rationale: string;
+  }>;
+  url: string | null;
+}
+
+export interface LiveMacroCalendarReport {
+  evaluated_at_ms: number;
+  blackout_pre_mins: number;
+  blackout_post_mins: number;
+  is_red_folder_blackout: boolean;
+  active_blackout_event: string | null;
+  next_red_event_title: string | null;
+  next_red_event_countdown_secs: number | null;
+  events: FusedMacroEvent[];
+}
+
+export interface TenantLiveIntelSettings {
+  feed_mode: "SYNTHETIC_SANDBOX" | "LIVE_PUBLIC_DELAYED" | string;
+  strict_prop_blackout_lock: boolean;
+  blackout_pre_mins: number;
+  blackout_post_mins: number;
+  sniper_mode: "SNIPER" | "BALANCED" | "AGGRESSIVE" | string;
+  last_sync_at_ms: number | null;
+  last_source_health: FeedSourceHealth[];
+}
+
+export interface FullIntelSuitePayload {
+  symbol: string;
+  timeframe: string;
+  feed_mode: string;
+  as_of_ms: number;
+  basis_proxy_symbol: string | null;
+  tony_vfi: TonyVfiReport;
+  manipulation: ManipulationToolkitReport;
+  crystal_ball_sin: CrystalBallSinReport;
+  orderflow_levels: InstitutionalOrderLevel[];
+  recent_headlines: LiveNewsHeadline[];
+  macro_calendar: LiveMacroCalendarReport;
+}
+
+export interface IntelSuiteResponse {
+  settings: TenantLiveIntelSettings;
+  suite: FullIntelSuitePayload;
+}
+
+export interface IntelLiveNewsResponse {
+  settings: TenantLiveIntelSettings;
+  x_official_api_configured: boolean;
+  macro_calendar: LiveMacroCalendarReport;
+  headlines: LiveNewsHeadline[];
+  orderflow_levels: InstitutionalOrderLevel[];
+  source_health: FeedSourceHealth[];
+}
+
+export interface ExecutionBlueprint {
+  side: "BUY" | "SELL";
+  entry: string;
+  structural_sl: string;
+  tp1_price: string;
+  tp2_price: string;
+  rr_ratio: number;
+  standard_qty: string;
+  funded_headroom_clamped_qty: string;
+  risk_usd: string;
+  rationale: string;
+}
+
+export interface SetupRadarRow {
+  symbol: string;
+  feed_mode: string;
+  composite_edge_score: number;
+  direction: "BUY" | "SELL" | null;
+  conviction_tier: "A_PLUS_GOD_MODE" | "HIGH_CONFLUENCE" | "WATCHLIST" | "BLOCKED_OR_WAIT";
+  tony_vfi_badge: string;
+  ny_box_badge: string;
+  sniper_badge: string;
+  manipulation_badge: string;
+  golden_zone_fvg_badge: string;
+  crystal_ball_summary: string;
+  orderflow_proximity_note: string | null;
+  sami_macro_badge: string;
+  fast_edge_headline_badge: string | null;
+  mistake_shield_warnings: string[];
+  blackout_capped: boolean;
+  blueprint: ExecutionBlueprint | null;
+}
+
+export interface SetupRadarReport {
+  evaluated_at_ms: number;
+  is_red_folder_blackout: boolean;
+  next_red_event_countdown_secs: number | null;
+  rows: SetupRadarRow[];
+}
+
+export interface PineScriptPreset {
+  id: string;
+  title: string;
+  short_title: string;
+  filename: string;
+  sha256: string;
+  provenance: string;
+  pine_version: number;
+  overlay: boolean;
+  source_code: string;
+}

@@ -46,7 +46,14 @@ import {
 } from "./workspaces/WorkspacesSecondary";
 import { EnterpriseGovernanceWorkspace } from "./workspaces/EnterpriseGovernanceWorkspace";
 import { RiskOptionsWorkspace } from "./workspaces/RiskOptionsWorkspace";
-import type { ChartProfile, WorkspaceId } from "./types";
+import type {
+  ChartProfile,
+  FullIntelSuitePayload,
+  IntelLiveNewsResponse,
+  SetupRadarReport,
+  SetupRadarRow,
+  WorkspaceId,
+} from "./types";
 
 const NAV_ITEMS: NavItemDef[] = [
   { id: "command-center", label: "Command Center", group: "Core", keyHint: "1" },
@@ -160,6 +167,14 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "warn" | "danger" } | null>(null);
   const [authTokenVersion, setAuthTokenVersion] = useState(0);
   const [uiResetVersion, setUiResetVersion] = useState(0);
+  const [intelSuite, setIntelSuite] = useState<FullIntelSuitePayload | null>(null);
+  const [intelRadar, setIntelRadar] = useState<SetupRadarReport | null>(null);
+  const [liveNews, setLiveNews] = useState<IntelLiveNewsResponse | null>(null);
+  const [syncingIntel, setSyncingIntel] = useState(false);
+  const [feedMode, setFeedMode] = useState<"SYNTHETIC_SANDBOX" | "LIVE_PUBLIC_DELAYED">(
+    "SYNTHETIC_SANDBOX",
+  );
+  const [strictPropLock, setStrictPropLock] = useState(false);
 
   const showToast = useCallback((msg: string, tone: "ok" | "warn" | "danger" = "ok") => {
     setToast({ msg, tone });
@@ -213,6 +228,9 @@ export const App: React.FC = () => {
     setAnnotations({});
     setPlaybooks([]);
     setTenantInfo(null);
+    setIntelSuite(null);
+    setIntelRadar(null);
+    setLiveNews(null);
     setErrorBanner("");
     setAuthTokenVersion((v) => v + 1);
   }, []);
@@ -366,6 +384,29 @@ export const App: React.FC = () => {
     };
   }, [authTokenVersion]);
 
+  const refreshLiveIntel = useCallback(async (sym: string) => {
+    try {
+      const [suiteRes, radarRes, liveNewsRes] = await Promise.all([
+        api.intelSuite(sym, "M5").catch(() => null),
+        api.intelRadar().catch(() => null),
+        api.intelLiveNews().catch(() => null),
+      ]);
+      if (suiteRes?.suite) setIntelSuite(suiteRes.suite);
+      if (suiteRes?.settings) {
+        setFeedMode(
+          suiteRes.settings.feed_mode === "LIVE_PUBLIC_DELAYED"
+            ? "LIVE_PUBLIC_DELAYED"
+            : "SYNTHETIC_SANDBOX",
+        );
+        setStrictPropLock(Boolean(suiteRes.settings.strict_prop_blackout_lock));
+      }
+      if (radarRes) setIntelRadar(radarRes);
+      if (liveNewsRes) setLiveNews(liveNewsRes);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
   const loadCore = useCallback(async () => {
     const bootErr =
       typeof window !== "undefined" ? (window as any).__VESPER_BOOT_ERROR__ : undefined;
@@ -378,12 +419,95 @@ export const App: React.FC = () => {
       setOverview(ov);
       setMarket(mk);
       setErrorBanner("");
+      void refreshLiveIntel(symbol);
       return true;
     } catch (e: any) {
       setErrorBanner(`Rust Supervisor offline or unreachable: ${e.message}`);
       return false;
     }
-  }, [symbol]);
+  }, [symbol, refreshLiveIntel]);
+
+  const handleSyncLivePlatforms = useCallback(
+    async (forceRefresh = false) => {
+      setSyncingIntel(true);
+      try {
+        const res = await api.intelSync(undefined, forceRefresh);
+        showToast(
+          `Synced live platforms (${res?.headlines_persisted ?? 0} headlines · ${res?.orderflow_persisted ?? 0} /Orders · ${res?.symbols_synced?.length ?? 0} MTF bundles)`,
+          "ok",
+        );
+        await loadCore();
+      } catch (e: any) {
+        showToast(`Live feed sync notice: ${e?.message || "sync failed"}`, "warn");
+      } finally {
+        setSyncingIntel(false);
+      }
+    },
+    [loadCore, showToast],
+  );
+
+  const toggleFeedMode = useCallback(async () => {
+    const nextMode =
+      feedMode === "LIVE_PUBLIC_DELAYED" ? "SYNTHETIC_SANDBOX" : "LIVE_PUBLIC_DELAYED";
+    try {
+      await api.setIntelFeedMode({ feed_mode: nextMode });
+      setFeedMode(nextMode);
+      showToast(
+        nextMode === "LIVE_PUBLIC_DELAYED"
+          ? "Switched to LIVE PUBLIC DELAYED mode — syncing multi-platform feeds…"
+          : "Switched to SYNTHETIC SANDBOX replay mode",
+        "ok",
+      );
+      if (nextMode === "LIVE_PUBLIC_DELAYED") {
+        await handleSyncLivePlatforms(false);
+      } else {
+        await loadCore();
+      }
+    } catch (e: any) {
+      showToast(`Feed mode switch failed: ${e?.message || "error"}`, "danger");
+    }
+  }, [feedMode, handleSyncLivePlatforms, loadCore, showToast]);
+
+  const togglePropLock = useCallback(async () => {
+    const nextLock = !strictPropLock;
+    try {
+      await api.setIntelFeedMode({ strict_prop_blackout_lock: nextLock });
+      setStrictPropLock(nextLock);
+      showToast(
+        nextLock
+          ? "Strict Prop-Firm Red-Folder Blackout Lock ENABLED (RiskGate vetoes T-15m..T+5m)"
+          : "Strict Prop-Firm Blackout Lock relaxed for local paper research",
+        nextLock ? "warn" : "ok",
+      );
+      void refreshLiveIntel(symbol);
+    } catch (e: any) {
+      showToast(`Prop-lock update failed: ${e?.message || "error"}`, "danger");
+    }
+  }, [strictPropLock, refreshLiveIntel, symbol, showToast]);
+
+  const stageRadarPaperOrder = useCallback(
+    async (row: SetupRadarRow) => {
+      if (!row.blueprint) return;
+      try {
+        const res = await api.submitPaperOrder({
+          symbol: row.symbol,
+          side: row.blueprint.side,
+          order_type: "MARKET",
+          stop_loss: row.blueprint.structural_sl,
+          take_profit: row.blueprint.tp2_price,
+          mode: "paper",
+        });
+        showToast(
+          `Staged paper ${row.blueprint.side} on ${row.symbol} (${res.order?.order_id || "OK"})`,
+          "ok",
+        );
+        await loadCore();
+      } catch (e: any) {
+        showToast(`Paper order vetoed by RiskGate: ${e?.message || "rejected"}`, "warn");
+      }
+    },
+    [loadCore, showToast],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -687,7 +811,20 @@ export const App: React.FC = () => {
         shortcut: "⌘J",
         action: () => setCopilotOpen(true),
       },
-      ...["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"].map((sym) => ({
+      ...[
+        "XAUUSD",
+        "GC",
+        "EURUSD",
+        "GBPUSD",
+        "USDJPY",
+        "MNQ",
+        "NQ",
+        "NAS100",
+        "US30",
+        "YM",
+        "XAGUSD",
+        "SI",
+      ].map((sym) => ({
         id: `sym-${sym}`,
         label: `Switch Active Instrument to ${sym}`,
         group: "Market",
@@ -698,6 +835,19 @@ export const App: React.FC = () => {
   );
 
   const groups = ["Core", "Research", "Practice", "Governance", "Intelligence"];
+  const basisProxy =
+    feedMode === "LIVE_PUBLIC_DELAYED"
+      ? symbol === "XAUUSD"
+        ? "GC"
+        : symbol === "XAGUSD"
+          ? "SI"
+          : symbol === "MNQ"
+            ? "NQ"
+            : null
+      : null;
+  const isRedBlackout = Boolean(
+    liveNews?.macro_calendar?.is_red_folder_blackout || intelRadar?.is_red_folder_blackout,
+  );
 
   return (
     <div
@@ -718,24 +868,38 @@ export const App: React.FC = () => {
             onChange={(e) => selectSymbol(e.target.value)}
           >
             <option value="XAUUSD">XAUUSD · Spot Gold</option>
-            <option value="XAGUSD">XAGUSD · Spot Silver</option>
+            <option value="GC">GC · Gold Futures (Live)</option>
+            <option value="EURUSD">EURUSD · Spot FX (Live)</option>
+            <option value="GBPUSD">GBPUSD · Spot FX (Live)</option>
+            <option value="USDJPY">USDJPY · Spot FX (Live)</option>
             <option value="MNQ">MNQ · Micro Nasdaq Fut</option>
-            <option value="US30">US30 · Dow CFD</option>
-            <option value="USDJPY">USDJPY · Spot FX</option>
+            <option value="NQ">NQ · Nasdaq 100 Fut (Live)</option>
+            <option value="NAS100">NAS100 · Nasdaq Index (Live)</option>
+            <option value="US30">US30 · Dow 30 Index (Live)</option>
+            <option value="YM">YM · Dow Futures (Live)</option>
+            <option value="XAGUSD">XAGUSD · Spot Silver</option>
+            <option value="SI">SI · Silver Futures (Live)</option>
           </select>
-          <span
-            className={`provenance-pill mono ${market?.is_synthetic === false ? "ok" : "warn"}`}
-            title={
-              market?.is_synthetic === false
-                ? "Real Imported OHLCV CSV · Paper-Only Default"
-                : "Synthetic Replay · Paper-Only Default"
-            }
+          <button
+            type="button"
+            className={`provenance-pill mono ${
+              feedMode === "LIVE_PUBLIC_DELAYED" || market?.is_synthetic === false ? "ok" : "warn"
+            }`}
+            style={{ cursor: "pointer" }}
+            onClick={toggleFeedMode}
+            title="Click to toggle between LIVE_PUBLIC_DELAYED (15 live macro/news feeds + Yahoo v8 MTF bars) and SYNTHETIC_SANDBOX replay"
           >
-            <span className={`ag-dot ${market?.is_synthetic === false ? "ok" : "warn"}`} />
-            {market?.is_synthetic === false
-              ? "REAL OHLCV CSV · PAPER ONLY"
-              : "SYNTHETIC · PAPER ONLY"}
-          </span>
+            <span
+              className={`ag-dot ${
+                feedMode === "LIVE_PUBLIC_DELAYED" || market?.is_synthetic === false ? "ok" : "warn"
+              }`}
+            />
+            {feedMode === "LIVE_PUBLIC_DELAYED"
+              ? "LIVE PUBLIC · PAPER ONLY"
+              : market?.is_synthetic === false
+                ? "REAL OHLCV CSV · PAPER ONLY"
+                : "SYNTHETIC · PAPER ONLY"}
+          </button>
         </div>
 
         <div className="topbar-center">
@@ -887,10 +1051,62 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {(feedMode === "LIVE_PUBLIC_DELAYED" || isRedBlackout) && (
+          <div
+            className="panel row mono"
+            style={{
+              marginBottom: 12,
+              padding: "8px 12px",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 8,
+            }}
+          >
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <span className={`tag ${isRedBlackout ? "err" : "ok"}`}>
+                {isRedBlackout
+                  ? `RED-FOLDER BLACKOUT: ${liveNews?.macro_calendar?.active_blackout_event || "T-15m..T+5m"}`
+                  : "LIVE PUBLIC DELAYED · 15 SOURCES"}
+              </span>
+              {basisProxy && (
+                <button
+                  type="button"
+                  className="btn small primary"
+                  onClick={() => selectSymbol(basisProxy)}
+                >
+                  Basis Guard: Switch {symbol} → {basisProxy} (Direct Live Feed)
+                </button>
+              )}
+            </div>
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={`btn small ${strictPropLock ? "danger" : ""}`}
+                onClick={togglePropLock}
+              >
+                Prop Blackout Lock: {strictPropLock ? "ON" : "OFF"}
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                disabled={syncingIntel}
+                onClick={() => handleSyncLivePlatforms(false)}
+              >
+                {syncingIntel ? "Syncing…" : "Sync Live Feeds"}
+              </button>
+            </div>
+          </div>
+        )}
+
         {workspace === "command-center" && (
           <CommandCenterWorkspace
             overview={overview}
             benchmarks={benchmarks}
+            radar={intelRadar}
+            symbol={symbol}
+            onSelectSymbol={selectSymbol}
+            onRefreshRadar={() => refreshLiveIntel(symbol)}
+            onStageRadarOrder={stageRadarPaperOrder}
             onRefresh={loadCore}
             onJump={setWorkspace}
           />
@@ -904,6 +1120,7 @@ export const App: React.FC = () => {
             symbol={symbol}
             profile={activeProfile}
             profiles={profiles}
+            intelSuite={intelSuite}
             onProfileChange={selectProfileId}
             onRefresh={loadCore}
           />
@@ -922,14 +1139,22 @@ export const App: React.FC = () => {
         {workspace === "news" && (
           <NewsWorkspace
             news={news}
+            liveNews={liveNews}
+            syncingLiveNews={syncingIntel}
+            onSyncLiveNews={handleSyncLivePlatforms}
+            onSelectSymbol={(sym) => {
+              selectSymbol(sym);
+              setWorkspace("terminal");
+            }}
             regime={newsRegime}
             surprise={newsSurprise}
             onRegimeChange={setNewsRegime}
             onSurpriseChange={setNewsSurprise}
             onJumpToReplay={jumpToReplayTimestamp}
-            onRefresh={() =>
-              api.news(symbol, newsRegime, newsSurprise).then(setNews).catch(() => {})
-            }
+            onRefresh={() => {
+              api.news(symbol, newsRegime, newsSurprise).then(setNews).catch(() => {});
+              api.intelLiveNews().then(setLiveNews).catch(() => {});
+            }}
           />
         )}
         {workspace === "strategy-ide" && (

@@ -10,7 +10,18 @@ import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
 import { OverfitDiagnosticsPanel } from "../components/OverfitDiagnosticsPanel";
 import { MicrostructurePanel } from "../components/MicrostructurePanel";
 import { AlphaZooAndComparePanel } from "../components/VibeUpgradePanels";
-import type { ChartProfile, StrategyIr } from "../types";
+import { TonyVfiSubPane } from "../components/TonyVfiSubPane";
+import { SetupRadarPanel } from "../components/SetupRadarPanel";
+import { LiveDriveNewsHub } from "../components/LiveDriveNewsHub";
+import type {
+  ChartProfile,
+  FullIntelSuitePayload,
+  IntelLiveNewsResponse,
+  PineScriptPreset,
+  SetupRadarReport,
+  SetupRadarRow,
+  StrategyIr,
+} from "../types";
 import { downloadSafeCsv } from "../utils/export";
 import {
   buildSampleTvOhlcvCsv,
@@ -28,6 +39,12 @@ export const DEFAULT_LAYERS: ChartLayerToggles = {
   movingAverages: false,
   news: true,
   volume: false,
+  manipulation: true,
+  goldenFib: true,
+  sinPlans: true,
+  instOrders: true,
+  crystalBall: true,
+  tonyVfi: true,
 };
 
 function fmtTime(ms: number) {
@@ -38,9 +55,24 @@ function fmtTime(ms: number) {
 export const CommandCenterWorkspace: React.FC<{
   overview: any;
   benchmarks: any;
+  radar?: SetupRadarReport | null;
+  symbol?: string;
+  onSelectSymbol?: (sym: string) => void;
+  onRefreshRadar?: () => void;
+  onStageRadarOrder?: (row: SetupRadarRow) => void;
   onRefresh: () => void;
   onJump: (ws: any) => void;
-}> = ({ overview, benchmarks, onRefresh, onJump }) => {
+}> = ({
+  overview,
+  benchmarks,
+  radar,
+  symbol,
+  onSelectSymbol,
+  onRefreshRadar,
+  onStageRadarOrder,
+  onRefresh,
+  onJump,
+}) => {
   if (!overview) {
     return (
       <WorkspaceStatusState
@@ -503,6 +535,18 @@ export const CommandCenterWorkspace: React.FC<{
           </div>
         </div>
       </div>
+
+      <SetupRadarPanel
+        radar={radar}
+        activeSymbol={symbol || snap.symbol}
+        onSelectSymbol={(nextSym) => onSelectSymbol?.(nextSym)}
+        onOpenInTerminal={(nextSym) => {
+          onSelectSymbol?.(nextSym);
+          onJump("terminal");
+        }}
+        onStagePaperOrder={onStageRadarOrder}
+        onRefreshRadar={onRefreshRadar}
+      />
     </div>
   );
 };
@@ -514,7 +558,20 @@ interface ChartPaneSpec {
   tf: "M5" | "M15";
 }
 
-const KNOWN_SYMBOLS = ["XAUUSD", "XAGUSD", "MNQ", "US30", "USDJPY"] as const;
+export const KNOWN_SYMBOLS = [
+  "XAUUSD",
+  "GC",
+  "EURUSD",
+  "GBPUSD",
+  "USDJPY",
+  "MNQ",
+  "NQ",
+  "NAS100",
+  "US30",
+  "YM",
+  "XAGUSD",
+  "SI",
+] as const;
 const DEFAULT_ACCOUNTS = [
   "LOCAL-PAPER-01",
   "FTMO-EVAL-UNVERIFIED",
@@ -530,9 +587,20 @@ export const TerminalWorkspace: React.FC<{
   symbol: string;
   profile: ChartProfile;
   profiles: ChartProfile[];
+  intelSuite?: FullIntelSuitePayload | null;
   onProfileChange: (id: string) => void;
   onRefresh: () => void;
-}> = ({ market, overview, news, symbol, profile, profiles, onProfileChange, onRefresh }) => {
+}> = ({
+  market,
+  overview,
+  news,
+  symbol,
+  profile,
+  profiles,
+  intelSuite,
+  onProfileChange,
+  onRefresh,
+}) => {
   const [layers, setLayers] = useState<ChartLayerToggles>(DEFAULT_LAYERS);
   const [layoutMode, setLayoutMode] = useState<TerminalLayoutMode>(() => {
     const saved = localStorage.getItem("traddy_terminal_layout") as TerminalLayoutMode | null;
@@ -545,6 +613,8 @@ export const TerminalWorkspace: React.FC<{
     { symbol: "USDJPY", tf: "M5" },
   ]);
   const [siblingMarkets, setSiblingMarkets] = useState<Record<string, any>>({});
+  const [paneSuites, setPaneSuites] = useState<Record<string, FullIntelSuitePayload>>({});
+  const [hoverTsMs, setHoverTsMs] = useState<number | null>(null);
   const [linkedViewport, setLinkedViewport] = useState(true);
   const [sharedVisibleCount, setSharedVisibleCount] = useState<number>(60);
   const [sharedPanOffset, setSharedPanOffset] = useState<number>(0);
@@ -589,6 +659,17 @@ export const TerminalWorkspace: React.FC<{
       if (p.symbol !== symbol && !siblingMarkets[p.symbol]) {
         needed.add(p.symbol);
       }
+      const suiteKey = `${p.symbol}::${p.tf}`;
+      if (!paneSuites[suiteKey]) {
+        api
+          .intelSuite(p.symbol, p.tf)
+          .then((res) => {
+            if (res?.suite) {
+              setPaneSuites((prev) => ({ ...prev, [suiteKey]: res.suite }));
+            }
+          })
+          .catch(() => {});
+      }
     });
     needed.forEach((sym) => {
       api
@@ -598,7 +679,7 @@ export const TerminalWorkspace: React.FC<{
         })
         .catch(() => {});
     });
-  }, [paneSpecs, visiblePaneCount, symbol, siblingMarkets]);
+  }, [paneSpecs, visiblePaneCount, symbol, siblingMarkets, paneSuites]);
 
   // Drag splitter listeners
   useEffect(() => {
@@ -816,33 +897,55 @@ export const TerminalWorkspace: React.FC<{
             <span className="mono">Loading {spec.symbol} ({spec.tf}) closed-bar stream…</span>
           </div>
         ) : (
-          <CanvasChart
-            key={`canvas-${idx}-${spec.symbol}-${spec.tf}`}
-            title={`${spec.symbol} · ${spec.tf === "M15" ? "15m Structure" : "5m Confirmation"} (Closed Bars)`}
-            symbol={spec.symbol}
-            bars={bars}
-            profile={profile}
-            levels={mk?.snapshot?.key_levels || []}
-            fvgs={mk?.fvgs || []}
-            rejections={mk?.rejected_setups || []}
-            newsEvents={news?.vintages || []}
-            tradeMarkers={paneMarkers}
-            layers={layers}
-            height={chartHeight}
-            syncGroup="terminal"
-            showDrawingToolbar={idx === 0}
-            drawingStorageKey={`traddy_drawings_${spec.symbol}_${spec.tf}`}
-            linkedVisibleCount={linkedViewport ? sharedVisibleCount : undefined}
-            linkedPanOffset={linkedViewport ? sharedPanOffset : undefined}
-            onViewportChange={
-              linkedViewport
-                ? (vis, pan) => {
-                    setSharedVisibleCount(vis);
-                    setSharedPanOffset(pan);
-                  }
-                : undefined
-            }
-          />
+          <>
+            <CanvasChart
+              key={`canvas-${idx}-${spec.symbol}-${spec.tf}`}
+              title={`${spec.symbol} · ${spec.tf === "M15" ? "15m Structure" : "5m Confirmation"} (Closed Bars)`}
+              symbol={spec.symbol}
+              bars={bars}
+              profile={profile}
+              levels={mk?.snapshot?.key_levels || []}
+              fvgs={mk?.fvgs || []}
+              rejections={mk?.rejected_setups || []}
+              newsEvents={news?.vintages || []}
+              tradeMarkers={paneMarkers}
+              layers={layers}
+              intelSuite={
+                paneSuites[`${spec.symbol}::${spec.tf}`] ||
+                (spec.symbol === symbol ? intelSuite || null : null)
+              }
+              height={chartHeight}
+              syncGroup="terminal"
+              onHoverTimestamp={idx === 0 ? setHoverTsMs : undefined}
+              showDrawingToolbar={idx === 0}
+              drawingStorageKey={`traddy_drawings_${spec.symbol}_${spec.tf}`}
+              linkedVisibleCount={linkedViewport ? sharedVisibleCount : undefined}
+              linkedPanOffset={linkedViewport ? sharedPanOffset : undefined}
+              onViewportChange={
+                linkedViewport
+                  ? (vis, pan) => {
+                      setSharedVisibleCount(vis);
+                      setSharedPanOffset(pan);
+                    }
+                  : undefined
+              }
+            />
+            {idx === 0 && layers.tonyVfi && (
+              <TonyVfiSubPane
+                report={
+                  (
+                    paneSuites[`${spec.symbol}::${spec.tf}`] ||
+                    (spec.symbol === symbol ? intelSuite : null)
+                  )?.tony_vfi
+                }
+                profile={profile}
+                visibleCount={sharedVisibleCount}
+                panOffset={sharedPanOffset}
+                syncTimestampMs={hoverTsMs}
+                height={layoutMode === "4-quad" ? 116 : 144}
+              />
+            )}
+          </>
         )}
       </div>
     );
@@ -902,9 +1005,15 @@ export const TerminalWorkspace: React.FC<{
         </div>
       </div>
 
-      <div className="row" style={{ marginBottom: 4 }}>
+      <div className="row" style={{ marginBottom: 4, flexWrap: "wrap", gap: 4 }}>
         {(
           [
+            ["manipulation", "Manipulation & Ghost Liq"],
+            ["goldenFib", "Golden Fib & S/R Pro"],
+            ["sinPlans", "NY 8:00 Box & ICC Sniper"],
+            ["instOrders", "Inst. /Orders"],
+            ["crystalBall", "Crystal Ball"],
+            ["tonyVfi", "Tony VFI [3%]"],
             ["levels", "Key Levels (Bosses)"],
             ["fvg", "3-Candle FVG"],
             ["waves", "Wick Rejections (×)"],
@@ -1722,13 +1831,29 @@ IMP-CPI-2026,US_CPI,US Core CPI MoM (Imported),USD,4,1766500500000,0.4,0.3,0.3,%
 
 export const NewsWorkspace: React.FC<{
   news: any;
+  liveNews?: IntelLiveNewsResponse | null;
+  syncingLiveNews?: boolean;
+  onSyncLiveNews?: (forceRefresh?: boolean) => void;
+  onSelectSymbol?: (symbol: string) => void;
   regime: string;
   surprise: string;
   onRegimeChange: (r: string) => void;
   onSurpriseChange: (s: string) => void;
   onJumpToReplay: (tsMs: number, sym?: string) => void;
   onRefresh?: () => void;
-}> = ({ news, regime, surprise, onRegimeChange, onSurpriseChange, onJumpToReplay, onRefresh }) => {
+}> = ({
+  news,
+  liveNews,
+  syncingLiveNews = false,
+  onSyncLiveNews,
+  onSelectSymbol,
+  regime,
+  surprise,
+  onRegimeChange,
+  onSurpriseChange,
+  onJumpToReplay,
+  onRefresh,
+}) => {
   const [catFilter, setCatFilter] = useState("ALL");
   const [catQuery, setCatQuery] = useState("");
   const [showCatalog, setShowCatalog] = useState(false);
@@ -1809,6 +1934,13 @@ export const NewsWorkspace: React.FC<{
           <span className="tag ok mono">SEALED HOLDOUT EXCLUDED</span>
         </div>
       </div>
+
+      <LiveDriveNewsHub
+        liveNews={liveNews}
+        syncing={syncingLiveNews}
+        onSyncNow={(force) => onSyncLiveNews?.(force)}
+        onSelectSymbol={onSelectSymbol}
+      />
 
       <div className="panel">
         <div className="panel-header">
@@ -2109,7 +2241,10 @@ export const StrategyIdeWorkspace: React.FC<{
   onCompiled: (data: any) => void;
 }> = ({ ideData, onCompiled }) => {
   const [ir, setIr] = useState<StrategyIr | null>(ideData?.ir ?? null);
-  const [activeTab, setActiveTab] = useState<"pine" | "indicator" | "rust" | "diff" | "ast" | "debug">("pine");
+  const [activeTab, setActiveTab] = useState<
+    "pine" | "indicator" | "tony_suite" | "rust" | "diff" | "ast" | "debug"
+  >("pine");
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("TONY-S01-APEX-VFI");
   const [compiling, setCompiling] = useState(false);
   const [btResult, setBtResult] = useState<any>(null);
   const [btLoading, setBtLoading] = useState(false);
@@ -2186,6 +2321,9 @@ export const StrategyIdeWorkspace: React.FC<{
 
   const parityRep = ideData.parity_report;
   const activeNodes = ir.rule_nodes || ideData.ir?.rule_nodes || [];
+  const tonyPresets: PineScriptPreset[] = ideData.tony_suite_presets || [];
+  const activePreset: PineScriptPreset | null =
+    tonyPresets.find((p) => p.id === selectedPresetId) || tonyPresets[0] || null;
 
   return (
     <div className="stack">
@@ -2205,6 +2343,47 @@ export const StrategyIdeWorkspace: React.FC<{
           </button>
         </div>
       </div>
+
+      {tonyPresets.length > 0 && (
+        <div className="panel stack">
+          <div className="panel-header">
+            <h2 className="panel-title">
+              Checked-In Tony / Sin / twalteur TradingView Arsenal ({tonyPresets.length} Native Rust-Compiled Scripts)
+            </h2>
+            <span className="tag ok mono">SHA-256 PROVENANCE VERIFIED</span>
+          </div>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <select
+              aria-label="Tony and Sin TradingView Pine Preset"
+              className="select mono"
+              style={{ flex: 1, minWidth: 260 }}
+              value={activePreset?.id || ""}
+              onChange={(e) => {
+                setSelectedPresetId(e.target.value);
+                setActiveTab("tony_suite");
+              }}
+            >
+              {tonyPresets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.short_title} — {p.title} (Pine v{p.pine_version} · {p.overlay ? "Overlay" : "Sub-Pane"})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn small primary"
+              onClick={() => setActiveTab("tony_suite")}
+            >
+              Inspect Verbatim Pine Source
+            </button>
+            {activePreset && (
+              <span className="tag mono" title={`SHA-256: ${activePreset.sha256}`}>
+                {activePreset.filename} · {activePreset.sha256.slice(0, 12)}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="panel stack">
         <div className="panel-header">
@@ -2353,6 +2532,7 @@ export const StrategyIdeWorkspace: React.FC<{
               [
                 ["pine", "Pine Strategy"],
                 ["indicator", "Pine Indicator"],
+                ["tony_suite", `Tony/Sin Suite (${tonyPresets.length})`],
                 ["rust", "Rust"],
                 ["diff", `IR Diff (${ideData.ir_diff?.field_changes?.length ?? 0})`],
                 ["ast", `Rule AST (${activeNodes.length})`],
@@ -2374,6 +2554,23 @@ export const StrategyIdeWorkspace: React.FC<{
             <pre className="code-block mono">
               {ideData.pine_v6_indicator_source || "// Compile to generate Pine v6 indicator() + alertcondition()"}
             </pre>
+          )}
+          {activeTab === "tony_suite" && (
+            <div className="stack" style={{ gap: 6 }}>
+              {activePreset ? (
+                <>
+                  <div className="row mono" style={{ justifyContent: "space-between", fontSize: 11 }}>
+                    <span>
+                      <strong>{activePreset.title}</strong> ({activePreset.provenance})
+                    </span>
+                    <span className="text-muted">SHA-256: {activePreset.sha256.slice(0, 16)}…</span>
+                  </div>
+                  <pre className="code-block mono">{activePreset.source_code}</pre>
+                </>
+              ) : (
+                <div className="text-muted">No checked-in Tony/Sin Pine scripts loaded.</div>
+              )}
+            </div>
           )}
           {activeTab === "rust" && <pre className="code-block mono">{ideData.rust_source}</pre>}
           {activeTab === "diff" && (

@@ -695,6 +695,33 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   openapiSpec: () => request<Record<string, unknown>>("/api/openapi.json"),
+  intelSuite: (symbol: string, tf = "M5", mode?: string) => {
+    const qs = new URLSearchParams({ symbol, tf });
+    if (mode) qs.set("mode", mode);
+    return request<any>(`/api/intel/suite?${qs.toString()}`);
+  },
+  intelManipulation: (symbol: string, tf = "M5") =>
+    request<any>(
+      `/api/intel/manipulation?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}`,
+    ),
+  intelRadar: () => request<any>("/api/intel/radar"),
+  intelLiveNews: () => request<any>("/api/intel/live-news"),
+  intelSync: (symbols?: string[], force_refresh = false) =>
+    request<any>("/api/intel/sync", {
+      method: "POST",
+      body: JSON.stringify({ symbols, force_refresh }),
+    }),
+  setIntelFeedMode: (payload: {
+    feed_mode?: "SYNTHETIC_SANDBOX" | "LIVE_PUBLIC_DELAYED";
+    strict_prop_blackout_lock?: boolean;
+    sniper_mode?: "SNIPER" | "BALANCED" | "AGGRESSIVE";
+    blackout_pre_mins?: number;
+    blackout_post_mins?: number;
+  }) =>
+    request<any>("/api/intel/feed-mode", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export function normalizeShadowStream(stream: string): "simulated" | "paper" | "actual" {
@@ -705,6 +732,10 @@ export function normalizeShadowStream(stream: string): "simulated" | "paper" | "
 }
 
 export const vibePaths = {
+  intelSuite: (symbol: string, tf = "M5") =>
+    `/api/intel/suite?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}`,
+  intelManipulation: (symbol: string, tf = "M5") =>
+    `/api/intel/manipulation?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}`,
   riskXray: (symbol: string, confidence = 0.95) =>
     `/api/risk/xray?symbol=${encodeURIComponent(symbol)}&confidence=${encodeURIComponent(String(confidence))}`,
   riskAttribution: (periods = 4) =>
@@ -735,4 +766,3 @@ export const vibePaths = {
   journalShadow: (symbol: string, stream = "simulated") =>
     `/api/journal/shadow?symbol=${encodeURIComponent(symbol)}&stream=${encodeURIComponent(normalizeShadowStream(stream))}`,
 };
-

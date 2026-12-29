@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Candle, ChartProfile, FairValueGap, KeyLevel, RejectedSetup } from "../types";
+import type {
+  Candle,
+  ChartProfile,
+  FairValueGap,
+  FullIntelSuitePayload,
+  KeyLevel,
+  RejectedSetup,
+} from "../types";
 import { formatCompactMetric, priceDecimalsForSymbol } from "../utils/format";
 
 export interface ChartLayerToggles {
@@ -10,6 +17,12 @@ export interface ChartLayerToggles {
   movingAverages: boolean;
   news: boolean;
   volume?: boolean;
+  manipulation?: boolean;
+  goldenFib?: boolean;
+  sinPlans?: boolean;
+  instOrders?: boolean;
+  crystalBall?: boolean;
+  tonyVfi?: boolean;
 }
 
 export type DrawingToolKind = "pointer" | "hline" | "trendline" | "zone" | "fib" | "long_rr" | "short_rr";
@@ -105,6 +118,7 @@ export interface CanvasChartProps {
   symbol?: string;
   priceDecimals?: number;
   microstructure?: any;
+  intelSuite?: FullIntelSuitePayload | null;
   onModifyMarkerLine?: (id: string, field: DraggableMarkerField, price: number) => void;
 }
 
@@ -446,6 +460,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
   symbol,
   priceDecimals,
   microstructure,
+  intelSuite,
   onModifyMarkerLine,
 }) => {
   const effectiveSymbol = symbol || bars[0]?.symbol || title.split(" ")[0];
@@ -1629,6 +1644,297 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
       drawMemoMa(barCache.ema8, profile.ema_8 || "#64B5F6");
     }
 
+    // Vesper Unfair Edge 8-Script Suite Overlays (Manipulation, Ghost Liq, Golden Fib, Sin NY Box/Sniper, Orders, Crystal Ball)
+    if (intelSuite && sliceLen > 0) {
+      const manip = intelSuite.manipulation;
+      const cbSin = intelSuite.crystal_ball_sin;
+      const xAtTime = (tMs: number) => {
+        const gIdx = binarySearchNearestTime(barCache.closeTimeMs, startIdx, endIdx, tMs);
+        return xForLocalIdx(Math.max(0, Math.min(sliceLen - 1, gIdx - startIdx)));
+      };
+
+      // A. Manipulation & Ghost Liquidity (EQH/EQL, Ghost Liquidity cut on sweep, Judas/Stop-Hunt Zones, Breakers, OBs, BOS/CHoCH)
+      if (layers.manipulation && manip) {
+        for (const mz of manip.manipulation_zones || []) {
+          if (mz.zone_high < minP || mz.zone_low > maxP) continue;
+          const x0 = Math.max(padLeft, xAtTime(mz.formed_at_ms));
+          const yT = yFor(mz.zone_high);
+          const yB = yFor(mz.zone_low);
+          const isBull = mz.direction === "BUY";
+          ctx.fillStyle = isBull ? "rgba(16, 185, 129, 0.22)" : "rgba(239, 68, 68, 0.22)";
+          ctx.strokeStyle = isBull ? "#10B981" : "#EF4444";
+          ctx.lineWidth = 1.25;
+          ctx.fillRect(x0, yT, Math.max(18, padLeft + plotW - x0), Math.max(3, yB - yT));
+          ctx.strokeRect(x0, yT, Math.max(18, padLeft + plotW - x0), Math.max(3, yB - yT));
+          ctx.fillStyle = isBull ? "#10B981" : "#EF4444";
+          ctx.font = "9px ui-monospace, monospace";
+          ctx.fillText(
+            `JUDAS ${mz.direction} (${mz.initial_score})`,
+            Math.min(x0 + 4, padLeft + plotW - 110),
+            Math.max(padTop + 10, yT - 2),
+          );
+        }
+
+        for (const ob of (manip.order_blocks || []).slice(0, 6)) {
+          if (ob.status === "INVALIDATED" || ob.zone_high < minP || ob.zone_low > maxP) continue;
+          const x0 = Math.max(padLeft, xAtTime(ob.formed_at_ms));
+          const yT = yFor(ob.zone_high);
+          const yB = yFor(ob.zone_low);
+          ctx.fillStyle =
+            ob.direction === "BUY" ? "rgba(49, 121, 245, 0.14)" : "rgba(247, 124, 128, 0.14)";
+          ctx.fillRect(x0, yT, Math.max(12, padLeft + plotW - x0), Math.max(2, yB - yT));
+        }
+
+        for (const br of (manip.breaker_blocks || []).slice(0, 4)) {
+          if (br.zone_high < minP || br.zone_low > maxP) continue;
+          const x0 = Math.max(padLeft, xAtTime(br.flipped_at_ms));
+          const yT = yFor(br.zone_high);
+          const yB = yFor(br.zone_low);
+          ctx.fillStyle = "rgba(245, 158, 11, 0.16)";
+          ctx.strokeStyle = "rgba(245, 158, 11, 0.7)";
+          ctx.setLineDash([3, 2]);
+          ctx.fillRect(x0, yT, Math.max(12, padLeft + plotW - x0), Math.max(2, yB - yT));
+          ctx.strokeRect(x0, yT, Math.max(12, padLeft + plotW - x0), Math.max(2, yB - yT));
+          ctx.setLineDash([]);
+        }
+
+        for (const gl of manip.ghost_liquidity_lines || []) {
+          if (gl.price < minP || gl.price > maxP) continue;
+          const x0 = Math.max(padLeft, xAtTime(gl.start_time_ms));
+          const x1 = gl.swept && gl.swept_at_ms ? xAtTime(gl.swept_at_ms) : padLeft + plotW;
+          if (x1 <= x0) continue;
+          const y = Math.round(yFor(gl.price)) + 0.5;
+          ctx.strokeStyle = gl.session === "ASIA" ? "rgba(56, 189, 248, 0.8)" : "rgba(251, 191, 36, 0.82)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash(gl.swept ? [2, 2] : [6, 3]);
+          ctx.beginPath();
+          ctx.moveTo(x0, y);
+          ctx.lineTo(x1, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = ctx.strokeStyle;
+          ctx.font = "8.5px ui-monospace, monospace";
+          ctx.fillText(
+            `${gl.session} ${gl.side}${gl.swept ? " ✕" : ""}`,
+            Math.min(x0 + 4, padLeft + plotW - 76),
+            y - 2,
+          );
+        }
+
+        for (const lp of (manip.liquidity_pools || []).slice(0, 8)) {
+          if (lp.price < minP || lp.price > maxP) continue;
+          const x0 = Math.max(padLeft, xAtTime(lp.formed_at_ms));
+          const x1 = lp.swept_at_ms ? xAtTime(lp.swept_at_ms) : padLeft + plotW;
+          const y = Math.round(yFor(lp.price)) + 0.5;
+          ctx.strokeStyle = lp.kind === "EQH" ? "rgba(244, 63, 94, 0.78)" : "rgba(20, 184, 166, 0.78)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.moveTo(x0, y);
+          ctx.lineTo(Math.max(x0 + 14, x1), y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = ctx.strokeStyle;
+          ctx.font = "8.5px ui-monospace, monospace";
+          ctx.fillText(`${lp.kind}×${lp.touch_count}`, Math.min(x0 + 3, padLeft + plotW - 55), y - 2);
+        }
+
+        for (const sb of (manip.structure_breaks || []).slice(-6)) {
+          if (sb.level_price < minP || sb.level_price > maxP) continue;
+          const x0 = Math.max(padLeft, xAtTime(sb.pivot_time_ms));
+          const x1 = Math.max(x0 + 12, xAtTime(sb.broken_at_ms));
+          const y = Math.round(yFor(sb.level_price)) + 0.5;
+          ctx.strokeStyle = sb.direction === "BUY" ? "#089981" : "#F23645";
+          ctx.lineWidth = sb.tier === "SWING" ? 1.4 : 1;
+          ctx.setLineDash(sb.tier === "INTERNAL" ? [3, 2] : []);
+          ctx.beginPath();
+          ctx.moveTo(x0, y);
+          ctx.lineTo(x1, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = ctx.strokeStyle;
+          ctx.font = "8.5px ui-monospace, monospace";
+          ctx.fillText(sb.kind, (x0 + x1) / 2 - 10, y - 2);
+        }
+      }
+
+      // B. Golden Fib (61.8%–70.5% Golden Zone + FVG+GZ Overlap), Fill-% FVG, Turk OFI, and S/R Pro V6 Clusters
+      if (layers.goldenFib && manip) {
+        if (manip.golden_fib?.valid) {
+          const [gzLo, gzHi] = manip.golden_fib.golden_zone;
+          if (gzHi >= minP && gzLo <= maxP) {
+            const yT = yFor(Math.max(gzLo, gzHi));
+            const yB = yFor(Math.min(gzLo, gzHi));
+            ctx.fillStyle = "rgba(234, 179, 8, 0.16)";
+            ctx.strokeStyle = "rgba(234, 179, 8, 0.8)";
+            ctx.lineWidth = 1.1;
+            ctx.fillRect(padLeft, yT, plotW, Math.max(3, yB - yT));
+            ctx.strokeRect(padLeft, yT, plotW, Math.max(3, yB - yT));
+            ctx.fillStyle = "#EAB308";
+            ctx.font = "9px ui-monospace, monospace";
+            ctx.fillText(
+              `GOLDEN ZONE 61.8–70.5% · MTF ${manip.golden_fib.trend_score_pct}%`,
+              padLeft + 6,
+              Math.max(padTop + 10, yT - 2),
+            );
+          }
+          for (const ov of manip.golden_fib.fvg_gz_overlaps || []) {
+            if (ov.overlap_high < minP || ov.overlap_low > maxP) continue;
+            const yT = yFor(ov.overlap_high);
+            const yB = yFor(ov.overlap_low);
+            ctx.fillStyle = "rgba(250, 204, 21, 0.30)";
+            ctx.fillRect(padLeft, yT, plotW, Math.max(3, yB - yT));
+          }
+        }
+
+        for (const sr of (manip.sr_pro_zones || []).slice(0, 8)) {
+          if (sr.zone_high < minP || sr.zone_low > maxP) continue;
+          const yT = yFor(sr.zone_high);
+          const yB = yFor(sr.zone_low);
+          ctx.fillStyle = sr.is_support
+            ? "rgba(34, 197, 94, 0.10)"
+            : "rgba(239, 68, 68, 0.10)";
+          ctx.fillRect(padLeft, yT, plotW, Math.max(2, yB - yT));
+        }
+
+        for (const tk of (manip.turk_imbalances || []).slice(-6)) {
+          if (tk.zone_high < minP || tk.zone_low > maxP) continue;
+          const x0 = Math.max(padLeft, xAtTime(tk.formed_at_ms));
+          const yT = yFor(tk.zone_high);
+          const yB = yFor(tk.zone_low);
+          ctx.strokeStyle = tk.direction === "BUY" ? "rgba(52, 211, 153, 0.7)" : "rgba(251, 113, 133, 0.7)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x0, yT, Math.max(12, padLeft + plotW - x0), Math.max(2, yB - yT));
+        }
+      }
+
+      // C. Sin NY 08:00–08:15 ET Open Box (1:3.0 R:R) + Sin ICC Sniper Auto-OTE + EMA 50/200 & Daily VWAP
+      if (layers.sinPlans) {
+        const nyBox = cbSin?.ny_box_plan;
+        if (nyBox && nyBox.box_high != null && nyBox.box_low != null) {
+          if (nyBox.box_high >= minP && nyBox.box_low <= maxP) {
+            const yT = yFor(nyBox.box_high);
+            const yB = yFor(nyBox.box_low);
+            ctx.fillStyle = "rgba(99, 102, 241, 0.15)";
+            ctx.strokeStyle = "#818CF8";
+            ctx.lineWidth = 1.25;
+            ctx.fillRect(padLeft + plotW * 0.35, yT, plotW * 0.65, Math.max(3, yB - yT));
+            ctx.strokeRect(padLeft + plotW * 0.35, yT, plotW * 0.65, Math.max(3, yB - yT));
+            ctx.fillStyle = "#A5B4FC";
+            ctx.font = "9px ui-monospace, monospace";
+            ctx.fillText(
+              `SIN NY 8:00 BOX (${nyBox.status})`,
+              padLeft + plotW * 0.35 + 4,
+              Math.max(padTop + 10, yT - 2),
+            );
+          }
+        }
+        const drawOverlaySeries = (series: Array<number | null> | undefined, color: string, width = 1.2) => {
+          if (!series || series.length === 0) return;
+          const offset = barCache.length - series.length;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          let started = false;
+          const step = Math.max(1, Math.floor(sliceLen / 300));
+          for (let i = 0; i < sliceLen; i += step) {
+            const sIdx = startIdx + i - Math.max(0, offset);
+            const val = sIdx >= 0 && sIdx < series.length ? series[sIdx] : null;
+            if (val == null || !Number.isFinite(val)) continue;
+            const x = xForLocalIdx(i);
+            const y = yFor(val);
+            if (!started) {
+              ctx.moveTo(x, y);
+              started = true;
+            } else {
+              ctx.lineTo(x, y);
+            }
+          }
+          ctx.stroke();
+        };
+        drawOverlaySeries(manip?.overlays?.ema50, "#38BDF8", 1.15);
+        drawOverlaySeries(manip?.overlays?.ema200, "#F59E0B", 1.45);
+        drawOverlaySeries(manip?.overlays?.zlma15, "#A855F7", 1.15);
+        drawOverlaySeries(manip?.overlays?.daily_vwap, "#EC4899", 1.25);
+      }
+
+      // D. ForexLive /Orders Institutional Resting Bids/Offers/Stops/NY-Cut Option Expiries
+      if (layers.instOrders && (intelSuite.orderflow_levels?.length ?? 0) > 0) {
+        for (const ord of intelSuite.orderflow_levels) {
+          if (ord.price < minP || ord.price > maxP) continue;
+          const y = Math.round(yFor(ord.price)) + 0.5;
+          const col =
+            ord.kind === "RESTING_BID"
+              ? "#22C55E"
+              : ord.kind === "RESTING_OFFER"
+                ? "#F43F5E"
+                : "#EAB308";
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([7, 3]);
+          ctx.beginPath();
+          ctx.moveTo(padLeft, y);
+          ctx.lineTo(padLeft + plotW, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = col;
+          ctx.font = "9px ui-monospace, monospace";
+          ctx.fillText(
+            `${ord.kind.replace("RESTING_", "")} ${ord.size_text || ""} @ ${ord.price.toFixed(priceDp)}`,
+            padLeft + plotW - 190,
+            y - 3,
+          );
+        }
+      }
+
+      // E. Sin Market Structure Crystal Ball [V2.0 DYNAMIC] Target Zone & Non-Overlapping HUD Card
+      if (layers.crystalBall && cbSin?.crystal_ball) {
+        const cb = cbSin.crystal_ball;
+        if (cb.target_zone) {
+          const [tzLo, tzHi] = cb.target_zone;
+          if (tzHi >= minP && tzLo <= maxP) {
+            const yT = yFor(Math.max(tzLo, tzHi));
+            const yB = yFor(Math.min(tzLo, tzHi));
+            ctx.fillStyle = "rgba(168, 85, 247, 0.17)";
+            ctx.strokeStyle = "#C084FC";
+            ctx.lineWidth = 1.2;
+            ctx.fillRect(padLeft + plotW * 0.72, yT, plotW * 0.28, Math.max(4, yB - yT));
+            ctx.strokeRect(padLeft + plotW * 0.72, yT, plotW * 0.28, Math.max(4, yB - yT));
+            ctx.fillStyle = "#E9D5FF";
+            ctx.font = "8.5px ui-monospace, monospace";
+            ctx.fillText("CRYSTAL TARGET", padLeft + plotW * 0.72 + 4, Math.max(padTop + 10, yT - 2));
+          }
+        }
+        const cardX = padLeft + 6;
+        const cardY = padTop + 22;
+        const cardW = 196;
+        const cardH = 44;
+        ctx.fillStyle = "rgba(16, 16, 20, 0.84)";
+        ctx.strokeStyle = "rgba(192, 132, 252, 0.45)";
+        ctx.lineWidth = 1;
+        ctx.fillRect(cardX, cardY, cardW, cardH);
+        ctx.strokeRect(cardX, cardY, cardW, cardH);
+        ctx.fillStyle = "#E9D5FF";
+        ctx.font = "9px ui-monospace, monospace";
+        ctx.fillText(
+          `CRYSTAL BALL · ${cb.market_phase.slice(0, 14)} (n=${cb.matched_windows})`,
+          cardX + 6,
+          cardY + 13,
+        );
+        ctx.fillStyle = "#B2B5BE";
+        ctx.fillText(
+          `HH ${cb.hh_prob_pct.toFixed(0)}% · HL ${cb.hl_prob_pct.toFixed(0)}% · LH ${cb.lh_prob_pct.toFixed(0)}% · LL ${cb.ll_prob_pct.toFixed(0)}%`,
+          cardX + 6,
+          cardY + 26,
+        );
+        ctx.fillText(
+          `Sim ${cb.top_similarity_score.toFixed(0)}% · HA Streak ${cb.ha_streak >= 0 ? `+${cb.ha_streak}` : cb.ha_streak}`,
+          cardX + 6,
+          cardY + 38,
+        );
+      }
+    }
+
     // Rejected Wick-Only Sweeps markers (Orange X)
     if (layers.waves && rejections.length > 0) {
       const firstT = barCache.closeTimeMs[startIdx]!;
@@ -1797,6 +2103,7 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     newsEvents,
     tradeMarkers,
     layers,
+    intelSuite,
     height,
     hideTimestamps,
     drawings,
