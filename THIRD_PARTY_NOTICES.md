@@ -26,10 +26,12 @@ All embedded dependencies use permissive licenses (`MIT`, `Apache-2.0`, `BSD-*`,
 | `petgraph` | `0.6` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `postgres` | `0.19` | PostgreSQL 16 live `FORCE ROW LEVEL SECURITY` & SEC 17a-4 WORM runtime driver (`crates/tenancy/src/pg_rls.rs`) |
 | `proptest` | `1.5` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `quick-xml` | `0.37` | Streaming RSS 2.0 / Atom / RDF XML parser for live calendar & news feeds (`crates/market-data`) |
 | `rand` | `0.8` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `rand_chacha` | `0.3` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `rayon` | `1.10` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `regex` | `1.11` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `reqwest` | `0.12` | Host-allowlisted HTTPS public feed client (`rustls-tls`, zero OpenSSL; `crates/market-data`) |
 | `rusqlite` | `0.32` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `rust_decimal` | `1.36` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `rust_decimal_macros` | `1.36` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
@@ -43,7 +45,7 @@ All embedded dependencies use permissive licenses (`MIT`, `Apache-2.0`, `BSD-*`,
 | `tower-http` | `0.6` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `tracing` | `0.1` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `tracing-subscriber` | `0.3` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
-| `url` | `2.5` | Strict URL & origin parsing (`crates/supervisor`, `crates/tenancy`) |
+| `url` | `2.5` | Strict URL, SSRF redirect & origin parsing (`crates/market-data`, `crates/supervisor`, `crates/tenancy`) |
 | `uuid` | `1.11` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `zeroize` | `1.8` | Automatic secret/key memory zeroing on drop (`crates/tenancy`, `crates/audit`) |
 | `tauri` | `2` | Native macOS `.app`/`.dmg` desktop shell (`src-tauri/Cargo.toml`, MIT/Apache-2.0) |

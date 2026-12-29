@@ -31,6 +31,9 @@ use std::sync::Arc;
 use thiserror::Error;
 use traddy_domain::{Candle, InstrumentRegistry, InstrumentSpec, Quote, Timeframe};
 
+pub mod live_feeds;
+pub use live_feeds::*;
+
 #[derive(Debug, Error)]
 pub enum MarketDataError {
     #[error("dataset integrity error: {0}")]
@@ -836,6 +839,84 @@ impl MarketDigitalTwin {
         let mut twin = Self::new(symbol, m5_bars, seed)?;
         twin.m1_bars = Some(m1_bars);
         Ok(twin)
+    }
+
+    /// Constructs a live `MarketDigitalTwin` positioned at the latest closed M5 bar while preserving
+    /// native extended-history `H1`/`H4` (`60d`) and `D1` (`1y`) bars from a `LiveSymbolMtfBundle`.
+    pub fn from_live_mtf_bundle(
+        bundle: &live_feeds::LiveSymbolMtfBundle,
+        seed: u64,
+    ) -> Result<Self, MarketDataError> {
+        if bundle.m5_bars.is_empty() {
+            return Err(MarketDataError::NotFound(
+                bundle.symbol.clone(),
+                Timeframe::M5,
+            ));
+        }
+        let col = ColumnarBars::from_candles(&bundle.symbol, Timeframe::M5, &bundle.m5_bars);
+        let m15_bars = if bundle.m15_bars.is_empty() {
+            resample_causal(&bundle.m5_bars, Timeframe::M15)
+                .into_iter()
+                .filter(|b| b.is_closed)
+                .collect()
+        } else {
+            bundle.m15_bars.clone()
+        };
+        let m30_bars = if bundle.m30_bars.is_empty() {
+            resample_causal(&bundle.m5_bars, Timeframe::M30)
+                .into_iter()
+                .filter(|b| b.is_closed)
+                .collect()
+        } else {
+            bundle.m30_bars.clone()
+        };
+        let h1_bars = if bundle.h1_bars.is_empty() {
+            resample_causal(&bundle.m5_bars, Timeframe::H1)
+                .into_iter()
+                .filter(|b| b.is_closed)
+                .collect()
+        } else {
+            bundle.h1_bars.clone()
+        };
+        let h4_bars = if bundle.h4_bars.is_empty() {
+            resample_causal(&h1_bars, Timeframe::H4)
+                .into_iter()
+                .filter(|b| b.is_closed)
+                .collect()
+        } else {
+            bundle.h4_bars.clone()
+        };
+        let d1_bars = if bundle.d1_bars.is_empty() {
+            resample_causal(&h1_bars, Timeframe::D1)
+                .into_iter()
+                .filter(|b| b.is_closed)
+                .collect()
+        } else {
+            bundle.d1_bars.clone()
+        };
+        let tick_size = InstrumentRegistry::canonical()
+            .resolve(&bundle.symbol)
+            .map(|spec| spec.tick_size)
+            .unwrap_or(dec!(0.01));
+        let last_idx = bundle.m5_bars.len() - 1;
+        let live_clock = bundle.m5_bars[last_idx].close_time_ms;
+        Ok(Self {
+            symbol: bundle.symbol.clone(),
+            seed,
+            tick_size,
+            m5_bars: bundle.m5_bars.clone(),
+            m15_bars,
+            m30_bars,
+            h1_bars,
+            h4_bars,
+            d1_bars,
+            virtual_clock_ms: live_clock,
+            cursor_index: last_idx,
+            paused: true,
+            speed_multiplier: 1,
+            dataset_sha256: col.dataset_sha256,
+            m1_bars: None,
+        })
     }
 
     pub fn has_m1_bars(&self) -> bool {
