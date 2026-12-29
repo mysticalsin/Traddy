@@ -13,6 +13,14 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use traddy_domain::{Candle, Side, Timeframe};
 
+pub mod crystal_ball;
+pub mod manipulation;
+pub mod tony_vfi;
+
+pub use crystal_ball::*;
+pub use manipulation::*;
+pub use tony_vfi::*;
+
 #[derive(Debug, Clone)]
 pub struct IncrementalEma {
     period: usize,
@@ -53,6 +61,11 @@ impl IncrementalEma {
             None
         }
     }
+
+    /// Returns the running exponential moving average even before `period` bars have elapsed (matching Pine `ta.ema`).
+    pub fn latest_any_warmup(&self) -> Option<f64> {
+        self.value.map(sanitize_f64)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +97,14 @@ impl IncrementalSma {
             Some(self.sum / self.period as f64)
         } else {
             None
+        }
+    }
+
+    pub fn latest_any_warmup(&self) -> Option<f64> {
+        if self.window.is_empty() {
+            None
+        } else {
+            Some(sanitize_f64(self.sum / self.window.len() as f64))
         }
     }
 }
@@ -138,6 +159,19 @@ impl IncrementalAtr {
     pub fn current(&self) -> Option<f64> {
         self.atr
     }
+
+    /// Returns the Wilder ATR once warmed up, or the causal running TR mean during warmup.
+    pub fn latest_or_warmup(&self) -> Option<f64> {
+        if let Some(a) = self.atr {
+            Some(sanitize_f64(a))
+        } else if !self.warmup.is_empty() {
+            Some(sanitize_f64(
+                self.warmup.iter().sum::<f64>() / self.warmup.len() as f64,
+            ))
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -147,6 +181,11 @@ pub struct IncrementalVwap {
 }
 
 impl IncrementalVwap {
+    pub fn reset(&mut self) {
+        self.cum_pv = 0.0;
+        self.cum_vol = 0.0;
+    }
+
     pub fn update(&mut self, candle: &Candle) -> Option<f64> {
         if !candle.is_closed {
             return self.current();
@@ -167,6 +206,222 @@ impl IncrementalVwap {
         } else {
             None
         }
+    }
+}
+
+#[inline]
+pub(crate) fn sanitize_f64(v: f64) -> f64 {
+    if v.is_finite() {
+        v
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+pub(crate) fn candle_ohlcv(candle: &Candle) -> (f64, f64, f64, f64, f64) {
+    let o = sanitize_f64(candle.open.to_f64().unwrap_or(0.0));
+    let raw_h = sanitize_f64(candle.high.to_f64().unwrap_or(o));
+    let raw_l = sanitize_f64(candle.low.to_f64().unwrap_or(o));
+    let h = raw_h.max(raw_l);
+    let l = raw_l.min(raw_h);
+    let c = sanitize_f64(candle.close.to_f64().unwrap_or(o));
+    let v = sanitize_f64(candle.volume.to_f64().unwrap_or(0.0)).max(0.0);
+    (o, h, l, c, v)
+}
+
+/// Strictly filters to closed candles with `close_time_ms <= max_close_ms` in chronological order.
+pub(crate) fn filter_causal_closed(bars: &[Candle], max_close_ms: i64) -> Vec<&Candle> {
+    let mut out: Vec<&Candle> = bars
+        .iter()
+        .filter(|b| b.is_closed && b.close_time_ms <= max_close_ms)
+        .collect();
+    if !out
+        .windows(2)
+        .all(|w| w[0].close_time_ms <= w[1].close_time_ms)
+    {
+        out.sort_by_key(|b| b.close_time_ms);
+    }
+    out
+}
+
+/// Incremental Wilder RSI (`O(1)` per bar), returning deterministic neutral `50.0` when flat (`gain == 0 && loss == 0`).
+#[derive(Debug, Clone)]
+pub(crate) struct IncrementalWilderRsi {
+    period: usize,
+    prev_close: Option<f64>,
+    warmup_gains: f64,
+    warmup_losses: f64,
+    delta_count: usize,
+    avg_gain: Option<f64>,
+    avg_loss: Option<f64>,
+}
+
+impl IncrementalWilderRsi {
+    pub(crate) fn new(period: usize) -> Self {
+        Self {
+            period: period.max(1),
+            prev_close: None,
+            warmup_gains: 0.0,
+            warmup_losses: 0.0,
+            delta_count: 0,
+            avg_gain: None,
+            avg_loss: None,
+        }
+    }
+
+    pub(crate) fn update(&mut self, close: f64) -> Option<f64> {
+        let Some(pc) = self.prev_close else {
+            self.prev_close = Some(close);
+            return None;
+        };
+        self.prev_close = Some(close);
+        let delta = close - pc;
+        let gain = delta.max(0.0);
+        let loss = (-delta).max(0.0);
+        self.delta_count += 1;
+
+        let (ag, al) = if let (Some(prev_ag), Some(prev_al)) = (self.avg_gain, self.avg_loss) {
+            let p = self.period as f64;
+            let next_ag = (prev_ag * (p - 1.0) + gain) / p;
+            let next_al = (prev_al * (p - 1.0) + loss) / p;
+            self.avg_gain = Some(next_ag);
+            self.avg_loss = Some(next_al);
+            (next_ag, next_al)
+        } else {
+            self.warmup_gains += gain;
+            self.warmup_losses += loss;
+            let denom = self.delta_count as f64;
+            let prov_ag = self.warmup_gains / denom;
+            let prov_al = self.warmup_losses / denom;
+            if self.delta_count >= self.period {
+                self.avg_gain = Some(prov_ag);
+                self.avg_loss = Some(prov_al);
+            }
+            (prov_ag, prov_al)
+        };
+
+        let rsi = if ag <= 1e-12 && al <= 1e-12 {
+            50.0
+        } else if al <= 1e-12 {
+            100.0
+        } else {
+            100.0 - 100.0 / (1.0 + ag / al)
+        };
+        Some(sanitize_f64(rsi.clamp(0.0, 100.0)))
+    }
+}
+
+/// Incremental Wilder DMI / ADX (`O(1)` per bar), returning `Some(0.0)` on flat zero-range series once `period` deltas exist.
+#[derive(Debug, Clone)]
+pub(crate) struct IncrementalWilderAdx {
+    period: usize,
+    prev_hlc: Option<(f64, f64, f64)>,
+    dm_count: usize,
+    warmup_tr: f64,
+    warmup_pdm: f64,
+    warmup_mdm: f64,
+    sm_tr: Option<f64>,
+    sm_pdm: Option<f64>,
+    sm_mdm: Option<f64>,
+    dx_count: usize,
+    dx_warmup_sum: f64,
+    adx: Option<f64>,
+}
+
+impl IncrementalWilderAdx {
+    pub(crate) fn new(period: usize) -> Self {
+        Self {
+            period: period.max(1),
+            prev_hlc: None,
+            dm_count: 0,
+            warmup_tr: 0.0,
+            warmup_pdm: 0.0,
+            warmup_mdm: 0.0,
+            sm_tr: None,
+            sm_pdm: None,
+            sm_mdm: None,
+            dx_count: 0,
+            dx_warmup_sum: 0.0,
+            adx: None,
+        }
+    }
+
+    pub(crate) fn update(&mut self, high: f64, low: f64, close: f64) -> Option<f64> {
+        let Some((ph, pl, pc)) = self.prev_hlc else {
+            self.prev_hlc = Some((high, low, close));
+            return None;
+        };
+        self.prev_hlc = Some((high, low, close));
+
+        let up_move = high - ph;
+        let down_move = pl - low;
+        let pdm = if up_move > down_move && up_move > 0.0 {
+            up_move
+        } else {
+            0.0
+        };
+        let mdm = if down_move > up_move && down_move > 0.0 {
+            down_move
+        } else {
+            0.0
+        };
+        let tr = (high - low).max((high - pc).abs()).max((low - pc).abs());
+
+        self.dm_count += 1;
+        let p = self.period as f64;
+        let (sm_tr, sm_pdm, sm_mdm) =
+            if let (Some(pt), Some(pp), Some(pm)) = (self.sm_tr, self.sm_pdm, self.sm_mdm) {
+                let nt = (pt * (p - 1.0) + tr) / p;
+                let np = (pp * (p - 1.0) + pdm) / p;
+                let nm = (pm * (p - 1.0) + mdm) / p;
+                self.sm_tr = Some(nt);
+                self.sm_pdm = Some(np);
+                self.sm_mdm = Some(nm);
+                (nt, np, nm)
+            } else {
+                self.warmup_tr += tr;
+                self.warmup_pdm += pdm;
+                self.warmup_mdm += mdm;
+                if self.dm_count < self.period {
+                    return None;
+                }
+                let nt = self.warmup_tr / p;
+                let np = self.warmup_pdm / p;
+                let nm = self.warmup_mdm / p;
+                self.sm_tr = Some(nt);
+                self.sm_pdm = Some(np);
+                self.sm_mdm = Some(nm);
+                (nt, np, nm)
+            };
+
+        let dx = if sm_tr <= 1e-12 {
+            0.0
+        } else {
+            let pdi = 100.0 * sm_pdm / sm_tr;
+            let mdi = 100.0 * sm_mdm / sm_tr;
+            let s = pdi + mdi;
+            if s <= 1e-12 {
+                0.0
+            } else {
+                100.0 * (pdi - mdi).abs() / s
+            }
+        };
+
+        self.dx_count += 1;
+        let out = if let Some(prev_adx) = self.adx {
+            let next_adx = (prev_adx * (p - 1.0) + dx) / p;
+            self.adx = Some(next_adx);
+            next_adx
+        } else {
+            self.dx_warmup_sum += dx;
+            let prov = self.dx_warmup_sum / self.dx_count as f64;
+            if self.dx_count >= self.period {
+                self.adx = Some(prov);
+            }
+            prov
+        };
+        Some(sanitize_f64(out.clamp(0.0, 100.0)))
     }
 }
 
