@@ -275,6 +275,29 @@ export const App: React.FC = () => {
   useEffect(() => {
     let closed = false;
     let ws: WebSocket | null = null;
+    let retryTimer: number | null = null;
+    let retryAttempt = 0;
+
+    const bootErr =
+      typeof window !== "undefined" ? (window as any).__VESPER_BOOT_ERROR__ : undefined;
+    if (typeof bootErr === "string" && bootErr.trim().length > 0) {
+      setWsStatus("fallback");
+      setErrorBanner(bootErr);
+      return;
+    }
+
+    const scheduleReconnect = () => {
+      if (closed || retryTimer !== null) return;
+      const delayMs = Math.min(15000, 1000 * Math.pow(2, retryAttempt));
+      retryAttempt = Math.min(retryAttempt + 1, 5);
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        if (!closed) {
+          void connect();
+        }
+      }, delayMs);
+    };
+
     setWsStatus("connecting");
     setWsTick(null);
     const connect = async () => {
@@ -295,6 +318,7 @@ export const App: React.FC = () => {
         if (closed) return;
         ws = new WebSocket(finalWsUrl);
         ws.onopen = () => {
+          retryAttempt = 0;
           if (!closed) setWsStatus((s) => (s === "live" ? s : "live"));
         };
         ws.onmessage = (ev) => {
@@ -317,15 +341,25 @@ export const App: React.FC = () => {
           if (!closed) setWsStatus("fallback");
         };
         ws.onclose = () => {
-          if (!closed) setWsStatus("fallback");
+          if (!closed) {
+            setWsStatus("fallback");
+            scheduleReconnect();
+          }
         };
       } catch {
-        if (!closed) setWsStatus("fallback");
+        if (!closed) {
+          setWsStatus("fallback");
+          scheduleReconnect();
+        }
       }
     };
     connect();
     return () => {
       closed = true;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         ws.close();
       }
@@ -333,18 +367,43 @@ export const App: React.FC = () => {
   }, [authTokenVersion]);
 
   const loadCore = useCallback(async () => {
+    const bootErr =
+      typeof window !== "undefined" ? (window as any).__VESPER_BOOT_ERROR__ : undefined;
+    if (typeof bootErr === "string" && bootErr.trim().length > 0) {
+      setErrorBanner(bootErr);
+      return false;
+    }
     try {
       const [ov, mk] = await Promise.all([api.overview(symbol), api.market(symbol, "M5")]);
       setOverview(ov);
       setMarket(mk);
       setErrorBanner("");
+      return true;
     } catch (e: any) {
       setErrorBanner(`Rust Supervisor offline or unreachable: ${e.message}`);
+      return false;
     }
   }, [symbol]);
 
   useEffect(() => {
-    loadCore();
+    let cancelled = false;
+    let bootRetryTimer: number | null = null;
+    const bootErr =
+      typeof window !== "undefined" ? (window as any).__VESPER_BOOT_ERROR__ : undefined;
+    if (typeof bootErr === "string" && bootErr.trim().length > 0) {
+      setErrorBanner(bootErr);
+      return;
+    }
+
+    const loadWithRetry = async (attempt: number) => {
+      const ok = await loadCore();
+      if (!ok && !cancelled && attempt < 4) {
+        bootRetryTimer = window.setTimeout(() => {
+          void loadWithRetry(attempt + 1);
+        }, 600 * (attempt + 1));
+      }
+    };
+    void loadWithRetry(0);
     api.benchmarks().then(setBenchmarks).catch(() => {});
     api.news(symbol, newsRegime, newsSurprise).then(setNews).catch(() => {});
     api
@@ -357,6 +416,12 @@ export const App: React.FC = () => {
         }),
       )
       .catch(() => setTenantInfo(null));
+    return () => {
+      cancelled = true;
+      if (bootRetryTimer !== null) {
+        window.clearTimeout(bootRetryTimer);
+      }
+    };
   }, [loadCore, symbol, newsRegime, newsSurprise, authTokenVersion]);
 
   // Intent hover/focus prefetch for snappy zero-flicker workspace switching across all 13 views

@@ -1318,11 +1318,19 @@ fn live_pg16_docker_force_rls_worm_10k_rows_and_zero_seqscan_gate() {
         "elapsed_ms": started.elapsed().as_millis() as u64
     });
 
+    let write_tracked = std::env::var("TRADDY_WRITE_EVIDENCE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let target_path = if write_tracked {
+        evidence_path
+    } else {
+        std::env::temp_dir().join("traddy_pg16_live_rls_report.json")
+    };
     std::fs::write(
-        &evidence_path,
+        &target_path,
         serde_json::to_string_pretty(&report).expect("serialize pg16_live_rls_report.json"),
     )
-    .expect("write evidence/pg16_live_rls_report.json");
+    .expect("write pg16_live_rls_report.json");
 
     // Verify unused PgRlsError pattern remains linked cleanly
     let _: Option<PgRlsError> = None;

@@ -1409,10 +1409,16 @@ impl SupervisorEngine {
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_else(|| serde_json::json!({"status": "not_found", "path": rel}))
         };
-        let bench_full = format!("{workspace_root}/evidence/benchmarks.json");
-        let benchmarks_json = std::fs::read_to_string(&bench_full)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok());
+        let benchmarks_json = [
+            format!("{workspace_root}/evidence/benchmarks.json"),
+            format!("{workspace_root}/BENCHMARKS.json"),
+        ]
+        .into_iter()
+        .find_map(|path| {
+            std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+        });
 
         let champion_registry = state_store.load_champion_registry();
         let initial_ir = StrategyIr::icc_canonical_v1();
@@ -3307,6 +3313,10 @@ struct PaperOrderReq {
     risk_pct: Option<Decimal>,
     idempotency_key: Option<String>,
     mode: Option<String>, // "paper" | "manual_live_proposal"
+    #[serde(default)]
+    is_live_order_attempt: Option<bool>,
+    #[serde(default)]
+    live_execution: Option<bool>,
 }
 
 async fn post_paper_order(
@@ -3324,16 +3334,63 @@ async fn post_paper_order(
             })),
         );
     }
-    if req.mode.as_deref() == Some("manual_live_proposal")
-        && !guard.execution_config.allow_live_proposals
-    {
+    if req.is_live_order_attempt == Some(true) || req.live_execution == Some(true) {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let _ = guard.audit.append(
+            now_ms,
+            "LIVE_ORDER_BLOCKED",
+            "SAFETY_GUARD",
+            "Rejected live order attempt on paper-only endpoint",
+            &serde_json::json!({
+                "symbol": req.symbol,
+                "mode": req.mode,
+                "is_live_order_attempt": req.is_live_order_attempt,
+                "live_execution": req.live_execution,
+                "allow_automated_live_submission": false
+            }),
+        );
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({
                 "status": "REJECTED",
-                "error": "LIVE_PROPOSALS_DISABLED_BY_CONFIG: [execution].allow_live_proposals is false"
+                "error": "LIVE_ORDER_EXECUTION_BLOCKED: automated live order execution is structurally barred in paper-only mode"
             })),
         );
+    }
+    match req.mode.as_deref().map(str::trim) {
+        None | Some("") | Some("paper") => {}
+        Some("manual_live_proposal") => {
+            if !guard.execution_config.allow_live_proposals {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "status": "REJECTED",
+                        "error": "LIVE_PROPOSALS_DISABLED_BY_CONFIG: [execution].allow_live_proposals is false"
+                    })),
+                );
+            }
+        }
+        Some(other) => {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let _ = guard.audit.append(
+                now_ms,
+                "LIVE_ORDER_BLOCKED",
+                "SAFETY_GUARD",
+                "Rejected unsupported execution mode on paper-only endpoint",
+                &serde_json::json!({
+                    "symbol": req.symbol,
+                    "requested_mode": other,
+                    "allow_automated_live_submission": false
+                }),
+            );
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "status": "REJECTED",
+                    "error": format!("UNSUPPORTED_EXECUTION_MODE: mode '{other}' is barred in paper-only mode (allowed: 'paper')")
+                })),
+            );
+        }
     }
     let acc_id = req.account_id.unwrap_or_else(|| guard.active_account_id.clone());
     let inst = match guard.instruments.resolve(&req.symbol) {
@@ -5597,13 +5654,26 @@ async fn get_memory_graph_query(
 }
 
 async fn get_benchmarks(TenantState(st): TenantState) -> impl IntoResponse {
-    let guard = lock_state(&st);
-    if let Some(ref b) = guard.benchmarks_json {
-        Json(b.clone())
-    } else {
-        let quick = traddy_render_bench::run_v8_benchmark_suite(10_000, 30);
-        Json(serde_json::to_value(quick).unwrap())
+    let cached = {
+        let guard = lock_state(&st);
+        guard.benchmarks_json.clone()
+    };
+    if let Some(b) = cached {
+        return Json(b);
     }
+    let computed = tokio::task::spawn_blocking(|| {
+        let quick = traddy_render_bench::run_v8_benchmark_suite(10_000, 30);
+        serde_json::to_value(quick).unwrap_or_else(|_| serde_json::json!({"status": "benchmark_error"}))
+    })
+    .await
+    .unwrap_or_else(|_| serde_json::json!({"status": "benchmark_join_error"}));
+    {
+        let mut guard = lock_state(&st);
+        if guard.benchmarks_json.is_none() {
+            guard.benchmarks_json = Some(computed.clone());
+        }
+    }
+    Json(computed)
 }
 
 async fn get_experiments(TenantState(st): TenantState) -> impl IntoResponse {
@@ -5681,14 +5751,16 @@ async fn get_journal_actual_fills(TenantState(st): TenantState) -> impl IntoResp
     Json(guard.summarize_actual_fills())
 }
 
-pub(crate) fn is_allowed_loopback_origin(origin: &str) -> bool {
+pub fn is_allowed_loopback_origin(origin: &str) -> bool {
     let o = origin.trim();
     if matches!(
         o,
         "http://127.0.0.1"
             | "http://localhost"
+            | "http://[::1]"
             | "https://127.0.0.1"
             | "https://localhost"
+            | "https://[::1]"
             | "tauri://localhost"
             | "http://tauri.localhost"
             | "https://tauri.localhost"
@@ -5698,8 +5770,10 @@ pub(crate) fn is_allowed_loopback_origin(origin: &str) -> bool {
     for prefix in [
         "http://127.0.0.1:",
         "http://localhost:",
+        "http://[::1]:",
         "https://127.0.0.1:",
         "https://localhost:",
+        "https://[::1]:",
     ] {
         if let Some(port) = o.strip_prefix(prefix) {
             return !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
@@ -8265,6 +8339,7 @@ pub fn build_enterprise_router(runtime: Arc<EnterpriseRuntime>) -> Router {
         .route("/api/orchestrator/run-iteration", post(post_orchestrator_run_iteration))
         // Vibe-Trading Upgrade Quant, Risk X-Ray, Options Lab, Shadow Account, Desk, Schedule & MCP Manifest APIs
         .merge(vibe_api::routes())
+        .route("/api/*rest", axum::routing::any(api_not_found))
         .route("/ws/stream", get(ws_stream))
         .nest_service(
             "/assets",
@@ -8285,6 +8360,97 @@ pub fn build_enterprise_router(runtime: Arc<EnterpriseRuntime>) -> Router {
         .with_state(runtime)
 }
 
+async fn api_not_found(uri: axum::http::Uri) -> impl IntoResponse {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({
+            "error": format!("API route not found: {}", uri.path()),
+            "code": "API_NOT_FOUND"
+        })),
+    )
+}
+
+/// Handle returned by [`serve_loopback_with_notify`] allowing host shells (such as the native
+/// macOS Tauri v2 desktop wrapper) to cleanly drain HTTP and checkpoint all SQLite WAL files on exit.
+pub struct LoopbackShutdownHandle {
+    runtime: Arc<EnterpriseRuntime>,
+    shutdown_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+impl LoopbackShutdownHandle {
+    /// Flips readiness to draining, runs `PRAGMA wal_checkpoint(TRUNCATE)` on every active
+    /// tenant & control-plane SQLite WAL, and signals the Axum listener to shut down cleanly.
+    pub fn shutdown_and_checkpoint(&self) {
+        let _ = self.runtime.begin_graceful_shutdown();
+        if let Ok(mut tx) = self.shutdown_tx.lock() {
+            if let Some(sender) = tx.take() {
+                let _ = sender.send(());
+            }
+        }
+    }
+}
+
+/// Bootstraps the paper-only supervisor, binds `127.0.0.1:<port>`, notifies `ready_tx`
+/// immediately upon bind/bootstrap completion (or error), and serves until gracefully shut down.
+pub async fn serve_loopback_with_notify(
+    workspace_root: &str,
+    data_dir: Option<&str>,
+    port: u16,
+    ready_tx: Option<std::sync::mpsc::Sender<Result<LoopbackShutdownHandle, String>>>,
+) -> Result<(), String> {
+    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+        Ok(l) => l,
+        Err(e) => {
+            let msg = format!("BIND_FAILED: failed to bind 127.0.0.1:{port}: {e}");
+            if let Some(tx) = ready_tx {
+                let _ = tx.send(Err(msg.clone()));
+            }
+            return Err(msg);
+        }
+    };
+
+    let engine = match SupervisorEngine::bootstrap_with_storage(workspace_root, data_dir) {
+        Ok(eng) => eng,
+        Err(e) => {
+            let msg = format!("BOOTSTRAP_FAILED: {e}");
+            if let Some(tx) = ready_tx {
+                let _ = tx.send(Err(msg.clone()));
+            }
+            return Err(msg);
+        }
+    };
+
+    let runtime = match EnterpriseRuntime::for_desktop_local(
+        Arc::new(Mutex::new(engine)),
+        LoopbackAuthConfig::from_env(),
+    ) {
+        Ok(rt) => Arc::new(rt),
+        Err(e) => {
+            let msg = format!("RUNTIME_INIT_FAILED: {e}");
+            if let Some(tx) = ready_tx {
+                let _ = tx.send(Err(msg.clone()));
+            }
+            return Err(msg);
+        }
+    };
+
+    let app = build_enterprise_router(Arc::clone(&runtime));
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    if let Some(tx) = ready_tx {
+        let _ = tx.send(Ok(LoopbackShutdownHandle {
+            runtime: Arc::clone(&runtime),
+            shutdown_tx: Mutex::new(Some(shutdown_tx)),
+        }));
+    }
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+        .map_err(|e| format!("supervisor server error: {e}"))
+}
+
 /// Bootstraps the paper-only supervisor and serves HTTP + WebSocket exclusively on `127.0.0.1:<port>`.
 /// Used by both the standalone CLI server and the native macOS Tauri v2 shell (`src-tauri/src/main.rs`).
 pub async fn serve_loopback(
@@ -8292,14 +8458,7 @@ pub async fn serve_loopback(
     data_dir: Option<&str>,
     port: u16,
 ) -> Result<(), String> {
-    let engine = SupervisorEngine::bootstrap_with_storage(workspace_root, data_dir)?;
-    let app = build_router(Arc::new(Mutex::new(engine)));
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
-        .await
-        .map_err(|e| format!("failed to bind 127.0.0.1:{port}: {e}"))?;
-    axum::serve(listener, app)
-        .await
-        .map_err(|e| format!("supervisor server error: {e}"))
+    serve_loopback_with_notify(workspace_root, data_dir, port, None).await
 }
 
 #[cfg(test)]

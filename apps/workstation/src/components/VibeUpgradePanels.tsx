@@ -991,7 +991,7 @@ function resolveClientSnippet(
       {
         mcpServers: {
           [serverName]: {
-            url: "http://127.0.0.1:8787/mcp",
+            url: "http://127.0.0.1:9200/mcp",
             transport: "streamable-http",
           },
         },
@@ -1004,7 +1004,7 @@ function resolveClientSnippet(
     {
       name: serverName,
       transport: "http",
-      endpoint: "http://127.0.0.1:8787/mcp",
+      endpoint: "http://127.0.0.1:9200/mcp",
       readOnlyMarketTools: true,
       liveOrdersBarred: true,
     },

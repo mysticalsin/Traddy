@@ -73,13 +73,27 @@ curl -sS -X POST http://127.0.0.1:8787/api/ops/restore-verify \
    - `POST /api/ops/reconcile` -> confirm `status: "RECONCILED_CLEAN"` and `account_locked_unknown: false`.
    - If any order ended in `Unknown` state, the affected account stays fail-closed locked until explicitly reconciled.
 
-## 7. Native macOS Tauri v2 Shell Build (Apple Silicon Target)
+## 7. Native macOS Tauri v2 Desktop App & DMG (`Vesper.app` / `Vesper_0.8.0_aarch64.dmg`)
 
-On macOS (`Darwin`) with Xcode Command Line Tools installed:
+### Installing a Downloaded Unsigned CI Build (Apple Silicon macOS 14+)
+
+CI builds of `Vesper_0.8.0_aarch64.dmg` use an ad-hoc arm64 signature (no paid Apple Developer ID / notarization). macOS Gatekeeper attaches `com.apple.quarantine` to downloaded DMGs and may block the first launch:
+
+1. Open `Vesper_0.8.0_aarch64.dmg` and drag **Vesper** into **Applications**.
+2. Verify checksum against `SHA256SUMS.txt`: `shasum -a 256 -c SHA256SUMS.txt`.
+3. On first launch, either approve via **System Settings → Privacy & Security → Open Anyway**, or clear the download quarantine attribute explicitly:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Vesper.app
+   ```
+4. If port `127.0.0.1:8787` is occupied by a non-Vesper process, Vesper fails closed and writes a diagnostic log to `~/Library/Application Support/com.vesper.workstation/wal/vesper-boot.log`.
+
+### Building Locally on macOS (`Darwin`)
+
+With Xcode Command Line Tools installed:
 
 ```bash
 pnpm --dir apps/workstation build
-cd src-tauri && cargo tauri build
+npx @tauri-apps/cli@2 build --bundles app,dmg --target aarch64-apple-darwin
 ```
 
 > Note: Native Apple Metal 240 Hz display-to-glass latency must be benchmarked directly on an Apple Silicon Mac connected to a 240 Hz ProMotion/external monitor; headless Linux benchmarks cover CPU LOD batching, WGSL shader structural validation, and RGBA8 software rasterization only.

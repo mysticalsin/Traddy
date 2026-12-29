@@ -1176,9 +1176,19 @@ async fn execute_sandboxed_subprocess(
 }
 
 fn find_in_path(bin: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let full = dir.join(bin);
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let full = dir.join(bin);
+            if full.is_file() {
+                return Some(full);
+            }
+        }
+    }
+    // Finder-launched macOS .app bundles inherit a minimal PATH (/usr/bin:/bin:/usr/sbin:/sbin);
+    // probe standard Homebrew & local binary directories as read-only fallback.
+    #[cfg(unix)]
+    for fallback_dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        let full = PathBuf::from(fallback_dir).join(bin);
         if full.is_file() {
             return Some(full);
         }

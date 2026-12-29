@@ -38,7 +38,7 @@ jobs:
         with:
           workspaces: |
             . -> target
-            src-tauri -> src-tauri/target
+            src-tauri -> target
 
       - uses: pnpm/action-setup@v4
         with:
@@ -82,12 +82,13 @@ jobs:
       - name: Build Native Vesper.app & Vesper.dmg (Tauri v2 Apple Silicon)
         run: |
           set -euo pipefail
-          # Build Vesper.app + styled DMG via official Tauri v2 CLI; fall back to clean UDZO hdiutil if Finder AppleScript is unavailable headless.
-          if npx --yes @tauri-apps/cli@2 build --bundles app,dmg --target aarch64-apple-darwin; then
+          # Build Vesper.app + styled DMG via official Tauri v2 CLI with locked src-tauri/Cargo.lock;
+          # fall back to clean UDZO hdiutil if Finder AppleScript is unavailable headless.
+          if npx --yes @tauri-apps/cli@2 build --bundles app,dmg --target aarch64-apple-darwin -- --locked; then
             echo "Tauri v2 built .app and .dmg directly."
           else
             echo "Styled DMG AppleScript step hit headless Finder issue; building .app and packaging clean UDZO DMG via hdiutil..."
-            npx --yes @tauri-apps/cli@2 build --bundles app --target aarch64-apple-darwin
+            npx --yes @tauri-apps/cli@2 build --bundles app --target aarch64-apple-darwin -- --locked
           fi
 
           BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle"
@@ -126,6 +127,9 @@ jobs:
           ls -la "$MNT_DIR/Vesper.app/Contents/Resources/"
           test -f "$MNT_DIR/Vesper.app/Contents/Resources/icon.icns"
           test -f "$MNT_DIR/Vesper.app/Contents/Resources/config/chart_profiles.json"
+          test -f "$MNT_DIR/Vesper.app/Contents/Resources/evidence/SOURCE_MANIFEST.json"
+          test -f "$MNT_DIR/Vesper.app/Contents/Resources/BENCHMARKS.json"
+          test -f "$MNT_DIR/Vesper.app/Contents/Resources/EXPERIMENTS.jsonl"
           plutil -p "$MNT_DIR/Vesper.app/Contents/Info.plist" | grep -E "CFBundleName|CFBundleIdentifier|CFBundleShortVersionString"
           hdiutil detach "$MNT_DIR"
           rmdir "$MNT_DIR"

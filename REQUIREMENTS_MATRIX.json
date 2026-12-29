@@ -19,7 +19,7 @@
       "id": "V8-R02",
       "spec": "MASTER_PROMPT.md \u00a72",
       "area": "Rust Core, Async Bus & Crash Recovery",
-      "requirement": "15-crate Cargo workspace, Decimal/ticks money, poison-safe locking, bounded Tokio broadcast bus + per-symbol incremental pipeline_cache + 6-stage PipelineLatencyTracker + /api/supervisor/watchdog, 9-section TOML config + config.schema.json, multi-account WAL persistence, 0 Clippy warnings",
+      "requirement": "18-crate Cargo workspace, Decimal/ticks money, poison-safe locking, bounded Tokio broadcast bus + per-symbol incremental pipeline_cache + 6-stage PipelineLatencyTracker + /api/supervisor/watchdog, 9-section TOML config + config.schema.json, multi-account WAL persistence, 0 Clippy warnings",
       "status": "VERIFIED",
       "evidence": [
         "Cargo.toml",
@@ -179,7 +179,7 @@
       "id": "V8-R15",
       "spec": "EXPANDED_REUSE_RESEARCH.md",
       "area": "65-Repo OSS Reuse, Setup & Runbooks",
-      "requirement": "65 repos reconciled with live SPDX licenses, benchmark evidence & >=2-candidate subsystem matrix + conda/rattler evaluation; reproducible setup.sh, preflight.sh --json, docs/INSTALL_AND_RECOVERY.md, THIRD_PARTY_NOTICES.md & CycloneDX SBOM v6",
+      "requirement": "65 repos reconciled with live SPDX licenses, benchmark evidence & >=2-candidate subsystem matrix + conda/rattler evaluation; reproducible setup.sh, preflight.sh --json, docs/INSTALL_AND_RECOVERY.md, THIRD_PARTY_NOTICES.md & CycloneDX SBOM v12 (including locked src-tauri/Cargo.lock)",
       "status": "VERIFIED",
       "evidence": [
         "research/REPO_SCORECARD.csv",
@@ -208,7 +208,7 @@
       "id": "V8-R17",
       "spec": "DESIGN_AND_REPLAY.md, PRODUCT_DESIGN_SYSTEM.md & AI_TRADING_COACH.md",
       "area": "Wave 17 Multi-Chart Workstation UI & Comprehensive Coach",
-      "requirement": "12 luxury monochrome workspaces (Dark 1440x900 & Light 1024x768), Multi-Chart 1/2-Stack/2-Side/4-Quad layouts with per-pane Symbol/TF, linked zoom/pan & drag splitters, interactive drawing toolbar + 13 recovered TV Fibs, Blind Practice step + revealed future bars, cross-filtered Journal + Weekly AI Coach Drill Launch, all-account Funded What-If Sim, interactive 11-entity KG + Settings AEAD backup, 19/19 Vitest tests",
+      "requirement": "14 luxury monochrome workspaces (Dark 1440x900 & Light 1024x768), Multi-Chart 1/2-Stack/2-Side/4-Quad layouts with per-pane Symbol/TF, linked zoom/pan & drag splitters, interactive drawing toolbar + 13 recovered TV Fibs, Blind Practice step + revealed future bars, cross-filtered Journal + Weekly AI Coach Drill Launch, all-account Funded What-If Sim, interactive 11-entity KG + Settings AEAD backup, 28/28 Vitest tests",
       "status": "VERIFIED",
       "evidence": [
         "apps/workstation/src/App.tsx",

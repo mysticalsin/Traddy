@@ -17,6 +17,7 @@ import {
   formatUsdSigned,
   type NormalizedJournalTrade,
 } from "../utils/format";
+import { downloadSafeJson } from "../utils/export";
 
 /* ==================== 7. REPLAY STUDIO & TRUE BLIND GUIDED PRACTICE ==================== */
 const BLIND_CATEGORIES = [
@@ -2757,13 +2758,7 @@ export const MemoryWorkspace: React.FC<{ memory: any; onRefresh: () => void }> =
   const handleDownloadJson = async () => {
     try {
       const data = await api.exportMemory();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `traddy-hindsight-export-${Date.now()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadSafeJson(`vesper-hindsight-export-${Date.now()}.json`, data);
       setOpsMsg(`Downloaded Hindsight JSON snapshot (${(data.records || []).length} records).`);
     } catch (e: any) {
       setOpsMsg(`Export error: ${e.message}`);

@@ -265,9 +265,27 @@ async fn http_health() -> impl IntoResponse {
 }
 
 async fn http_mcp(
+    headers: axum::http::HeaderMap,
     State(state): State<SharedSupervisor>,
     Json(payload): Json<Value>,
 ) -> impl IntoResponse {
+    if let Some(origin_hdr) = headers.get(axum::http::header::ORIGIN) {
+        let origin_ok = origin_hdr
+            .to_str()
+            .map(traddy_supervisor::is_allowed_loopback_origin)
+            .unwrap_or(false);
+        if !origin_ok {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(jsonrpc_err(
+                    Value::Null,
+                    -32000,
+                    "Forbidden: untrusted Origin header on loopback MCP HTTP endpoint",
+                )),
+            )
+                .into_response();
+        }
+    }
     let result = tokio::task::spawn_blocking(move || handle_jsonrpc_message(&state, &payload))
         .await;
     match result {

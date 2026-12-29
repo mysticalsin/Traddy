@@ -8,12 +8,20 @@ All embedded dependencies use permissive licenses (`MIT`, `Apache-2.0`, `BSD-*`,
 
 | Crate | Spec | Usage |
 |---|---|---|
+| `aes-gcm` | `0.10` | Per-tenant AES-256-GCM envelope encryption (`crates/tenancy`) |
+| `argon2` | `0.5` | Memory-hard Argon2id KDF for backup & credential hashing (`crates/audit`, `crates/tenancy`) |
 | `arrow-array` | `53` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `arrow-ipc` | `53` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `arrow-schema` | `53` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `axum` | `0.7` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `base64` | `0.22` | JWT/JWKS & attestation Base64/Base64URL encoding (`crates/tenancy`, `crates/supervisor`) |
+| `chacha20poly1305` | `0.10` | RFC 8439 AEAD encrypted WAL backup & restore (`crates/audit`, `crates/supervisor`) |
 | `chrono` | `0.4` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `dashmap` | `6.1` | Lock-free concurrent tenant registry & quota state (`crates/supervisor`, `crates/tenancy`) |
+| `ed25519-dalek` | `2.1` | Ed25519 JWKS token signing & compliance attestation packs (`crates/tenancy`, `crates/supervisor`) |
 | `hex` | `0.4` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `hkdf` | `0.12` | HKDF-SHA256 tenant DEK derivation (`crates/tenancy`) |
+| `hmac` | `0.12` | HS256 JWT & webhook HMAC verification (`crates/tenancy`, `crates/adapter`) |
 | `parquet` | `53` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `petgraph` | `0.6` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `postgres` | `0.19` | PostgreSQL 16 live `FORCE ROW LEVEL SECURITY` & SEC 17a-4 WORM runtime driver (`crates/tenancy/src/pg_rls.rs`) |
@@ -28,13 +36,18 @@ All embedded dependencies use permissive licenses (`MIT`, `Apache-2.0`, `BSD-*`,
 | `serde` | `1.0` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `serde_json` | `1.0` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `sha2` | `0.10` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `subtle` | `2.6` | Constant-time cryptographic comparisons (`crates/tenancy`, `crates/supervisor`) |
 | `thiserror` | `2.0` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `tokio` | `1.42` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `toml` | `0.8` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `tower-http` | `0.6` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `tracing` | `0.1` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
 | `tracing-subscriber` | `0.3` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `url` | `2.5` | Strict URL & origin parsing (`crates/supervisor`, `crates/tenancy`) |
 | `uuid` | `1.11` | Core Rust workspace dependency (see `Cargo.lock` & `evidence/SBOM.cdx.json`) |
+| `zeroize` | `1.8` | Automatic secret/key memory zeroing on drop (`crates/tenancy`, `crates/audit`) |
+| `tauri` | `2` | Native macOS `.app`/`.dmg` desktop shell (`src-tauri/Cargo.toml`, MIT/Apache-2.0) |
+| `tauri-build` | `2` | Native macOS Tauri v2 build-time bundle & capability codegen (`src-tauri/Cargo.toml`, MIT/Apache-2.0) |
 
 ## 2. Workstation UI Dependencies (`apps/workstation/package.json`)
 

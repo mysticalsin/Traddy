@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api";
+import { downloadSafeJson } from "../utils/export";
 import { contrastRatio, humanizeEnum, statusDotTone } from "../utils/format";
 import { SegmentedControl } from "./AgentlyPrimitives";
 
@@ -120,13 +121,7 @@ export const SettingsModal: React.FC<{
   const exportHindsight = async () => {
     try {
       const res = await api.exportMemory();
-      const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `traddy-hindsight-export-${Date.now()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadSafeJson(`vesper-hindsight-export-${Date.now()}.json`, res);
       setExportInfo(
         `Exported & downloaded ${res.exported_count} Hindsight memory records across ${Object.keys(res.bank_counts || {}).length} banks (schema v${res.schema_version}).`,
       );

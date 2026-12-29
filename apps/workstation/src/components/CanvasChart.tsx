@@ -1939,8 +1939,11 @@ export const CanvasChart: React.FC<CanvasChartProps> = ({
     const url = out.toDataURL("image/png");
     const a = document.createElement("a");
     a.href = url;
-    a.download = `traddy-chart-${title.replace(/[^a-z0-9]/gi, "_").toLowerCase()}.png`;
+    a.download = `vesper-chart-${title.replace(/[^a-z0-9]/gi, "_").toLowerCase()}.png`;
+    a.style.display = "none";
+    document.body.appendChild(a);
     a.click();
+    document.body.removeChild(a);
   };
 
   const tailBar = barCache.length > 0 ? barCache.rawAt(Math.max(0, endIdx - 1)) : undefined;

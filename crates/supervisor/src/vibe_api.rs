@@ -1204,9 +1204,9 @@ pub fn build_openapi_3_1_spec() -> serde_json::Value {
         ("/api/overview", "get", "Command Center market, adversarial verdict & account overview", "Core"),
         ("/api/market", "get", "Multi-timeframe OHLCV, key levels, FVGs & microstructure footprint", "Market"),
         ("/api/market/import-csv", "post", "Import validated OHLCV CSV history", "Market"),
-        ("/api/market/export/arrow", "get", "Export Apache Arrow IPC columnar bars", "Market"),
-        ("/api/market/export/parquet", "get", "Export Apache Parquet Snappy columnar bars", "Market"),
-        ("/api/market/sql", "post", "Run sandboxed read-only SQL analytics over Parquet bars", "Market"),
+        ("/api/market/export-arrow", "get", "Export Apache Arrow IPC columnar bars", "Market"),
+        ("/api/market/export-parquet", "get", "Export Apache Parquet Snappy columnar bars", "Market"),
+        ("/api/market/query", "post", "Run sandboxed read-only SQL analytics over Parquet bars", "Market"),
         ("/api/news", "get", "Point-in-time macro calendar vintages & matched-control event studies", "Research"),
         ("/api/strategy-ide", "get", "Typed Strategy IR, Pine Script v6 & Rust parity compiler", "Research"),
         ("/api/backtest", "get", "Causal ICC backtest with sealed 20% holdout exclusion", "Research"),
@@ -1232,11 +1232,8 @@ pub fn build_openapi_3_1_spec() -> serde_json::Value {
         ("/api/schedule/alerts/evaluate", "post", "Evaluate enabled tenant alert rules into DRY_RUN_OUTBOX", "Intelligence"),
         ("/api/mcp/manifest", "get", "Native traddy-mcp 26-tool manifest & client setup configs", "Intelligence"),
         ("/api/memory", "get", "Hindsight v2.0.0 episodic memory & 11-entity ACL Knowledge Graph", "Intelligence"),
-        ("/api/v1/copilot/ask", "post", "Read-only $0.00 DLP-redacted Traddy Copilot (executes_orders=false)", "Intelligence"),
-        ("/api/v1/governance/proposals", "get", "Four-Eyes Maker-Checker Separation of Duties queue", "Enterprise"),
-        ("/api/v1/governance/legal-holds", "get", "SEC 17a-4(f) WORM Legal Holds", "Enterprise"),
-        ("/api/v1/governance/attestation", "post", "Generate Ed25519 signed compliance attestation pack", "Enterprise"),
-        ("/api/v1/scim/v2/Users", "get", "RFC 7643/7644 SCIM 2.0 Users (tenant-scoped)", "Identity"),
+        ("/api/v1/copilot/ask", "post", "Read-only $0.00 DLP-redacted Vesper Copilot (executes_orders=false)", "Intelligence"),
+        ("/api/v1/compliance/attestation-pack", "get", "Generate Ed25519 signed compliance attestation pack", "Enterprise"),
         ("/api/v1/tenants", "get", "Tenant Directory & lifecycle FSM", "Identity"),
         ("/api/v1/telemetry/traces", "get", "Tenant-isolated W3C Request Traces waterfall", "SRE"),
     ];
@@ -1245,6 +1242,27 @@ pub fn build_openapi_3_1_spec() -> serde_json::Value {
         item.insert(method.to_string(), op(summary, tag));
         paths.insert(path.to_string(), serde_json::Value::Object(item));
     }
+    paths.insert(
+        "/api/v1/governance/proposals".to_string(),
+        serde_json::json!({
+            "get": op("List Four-Eyes Maker-Checker Separation of Duties proposals", "Enterprise"),
+            "post": op("Create Four-Eyes Maker-Checker governance proposal", "Enterprise")
+        }),
+    );
+    paths.insert(
+        "/api/v1/governance/legal-holds".to_string(),
+        serde_json::json!({
+            "get": op("List SEC 17a-4(f) WORM Legal Holds", "Enterprise"),
+            "post": op("Create SEC 17a-4(f) WORM Legal Hold", "Enterprise")
+        }),
+    );
+    paths.insert(
+        "/api/v1/scim/v2/Users".to_string(),
+        serde_json::json!({
+            "get": op("List RFC 7643/7644 SCIM 2.0 Users (tenant-scoped)", "Identity"),
+            "post": op("Provision RFC 7643/7644 SCIM 2.0 User (tenant-scoped)", "Identity")
+        }),
+    );
     paths.insert(
         "/api/risk/xray".to_string(),
         serde_json::json!({

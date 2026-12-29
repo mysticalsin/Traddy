@@ -488,6 +488,58 @@ async fn vibe_upgrade_all_rest_endpoints_end_to_end() {
         "live GET /api/openapi.json must match checked-in docs/openapi.json"
     );
 
+    // 11b. Exhaustive live route-mount check: EVERY documented (method, path) in OpenAPI 3.1.0
+    // MUST resolve on the mounted Axum router (zero 404 / zero 405 drift).
+    let oapi_paths = oapi["paths"].as_object().expect("openapi paths object");
+    assert!(oapi_paths.len() >= 45, "expected >= 45 OpenAPI paths");
+    for (path, methods_val) in oapi_paths {
+        let methods = methods_val.as_object().expect("methods object");
+        for method_lc in methods.keys() {
+            let method = method_lc.to_ascii_uppercase();
+            let body = if method == "POST" { Some("{") } else { None };
+            let (route_st, route_body) = send_http(addr, &method, path, body, None).await;
+            assert!(
+                route_st != 404 && route_st != 405,
+                "OpenAPI documented route {method} {path} returned HTTP {route_st} (body: {route_body})"
+            );
+        }
+    }
+
+    // 11c. Unknown /api/* routes MUST return 404 JSON (never 200 HTML SPA fallback)
+    let (st_404, body_404) =
+        send_http(addr, "GET", "/api/nonexistent-route-verify-404", None, None).await;
+    assert_eq!(st_404, 404, "unknown /api/* route must return 404, got {st_404}: {body_404}");
+    let json_404: Value = serde_json::from_str(&body_404)
+        .expect("unknown /api/* 404 body must be valid JSON");
+    assert_eq!(json_404["code"], "API_NOT_FOUND");
+
+    // 11d. POST /api/paper/order MUST fail closed with 403 on live execution attempts
+    for live_payload in [
+        json!({
+            "symbol": "XAUUSD",
+            "side": "BUY",
+            "stop_loss": "2640.0",
+            "take_profit": "2680.0",
+            "mode": "live"
+        }),
+        json!({
+            "symbol": "XAUUSD",
+            "side": "BUY",
+            "stop_loss": "2640.0",
+            "take_profit": "2680.0",
+            "mode": "paper",
+            "is_live_order_attempt": true
+        }),
+    ] {
+        let body_str = live_payload.to_string();
+        let (st_live, resp_live) =
+            send_http(addr, "POST", "/api/paper/order", Some(&body_str), None).await;
+        assert_eq!(
+            st_live, 403,
+            "live order attempt {body_str} must fail closed with 403, got {st_live}: {resp_live}"
+        );
+    }
+
     // 12. GET /api/mcp/manifest (exact 26 tools)
     let (st, body) = send_http(addr, "GET", "/api/mcp/manifest", None, None).await;
     assert_eq!(st, 200, "GET /api/mcp/manifest failed: {body}");
@@ -918,6 +970,38 @@ async fn traddy_mcp_http_transport_health_and_jsonrpc() {
             .unwrap()
             .len(),
         6
+    );
+
+    // POST /mcp with untrusted Origin MUST fail closed with 403 Forbidden (DNS rebinding / CSRF guard)
+    let mut evil_stream = TcpStream::connect(addr).await.expect("connect evil origin");
+    let evil_req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.attacker.example\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        call.len(),
+        call
+    );
+    evil_stream.write_all(evil_req.as_bytes()).await.unwrap();
+    let mut evil_raw = Vec::new();
+    evil_stream.read_to_end(&mut evil_raw).await.unwrap();
+    let evil_text = String::from_utf8_lossy(&evil_raw);
+    assert!(
+        evil_text.starts_with("HTTP/1.1 403"),
+        "expected HTTP 403 for untrusted Origin on POST /mcp, got: {evil_text}"
+    );
+
+    // POST /mcp with trusted loopback Origin MUST succeed with 200 OK
+    let mut ok_stream = TcpStream::connect(addr).await.expect("connect ok origin");
+    let ok_req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:8787\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        call.len(),
+        call
+    );
+    ok_stream.write_all(ok_req.as_bytes()).await.unwrap();
+    let mut ok_raw = Vec::new();
+    ok_stream.read_to_end(&mut ok_raw).await.unwrap();
+    let ok_text = String::from_utf8_lossy(&ok_raw);
+    assert!(
+        ok_text.starts_with("HTTP/1.1 200"),
+        "expected HTTP 200 for loopback Origin on POST /mcp, got: {ok_text}"
     );
 
     let _ = child.kill();

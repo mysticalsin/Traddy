@@ -791,6 +791,33 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
       expect(fs.statSync(full).size).toBeGreaterThan(200);
     }
   });
+
+  it("locks in E2E QA remediations: race-free Tauri CSP/Cargo.lock, MCP port 9200, WKWebView-safe exports, and WS reconnect", () => {
+    const read = (p: string) => fs.readFileSync(path.resolve(__dirname, p), "utf8");
+    const tauriConf = JSON.parse(read("../../../../src-tauri/tauri.conf.json"));
+    const tauriLockPath = path.resolve(__dirname, "../../../../src-tauri/Cargo.lock");
+    const panelsSrc = read("../components/VibeUpgradePanels.tsx");
+    const settingsSrc = read("../components/SettingsModal.tsx");
+    const secondarySrc = read("../workspaces/WorkspacesSecondary.tsx");
+    const appSrc = read("../App.tsx");
+
+    expect(Array.isArray(tauriConf.app.windows)).toBe(true);
+    expect(tauriConf.app.windows.length).toBe(0);
+    expect(tauriConf.app.security.csp).toContain("script-src 'self'");
+    expect(fs.existsSync(tauriLockPath)).toBe(true);
+    expect(fs.statSync(tauriLockPath).size).toBeGreaterThan(10000);
+
+    expect(panelsSrc).toContain("http://127.0.0.1:9200/mcp");
+    expect(panelsSrc).not.toContain("http://127.0.0.1:8787/mcp");
+
+    expect(settingsSrc).toContain("downloadSafeJson");
+    expect(settingsSrc).not.toContain("URL.revokeObjectURL");
+    expect(secondarySrc).toContain("downloadSafeJson");
+    expect(secondarySrc).not.toContain("URL.revokeObjectURL");
+
+    expect(appSrc).toContain("scheduleReconnect");
+    expect(appSrc).toContain("__VESPER_BOOT_ERROR__");
+  });
 });
 
 
