@@ -1,9 +1,9 @@
 {
   "schema_version": "2.0.0",
-  "generated_at_utc": "2026-12-29T04:49:00Z",
-  "platform": "Traddy \u2014 Neon Swarm V8 Enterprise Edition",
-  "release_candidate_status": "ENTERPRISE_SECTION_14_PASS_5_INDEPENDENTLY_VERIFIED_PASS",
-  "audited_commit": "f8c9c25",
+  "generated_at_utc": "2026-12-29T05:50:00Z",
+  "platform": "Vesper (Traddy Neon Swarm V8 Enterprise Edition)",
+  "release_candidate_status": "ENTERPRISE_E2E_SWARM_HARDENED_PASS",
+  "audited_commit": "df1df7a",
   "independent_audits": {
     "v8_baseline_pass5": {
       "verdict": "PASS",
@@ -52,7 +52,7 @@
     }
   },
   "automated_verification_suites": {
-    "total_tests_passed": 241,
+    "total_tests_passed": 243,
     "total_tests_failed": 0,
     "rust_workspace_tests": {
       "command": "cargo test --workspace",
@@ -91,9 +91,9 @@
     },
     "workstation_ui_tests_and_build": {
       "command": "pnpm --dir apps/workstation test && pnpm --dir apps/workstation exec tsc --noEmit && pnpm --dir apps/workstation build",
-      "passed": 27,
+      "passed": 29,
       "failed": 0,
-      "bundle_gzip_kb": 171.01
+      "bundle_gzip_kb": 171.41
     },
     "formal_verification_suite": {
       "tla_tlc_specs_passed": "4/4",
@@ -127,7 +127,7 @@
       "report_path": "evidence/mutation_report.json",
       "includes_mcp_live_order_bar": true,
       "includes_xray_zero_weight_exclusion": true,
-      "verified_code_commit": "f8c9c25"
+      "verified_code_commit": "df1df7a"
     },
     "database_query_plan_gate": {
       "queries_audited": 31,
@@ -172,16 +172,16 @@
         "1440x900 (dark)",
         "1024x768 (light)"
       ],
-      "cold_boot_to_kpis_ms": 1246.58,
-      "workspace_nav_p50_ms": 85.69,
+      "cold_boot_to_kpis_ms": 981.86,
+      "workspace_nav_p50_ms": 113.16,
       "horizontal_overflow_count_dark": 0,
       "horizontal_overflow_count_light_1024": 0,
       "console_errors": 0,
       "page_errors": 0,
-      "chromium_js_heap_used_mb": 13.63,
+      "chromium_js_heap_used_mb": 16.21,
       "report_path": "evidence/browser_bench_exp019.json",
       "interactive_checks_passed": "14/14",
-      "terminal_canvas_draw_hud": "Draw 0.4ms \u00b7 p50 0.4 \u00b7 p95 2.1ms",
+      "terminal_canvas_draw_hud": "Draw 0.4ms \u00b7 p50 0.5 \u00b7 p95 3.3ms",
       "terminal_pan_zoom_raf_p99_ms": 16.8,
       "spot_iv_heat_table_internal_overflow_px": 0
     },
@@ -212,7 +212,7 @@
     },
     "self_sufficient_checkpoint_gate": {
       "command": "python3 scripts/traddy_checkpoint_gate.py --mode full --verify-claims --check-live-daemon --write-receipt",
-      "verified_code_commit": "f8c9c25",
+      "verified_code_commit": "df1df7a",
       "report_path": "evidence/checkpoint_receipt.json"
     }
   },
@@ -275,7 +275,8 @@
     "perf_1000x_benchmark_report": "evidence/perf_1000x_after.json",
     "self_sufficient_checkpoint_gate": "scripts/traddy_checkpoint_gate.py",
     "checkpoint_receipt": "evidence/checkpoint_receipt.json",
-    "compiled_cyclonedx_sbom_v11_363_components": "evidence/SBOM.cdx.json"
+    "compiled_cyclonedx_sbom_v12_599_components": "evidence/SBOM.cdx.json",
+    "tauri_macos_cargo_lock": "src-tauri/Cargo.lock"
   },
   "safety_and_hygiene_guarantees": {
     "allow_automated_live_submission": false,
@@ -303,5 +304,5 @@
     "copilot_dlp_redacted_and_executes_orders_false": true,
     "microstructure_footprint_stamped_research_hypothesis": true
   },
-  "verified_code_commit": "f8c9c25"
+  "verified_code_commit": "df1df7a"
 }

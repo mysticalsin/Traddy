@@ -1,6 +1,6 @@
 {
-  "generated_at_utc": "2026-12-29T04:47:58.350329+00:00",
-  "git_commit": "50ea996",
+  "generated_at_utc": "2026-12-29T05:49:40.295229+00:00",
+  "git_commit": "df1df7a",
   "status": "PASSED",
   "total_mutants": 20,
   "killed": 20,
@@ -8,7 +8,7 @@
   "errors": 0,
   "overall_kill_rate_pct": 100.0,
   "tier1_safety_kill_rate_pct": 100.0,
-  "total_elapsed_s": 68.8,
+  "total_elapsed_s": 61.45,
   "mutants": [
     {
       "id": "M01_BOOT_AUTH_GUARD",
@@ -18,7 +18,7 @@
       "description": "Disable fail-closed enterprise boot AuthN guard",
       "outcome": "KILLED",
       "killed_by": "test tests::fail_closed_boot_guard_rejects_enterprise_or_non_loopback_without_auth_and_kms ... FAILED",
-      "elapsed_ms": 4940.4
+      "elapsed_ms": 2922.7
     },
     {
       "id": "M02_BOOT_KMS_GUARD",
@@ -28,7 +28,7 @@
       "description": "Disable fail-closed enterprise boot KMS guard",
       "outcome": "KILLED",
       "killed_by": "test tests::fail_closed_boot_guard_rejects_enterprise_or_non_loopback_without_auth_and_kms ... FAILED",
-      "elapsed_ms": 2420.8
+      "elapsed_ms": 2412.2
     },
     {
       "id": "M03_AIRGAP_EGRESS_GUARD",
@@ -38,7 +38,7 @@
       "description": "Disable on-prem air-gapped external egress prohibition",
       "outcome": "KILLED",
       "killed_by": "test tests::fail_closed_boot_guard_rejects_enterprise_or_non_loopback_without_auth_and_kms ... FAILED",
-      "elapsed_ms": 2467.9
+      "elapsed_ms": 2336.2
     },
     {
       "id": "M04_JWT_LIVE_REVOCATION",
@@ -48,7 +48,7 @@
       "description": "Disable live JWT credential revocation check",
       "outcome": "KILLED",
       "killed_by": "test tests::jwt_hs256_ed25519_api_keys_live_revocation_and_single_use_ws_tickets ... FAILED",
-      "elapsed_ms": 3159.4
+      "elapsed_ms": 2079.8
     },
     {
       "id": "M05_KMS_GDPR_CRYPTO_SHRED",
@@ -58,7 +58,7 @@
       "description": "Disable GDPR crypto-shredded DEK recreation barrier",
       "outcome": "KILLED",
       "killed_by": "test tests::envelope_kms_isolates_tenants_rotates_and_crypto_shreds_without_breaking_audit_dek ... FAILED",
-      "elapsed_ms": 3737.8
+      "elapsed_ms": 2629.1
     },
     {
       "id": "M06_FOUR_EYES_SOD_SELF_APPROVAL",
@@ -68,7 +68,7 @@
       "description": "Disable Four-Eyes Maker != Checker Separation of Duties guard",
       "outcome": "KILLED",
       "killed_by": "test tests::four_eyes_maker_checker_blocks_self_approval_toctou_cross_tenant_and_double_exec ... FAILED",
-      "elapsed_ms": 4141.3
+      "elapsed_ms": 2911.8
     },
     {
       "id": "M07_FOUR_EYES_TOCTOU_HASH",
@@ -78,7 +78,7 @@
       "description": "Disable Four-Eyes TOCTOU payload_sha256 binding on approval",
       "outcome": "KILLED",
       "killed_by": "test tests::four_eyes_maker_checker_blocks_self_approval_toctou_cross_tenant_and_double_exec ... FAILED",
-      "elapsed_ms": 1576.2
+      "elapsed_ms": 1539.4
     },
     {
       "id": "M08_FOUR_EYES_SINGLE_USE_EXECUTE",
@@ -88,7 +88,7 @@
       "description": "Disable Four-Eyes single-use atomic status=APPROVED check",
       "outcome": "KILLED",
       "killed_by": "test tests::four_eyes_maker_checker_blocks_self_approval_toctou_cross_tenant_and_double_exec ... FAILED",
-      "elapsed_ms": 1934.6
+      "elapsed_ms": 1730.0
     },
     {
       "id": "M09_FOUR_EYES_APPROVE_TENANT_ISOLATION",
@@ -98,7 +98,7 @@
       "description": "Disable strict same-tenant guard on Four-Eyes approval (DST regression lock)",
       "outcome": "KILLED",
       "killed_by": "test tests::cross_tenant_checker_can_never_approve_proposal ... FAILED",
-      "elapsed_ms": 1926.0
+      "elapsed_ms": 1631.4
     },
     {
       "id": "M10_FOUR_EYES_VERSION_CONFLICT",
@@ -108,7 +108,7 @@
       "description": "Disable optimistic resource_version drift check on Four-Eyes execution",
       "outcome": "KILLED",
       "killed_by": "test tests::four_eyes_maker_checker_blocks_self_approval_toctou_cross_tenant_and_double_exec ... FAILED",
-      "elapsed_ms": 1763.8
+      "elapsed_ms": 1786.9
     },
     {
       "id": "M11_RBAC_CROSS_TENANT_ABAC",
@@ -118,7 +118,7 @@
       "description": "Disable RBAC/ABAC cross-tenant isolation guard",
       "outcome": "KILLED",
       "killed_by": "test tests::rbac_non_superadmin_never_crosses_tenant_boundary ... FAILED",
-      "elapsed_ms": 1754.5
+      "elapsed_ms": 1662.1
     },
     {
       "id": "M12_SAFETY_FEATURE_FLAG_BLOCKLIST",
@@ -128,7 +128,7 @@
       "description": "Disable safety-critical feature flag substring blocklist",
       "outcome": "KILLED",
       "killed_by": "test tests::siem_outbox_signed_attestation_pack_and_safety_flags ... FAILED",
-      "elapsed_ms": 1798.1
+      "elapsed_ms": 1772.9
     },
     {
       "id": "M13_RISK_KILL_SWITCH_VETO",
@@ -138,7 +138,7 @@
       "description": "Disable emergency supervisor kill-switch veto in RiskGate",
       "outcome": "KILLED",
       "killed_by": "test tests::kill_switch_always_vetoes_any_trade_intent ... FAILED",
-      "elapsed_ms": 1603.5
+      "elapsed_ms": 2186.2
     },
     {
       "id": "M14_RISK_AUTOMATED_LIVE_FORBIDDEN",
@@ -148,7 +148,7 @@
       "description": "Disable permanent automated real-money submission prohibition",
       "outcome": "KILLED",
       "killed_by": "test tests::automated_live_order_attempt_always_vetoed ... FAILED",
-      "elapsed_ms": 1409.4
+      "elapsed_ms": 1411.1
     },
     {
       "id": "M15_RISK_TOPSTEP_V4_REMOTE_OVERRIDE",
@@ -158,7 +158,7 @@
       "description": "Disable mandatory Topstep V4 remote order trigger veto",
       "outcome": "KILLED",
       "killed_by": "test tests::topstep_remote_trigger_and_live_funded_hard_denied ... FAILED",
-      "elapsed_ms": 1401.6
+      "elapsed_ms": 1470.8
     },
     {
       "id": "M16_AUDIT_LEGAL_HOLD_BARRIER",
@@ -168,7 +168,7 @@
       "description": "Disable SEC 17a-4 atomic Legal Hold prune barrier",
       "outcome": "KILLED",
       "killed_by": "test tests::active_legal_hold_always_blocks_audit_prune ... FAILED",
-      "elapsed_ms": 4894.4
+      "elapsed_ms": 5639.5
     },
     {
       "id": "M17_AUDIT_HASH_CHAIN_TAMPER_CHECK",
@@ -178,7 +178,7 @@
       "description": "Disable cryptographic audit ledger hash-chain tamper check",
       "outcome": "KILLED",
       "killed_by": "test tests::audit_chain_detects_any_payload_tampering ... FAILED",
-      "elapsed_ms": 4762.8
+      "elapsed_ms": 5028.7
     },
     {
       "id": "M18_BROKER_UNKNOWN_ORDER_LOCK",
@@ -188,7 +188,7 @@
       "description": "Disable PaperBroker UNKNOWN order safety lock",
       "outcome": "KILLED",
       "killed_by": "test tests::unknown_state_blocks_new_orders_until_reconciled ... FAILED",
-      "elapsed_ms": 3991.3
+      "elapsed_ms": 3396.3
     },
     {
       "id": "M19_MCP_LIVE_ORDER_BAR",
@@ -198,7 +198,7 @@
       "description": "Disable structural live-order prohibition on traddy-mcp",
       "outcome": "KILLED",
       "killed_by": "test traddy_mcp_stdio_roundtrip_and_live_order_prohibition ... FAILED",
-      "elapsed_ms": 16639.0
+      "elapsed_ms": 13932.2
     },
     {
       "id": "M20_XRAY_ZERO_WEIGHT_EXCLUSION",
@@ -208,7 +208,7 @@
       "description": "Disable pre-alignment zero-weight asset exclusion in Portfolio Risk X-Ray",
       "outcome": "KILLED",
       "killed_by": "test portfolio_xray::tests::zero_weight_asset_excluded_before_alignment ... FAILED",
-      "elapsed_ms": 2091.4
+      "elapsed_ms": 2648.0
     }
   ]
 }

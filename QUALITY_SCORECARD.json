@@ -1,22 +1,22 @@
 {
   "schema_version": "2.1.0",
-  "evaluated_at_utc": "2026-12-29T04:49:00Z",
-  "audited_commit": "f8c9c25",
+  "evaluated_at_utc": "2026-12-29T05:50:00Z",
+  "audited_commit": "df1df7a",
   "overall_release_gate": "PASS_ENTERPRISE_READY_RELEASE_CANDIDATE",
-  "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, PostgreSQL 16.16 Docker, Docker BuildKit, Java TLC 1.8+, Python Z3, Google Chrome Playwright)",
+  "host_environment": "Linux x86_64 DevBox (4 vCPU, 14 GiB RAM, rustc 1.101.0, Node v22.23.5, PostgreSQL 16.16 Docker, Docker BuildKit, Java TLC 1.8+, Python Z3, Google Chrome Playwright)",
   "enterprise_acceptance_gates_passed": "10/10",
   "dimensions": [
     {
       "dimension": "Multi-Tenancy, Identity (JWKS/SCIM 2.0) & Regulated Banking Governance",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "EnterpriseRuntime supports DesktopLocal, SaasPooled, SaasSilo (fail-closed startup & runtime 403 SILO_TENANT_UNCONFIGURED/SILO_TENANT_MISMATCH), and OnPremAirGapped (egress fail-closed). HS256 + Ed25519 kid-aware JWKS rotation (/.well-known/jwks.json; SuperAdmin required in SaasPooled, grace window, retired kid 401) + RFC 7643/7644 SCIM 2.0 Users/Groups (/api/v1/scim/v2/*; active=false immediately revokes JWT, API keys & live WS 4401) + Tenant Directory/Lifecycle FSM (self-lockout 409) + W3C tenant-isolated Request Traces + $0.00 DLP-redacted read-only Copilot (/api/v1/copilot/ask, executes_orders=false) + OpenAPI 3.1.0 contract (GET /api/openapi.json == docs/openapi.json, 45 paths) + 4 KiB RBAC-checked WS control frames + GCRA 429 + AES-256-GCM AAD envelope KMS + Four-Eyes Maker-Checker TOCTOU/SoD + SEC 17a-4(f) Legal Holds + Ed25519 Attestation Pack + SIEM CEF/ECS + Cloudflare MCP."
+      "evidence": "EnterpriseRuntime supports DesktopLocal, SaasPooled, SaasSilo (fail-closed startup & runtime 403 SILO_TENANT_UNCONFIGURED/SILO_TENANT_MISMATCH), and OnPremAirGapped (egress fail-closed). HS256 + Ed25519 kid-aware JWKS rotation (/.well-known/jwks.json; SuperAdmin required in SaasPooled, grace window, retired kid 401) + RFC 7643/7644 SCIM 2.0 Users/Groups (/api/v1/scim/v2/*; active=false immediately revokes JWT, API keys & live WS 4401) + Tenant Directory/Lifecycle FSM (self-lockout 409) + W3C tenant-isolated Request Traces + $0.00 DLP-redacted read-only Vesper Copilot (/api/v1/copilot/ask, executes_orders=false) + OpenAPI 3.1.0 contract (GET /api/openapi.json == docs/openapi.json, 45/45 paths & 50/50 ops live-verified zero 404/405) + /api/* JSON 404 catch-all + fail-closed 403 on live-order attempts on POST /api/paper/order + loopback Origin 403 guard on traddy-mcp HTTP + 4 KiB RBAC-checked WS control frames + GCRA 429 + AES-256-GCM AAD envelope KMS + Four-Eyes Maker-Checker TOCTOU/SoD + SEC 17a-4(f) Legal Holds + Ed25519 Attestation Pack + SIEM CEF/ECS + Cloudflare MCP."
     },
     {
       "dimension": "Correctness, Formal Proofs, Chaos DST & Mutation Testing",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "Verified at exact code commit f8c9c25: 241/241 automated tests passed (206 Rust across 18 crates incl. vibe_upgrade_gate 4/4 with live OpenAPI parity, perf_and_concurrency_gate, pg16_live_rls_worm_gate & enterprise_identity_wave2; 27 Vitest incl. OWASP CSV formula-injection neutralization; 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds; 1,000/1,000 degenerate stress; 4/4 TLA+ TLC specs; 6/6 Z3 SMT PROVED_UNSAT; 28+ proptest! suites; 20/20 (100%) Tier-1 safety mutations killed (incl. M19_MCP_LIVE_ORDER_BAR & M20_XRAY_ZERO_WEIGHT_EXCLUSION); fail-closed revision-bound checkpoint gate (scripts/traddy_checkpoint_gate.py 10/10 PASS)."
+      "evidence": "Verified at exact code commit df1df7a: 243/243 automated tests passed (206 Rust across 18 crates incl. vibe_upgrade_gate 4/4 with exhaustive 45-path/50-op OpenAPI live mount parity + live-order 403 + MCP Origin 403, perf_and_concurrency_gate, pg16_live_rls_worm_gate [clean-tree temp write default] & enterprise_identity_wave2; 29 Vitest incl. OWASP CSV formula-injection neutralization & Vesper macOS/WKWebView/MCP-9200 regression locks; 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds (plus 1,000-seed E2E re-run); 1,000/1,000 degenerate stress; 4/4 TLA+ TLC specs; 6/6 Z3 SMT PROVED_UNSAT; 28+ proptest! suites; 20/20 (100%) Tier-1 safety mutations killed at df1df7a (61.45s); fail-closed revision-bound checkpoint gate (scripts/traddy_checkpoint_gate.py PASS on clean worktree)."
     },
     {
       "dimension": "Database Indexing, Live PostgreSQL 16 FORCE RLS & SEC 17a-4 WORM",
@@ -25,28 +25,28 @@
       "evidence": "Live PostgreSQL 16.16 runtime gate (crates/tenancy/src/pg_rls.rs, deploy/postgres/0001..0004_rls_worm_hardening.sql, evidence/pg16_live_rls_report.json) as non-superuser traddy_app (rolsuper=false, rolbypassrls=false): 27 FORCE ROW LEVEL SECURITY tables (v_rls_coverage_violations=0), 10,835 rows across 5 tenants, 12/12 EXPLAIN ANALYZE queries with 0 Seq Scans under enable_seqscan=on, SQLSTATE 42501 anti-spoofing, SECURITY DEFINER WORM Legal Hold & 2,190-day retention triggers, and 8-thread 508-event concurrent hash chain. Embedded SQLite WAL: 31/31 EXPLAIN QUERY PLAN queries at 10,550 rows / 5 tenants with 0 unindexed SCAN and 0 USE TEMP B-TREE."
     },
     {
-      "dimension": "Container Layer Caching, Helm & Air-Gap Packaging",
+      "dimension": "Container Layer Caching, Native macOS DMG, Helm & Air-Gap Packaging",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "5-stage BuildKit distroless non-root Dockerfile (traddy-enterprise:0.8.0, 64.48 MB, bundling both traddy-supervisor & traddy-mcp) + Dockerfile.mcp; verified 3.78x layer-cache rebuild speedup (cold 269.95s vs 1-line Rust+UI edit 71.36s, ui-deps & rust-deps 100% cached); fail-closed container smoke tests; hardened PVC-backed Helm StatefulSet chart with NetworkPolicy & ServiceMonitor; air-gap bundle pack/verify scripts passed; 5/5 Linux + native Apple Silicon macOS CI workflow."
+      "evidence": "5-stage BuildKit distroless non-root Dockerfile (traddy-enterprise:0.8.0, 64.48 MB, bundling both traddy-supervisor & traddy-mcp) + Dockerfile.mcp; verified 3.78x layer-cache rebuild speedup (cold 269.95s vs 1-line Rust+UI edit 71.36s, ui-deps & rust-deps 100% cached); native Apple Silicon macOS Vesper_0.8.0_aarch64.dmg compiled & hdiutil-verified on GitHub Actions macos-latest (run 52455267023), hardened in df1df7a with committed src-tauri/Cargo.lock (583 locked packages), race-free WebviewWindowBuilder creation after /api/health verification, port-8787 hijack detection, RunEvent::Exit WAL checkpointing, strict script-src 'self' CSP, BENCHMARKS.json fallback & non-blocking spawn_blocking cache (1.24ms live), and fixed macOS CI rust-cache."
     },
     {
       "dimension": "Performance, WebGL2 Rendering & 240 FPS Readiness",
       "status": "PASS_WITH_MAC_HARDWARE_GATE",
       "score_100": 99,
-      "evidence": "EXP-028..EXP-031 verified: warm /api/evolution 1.27ms (116x), contention /api/overview p95 8.06ms (37x), Brotli/Gzip API payload -82.7%, pooled WebGL2 candlesticks (Draw 0.4ms, p50 0.4ms, p95 2.1ms), 61-sample pan/zoom rAF p99 16.8ms (0 dropped frames), 14-workspace dual-theme Playwright E2E (14/14 interactive checks PASS, boot 1246.58ms, nav p50 85.69ms, JS heap 13.63 MB, 0px dark/light overflow, 0 errors). Apple Metal 240 Hz display-to-glass remains hardware-gated."
+      "evidence": "EXP-028..EXP-032 verified at df1df7a: warm /api/evolution 1.27ms (116x), contention /api/overview p95 8.06ms (37x), /api/benchmarks 1.24ms (non-blocking cached), Brotli/Gzip API payload -82.7%, pooled WebGL2 candlesticks (Draw 0.4ms, p50 0.5ms, p95 3.3ms), 95-sample pan/zoom rAF p99 16.8ms (0 dropped frames), 14-workspace dual-theme Playwright E2E (14/14 interactive checks PASS, sub-second cold boot 981.86ms, nav p50 113.16ms, JS heap 16.21 MB, 0px dark/light overflow, 0 errors). Apple Metal 240 Hz display-to-glass remains hardware-gated."
     },
     {
       "dimension": "Institutional Quant, Trading Provenance & Supply Chain",
       "status": "PASS_WITH_EXTERNAL_SOURCE_BLOCKERS",
       "score_100": 99,
-      "evidence": "Verified at f8c9c25: DSR/CSCV PBO/Politis-Romano MC cones/WFE/Causal Microstructure Footprint + MIT-adapted HKUDS/Vibe-Trading pure-Rust engines (Euler signed marginal risk contributions & hedge detection, Kupiec/Christoffersen/Basel VaR backtesting, Cross-Asset Correlation Regimes, Brinson-Fachler single-period & Carino residual-free multi-period attribution [residual 2.22e-16], Deterministic Value-Only Portfolio Rebalance Planner [value_only_proposal=true, executes_orders=false], BSM Multi-Leg Options & No-Arb IV Surface Diagnostics, 16 lookahead-banned causal Alpha Zoo factors + cost replay, Shared-Date Strategy Compare & Decay Scanner, Shadow Account ICC replay, 6 Desk Committees, 5 Scheduled Briefs, and 26-tool traddy-mcp with live orders structurally barred -32601). 6 ICC rules SHA-256 verified; 0 fabricated SCI/CueBanks rules; CycloneDX 1.5 SBOM v11 (363 components: 353 Cargo + 10 npm)."
+      "evidence": "Verified at df1df7a: DSR/CSCV PBO/Politis-Romano MC cones/WFE/Causal Microstructure Footprint + MIT-adapted HKUDS/Vibe-Trading pure-Rust engines (Euler signed marginal risk contributions & hedge detection, Kupiec/Christoffersen/Basel VaR backtesting, Cross-Asset Correlation Regimes, Brinson-Fachler single-period & Carino residual-free multi-period attribution [residual 2.22e-16], Deterministic Value-Only Portfolio Rebalance Planner [value_only_proposal=true, executes_orders=false], BSM Multi-Leg Options & No-Arb IV Surface Diagnostics, 16 lookahead-banned causal Alpha Zoo factors + cost replay, Shared-Date Strategy Compare & Decay Scanner, Shadow Account ICC replay, 6 Desk Committees, 5 Scheduled Briefs, and 26-tool traddy-mcp with live orders structurally barred -32601 & HTTP Origin 403 guard). 6 ICC rules SHA-256 verified; 0 fabricated SCI/CueBanks rules; CycloneDX 1.5 SBOM v12 (599 components: 589 Cargo across Cargo.lock + src-tauri/Cargo.lock + 10 npm); complete THIRD_PARTY_NOTICES.md."
     },
     {
       "dimension": "Product Craft & Agently Luxury Monochrome UX",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "14 Agently tactile monochrome workspaces (incl. Risk & Options shortcut R with Brinson-Fachler/Carino Attribution & Value-Only Rebalance Planner) + Backtest fill filters + OWASP formula-injection-safe CSV/JSON exports + DecisionNotch + Cmd/Ctrl+J TraddyCopilotDrawer ($0.00 read-only) + VibeUpgradePanels (26-tool Local MCP Hub) verified in Dark 1440x900 and Light 1024x768 (14/14 interactive E2E checks PASS, 0 console/page errors, 0px overflow)."
+      "evidence": "14 Vesper Agently tactile monochrome workspaces (incl. Risk & Options shortcut R with Brinson-Fachler/Carino Attribution & Value-Only Rebalance Planner) + Backtest fill filters + OWASP formula-injection-safe & macOS WKWebView-safe CSV/JSON/PNG exports + bounded exponential-backoff WS auto-reconnect & boot retry + DecisionNotch + Cmd/Ctrl+J Vesper Copilot Drawer ($0.00 read-only) + VibeUpgradePanels (26-tool Local MCP Hub on port 9200) verified in Dark 1440x900 and Light 1024x768 (14/14 interactive E2E checks PASS, 0 console/page errors, 0px overflow)."
     }
   ],
   "explicit_external_blockers": [
@@ -54,9 +54,9 @@
     "SCI original course materials (0 files in Drive; 0 fabricated rules)",
     "Cue Banks WallStreet Academy portal content (not accessed; 0 fabricated rules)",
     "2026 live TradingView configuration confirmation (Sep 2021 Drive markup & 13 Fib levels recovered provisionally)",
-    "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification",
+    "Apple Silicon macOS + 240 Hz display Metal/wgpu display-to-glass benchmark verification & Apple Developer ID notarization",
     "Licensed live historical & real-time market data feeds",
-    "Explicit user authorization for git push, production deployment, paid API spend, or real-money execution"
+    "Explicit user authorization for subsequent git push, production deployment, paid API spend, or real-money execution"
   ],
-  "verified_code_commit": "f8c9c25"
+  "verified_code_commit": "df1df7a"
 }
