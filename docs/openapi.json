@@ -175,6 +175,78 @@
         }
       }
     },
+    "/api/intel/feed-mode": {
+      "post": {
+        "summary": "Configure tenant LIVE_PUBLIC_DELAYED / SYNTHETIC_SANDBOX mode & Red-Folder Prop-Lock",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/intel/live-news": {
+      "get": {
+        "summary": "Fused multi-platform live macro calendar, Presidential/CB fast-edge wire & ForexLive /Orders",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/intel/manipulation": {
+      "get": {
+        "summary": "Deep Manipulation, Judas Swing, Ghost Liquidity, EQH/EQL & Orderflow levels",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/intel/radar": {
+      "get": {
+        "summary": "Unified multi-symbol God-Mode Setup Radar, Mistake Shield & Execution Blueprints",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/intel/suite": {
+      "get": {
+        "summary": "Full 8-script causal TradingView arsenal, Manipulation & Crystal Ball suite",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/intel/sync": {
+      "post": {
+        "summary": "Trigger SSRF-guarded multi-platform live news, Presidential/CB & Yahoo MTF OHLCV sync",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
     "/api/journal/shadow": {
       "get": {
         "summary": "Shadow Account actual vs rule-gated ICC replay (segregated streams)",
@@ -261,7 +333,7 @@
     },
     "/api/mcp/manifest": {
       "get": {
-        "summary": "Native traddy-mcp 26-tool manifest & client setup configs",
+        "summary": "Native traddy-mcp 32-tool manifest & client setup configs",
         "tags": ["Intelligence"],
         "responses": {
           "200": { "description": "JSON response" },

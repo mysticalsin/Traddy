@@ -491,7 +491,20 @@ async fn vibe_upgrade_all_rest_endpoints_end_to_end() {
     // 11b. Exhaustive live route-mount check: EVERY documented (method, path) in OpenAPI 3.1.0
     // MUST resolve on the mounted Axum router (zero 404 / zero 405 drift).
     let oapi_paths = oapi["paths"].as_object().expect("openapi paths object");
-    assert!(oapi_paths.len() >= 45, "expected >= 45 OpenAPI paths");
+    assert_eq!(oapi_paths.len(), 51, "expected exact 51 OpenAPI paths");
+    for required_intel_path in [
+        "/api/intel/suite",
+        "/api/intel/manipulation",
+        "/api/intel/radar",
+        "/api/intel/live-news",
+        "/api/intel/sync",
+        "/api/intel/feed-mode",
+    ] {
+        assert!(
+            oapi_paths.contains_key(required_intel_path),
+            "OpenAPI missing required live-intel path {required_intel_path}"
+        );
+    }
     for (path, methods_val) in oapi_paths {
         let methods = methods_val.as_object().expect("methods object");
         for method_lc in methods.keys() {
@@ -504,6 +517,15 @@ async fn vibe_upgrade_all_rest_endpoints_end_to_end() {
             );
         }
     }
+
+    // 11b-2. GET /api/strategy-ide MUST expose all 7 Tony/Sin/twalteur Pine presets
+    let (st_ide, body_ide) = send_http(addr, "GET", "/api/strategy-ide", None, None).await;
+    assert_eq!(st_ide, 200, "GET /api/strategy-ide failed: {body_ide}");
+    let ide_json: Value = serde_json::from_str(&body_ide).unwrap();
+    let presets = ide_json["tony_suite_presets"]
+        .as_array()
+        .expect("tony_suite_presets array on /api/strategy-ide");
+    assert_eq!(presets.len(), 7, "expected all 7 Tony/Sin Pine presets");
 
     // 11c. Unknown /api/* routes MUST return 404 JSON (never 200 HTML SPA fallback)
     let (st_404, body_404) =
@@ -540,15 +562,15 @@ async fn vibe_upgrade_all_rest_endpoints_end_to_end() {
         );
     }
 
-    // 12. GET /api/mcp/manifest (exact 26 tools)
+    // 12. GET /api/mcp/manifest (exact 32 tools)
     let (st, body) = send_http(addr, "GET", "/api/mcp/manifest", None, None).await;
     assert_eq!(st, 200, "GET /api/mcp/manifest failed: {body}");
     let manifest: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(manifest["server_name"], "traddy-mcp");
     assert_eq!(manifest["live_orders_barred_off_mcp"], true);
     assert_eq!(manifest["api_cost_usd"], 0.0);
-    assert_eq!(manifest["tool_count"], 26);
-    assert_eq!(manifest["tools"].as_array().unwrap().len(), 26);
+    assert_eq!(manifest["tool_count"], 32);
+    assert_eq!(manifest["tools"].as_array().unwrap().len(), 32);
     assert!(manifest["client_configs"]["claude_desktop"].is_string());
     assert!(manifest["client_configs"]["cursor_http"].is_string());
     assert!(manifest["client_configs"]["openclaw"].is_string());
@@ -757,7 +779,7 @@ fn traddy_mcp_stdio_roundtrip_and_live_order_prohibition() {
     assert_eq!(ping_resp["id"], 2);
     assert_eq!(ping_resp["result"], json!({}));
 
-    // 4. tools/list -> exact 26 live tools
+    // 4. tools/list -> exact 32 live tools
     let list_resp = send_and_read(
         &mut stdin,
         &mut reader,
@@ -768,7 +790,7 @@ fn traddy_mcp_stdio_roundtrip_and_live_order_prohibition() {
         }),
     );
     let tools = list_resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 26, "traddy-mcp must expose exact 26 tools");
+    assert_eq!(tools.len(), 32, "traddy-mcp must expose exact 32 tools");
     for expected in [
         "get_market_state",
         "portfolio_risk_xray",
@@ -779,11 +801,47 @@ fn traddy_mcp_stdio_roundtrip_and_live_order_prohibition() {
         "run_desk",
         "run_shadow_account",
         "simulate_paper_order",
+        "get_manipulation_zones",
+        "get_tony_apex_vfi",
+        "get_crystal_ball_prediction",
+        "get_sin_session_plans",
+        "get_setup_radar",
+        "get_live_drive_news",
     ] {
         assert!(
             tools.iter().any(|t| t["name"] == expected && t["inputSchema"].is_object()),
             "missing tool {expected}"
         );
+    }
+
+    // 4b. Call all 6 offline WAL deterministic Unfair Edge MCP tools
+    for (req_id, tool_name, args) in [
+        (51, "get_manipulation_zones", json!({ "symbol": "XAUUSD", "tf": "M5" })),
+        (52, "get_tony_apex_vfi", json!({ "symbol": "XAUUSD", "tf": "M5" })),
+        (53, "get_crystal_ball_prediction", json!({ "symbol": "XAUUSD", "tf": "M5" })),
+        (54, "get_sin_session_plans", json!({ "symbol": "XAUUSD", "tf": "M5", "mode": "BALANCED" })),
+        (55, "get_setup_radar", json!({})),
+        (56, "get_live_drive_news", json!({})),
+    ] {
+        let resp = send_and_read(
+            &mut stdin,
+            &mut reader,
+            json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "tools/call",
+                "params": {
+                    "name": tool_name,
+                    "arguments": args
+                }
+            }),
+        );
+        assert_eq!(resp["id"], req_id);
+        assert_eq!(
+            resp["result"]["isError"], false,
+            "MCP tool {tool_name} failed: {resp}"
+        );
+        assert!(resp["result"]["structuredContent"].is_object());
     }
 
     // 5. tools/call -> portfolio_risk_xray
@@ -944,7 +1002,7 @@ async fn traddy_mcp_http_transport_health_and_jsonrpc() {
     assert_eq!(st, 200, "GET /health failed: {body}");
     let health: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(health["server"], "traddy-mcp");
-    assert_eq!(health["tool_count"], 26);
+    assert_eq!(health["tool_count"], 32);
     assert_eq!(health["live_orders_barred_off_mcp"], true);
 
     // POST /mcp notifications/initialized -> 202 Accepted
@@ -1007,3 +1065,352 @@ async fn traddy_mcp_http_transport_health_and_jsonrpc() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[tokio::test]
+async fn live_mode_preserves_spot_futures_basis_separation_vetoes_stale_bars_and_enforces_egress_and_prop_lock() {
+    use rust_decimal_macros::dec;
+    use traddy_domain::{Candle, Timeframe};
+    use traddy_market_data::live_feeds::{
+        BoxFeedFuture, CalendarImpact, DriveNewsBundle, FeedError, FeedSourceHealth,
+        InstitutionalOrderLevel, LiveNewsHeadline, LiveSymbolMtfBundle, MarketFeedAdapter,
+        OrderFlowLevelKind, RawCalendarItem,
+    };
+    use traddy_market_data::resample_causal;
+
+    struct DeterministicLiveAdapter {
+        gc_latest_close_ms: i64,
+        red_event_release_ms: i64,
+    }
+
+    impl MarketFeedAdapter for DeterministicLiveAdapter {
+        fn fetch_all_drive_news<'a>(
+            &'a self,
+            mode: DeploymentMode,
+            egress_opt_in: Option<bool>,
+        ) -> BoxFeedFuture<'a, DriveNewsBundle> {
+            Box::pin(async move {
+                traddy_market_data::live_feeds::enforce_egress_policy(mode, egress_opt_in)?;
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                Ok(DriveNewsBundle {
+                    forexfactory_items: vec![RawCalendarItem {
+                        source_id: "forexfactory_calendar".into(),
+                        event_id: "ff_nfp".into(),
+                        title: "Non-Farm Employment Change".into(),
+                        country: "USD".into(),
+                        release_time_ms: self.red_event_release_ms,
+                        fetched_at_ms: now_ms,
+                        impact: CalendarImpact::High,
+                        impact_raw: "High".into(),
+                        actual_raw: "".into(),
+                        forecast_raw: "195K".into(),
+                        previous_raw: "180K".into(),
+                        actual_value: None,
+                        forecast_value: Some(195.0),
+                        previous_value: Some(180.0),
+                        unit: "K".into(),
+                        actual_unit: "".into(),
+                        forecast_unit: "K".into(),
+                        previous_unit: "K".into(),
+                        url: None,
+                    }],
+                    myfxbook_items: Vec::new(),
+                    headlines: vec![LiveNewsHeadline {
+                        headline_id: "wh_1".into(),
+                        source_id: "whitehouse_presidential".into(),
+                        category: "PRESIDENTIAL".into(),
+                        title: "White House announces reciprocal tariff order impacting gold and FX".into(),
+                        summary: "Executive order signed.".into(),
+                        link: "https://www.whitehouse.gov/news/tariff-order".into(),
+                        published_at_ms: now_ms - 60_000,
+                        fetched_at_ms: now_ms,
+                        platform_brand: "WHITE_HOUSE".into(),
+                        shock_tier: "EXECUTIVE_TARIFF_SHOCK".into(),
+                        affected_symbols: vec!["GC".into(), "XAUUSD".into(), "EURUSD".into()],
+                        fast_edge_priority: 96,
+                    }],
+                    orderflow_levels: vec![InstitutionalOrderLevel {
+                        level_id: "of_gc_1".into(),
+                        symbol: "GC".into(),
+                        kind: OrderFlowLevelKind::RestingBid,
+                        price: 2648.0,
+                        price_decimal: dec!(2648.00),
+                        size_text: Some("$250m".into()),
+                        note: "Real-money resting bids".into(),
+                        source_id: "forexlive_orders".into(),
+                        source_url: "https://www.forexlive.com/orders/gc".into(),
+                        headline_id: "wh_1".into(),
+                        published_at_ms: now_ms - 60_000,
+                    }],
+                    source_health: vec![FeedSourceHealth {
+                        source_id: "whitehouse_presidential".into(),
+                        platform_brand: "WHITE_HOUSE".into(),
+                        url: "https://www.whitehouse.gov/news/feed/".into(),
+                        ok: true,
+                        http_status: Some(200),
+                        items_parsed: 1,
+                        latency_ms: 12,
+                        cache_hit_304: false,
+                        error: None,
+                    }],
+                    fetched_at_ms: now_ms,
+                })
+            })
+        }
+
+        fn fetch_live_mtf_bars<'a>(
+            &'a self,
+            symbol: &'a str,
+            mode: DeploymentMode,
+            egress_opt_in: Option<bool>,
+        ) -> BoxFeedFuture<'a, LiveSymbolMtfBundle> {
+            let sym = symbol.trim().to_ascii_uppercase();
+            let latest_close = self.gc_latest_close_ms;
+            Box::pin(async move {
+                traddy_market_data::live_feeds::enforce_egress_policy(mode, egress_opt_in)?;
+                match sym.as_str() {
+                    "XAUUSD" => {
+                        return Err(FeedError::NoDirectPublicSpotFeed {
+                            symbol: "XAUUSD".into(),
+                            proxy_symbol: "GC".into(),
+                        });
+                    }
+                    "XAGUSD" => {
+                        return Err(FeedError::NoDirectPublicSpotFeed {
+                            symbol: "XAGUSD".into(),
+                            proxy_symbol: "SI".into(),
+                        });
+                    }
+                    "MNQ" => {
+                        return Err(FeedError::NoDirectPublicSpotFeed {
+                            symbol: "MNQ".into(),
+                            proxy_symbol: "NQ".into(),
+                        });
+                    }
+                    _ => {}
+                }
+                let count = 96usize;
+                let start_open = latest_close - (count as i64) * 300_000;
+                let mut m5 = Vec::with_capacity(count);
+                for i in 0..count {
+                    let open_t = start_open + (i as i64) * 300_000;
+                    let base = dec!(2640.00) + rust_decimal::Decimal::from(i as i64) * dec!(0.20);
+                    m5.push(Candle {
+                        symbol: sym.clone(),
+                        timeframe: Timeframe::M5,
+                        open_time_ms: open_t,
+                        close_time_ms: open_t + 300_000,
+                        open: base,
+                        high: base + dec!(1.20),
+                        low: base - dec!(0.80),
+                        close: base + dec!(0.50),
+                        volume: dec!(300),
+                        spread_ticks: 2,
+                        is_closed: true,
+                        source: "YAHOO_PUBLIC_DELAYED".into(),
+                        is_synthetic: false,
+                    });
+                }
+                let m15 = resample_causal(&m5, Timeframe::M15);
+                let m30 = resample_causal(&m5, Timeframe::M30);
+                let h1 = resample_causal(&m5, Timeframe::H1);
+                let h4 = resample_causal(&m5, Timeframe::H4);
+                let d1 = h4.clone();
+                Ok(LiveSymbolMtfBundle {
+                    symbol: sym,
+                    upstream_ticker: "GC=F".into(),
+                    m5_bars: m5,
+                    m15_bars: m15,
+                    m30_bars: m30,
+                    h1_bars: h1,
+                    h4_bars: h4,
+                    d1_bars: d1,
+                    rollover_jump_warning: false,
+                    fetched_at_ms: chrono::Utc::now().timestamp_millis(),
+                })
+            })
+        }
+    }
+
+    // (A) Enterprise OnPremAirGapped & SaasPooled (without opt-in) MUST hard-reject POST /api/intel/sync with HTTP 403
+    for (mode, expected_code) in [
+        (DeploymentMode::OnPremAirGapped, "AIRGAP_EGRESS_BLOCKED"),
+        (DeploymentMode::SaasPooled, "EXTERNAL_EGRESS_DISABLED_BY_POLICY"),
+    ] {
+        let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let rt = Arc::new(
+            EnterpriseRuntime::for_enterprise(
+                mode,
+                bind,
+                ".",
+                None,
+                TEST_ISSUER,
+                TEST_AUDIENCE,
+                Some(TEST_HS256_SECRET.to_vec()),
+                None,
+                Some(TEST_MASTER_KEK),
+                None,
+                None,
+            )
+            .expect("init enterprise runtime"),
+        );
+        let t_egress = TenantId::new("bank_airgap").unwrap();
+        let now_e = chrono::Utc::now().timestamp_millis();
+        let _ = rt.tenant_directory.provision_tenant(
+            &t_egress,
+            "Airgap Bank",
+            "institutional",
+            TenantQuotaPolicy::default(),
+            now_e,
+        );
+        let _ = rt.tenant_directory.transition_state(
+            &t_egress,
+            traddy_tenancy::TenantLifecycleState::Active,
+            now_e + 1,
+        );
+        let app = build_enterprise_router(rt);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let jwt = mint_jwt(
+            "bank_airgap",
+            "trader@bank",
+            vec![Role::Trader],
+            "jti-egress-1",
+        );
+        let (st, body) = send_http(addr, "POST", "/api/intel/sync", Some("{}"), Some(&jwt)).await;
+        assert_eq!(st, 403, "expected 403 for {mode:?}, got {st}: {body}");
+        let err_json: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(err_json["error_code"], expected_code);
+    }
+
+    // (B) DesktopLocal with fresh (<30m delayed) GC bars, XAUUSD basis separation, and Red-Folder Prop-Lock
+    let wall_now = chrono::Utc::now().timestamp_millis();
+    let engine = SupervisorEngine::bootstrap_offline_vertical_slice(".").expect("bootstrap");
+    let mut rt_local = EnterpriseRuntime::for_desktop_local(
+        Arc::new(Mutex::new(engine)),
+        traddy_supervisor::LoopbackAuthConfig::default(),
+    )
+    .expect("desktop runtime");
+    rt_local.set_feed_adapter_for_testing(Arc::new(DeterministicLiveAdapter {
+        gc_latest_close_ms: wall_now - 8 * 60_000, // 8m delayed (<30m fresh!)
+        red_event_release_ms: wall_now + 6 * 60_000, // T-6m inside T-15m..T+5m Red-Folder blackout!
+    }));
+    let app_local = build_enterprise_router(Arc::new(rt_local));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app_local).await.unwrap();
+    });
+
+    // Switch feed mode to LIVE_PUBLIC_DELAYED (strict_prop_blackout_lock = false initially)
+    let mode_req = json!({
+        "feed_mode": "LIVE_PUBLIC_DELAYED",
+        "strict_prop_blackout_lock": false
+    })
+    .to_string();
+    let (st, body) = send_http(addr, "POST", "/api/intel/feed-mode", Some(&mode_req), None).await;
+    assert_eq!(st, 200, "POST /api/intel/feed-mode failed: {body}");
+
+    // Sync news + GC live bars
+    let sync_req = json!({ "symbols": ["GC", "XAUUSD"] }).to_string();
+    let (st, body) = send_http(addr, "POST", "/api/intel/sync", Some(&sync_req), None).await;
+    assert_eq!(st, 200, "POST /api/intel/sync failed: {body}");
+    let sync_json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(sync_json["feed_mode"], "LIVE_PUBLIC_DELAYED");
+
+    // Basis separation check: XAUUSD in LIVE_PUBLIC_DELAYED MUST return NO_DIRECT_PUBLIC_SPOT_FEED + proxy_symbol="GC"
+    let xau_ord = json!({
+        "account_id": "LOCAL-PAPER-01",
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "stop_loss": "2640.00",
+        "take_profit": "2680.00",
+        "mode": "paper"
+    })
+    .to_string();
+    let (st_xau, body_xau) = send_http(addr, "POST", "/api/paper/order", Some(&xau_ord), None).await;
+    assert_eq!(st_xau, 422, "XAUUSD without direct spot feed must reject with 422: {body_xau}");
+    let xau_err: Value = serde_json::from_str(&body_xau).unwrap();
+    assert_eq!(xau_err["error_code"], "NO_DIRECT_PUBLIC_SPOT_FEED");
+    assert_eq!(xau_err["proxy_symbol"], "GC");
+
+    // GC with <30m delayed bar succeeds when strict_prop_blackout_lock is false on LOCAL-PAPER-01
+    let gc_ord = json!({
+        "account_id": "LOCAL-PAPER-01",
+        "symbol": "GC",
+        "side": "BUY",
+        "stop_loss": "2657.60",
+        "take_profit": "2665.60",
+        "risk_pct": "0.75",
+        "mode": "paper"
+    })
+    .to_string();
+    let (st_gc, body_gc) = send_http(addr, "POST", "/api/paper/order", Some(&gc_ord), None).await;
+    assert_eq!(st_gc, 200, "fresh <30m GC paper order should pass: {body_gc}");
+
+    // Enabling strict_prop_blackout_lock during active Red-Folder Blackout MUST veto paper orders via RiskGate!
+    let lock_req = json!({
+        "feed_mode": "LIVE_PUBLIC_DELAYED",
+        "strict_prop_blackout_lock": true
+    })
+    .to_string();
+    let (st_lk, _) = send_http(addr, "POST", "/api/intel/feed-mode", Some(&lock_req), None).await;
+    assert_eq!(st_lk, 200);
+
+    let (st_blk, body_blk) = send_http(addr, "POST", "/api/paper/order", Some(&gc_ord), None).await;
+    assert_eq!(st_blk, 422, "strict_prop_blackout_lock must veto order during Red-Folder window: {body_blk}");
+    assert!(
+        body_blk.to_ascii_uppercase().contains("BLACKOUT")
+            || body_blk.to_ascii_uppercase().contains("NEWS"),
+        "expected news blackout veto reason in {body_blk}"
+    );
+
+    // Verify /api/intel/{suite,manipulation,radar,live-news} all return rich live payloads
+    for get_path in [
+        "/api/intel/suite?symbol=GC&tf=M5",
+        "/api/intel/manipulation?symbol=GC&tf=M5",
+        "/api/intel/radar",
+        "/api/intel/live-news",
+    ] {
+        let (st_i, body_i) = send_http(addr, "GET", get_path, None, None).await;
+        assert_eq!(st_i, 200, "GET {get_path} failed: {body_i}");
+    }
+
+    // (C) Stale >= 30m weekend/delayed bar MUST trigger QUOTE_STALE veto on POST /api/paper/order!
+    let engine_stale = SupervisorEngine::bootstrap_offline_vertical_slice(".").expect("bootstrap");
+    let mut rt_stale = EnterpriseRuntime::for_desktop_local(
+        Arc::new(Mutex::new(engine_stale)),
+        traddy_supervisor::LoopbackAuthConfig::default(),
+    )
+    .expect("desktop runtime stale");
+    rt_stale.set_feed_adapter_for_testing(Arc::new(DeterministicLiveAdapter {
+        gc_latest_close_ms: wall_now - 45 * 60_000, // 45m old (>= 30m stale!)
+        red_event_release_ms: wall_now + 6 * 3_600_000, // no blackout
+    }));
+    let app_stale = build_enterprise_router(Arc::new(rt_stale));
+    let listener_stale = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_stale = listener_stale.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener_stale, app_stale).await.unwrap();
+    });
+
+    let _ = send_http(addr_stale, "POST", "/api/intel/feed-mode", Some(&mode_req), None).await;
+    let _ = send_http(
+        addr_stale,
+        "POST",
+        "/api/intel/sync",
+        Some(&json!({ "symbols": ["GC"] }).to_string()),
+        None,
+    )
+    .await;
+    let (st_stale, body_stale) =
+        send_http(addr_stale, "POST", "/api/paper/order", Some(&gc_ord), None).await;
+    assert_eq!(st_stale, 422, "45m stale live bar must veto order: {body_stale}");
+    assert!(
+        body_stale.contains("QUOTE_STALE") || body_stale.to_ascii_uppercase().contains("STALE"),
+        "expected QUOTE_STALE veto in {body_stale}"
+    );
+}
+

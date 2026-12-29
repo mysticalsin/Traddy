@@ -134,6 +134,8 @@ pub struct EnterpriseRuntime {
     pub metrics: Arc<EnterpriseMetrics>,
     /// Bounded, tenant-filtered W3C trace spans recorded by the security middleware.
     pub traces: Arc<crate::enterprise_identity::TraceSpanCollector>,
+    /// Process-wide SSRF-guarded public feed cache (`LivePublicFeedClient` in prod, deterministic mock in tests).
+    pub feed_cache: Arc<crate::live_intel::PublicFeedCache>,
 }
 
 fn derive_deterministic_or_env_signing_key(env_var: &str, domain_tag: &[u8]) -> SigningKey {
@@ -259,6 +261,7 @@ impl EnterpriseRuntime {
             tenants,
             metrics: Arc::new(EnterpriseMetrics::default()),
             traces: Arc::new(crate::enterprise_identity::TraceSpanCollector::default()),
+            feed_cache: Arc::new(crate::live_intel::PublicFeedCache::new_default()?),
         })
     }
 
@@ -407,7 +410,15 @@ impl EnterpriseRuntime {
             tenants,
             metrics: Arc::new(EnterpriseMetrics::default()),
             traces: Arc::new(crate::enterprise_identity::TraceSpanCollector::default()),
+            feed_cache: Arc::new(crate::live_intel::PublicFeedCache::new_default()?),
         })
+    }
+
+    pub fn set_feed_adapter_for_testing(
+        &mut self,
+        adapter: Arc<dyn traddy_market_data::live_feeds::MarketFeedAdapter>,
+    ) {
+        self.feed_cache.set_adapter(adapter);
     }
 
     pub fn with_silo_tenant(mut self, tenant_id: TenantId) -> Self {

@@ -1109,6 +1109,12 @@ pub async fn post_copilot_ask(
             md.push(format!("Memory: {} comparable record(s) available as of the replay clock (no future leakage).", hits.len()));
         }
 
+        let live_summary = crate::live_intel::build_live_intel_summary(&guard);
+        cards.push(serde_json::json!({
+            "kind": "live_intel_summary",
+            "summary": live_summary,
+        }));
+
         let head = guard.audit.head_state();
         provenance.push(serde_json::json!({
             "source": "AuditLedger",

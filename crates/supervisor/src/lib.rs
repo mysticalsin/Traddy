@@ -7,6 +7,7 @@
 
 pub mod enterprise;
 pub mod enterprise_identity;
+pub mod live_intel;
 pub mod ralph;
 pub mod vibe_api;
 pub mod vibe_desk;
@@ -271,6 +272,56 @@ impl SupervisorStateStore {
                 created_at_ms INTEGER NOT NULL DEFAULT 0,
                 payload_json TEXT NOT NULL,
                 PRIMARY KEY (tenant_id, rule_id)
+            );
+            CREATE TABLE IF NOT EXISTS live_news_vintages (
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                event_key TEXT NOT NULL,
+                vintage_time_ms INTEGER NOT NULL DEFAULT 0,
+                release_time_ms INTEGER NOT NULL DEFAULT 0,
+                country TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL DEFAULT '',
+                impact TEXT NOT NULL DEFAULT 'UNKNOWN',
+                actual_raw TEXT NOT NULL DEFAULT '',
+                forecast_raw TEXT NOT NULL DEFAULT '',
+                previous_raw TEXT NOT NULL DEFAULT '',
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                PRIMARY KEY (tenant_id, event_key, vintage_time_ms)
+            );
+            CREATE TABLE IF NOT EXISTS live_news_headlines (
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                headline_id TEXT NOT NULL,
+                published_at_ms INTEGER NOT NULL DEFAULT 0,
+                source_id TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL DEFAULT '',
+                link TEXT NOT NULL DEFAULT '',
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                PRIMARY KEY (tenant_id, headline_id)
+            );
+            CREATE TABLE IF NOT EXISTS live_orderflow_levels (
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                level_id TEXT NOT NULL,
+                symbol TEXT NOT NULL DEFAULT '',
+                published_at_ms INTEGER NOT NULL DEFAULT 0,
+                kind TEXT NOT NULL DEFAULT '',
+                price TEXT NOT NULL DEFAULT '0',
+                note TEXT NOT NULL DEFAULT '',
+                source_url TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (tenant_id, level_id)
+            );
+            CREATE TABLE IF NOT EXISTS live_market_bars (
+                tenant_id TEXT NOT NULL DEFAULT 'default',
+                symbol TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                open_time_ms INTEGER NOT NULL,
+                close_time_ms INTEGER NOT NULL,
+                open TEXT NOT NULL,
+                high TEXT NOT NULL,
+                low TEXT NOT NULL,
+                close TEXT NOT NULL,
+                volume TEXT NOT NULL DEFAULT '0',
+                source TEXT NOT NULL DEFAULT 'YAHOO_PUBLIC_DELAYED',
+                PRIMARY KEY (tenant_id, symbol, timeframe, open_time_ms)
             );",
         )
         .map_err(|e| e.to_string())?;
@@ -325,7 +376,19 @@ impl SupervisorStateStore {
             CREATE INDEX IF NOT EXISTS idx_journal_annotations_tenant_trade
                 ON journal_annotations(tenant_id, trade_id ASC);
             CREATE INDEX IF NOT EXISTS idx_playbooks_tenant_id
-                ON playbooks(tenant_id, playbook_id ASC);",
+                ON playbooks(tenant_id, playbook_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_live_news_vintages_tenant_release
+                ON live_news_vintages(tenant_id, release_time_ms DESC);
+            CREATE INDEX IF NOT EXISTS idx_live_news_headlines_tenant_cat_pub
+                ON live_news_headlines(tenant_id, category, published_at_ms DESC);
+            CREATE INDEX IF NOT EXISTS idx_live_news_headlines_tenant_pub
+                ON live_news_headlines(tenant_id, published_at_ms DESC);
+            CREATE INDEX IF NOT EXISTS idx_live_orderflow_levels_tenant_sym_pub
+                ON live_orderflow_levels(tenant_id, symbol, published_at_ms DESC);
+            CREATE INDEX IF NOT EXISTS idx_live_orderflow_levels_tenant_pub
+                ON live_orderflow_levels(tenant_id, published_at_ms DESC);
+            CREATE INDEX IF NOT EXISTS idx_live_market_bars_tenant_sym_tf_close
+                ON live_market_bars(tenant_id, symbol, timeframe, close_time_ms DESC);",
         )
         .map_err(|e| e.to_string())?;
 
@@ -836,6 +899,363 @@ impl SupervisorStateStore {
             }
         }
     }
+
+    pub fn load_live_intel_settings(&self) -> live_intel::TenantLiveIntelSettings {
+        self.conn
+            .query_row(
+                "SELECT val FROM supervisor_kv WHERE tenant_id = ?1 AND key = 'live_intel_settings_json'",
+                params![self.tenant_id.as_str()],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_live_intel_settings(&self, settings: &live_intel::TenantLiveIntelSettings) {
+        if let Ok(json) = serde_json::to_string(settings) {
+            let _ = self.conn.execute(
+                "INSERT INTO supervisor_kv (tenant_id, key, val)
+                 VALUES (?1, 'live_intel_settings_json', ?2)
+                 ON CONFLICT(tenant_id, key) DO UPDATE SET val = excluded.val",
+                params![self.tenant_id.as_str(), json],
+            );
+        }
+    }
+
+    pub fn save_live_news_bundle(&self, bundle: &traddy_market_data::live_feeds::DriveNewsBundle) {
+        if self.conn.execute_batch("BEGIN IMMEDIATE;").is_err() {
+            return;
+        }
+        let tid = self.tenant_id.as_str();
+        let res = (|| -> Result<(), rusqlite::Error> {
+            {
+                let mut v_stmt = self.conn.prepare_cached(
+                    "INSERT INTO live_news_vintages
+                     (tenant_id, event_key, vintage_time_ms, release_time_ms, country, title, impact, actual_raw, forecast_raw, previous_raw, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                     ON CONFLICT(tenant_id, event_key, vintage_time_ms) DO UPDATE SET
+                       actual_raw = excluded.actual_raw,
+                       payload_json = excluded.payload_json",
+                )?;
+                for item in bundle
+                    .forexfactory_items
+                    .iter()
+                    .chain(bundle.myfxbook_items.iter())
+                {
+                    let ev_key = format!("{}:{}", item.source_id, item.event_id);
+                    let json = serde_json::to_string(item).unwrap_or_default();
+                    v_stmt.execute(params![
+                        tid,
+                        ev_key,
+                        item.fetched_at_ms,
+                        item.release_time_ms,
+                        item.country,
+                        item.title,
+                        item.impact.as_str(),
+                        item.actual_raw,
+                        item.forecast_raw,
+                        item.previous_raw,
+                        json,
+                    ])?;
+                }
+            }
+            {
+                let mut h_stmt = self.conn.prepare_cached(
+                    "INSERT INTO live_news_headlines
+                     (tenant_id, headline_id, published_at_ms, source_id, category, title, link, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(tenant_id, headline_id) DO UPDATE SET
+                       published_at_ms = excluded.published_at_ms,
+                       payload_json = excluded.payload_json",
+                )?;
+                for h in &bundle.headlines {
+                    let json = serde_json::to_string(h).unwrap_or_default();
+                    h_stmt.execute(params![
+                        tid,
+                        h.headline_id,
+                        h.published_at_ms,
+                        h.source_id,
+                        h.category,
+                        h.title,
+                        h.link,
+                        json,
+                    ])?;
+                }
+            }
+            {
+                let mut o_stmt = self.conn.prepare_cached(
+                    "INSERT INTO live_orderflow_levels
+                     (tenant_id, level_id, symbol, published_at_ms, kind, price, note, source_url)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(tenant_id, level_id) DO UPDATE SET
+                       published_at_ms = excluded.published_at_ms,
+                       price = excluded.price,
+                       note = excluded.note",
+                )?;
+                for lvl in &bundle.orderflow_levels {
+                    let note_json = serde_json::to_string(lvl).unwrap_or_else(|_| lvl.note.clone());
+                    o_stmt.execute(params![
+                        tid,
+                        lvl.level_id,
+                        lvl.symbol,
+                        lvl.published_at_ms,
+                        format!("{:?}", lvl.kind),
+                        lvl.price_decimal.to_string(),
+                        note_json,
+                        lvl.source_url,
+                    ])?;
+                }
+            }
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                let _ = self.conn.execute_batch("COMMIT;");
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                tracing::warn!(error = %e, "save_live_news_bundle rolled back");
+            }
+        }
+    }
+
+    pub fn load_live_news_state(
+        &self,
+    ) -> (
+        Vec<traddy_market_data::live_feeds::RawCalendarItem>,
+        Vec<traddy_market_data::live_feeds::RawCalendarItem>,
+        Vec<traddy_market_data::live_feeds::LiveNewsHeadline>,
+        Vec<traddy_market_data::live_feeds::InstitutionalOrderLevel>,
+    ) {
+        let mut ff = Vec::new();
+        let mut mfx = Vec::new();
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM live_news_vintages
+             WHERE tenant_id = ?1
+             ORDER BY release_time_ms DESC LIMIT 400",
+        ) {
+            if let Ok(rows) =
+                stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0))
+            {
+                for raw in rows.flatten() {
+                    if let Ok(item) =
+                        serde_json::from_str::<traddy_market_data::live_feeds::RawCalendarItem>(&raw)
+                    {
+                        if item.source_id.contains("myfxbook") {
+                            mfx.push(item);
+                        } else {
+                            ff.push(item);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut headlines = Vec::new();
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT payload_json FROM live_news_headlines
+             WHERE tenant_id = ?1
+             ORDER BY published_at_ms DESC LIMIT 200",
+        ) {
+            if let Ok(rows) =
+                stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0))
+            {
+                for raw in rows.flatten() {
+                    if let Ok(h) =
+                        serde_json::from_str::<traddy_market_data::live_feeds::LiveNewsHeadline>(
+                            &raw,
+                        )
+                    {
+                        headlines.push(h);
+                    }
+                }
+            }
+        }
+
+        let mut orders = Vec::new();
+        if let Ok(mut stmt) = self.conn.prepare_cached(
+            "SELECT note FROM live_orderflow_levels
+             WHERE tenant_id = ?1
+             ORDER BY published_at_ms DESC LIMIT 120",
+        ) {
+            if let Ok(rows) =
+                stmt.query_map(params![self.tenant_id.as_str()], |r| r.get::<_, String>(0))
+            {
+                for raw in rows.flatten() {
+                    if let Ok(lvl) = serde_json::from_str::<
+                        traddy_market_data::live_feeds::InstitutionalOrderLevel,
+                    >(&raw)
+                    {
+                        orders.push(lvl);
+                    }
+                }
+            }
+        }
+
+        (ff, mfx, headlines, orders)
+    }
+
+    pub fn save_live_mtf_bundle(
+        &self,
+        bundle: &traddy_market_data::live_feeds::LiveSymbolMtfBundle,
+    ) {
+        if self.conn.execute_batch("BEGIN IMMEDIATE;").is_err() {
+            return;
+        }
+        let tid = self.tenant_id.as_str();
+        let res = (|| -> Result<(), rusqlite::Error> {
+            let mut stmt = self.conn.prepare_cached(
+                "INSERT INTO live_market_bars
+                 (tenant_id, symbol, timeframe, open_time_ms, close_time_ms, open, high, low, close, volume, source)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT(tenant_id, symbol, timeframe, open_time_ms) DO UPDATE SET
+                   close_time_ms = excluded.close_time_ms,
+                   open = excluded.open,
+                   high = excluded.high,
+                   low = excluded.low,
+                   close = excluded.close,
+                   volume = excluded.volume,
+                   source = excluded.source",
+            )?;
+            for (tf_label, series) in [
+                ("M5", &bundle.m5_bars),
+                ("H1", &bundle.h1_bars),
+                ("D1", &bundle.d1_bars),
+            ] {
+                for b in series.iter().rev().take(600) {
+                    stmt.execute(params![
+                        tid,
+                        bundle.symbol,
+                        tf_label,
+                        b.open_time_ms,
+                        b.close_time_ms,
+                        b.open.to_string(),
+                        b.high.to_string(),
+                        b.low.to_string(),
+                        b.close.to_string(),
+                        b.volume.to_string(),
+                        b.source,
+                    ])?;
+                }
+            }
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                let _ = self.conn.execute_batch("COMMIT;");
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                tracing::warn!(error = %e, symbol = %bundle.symbol, "save_live_mtf_bundle rolled back");
+            }
+        }
+    }
+
+    pub fn load_live_mtf_bundles(
+        &self,
+    ) -> HashMap<String, traddy_market_data::live_feeds::LiveSymbolMtfBundle> {
+        let mut by_sym_tf: HashMap<(String, String), Vec<traddy_domain::Candle>> = HashMap::new();
+        for &(sym, _) in traddy_market_data::live_feeds::LIVE_PUBLIC_YAHOO_SYMBOLS {
+            for &(tf_str, tf_enum) in [
+                ("M5", Timeframe::M5),
+                ("H1", Timeframe::H1),
+                ("D1", Timeframe::D1),
+            ]
+            .iter()
+            {
+                if let Ok(mut stmt) = self.conn.prepare_cached(
+                    "SELECT open_time_ms, close_time_ms, open, high, low, close, volume, source
+                     FROM live_market_bars
+                     WHERE tenant_id = ?1 AND symbol = ?2 AND timeframe = ?3
+                     ORDER BY close_time_ms DESC LIMIT 600",
+                ) {
+                    if let Ok(rows) = stmt.query_map(
+                        params![self.tenant_id.as_str(), sym, tf_str],
+                        |r| {
+                            Ok((
+                                r.get::<_, i64>(0)?,
+                                r.get::<_, i64>(1)?,
+                                r.get::<_, String>(2)?,
+                                r.get::<_, String>(3)?,
+                                r.get::<_, String>(4)?,
+                                r.get::<_, String>(5)?,
+                                r.get::<_, String>(6)?,
+                                r.get::<_, String>(7)?,
+                            ))
+                        },
+                    ) {
+                        let mut bars = Vec::new();
+                        for row in rows.flatten() {
+                            if let (Ok(o), Ok(h), Ok(l), Ok(c), Ok(v)) = (
+                                Decimal::from_str(&row.2),
+                                Decimal::from_str(&row.3),
+                                Decimal::from_str(&row.4),
+                                Decimal::from_str(&row.5),
+                                Decimal::from_str(&row.6),
+                            ) {
+                                bars.push(traddy_domain::Candle {
+                                    symbol: sym.to_string(),
+                                    timeframe: tf_enum,
+                                    open_time_ms: row.0,
+                                    close_time_ms: row.1,
+                                    open: o,
+                                    high: h,
+                                    low: l,
+                                    close: c,
+                                    volume: v,
+                                    spread_ticks: 2,
+                                    is_closed: true,
+                                    source: row.7,
+                                    is_synthetic: false,
+                                });
+                            }
+                        }
+                        if !bars.is_empty() {
+                            bars.reverse();
+                            by_sym_tf.insert((sym.to_string(), tf_str.to_string()), bars);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut out = HashMap::new();
+        for &(sym, ticker) in traddy_market_data::live_feeds::LIVE_PUBLIC_YAHOO_SYMBOLS {
+            let m5 = by_sym_tf
+                .remove(&(sym.to_string(), "M5".to_string()))
+                .unwrap_or_default();
+            if m5.is_empty() {
+                continue;
+            }
+            let h1 = by_sym_tf
+                .remove(&(sym.to_string(), "H1".to_string()))
+                .unwrap_or_else(|| traddy_market_data::resample_causal(&m5, Timeframe::H1));
+            let d1 = by_sym_tf
+                .remove(&(sym.to_string(), "D1".to_string()))
+                .unwrap_or_else(|| traddy_market_data::resample_causal(&h1, Timeframe::D1));
+            let m15 = traddy_market_data::resample_causal(&m5, Timeframe::M15);
+            let m30 = traddy_market_data::resample_causal(&m5, Timeframe::M30);
+            let h4 = traddy_market_data::resample_causal(&h1, Timeframe::H4);
+            let fetched_at_ms = m5.last().map(|b| b.close_time_ms).unwrap_or(0);
+            out.insert(
+                sym.to_string(),
+                traddy_market_data::live_feeds::LiveSymbolMtfBundle {
+                    symbol: sym.to_string(),
+                    upstream_ticker: ticker.to_string(),
+                    m5_bars: m5,
+                    m15_bars: m15,
+                    m30_bars: m30,
+                    h1_bars: h1,
+                    h4_bars: h4,
+                    d1_bars: d1,
+                    rollover_jump_warning: false,
+                    fetched_at_ms,
+                },
+            );
+        }
+        out
+    }
 }
 
 /// Durable WAL-persisted runtime settings (survives supervisor restarts cleanly).
@@ -872,7 +1292,7 @@ pub(crate) fn resolve_canonical_twin_symbol(
             })),
         )
     })?;
-    if !guard.twins.contains_key(&spec.symbol) {
+    if !guard.twins.contains_key(&spec.symbol) && !guard.live_twins.contains_key(&spec.symbol) {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(serde_json::json!({
@@ -1021,6 +1441,12 @@ pub struct SupervisorEngine {
     pub benchmarks_json: Option<serde_json::Value>,
     pub saved_checkpoint: Option<TwinCheckpoint>,
     pub desk_store: Arc<Mutex<vibe_desk::DeskAndScheduleStore>>,
+    pub live_intel_settings: live_intel::TenantLiveIntelSettings,
+    pub live_twins: HashMap<String, traddy_market_data::live_feeds::LiveSymbolMtfBundle>,
+    pub live_ff_calendar: Vec<traddy_market_data::live_feeds::RawCalendarItem>,
+    pub live_mfx_calendar: Vec<traddy_market_data::live_feeds::RawCalendarItem>,
+    pub live_headlines: Vec<traddy_market_data::live_feeds::LiveNewsHeadline>,
+    pub live_orderflow: Vec<traddy_market_data::live_feeds::InstitutionalOrderLevel>,
     pipeline_cache: Mutex<HashMap<String, CachedPipelineEntry>>,
     latency_tracker: Mutex<PipelineLatencyTracker>,
     event_bus: tokio::sync::broadcast::Sender<SupervisorBusEvent>,
@@ -1214,6 +1640,8 @@ impl SupervisorEngine {
             ("MNQ", dec!(21150.00), 108u64),
             ("US30", dec!(43850.00), 204u64),
             ("USDJPY", dec!(153.40), 309u64),
+            ("EURUSD", dec!(1.0840), 411u64),
+            ("GBPUSD", dec!(1.2680), 419u64),
         ] {
             let bars = generate_synthetic_icc_dataset(sym, base_px, 1152, seed);
             let mut twin = MarketDigitalTwin::new(sym, bars, seed).map_err(|e| e.to_string())?;
@@ -1540,6 +1968,10 @@ impl SupervisorEngine {
         } else {
             vibe_desk::DeskAndScheduleStore::new_in_memory()
         };
+        let live_intel_settings = state_store.load_live_intel_settings();
+        let live_twins = state_store.load_live_mtf_bundles();
+        let (live_ff_calendar, live_mfx_calendar, live_headlines, live_orderflow) =
+            state_store.load_live_news_state();
 
         Ok(Self {
             tenant_id,
@@ -1593,6 +2025,12 @@ impl SupervisorEngine {
             benchmarks_json,
             saved_checkpoint: None,
             desk_store: Arc::new(Mutex::new(desk_store)),
+            live_intel_settings,
+            live_twins,
+            live_ff_calendar,
+            live_mfx_calendar,
+            live_headlines,
+            live_orderflow,
             pipeline_cache: Mutex::new(HashMap::new()),
             latency_tracker: Mutex::new(PipelineLatencyTracker::default()),
             event_bus: tokio::sync::broadcast::channel(64).0,
@@ -2965,11 +3403,16 @@ pub(crate) fn build_live_account_state(guard: &SupervisorEngine, account_id: &st
         .paper_broker
         .open_exposure_usd(account_id, &guard.instruments);
     // Check if any high-impact news event (3+ stars) is within +/- 5 minutes of virtual clock
-    let news_blackout = guard
+    // OR if live ForexFactory/Myfxbook Red-Folder Blackout (T-pre..T+post) is currently active!
+    let synth_blackout = guard
         .news
         .vintages
         .iter()
         .any(|v| v.importance_stars >= 3 && (v.release_time_ms - now_ms).abs() <= 300_000);
+    let live_blackout = (!guard.live_ff_calendar.is_empty() || !guard.live_mfx_calendar.is_empty())
+        && live_intel::current_live_macro_report(guard, chrono::Utc::now().timestamp_millis())
+            .is_red_folder_blackout;
+    let news_blackout = synth_blackout || live_blackout;
     let (is_overnight, is_weekend) = compute_rollover_and_weekend_flags(now_ms);
     let mut acc = AccountState::simple(
         account_id,
@@ -2999,8 +3442,13 @@ async fn get_overview(
         Ok(s) => s,
         Err(err) => return err.into_response(),
     };
-    let pipe = guard.evaluate_current_pipeline(&sym);
-    let Some(twin) = guard.twins.get(&sym) else {
+    let effective_sym = if guard.twins.contains_key(&sym) {
+        sym.clone()
+    } else {
+        guard.active_symbol.clone()
+    };
+    let pipe = guard.evaluate_current_pipeline(&effective_sym);
+    let Some(twin) = guard.twins.get(&effective_sym) else {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(serde_json::json!({"error": format!("No twin for {sym}")})),
@@ -3027,6 +3475,8 @@ async fn get_overview(
         "kill_switch_engaged": guard.kill_switch_engaged,
         "execution_mode": "PAPER_ONLY",
         "allow_automated_live_submission": false,
+        "feed_mode": guard.live_intel_settings.feed_mode,
+        "live_intel_summary": live_intel::build_live_intel_summary(&guard),
         "paper_cash_usd": paper_metrics.cash_usd,
         "paper_orders": orders,
         "paper_positions": positions,
@@ -3068,6 +3518,67 @@ async fn get_market(
         "D1" | "1D" => Timeframe::D1,
         _ => Timeframe::M5,
     };
+
+    if guard.live_intel_settings.is_live_mode() {
+        if let Some(live_b) = guard.live_twins.get(&sym) {
+            if let Ok(mut live_twin) = MarketDigitalTwin::new(&sym, live_b.m5_bars.clone(), 0) {
+                let last_idx = live_b.m5_bars.len().saturating_sub(1);
+                live_twin.seek_index(last_idx);
+                let bars = match tf {
+                    Timeframe::M1 | Timeframe::M5 => live_b.m5_bars.clone(),
+                    Timeframe::M15 => live_b.m15_bars.clone(),
+                    Timeframe::M30 => live_b.m30_bars.clone(),
+                    Timeframe::H1 => live_b.h1_bars.clone(),
+                    Timeframe::H4 => live_b.h4_bars.clone(),
+                    Timeframe::D1 => live_b.d1_bars.clone(),
+                };
+                let fallback_sym = if guard.twins.contains_key(&sym) {
+                    sym.as_str()
+                } else {
+                    guard.active_symbol.as_str()
+                };
+                let mut pipe = guard.evaluate_current_pipeline(fallback_sym);
+                pipe.snapshot.symbol = sym.clone();
+                pipe.snapshot.is_synthetic = false;
+                pipe.snapshot.source = format!("YAHOO_PUBLIC_DELAYED:{}", live_b.upstream_ticker);
+                if let Some(last_c) = live_b.m5_bars.last() {
+                    pipe.snapshot.last_price = last_c.close;
+                }
+                return Json(serde_json::json!({
+                    "symbol": sym,
+                    "timeframe": tf,
+                    "feed_mode": live_intel::FEED_MODE_LIVE_PUBLIC,
+                    "basis_proxy_symbol": serde_json::Value::Null,
+                    "virtual_clock_ms": live_twin.virtual_clock_ms,
+                    "cursor_index": live_twin.cursor_index,
+                    "total_bars": live_twin.total_bars(),
+                    "hidden_future_bars": 0,
+                    "dataset_sha256": live_twin.dataset_sha256,
+                    "is_synthetic": false,
+                    "has_m1_bars": false,
+                    "bars": bars,
+                    "m15_bars": live_b.m15_bars,
+                    "m30_bars": live_b.m30_bars,
+                    "h1_bars": live_b.h1_bars,
+                    "h4_bars": live_b.h4_bars,
+                    "quote": live_twin.current_quote(),
+                    "session_calendar": MarketDigitalTwin::session_calendar(),
+                    "rollover_schedule": live_twin.rollover_schedule(),
+                    "current_bar_ticks": live_twin.current_bar_ticks(),
+                    "snapshot": pipe.snapshot,
+                    "fvgs": pipe.fvgs,
+                    "swings_m15": pipe.swings_m15,
+                    "wave_transitions": pipe.wave_transitions,
+                    "rejected_setups": pipe.rejected_setups,
+                    "paper_positions": guard.paper_broker.list_positions(),
+                    "instruments": guard.instruments.list(),
+                    "chart_profiles": guard.chart_profiles_json,
+                }))
+                .into_response();
+            }
+        }
+    }
+
     let Some(twin) = guard.twins.get(&sym) else {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -3081,10 +3592,17 @@ async fn get_market(
     } else {
         twin.visible_bars(tf)
     };
+    let basis_proxy = if guard.live_intel_settings.is_live_mode() {
+        live_intel::basis_proxy_for_spot_or_micro(&sym)
+    } else {
+        None
+    };
 
     Json(serde_json::json!({
         "symbol": sym,
         "timeframe": tf,
+        "feed_mode": guard.live_intel_settings.feed_mode,
+        "basis_proxy_symbol": basis_proxy,
         "virtual_clock_ms": twin.virtual_clock_ms,
         "cursor_index": twin.cursor_index,
         "total_bars": twin.total_bars(),
@@ -3405,15 +3923,12 @@ async fn post_paper_order(
             return (status, Json(serde_json::json!({"error": e.to_string()})));
         }
     };
-    let (quote, now_ms) = match guard.twins.get(&inst.symbol) {
-        Some(t) => (t.current_quote_with_spec(&inst), t.virtual_clock_ms + 10),
-        None => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"error": format!("No active digital twin for symbol '{}'", inst.symbol)})),
-            );
-        }
-    };
+    let wall_now_ms = chrono::Utc::now().timestamp_millis();
+    let (quote, now_ms) =
+        match live_intel::resolve_order_quote_and_eval_clock(&guard, &inst, wall_now_ms) {
+            Ok(pair) => pair,
+            Err(err_resp) => return err_resp,
+        };
     let order_type = req.order_type.unwrap_or(OrderType::Market);
     let entry_px = match order_type {
         OrderType::Market => match req.side {
@@ -3446,7 +3961,17 @@ async fn post_paper_order(
         is_cross_firm_copy: false,
         is_live_order_attempt: false,
     };
-    let policy = guard.funded_accounts.get(&acc_id).cloned();
+    let mut policy = guard.funded_accounts.get(&acc_id).cloned();
+    if guard.live_intel_settings.strict_prop_blackout_lock {
+        if let Some(ref mut p) = policy {
+            p.news_trading_restricted = true;
+        } else if let Some(mut fallback_pol) = guard.funded_accounts.get("LOCAL-PAPER-01").cloned()
+        {
+            fallback_pol.account_id = acc_id.clone();
+            fallback_pol.news_trading_restricted = true;
+            policy = Some(fallback_pol);
+        }
+    }
 
     match RiskGate::evaluate(
         &intent,
@@ -4484,6 +5009,7 @@ struct IdeCompileResponse {
     parity_signals: Vec<IrParitySignal>,
     parity_report: IrParityReport,
     ir_diff: StrategyIrDiff,
+    tony_suite_presets: Vec<traddy_strategy::ide::PineScriptPreset>,
 }
 
 async fn get_strategy_ide(TenantState(st): TenantState) -> impl IntoResponse {
@@ -4506,6 +5032,8 @@ async fn get_strategy_ide(TenantState(st): TenantState) -> impl IntoResponse {
     };
     let m15 = twin.visible_bars(Timeframe::M15);
     let parity_report = evaluate_ir_parity_with_trace(&ir, &m15, tick_size);
+    let tony_suite_presets =
+        traddy_strategy::ide::load_tony_suite_presets(Path::new(&guard.workspace_root));
     Json(IdeCompileResponse {
         ir_hash: ir.ir_hash(),
         pine_v6_source: compile_to_pine_v6(&ir),
@@ -4515,6 +5043,7 @@ async fn get_strategy_ide(TenantState(st): TenantState) -> impl IntoResponse {
         parity_report,
         ir_diff: diff_strategy_ir(&prev, &ir),
         ir,
+        tony_suite_presets,
     })
     .into_response()
 }
@@ -4543,6 +5072,8 @@ async fn post_strategy_ide_compile(
     };
     let m15 = twin.visible_bars(Timeframe::M15);
     let parity_report = evaluate_ir_parity_with_trace(&ir, &m15, tick_size);
+    let tony_suite_presets =
+        traddy_strategy::ide::load_tony_suite_presets(Path::new(&guard.workspace_root));
     Json(IdeCompileResponse {
         ir_hash: ir.ir_hash(),
         pine_v6_source: compile_to_pine_v6(&ir),
@@ -4552,6 +5083,7 @@ async fn post_strategy_ide_compile(
         parity_report,
         ir_diff: diff_strategy_ir(&prev, &ir),
         ir,
+        tony_suite_presets,
     })
     .into_response()
 }
@@ -5953,6 +6485,7 @@ async fn handle_ws_stream(
                         "watchdog_state": wd.state,
                         "pipeline_p50_us": wd.pipeline_p50_us,
                         "pipeline_cache_hit_rate_pct": wd.pipeline_cache_hit_rate_pct,
+                        "live_intel_summary": live_intel::build_live_intel_summary(&guard),
                     })
                     .to_string()
                 };
@@ -7671,6 +8204,7 @@ async fn post_library_ingest(
         "SAMI" => InstructorNamespace::Sami,
         "SCI" => InstructorNamespace::Sci,
         "CUE_BANKS" | "CUEBANKS" => InstructorNamespace::CueBanks,
+        "TONY_SIN" | "TONYSIN" => InstructorNamespace::TonySin,
         _ => InstructorNamespace::ResearchHypothesis,
     };
     let mut guard = lock_state(&st);

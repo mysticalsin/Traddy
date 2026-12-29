@@ -456,6 +456,48 @@ fn gate5_sqlite_10k_rows_5_tenants_zero_scans_zero_temp_btrees_and_wal_pragmas()
                 params![tid, format!("rc_{i}"), 1_700_000_000_000i64 + i],
             )
             .unwrap();
+            conn.execute(
+                "INSERT INTO live_news_vintages
+                 (tenant_id, event_key, vintage_time_ms, release_time_ms, country, title, impact, actual_raw, forecast_raw, previous_raw, payload_json)
+                 VALUES (?1, ?2, ?3, ?4, 'USD', 'Core CPI', 'HIGH', '0.3%', '0.2%', '0.2%', '{}')",
+                params![tid, format!("USD:core_cpi:{i}"), 1_700_000_000_000i64 + i, 1_700_000_000_000i64 + i * 60],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO live_news_headlines
+                 (tenant_id, headline_id, published_at_ms, source_id, category, title, link, payload_json)
+                 VALUES (?1, ?2, ?3, 'whitehouse_presidential', ?4, 'Headline', 'https://www.whitehouse.gov/news/1', '{}')",
+                params![
+                    tid,
+                    format!("hl_{i}"),
+                    1_700_000_000_000i64 + i * 10,
+                    if i % 2 == 0 { "PRESIDENTIAL" } else { "ORDERS" }
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO live_orderflow_levels
+                 (tenant_id, level_id, symbol, published_at_ms, kind, price, note, source_url)
+                 VALUES (?1, ?2, ?3, ?4, 'RESTING_BID', '2650.00', 'Bids', 'https://www.forexlive.com/orders/1')",
+                params![
+                    tid,
+                    format!("lvl_{i}"),
+                    if i % 2 == 0 { "EURUSD" } else { "GC" },
+                    1_700_000_000_000i64 + i * 10
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO live_market_bars
+                 (tenant_id, symbol, timeframe, open_time_ms, close_time_ms, open, high, low, close, volume, source)
+                 VALUES (?1, 'GC', 'M5', ?2, ?3, '2650.0', '2652.0', '2649.0', '2651.0', '120', 'YAHOO_PUBLIC_DELAYED')",
+                params![
+                    tid,
+                    1_700_000_000_000i64 + i * 300_000,
+                    1_700_000_300_000i64 + i * 300_000
+                ],
+            )
+            .unwrap();
         }
         conn.execute_batch("COMMIT; ANALYZE;").unwrap();
 
@@ -507,6 +549,22 @@ fn gate5_sqlite_10k_rows_5_tenants_zero_scans_zero_temp_btrees_and_wal_pragmas()
             (
                 "ingested_rule_cards_ordered",
                 "SELECT payload_json FROM ingested_rule_cards WHERE tenant_id = 'tenant_a' ORDER BY created_at_ms ASC, rule_id ASC",
+            ),
+            (
+                "live_news_vintages_by_release_desc",
+                "SELECT payload_json FROM live_news_vintages WHERE tenant_id = 'tenant_a' ORDER BY release_time_ms DESC LIMIT 50",
+            ),
+            (
+                "live_news_headlines_by_category_desc",
+                "SELECT payload_json FROM live_news_headlines WHERE tenant_id = 'tenant_a' AND category = 'PRESIDENTIAL' ORDER BY published_at_ms DESC LIMIT 50",
+            ),
+            (
+                "live_orderflow_levels_by_symbol_desc",
+                "SELECT price, note FROM live_orderflow_levels WHERE tenant_id = 'tenant_a' AND symbol = 'GC' ORDER BY published_at_ms DESC LIMIT 25",
+            ),
+            (
+                "live_market_bars_by_sym_tf_close_desc",
+                "SELECT open, high, low, close, volume FROM live_market_bars WHERE tenant_id = 'tenant_a' AND symbol = 'GC' AND timeframe = 'M5' ORDER BY close_time_ms DESC LIMIT 100",
             ),
         ];
         for (name, sql) in state_queries {

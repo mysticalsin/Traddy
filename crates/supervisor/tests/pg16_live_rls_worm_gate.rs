@@ -327,7 +327,7 @@ fn live_pg16_docker_force_rls_worm_10k_rows_and_zero_seqscan_gate() {
         "expected live PostgreSQL 16.x engine, got version_num={pg_version_num} ({pg_version_full})"
     );
 
-    // Apply 0001..0004.sql twice to prove deterministic ordering AND full idempotency
+    // Apply 0001..0005.sql twice to prove deterministic ordering AND full idempotency
     let applied_first = admin_pool
         .apply_migrations_dir(&migrations_dir)
         .expect("first migration pass");
@@ -338,6 +338,7 @@ fn live_pg16_docker_force_rls_worm_10k_rows_and_zero_seqscan_gate() {
             "0002_indexes_and_constraints.sql",
             "0003_rls_policies.sql",
             "0004_rls_worm_hardening.sql",
+            "0005_live_intel_rls.sql",
         ]
     );
     let applied_second = admin_pool
@@ -374,7 +375,7 @@ fn live_pg16_docker_force_rls_worm_10k_rows_and_zero_seqscan_gate() {
     assert!(!is_super, "traddy_app MUST NOT be superuser");
     assert!(!bypass_rls, "traddy_app MUST NOT have BYPASSRLS");
 
-    // (a) Self-audit RLS coverage view MUST report 0 violations across all 27+ tenant tables
+    // (a) Self-audit RLS coverage view MUST report 0 violations across all 31+ tenant tables
     let rls_violations = app_pool
         .rls_coverage_violation_count()
         .expect("query v_rls_coverage_violations");
@@ -406,10 +407,21 @@ fn live_pg16_docker_force_rls_worm_10k_rows_and_zero_seqscan_gate() {
         })
         .expect("list RLS-enforced tables");
     assert!(
-        rls_protected_tables.len() >= 27,
-        "expected >= 27 FORCE RLS tenant tables (including tenant_audit_heads), got {}: {rls_protected_tables:?}",
+        rls_protected_tables.len() >= 31,
+        "expected >= 31 FORCE RLS tenant tables (including 4 live_* tables), got {}: {rls_protected_tables:?}",
         rls_protected_tables.len()
     );
+    for live_tbl in [
+        "live_market_bars",
+        "live_news_headlines",
+        "live_news_vintages",
+        "live_orderflow_levels",
+    ] {
+        assert!(
+            rls_protected_tables.iter().any(|t| t == live_tbl),
+            "missing FORCE RLS on {live_tbl}"
+        );
+    }
 
     // (b) Provision 5 institutional tenants & seed 10,800+ rows as `traddy_app` under FORCE RLS
     let tenant_names = [

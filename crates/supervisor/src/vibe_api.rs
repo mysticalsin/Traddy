@@ -101,6 +101,7 @@ pub fn routes() -> Router<Arc<EnterpriseRuntime>> {
             post(post_schedule_alerts_evaluate),
         )
         .route("/api/mcp/manifest", get(get_mcp_manifest))
+        .merge(crate::live_intel::routes())
 }
 
 // ============================================================================
@@ -1230,7 +1231,13 @@ pub fn build_openapi_3_1_spec() -> serde_json::Value {
         ("/api/schedule/playbooks/run", "post", "Run research playbook into local-first DRY_RUN_OUTBOX", "Intelligence"),
         ("/api/schedule/alerts", "post", "Upsert deterministic tenant alert rule", "Intelligence"),
         ("/api/schedule/alerts/evaluate", "post", "Evaluate enabled tenant alert rules into DRY_RUN_OUTBOX", "Intelligence"),
-        ("/api/mcp/manifest", "get", "Native traddy-mcp 26-tool manifest & client setup configs", "Intelligence"),
+        ("/api/mcp/manifest", "get", "Native traddy-mcp 32-tool manifest & client setup configs", "Intelligence"),
+        ("/api/intel/suite", "get", "Full 8-script causal TradingView arsenal, Manipulation & Crystal Ball suite", "Intelligence"),
+        ("/api/intel/manipulation", "get", "Deep Manipulation, Judas Swing, Ghost Liquidity, EQH/EQL & Orderflow levels", "Intelligence"),
+        ("/api/intel/radar", "get", "Unified multi-symbol God-Mode Setup Radar, Mistake Shield & Execution Blueprints", "Intelligence"),
+        ("/api/intel/live-news", "get", "Fused multi-platform live macro calendar, Presidential/CB fast-edge wire & ForexLive /Orders", "Intelligence"),
+        ("/api/intel/sync", "post", "Trigger SSRF-guarded multi-platform live news, Presidential/CB & Yahoo MTF OHLCV sync", "Intelligence"),
+        ("/api/intel/feed-mode", "post", "Configure tenant LIVE_PUBLIC_DELAYED / SYNTHETIC_SANDBOX mode & Red-Folder Prop-Lock", "Intelligence"),
         ("/api/memory", "get", "Hindsight v2.0.0 episodic memory & 11-entity ACL Knowledge Graph", "Intelligence"),
         ("/api/v1/copilot/ask", "post", "Read-only $0.00 DLP-redacted Vesper Copilot (executes_orders=false)", "Intelligence"),
         ("/api/v1/compliance/attestation-pack", "get", "Generate Ed25519 signed compliance attestation pack", "Enterprise"),
@@ -2334,6 +2341,67 @@ pub fn mcp_tool_catalog() -> Vec<serde_json::Value> {
                 "required": ["target_weights"]
             }),
         ),
+        mcp_tool_def(
+            "get_manipulation_zones",
+            "Evaluates causal SMC internal/swing structure, EQH/EQL stop pools, Asia/London Ghost Liquidity sweeps, Judas Manipulation Zones (0..100), Breaker Blocks, Golden Fib, Turk Imbalances, S/R Pro clusters, and ForexLive /Orders from local WAL.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "symbol": { "type": "string", "default": "XAUUSD" },
+                    "tf": { "type": "string", "default": "M5" }
+                }
+            }),
+        ),
+        mcp_tool_def(
+            "get_tony_apex_vfi",
+            "Evaluates Tony VFI [Apex Predator 3%] (centered StochRSI, 3-pt Williams %R surgical sync, 1.5x StDev Adaptive Diamonds, 1H/4H Waterfall gates, and APEX BUY/SELL signals) from local WAL.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "symbol": { "type": "string", "default": "XAUUSD" },
+                    "tf": { "type": "string", "default": "M5" }
+                }
+            }),
+        ),
+        mcp_tool_def(
+            "get_crystal_ball_prediction",
+            "Evaluates Sin Market Structure Crystal Ball [V2.0 DYNAMIC] 5-swing 40/25/20/15 historical similarity matcher, FVG Fill-% quality, Heikin-Ashi streak, HL%/HH%/LL%/LH% probabilities, and projected Target Zone from local WAL.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "symbol": { "type": "string", "default": "XAUUSD" },
+                    "tf": { "type": "string", "default": "M5" }
+                }
+            }),
+        ),
+        mcp_tool_def(
+            "get_sin_session_plans",
+            "Evaluates Sin NY Trading Plan [Gold Standard] (08:00-08:15 ET NY Open Box, 1H EMA50 + Daily VWAP gates, 1:3.0 R:R) and Sin ICC Sniper Concepts (Kill Zones, ZLMA15, Auto-OTE 62%-79%, 1:2.0 R:R) from local WAL.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "symbol": { "type": "string", "default": "XAUUSD" },
+                    "tf": { "type": "string", "default": "M5" },
+                    "mode": { "type": "string", "enum": ["SNIPER", "BALANCED", "AGGRESSIVE"], "default": "BALANCED" }
+                }
+            }),
+        ),
+        mcp_tool_def(
+            "get_setup_radar",
+            "Evaluates the Unified multi-symbol God-Mode Setup Radar combining all 8 scripts, Manipulation scores, ForexLive /Orders, Presidential/CB shocks, Sami Macro fusion, Mistake Shield, and Funded-Headroom-Clamped paper blueprints from local WAL.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {}
+            }),
+        ),
+        mcp_tool_def(
+            "get_live_drive_news",
+            "Reads persisted multi-platform macro news, Sami La Tempête/Le Calme fused calendar, Presidential/CB shock headlines, and ForexLive Institutional /Orders from local WAL (offline deterministic, zero outbound sockets).",
+            serde_json::json!({
+                "type": "object",
+                "properties": {}
+            }),
+        ),
     ]
 }
 
@@ -3130,6 +3198,37 @@ pub fn execute_mcp_tool(
                     .map_err(McpToolError::InvalidParams)?;
             serde_json::to_value(report)
                 .map_err(|e| McpToolError::InvalidParams(format!("serialize error: {e}")))
+        }
+        "get_manipulation_zones" => crate::live_intel::mcp_get_manipulation_zones(
+            st,
+            arg_str("symbol").as_deref(),
+            arg_str("tf").as_deref(),
+        )
+        .map_err(McpToolError::InvalidParams),
+        "get_tony_apex_vfi" => crate::live_intel::mcp_get_tony_apex_vfi(
+            st,
+            arg_str("symbol").as_deref(),
+            arg_str("tf").as_deref(),
+        )
+        .map_err(McpToolError::InvalidParams),
+        "get_crystal_ball_prediction" => crate::live_intel::mcp_get_crystal_ball_prediction(
+            st,
+            arg_str("symbol").as_deref(),
+            arg_str("tf").as_deref(),
+        )
+        .map_err(McpToolError::InvalidParams),
+        "get_sin_session_plans" => crate::live_intel::mcp_get_sin_session_plans(
+            st,
+            arg_str("symbol").as_deref(),
+            arg_str("tf").as_deref(),
+            arg_str("mode").as_deref(),
+        )
+        .map_err(McpToolError::InvalidParams),
+        "get_setup_radar" => {
+            crate::live_intel::mcp_get_setup_radar(st).map_err(McpToolError::InvalidParams)
+        }
+        "get_live_drive_news" => {
+            crate::live_intel::mcp_get_live_drive_news(st).map_err(McpToolError::InvalidParams)
         }
         unknown => Err(McpToolError::MethodNotFound(format!(
             "unknown MCP tool '{unknown}'"
