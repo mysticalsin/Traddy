@@ -1,6 +1,8 @@
-# Traddy — Neon Swarm V8 Enterprise Trading Intelligence Platform
+# Vesper — Institutional Trading Intelligence Workstation
 
-Local-first and banking-grade multi-tenant quantitative trading research, paper execution, risk & options analytics, and institutional governance platform preserving every requirement from V1 through V8 plus Enterprise SaaS/On-Prem multi-tenancy.
+*(Powered by the Neon Swarm V8 Rust Engine / internal `traddy-*` crates · Native Apple Silicon macOS `.dmg` & Enterprise Multi-Tenant Edition)*
+
+Local-first and banking-grade multi-tenant quantitative trading research, paper execution, risk & options analytics, and institutional governance workstation preserving every requirement from V1 through V8 plus Enterprise SaaS/On-Prem multi-tenancy.
 
 > **Safety & Integrity Policy:**
 > - **Paper-only mode is structurally enforced.** `allow_automated_live_submission` is hard-locked `false`, live order execution is structurally barred off MCP (`-32601`), and portfolio rebalancing is strictly value-only (`value_only_proposal: true`, `executes_orders: false`). Live mode cannot submit automated real-money orders.

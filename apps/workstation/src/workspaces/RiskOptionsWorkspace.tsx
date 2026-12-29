@@ -755,7 +755,7 @@ export const RiskOptionsWorkspace: React.FC<RiskOptionsWorkspaceProps> = ({
 
   const exportRiskJson = () => {
     if (!riskData) return;
-    downloadSafeJson(`traddy_risk_xray_${symbol}_${Math.round(confidence * 100)}.json`, riskData);
+    downloadSafeJson(`vesper_risk_xray_${symbol}_${Math.round(confidence * 100)}.json`, riskData);
     onToast?.("Exported Portfolio Risk X-Ray & VaR Backtest JSON", "ok");
   };
 
@@ -779,7 +779,7 @@ export const RiskOptionsWorkspace: React.FC<RiskOptionsWorkspaceProps> = ({
       payoffReport.primary_name,
       payoffReport.alternative_name ?? "",
     ]);
-    downloadSafeCsv(`traddy_options_payoff_${symbol}_${payoffReport.primary_name}.csv`, headers, rows);
+    downloadSafeCsv(`vesper_options_payoff_${symbol}_${payoffReport.primary_name}.csv`, headers, rows);
     onToast?.("Exported formula-safe Options Payoff Curve CSV", "ok");
   };
 

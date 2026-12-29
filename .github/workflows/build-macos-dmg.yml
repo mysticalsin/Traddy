@@ -1,0 +1,144 @@
+name: Build Vesper macOS DMG (Apple Silicon)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/**"
+      - "apps/workstation/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/build-macos-dmg.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vesper-macos-dmg-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: 1.101.0
+
+jobs:
+  build-vesper-dmg:
+    name: Build & Verify Vesper.dmg (Apple Silicon aarch64-apple-darwin)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            src-tauri -> src-tauri/target
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/workstation/pnpm-lock.yaml
+
+      - name: Build Vesper Workstation Frontend
+        run: |
+          pnpm --dir apps/workstation install --frozen-lockfile
+          pnpm --dir apps/workstation exec tsc --noEmit
+          pnpm --dir apps/workstation test
+          pnpm --dir apps/workstation build
+
+      - name: Regenerate & Verify Native Apple ICNS Icon via sips + iconutil
+        run: |
+          set -euo pipefail
+          file src-tauri/icons/icon.icns
+          file src-tauri/icons/dmg-background.png
+          ICONSET="$(mktemp -d)/Vesper.iconset"
+          mkdir -p "$ICONSET"
+          sips -z 16 16     src-tauri/icons/icon.png --out "$ICONSET/icon_16x16.png" >/dev/null
+          sips -z 32 32     src-tauri/icons/icon.png --out "$ICONSET/icon_16x16@2x.png" >/dev/null
+          sips -z 32 32     src-tauri/icons/icon.png --out "$ICONSET/icon_32x32.png" >/dev/null
+          sips -z 64 64     src-tauri/icons/icon.png --out "$ICONSET/icon_32x32@2x.png" >/dev/null
+          sips -z 128 128   src-tauri/icons/icon.png --out "$ICONSET/icon_128x128.png" >/dev/null
+          sips -z 256 256   src-tauri/icons/icon.png --out "$ICONSET/icon_128x128@2x.png" >/dev/null
+          sips -z 256 256   src-tauri/icons/icon.png --out "$ICONSET/icon_256x256.png" >/dev/null
+          sips -z 512 512   src-tauri/icons/icon.png --out "$ICONSET/icon_256x256@2x.png" >/dev/null
+          sips -z 512 512   src-tauri/icons/icon.png --out "$ICONSET/icon_512x512.png" >/dev/null
+          sips -z 1024 1024 src-tauri/icons/icon.png --out "$ICONSET/icon_512x512@2x.png" >/dev/null
+          iconutil -c icns "$ICONSET" -o src-tauri/icons/icon.icns
+          rm -rf "$(dirname "$ICONSET")"
+          file src-tauri/icons/icon.icns
+          echo "PASS: Apple sips + iconutil verified native src-tauri/icons/icon.icns"
+
+      - name: Build Native Vesper.app & Vesper.dmg (Tauri v2 Apple Silicon)
+        run: |
+          set -euo pipefail
+          # Build Vesper.app + styled DMG via official Tauri v2 CLI; fall back to clean UDZO hdiutil if Finder AppleScript is unavailable headless.
+          if npx --yes @tauri-apps/cli@2 build --bundles app,dmg --target aarch64-apple-darwin; then
+            echo "Tauri v2 built .app and .dmg directly."
+          else
+            echo "Styled DMG AppleScript step hit headless Finder issue; building .app and packaging clean UDZO DMG via hdiutil..."
+            npx --yes @tauri-apps/cli@2 build --bundles app --target aarch64-apple-darwin
+          fi
+
+          BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle"
+          APP_PATH="$BUNDLE_DIR/macos/Vesper.app"
+          test -d "$APP_PATH"
+
+          OUT_DIR="$PWD/dist-macos"
+          mkdir -p "$OUT_DIR"
+
+          DMG_FOUND="$(find "$BUNDLE_DIR/dmg" -maxdepth 1 -name '*.dmg' 2>/dev/null | head -n 1 || true)"
+          if [ -n "$DMG_FOUND" ] && [ -f "$DMG_FOUND" ]; then
+            cp "$DMG_FOUND" "$OUT_DIR/Vesper_0.8.0_aarch64.dmg"
+          else
+            STAGE="$(mktemp -d)"
+            cp -R "$APP_PATH" "$STAGE/Vesper.app"
+            ln -s /Applications "$STAGE/Applications"
+            hdiutil create \
+              -volname "Vesper" \
+              -srcfolder "$STAGE" \
+              -ov \
+              -format UDZO \
+              -imagekey zlib-level=9 \
+              "$OUT_DIR/Vesper_0.8.0_aarch64.dmg"
+            rm -rf "$STAGE"
+          fi
+
+          # Verify DMG integrity, mount read-only, inspect arm64 Mach-O binary, resources & Info.plist
+          hdiutil verify "$OUT_DIR/Vesper_0.8.0_aarch64.dmg"
+          MNT_DIR="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -mountpoint "$MNT_DIR" "$OUT_DIR/Vesper_0.8.0_aarch64.dmg"
+          ls -la "$MNT_DIR"
+          test -d "$MNT_DIR/Vesper.app"
+          EXEC_NAME="$(plutil -extract CFBundleExecutable raw "$MNT_DIR/Vesper.app/Contents/Info.plist")"
+          echo "CFBundleExecutable=$EXEC_NAME"
+          file "$MNT_DIR/Vesper.app/Contents/MacOS/$EXEC_NAME" | tee /dev/stderr | grep -q "arm64"
+          ls -la "$MNT_DIR/Vesper.app/Contents/Resources/"
+          test -f "$MNT_DIR/Vesper.app/Contents/Resources/icon.icns"
+          test -f "$MNT_DIR/Vesper.app/Contents/Resources/config/chart_profiles.json"
+          plutil -p "$MNT_DIR/Vesper.app/Contents/Info.plist" | grep -E "CFBundleName|CFBundleIdentifier|CFBundleShortVersionString"
+          hdiutil detach "$MNT_DIR"
+          rmdir "$MNT_DIR"
+
+          (cd "$OUT_DIR" && shasum -a 256 Vesper_0.8.0_aarch64.dmg > SHA256SUMS.txt)
+          ls -lh "$OUT_DIR"
+          cat "$OUT_DIR/SHA256SUMS.txt"
+
+      - name: Upload Vesper_0.8.0_aarch64.dmg Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vesper-0.8.0-macOS-AppleSilicon-DMG
+          path: |
+            dist-macos/Vesper_0.8.0_aarch64.dmg
+            dist-macos/SHA256SUMS.txt
+          retention-days: 30

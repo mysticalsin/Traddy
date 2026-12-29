@@ -755,6 +755,42 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(panelsSrc).not.toContain("mcp?.tool_count ?? 24");
     expect(panelsSrc).toContain("mcp?.tool_count ?? 26");
   });
+
+  it("enforces Vesper branding, monochrome SVG/PNG icons, and macOS DMG bundle configuration", () => {
+    const read = (p: string) => fs.readFileSync(path.resolve(__dirname, p), "utf8");
+    const html = read("../../index.html");
+    const appSrc = read("../App.tsx");
+    const copilotSrc = read("../components/TraddyCopilotDrawer.tsx");
+    const tauriConf = JSON.parse(read("../../../../src-tauri/tauri.conf.json"));
+
+    expect(html).toContain("<title>Vesper — Trading Intelligence Workstation</title>");
+    expect(html).toContain("/vesper-icon.svg");
+    expect(appSrc).toContain("<VesperLogo");
+    expect(appSrc).toContain("Vesper");
+    expect(copilotSrc).toContain("Vesper Copilot");
+
+    expect(tauriConf.productName).toBe("Vesper");
+    expect(tauriConf.identifier).toBe("com.vesper.workstation");
+    expect(tauriConf.bundle.targets).toContain("dmg");
+    expect(tauriConf.bundle.icon).toContain("icons/icon.icns");
+    expect(tauriConf.bundle.macOS.dmg.background).toBe("icons/dmg-background.png");
+
+    for (const rel of [
+      "../../public/vesper-icon.svg",
+      "../../public/vesper-icon.png",
+      "../../../../src-tauri/icons/icon.png",
+      "../../../../src-tauri/icons/icon.icns",
+      "../../../../src-tauri/icons/icon.ico",
+      "../../../../src-tauri/icons/32x32.png",
+      "../../../../src-tauri/icons/128x128.png",
+      "../../../../src-tauri/icons/128x128@2x.png",
+      "../../../../src-tauri/icons/dmg-background.png",
+    ]) {
+      const full = path.resolve(__dirname, rel);
+      expect(fs.existsSync(full)).toBe(true);
+      expect(fs.statSync(full).size).toBeGreaterThan(200);
+    }
+  });
 });
 
 

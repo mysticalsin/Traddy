@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Default capability for the Vesper main workstation window",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

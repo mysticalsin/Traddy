@@ -208,7 +208,7 @@ export const AttributionRebalancePanel: React.FC<AttributionRebalancePanelProps>
       attrData.linked.periods_linked,
       attrData.provenance,
     ]);
-    downloadSafeCsv(`traddy_brinson_attribution_${symbol}_${periods}p.csv`, headers, rows);
+    downloadSafeCsv(`vesper_brinson_attribution_${symbol}_${periods}p.csv`, headers, rows);
     onToast?.("Exported formula-safe Brinson–Fachler & Carino Attribution CSV", "ok");
   };
 
@@ -240,7 +240,7 @@ export const AttributionRebalancePanel: React.FC<AttributionRebalancePanelProps>
       rebalanceReport.value_only_proposal,
       rebalanceReport.executes_orders,
     ]);
-    downloadSafeCsv(`traddy_value_only_rebalance_${rebalancePreset}.csv`, headers, rows);
+    downloadSafeCsv(`vesper_value_only_rebalance_${rebalancePreset}.csv`, headers, rows);
     onToast?.("Exported formula-safe Value-Only Rebalance CSV (zero orders)", "ok");
   };
 

@@ -1,7 +1,7 @@
 [package]
-name = "traddy-macos-app"
+name = "vesper"
 version = "0.8.0"
-description = "Traddy — Neon Swarm V8 Native macOS Tauri v2 Workstation (Paper-Only Default)"
+description = "Vesper — Native macOS Tauri v2 Institutional Trading Intelligence Workstation (Paper-Only Default)"
 edition = "2021"
 license = "MIT"
 

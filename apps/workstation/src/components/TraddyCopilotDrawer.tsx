@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Send, Sparkles, X } from "lucide-react";
+import { Send, X } from "lucide-react";
 import { api } from "../api";
+import { VesperLogo } from "./VesperLogo";
 
 /**
  * Traddy Copilot slide-over (⌘J / Ctrl+J).
@@ -184,13 +185,13 @@ export const TraddyCopilotDrawer: React.FC<TraddyCopilotDrawerProps> = ({ open, 
         className="ag-copilot-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Traddy Copilot"
+        aria-label="Vesper Copilot"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="panel-header" style={{ padding: "14px 16px", borderBottom: "1px solid var(--border)" }}>
           <div className="row" style={{ gap: 8 }}>
-            <Sparkles size={14} />
-            <span className="panel-title">Traddy Copilot</span>
+            <VesperLogo size={17} />
+            <span className="panel-title">Vesper Copilot</span>
             <span className="provenance-pill ok mono">$0.00 · READ-ONLY</span>
           </div>
           <button className="btn small" onClick={onClose} aria-label="Close Copilot">
@@ -261,11 +262,11 @@ export const TraddyCopilotDrawer: React.FC<TraddyCopilotDrawerProps> = ({ open, 
             ref={inputRef}
             className="input"
             style={{ flex: 1 }}
-            placeholder={`Ask about ${symbol}: risk, setup, governance, memory…`}
+            placeholder={`Ask Vesper about ${symbol}: risk, setup, governance, memory…`}
             value={draft}
             maxLength={2000}
             onChange={(e) => setDraft(e.target.value)}
-            aria-label="Ask Traddy Copilot"
+            aria-label="Ask Vesper Copilot"
           />
           <button className="btn small" type="submit" disabled={busy || !draft.trim()} aria-label="Send question">
             <Send size={13} />

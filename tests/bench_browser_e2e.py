@@ -298,10 +298,10 @@ def main() -> int:
             page.wait_for_timeout(120)
         wave17_checks["decision_notch_capsule"] = notch_ok
 
-        # Traddy Copilot Drawer (Ctrl+j shortcut -> grounded ask -> Escape close)
+        # Vesper Copilot Drawer (Ctrl+j shortcut -> grounded ask -> Escape close)
         page.keyboard.press("Control+j")
         page.wait_for_timeout(250)
-        copilot_dialog = page.locator('[aria-label="Traddy Copilot"]')
+        copilot_dialog = page.locator('[aria-label="Vesper Copilot"]')
         copilot_opened = copilot_dialog.count() > 0
         copilot_answered = False
         if copilot_opened:
@@ -313,7 +313,7 @@ def main() -> int:
             page.keyboard.press("Escape")
             page.wait_for_timeout(150)
         wave17_checks["traddy_copilot_drawer"] = (
-            copilot_opened and copilot_answered and page.locator('[aria-label="Traddy Copilot"]').count() == 0
+            copilot_opened and copilot_answered and page.locator('[aria-label="Vesper Copilot"]').count() == 0
         )
 
         # Vibe-Trading & Institutional Quant Upgrade Checks (Risk & Options, Brinson Attribution, Value-Only Rebalance, Alpha Zoo, Shadow Account, Desk/Briefs/MCP)

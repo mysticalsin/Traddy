@@ -3053,7 +3053,7 @@ export const BacktestWorkspace: React.FC<{
             (t.source_rule_ids || []).join("; "),
           ]);
           downloadSafeCsv(
-            `traddy_backtest_fills_${symbol}_${fillSideFilter.toLowerCase()}_${fillOutcomeFilter.toLowerCase()}.csv`,
+            `vesper_backtest_fills_${symbol}_${fillSideFilter.toLowerCase()}_${fillOutcomeFilter.toLowerCase()}.csv`,
             headers,
             rows,
           );

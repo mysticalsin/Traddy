@@ -26,6 +26,7 @@ import { resolveSupervisorEndpoints } from "./utils/format";
 import { CommandPalette, type NavItemDef, type PaletteCommand } from "./components/CommandPalette";
 import { SettingsModal } from "./components/SettingsModal";
 import { TraddyCopilotDrawer } from "./components/TraddyCopilotDrawer";
+import { VesperLogo } from "./components/VesperLogo";
 import { DecisionNotch } from "./components/DecisionNotch";
 import {
   BacktestWorkspace,
@@ -616,7 +617,7 @@ export const App: React.FC = () => {
       },
       {
         id: "ask-copilot",
-        label: "Ask Traddy Copilot (read-only, grounded, no order execution)",
+        label: "Ask Vesper Copilot (read-only, grounded, no order execution)",
         group: "Intelligence",
         shortcut: "⌘J",
         action: () => setCopilotOpen(true),
@@ -640,10 +641,10 @@ export const App: React.FC = () => {
     >
       <header className="topbar">
         <div className="topbar-left">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">T</span>
-            <span>Traddy</span>
-            <span className="brand-version mono">V8</span>
+          <div className="brand" title="Vesper — Trading Intelligence Workstation">
+            <VesperLogo size={22} />
+            <span style={{ letterSpacing: "-0.02em", fontWeight: 600 }}>Vesper</span>
+            <span className="brand-version mono">v0.8</span>
           </div>
           <select
             aria-label="Active Instrument"

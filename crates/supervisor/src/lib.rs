@@ -8092,6 +8092,7 @@ pub fn build_enterprise_router(runtime: Arc<EnterpriseRuntime>) -> Router {
             "http://localhost:5173",
             "tauri://localhost",
             "http://tauri.localhost",
+            "https://tauri.localhost",
         ] {
             let hv = HeaderValue::from_static(static_origin);
             if !cors_origins.contains(&hv) {

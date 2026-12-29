@@ -31,6 +31,8 @@ data/private/
 *.png
 !docs/assets/*.png
 !evidence/screenshots/*.png
+!src-tauri/icons/*.png
+!apps/workstation/public/*.png
 
 # OS / IDE
 .DS_Store

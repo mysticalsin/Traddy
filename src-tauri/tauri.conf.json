@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Traddy — Neon Swarm V8",
+  "productName": "Vesper",
   "version": "0.8.0",
-  "identifier": "com.neonswarm.traddy",
+  "identifier": "com.vesper.workstation",
   "build": {
-    "beforeDevCommand": "cd apps/workstation && pnpm dev",
-    "beforeBuildCommand": "cd apps/workstation && pnpm build",
+    "beforeDevCommand": "pnpm --dir apps/workstation dev",
+    "beforeBuildCommand": "pnpm --dir apps/workstation build",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../apps/workstation/dist"
   },
@@ -13,24 +13,57 @@
     "macOSPrivateApi": false,
     "windows": [
       {
-        "title": "Traddy — Neon Swarm V8 Workstation (Paper-Only)",
+        "label": "main",
+        "title": "Vesper — Trading Intelligence Workstation (Paper-Only)",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
         "minHeight": 700,
         "resizable": true,
-        "decorations": true
+        "decorations": true,
+        "visible": false
       }
     ],
     "security": {
-      "csp": "default-src 'self' http://127.0.0.1:8787; connect-src 'self' http://127.0.0.1:8787 ws://127.0.0.1:8787; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;"
+      "csp": "default-src 'self' http://127.0.0.1:8787; connect-src 'self' http://127.0.0.1:8787 ws://127.0.0.1:8787; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:;"
     }
   },
   "bundle": {
     "active": true,
     "targets": ["dmg", "app"],
+    "category": "Finance",
+    "shortDescription": "Vesper — Institutional Trading Intelligence Workstation (Paper-Only)",
+    "longDescription": "Local-first quantitative trading research, Brinson-Fachler/Carino attribution, BSM options & IV surface diagnostics, adversarial swarm, and paper-only simulation workstation.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../config/chart_profiles.json": "config/chart_profiles.json",
+      "../evidence/SOURCE_MANIFEST.json": "evidence/SOURCE_MANIFEST.json",
+      "../BENCHMARKS.json": "BENCHMARKS.json",
+      "../EXPERIMENTS.jsonl": "EXPERIMENTS.jsonl"
+    },
     "macOS": {
-      "minimumSystemVersion": "14.0"
+      "minimumSystemVersion": "14.0",
+      "dmg": {
+        "background": "icons/dmg-background.png",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 205
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 205
+        }
+      }
     }
   }
 }
