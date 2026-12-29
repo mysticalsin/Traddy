@@ -18,11 +18,19 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
 /// Required provenance disclosure attached to every [`PortfolioRiskXray`] report.
 pub const PROVENANCE_NOTE: &str =
     "Historical weighted-basket volatility diagnosis; not realized PnL attribution or forecast";
+
+/// Required provenance disclosure attached to every [`RebalanceProposalReport`].
+pub const REBALANCE_PROVENANCE_NOTE: &str =
+    "Deterministic value-only allocation proposal; zero broker orders or live execution";
+
+/// Relative limit epsilon for Carino near-coincidence symmetric second-order formula.
+const CARINO_LIMIT_EPS: f64 = 1e-8;
 
 /// Relative tolerance used to snap compounded equity values within floating-point noise
 /// of their running peak so peak revisits properly close prior drawdown episodes.
@@ -1573,6 +1581,480 @@ pub fn compute_correlation_regime_matrix(
 }
 
 // ============================================================================
+// 4. Brinson-Fachler Performance Attribution & Carino Multi-Period Linking
+// ============================================================================
+
+/// Single-period attribution breakdown for one sector / asset bucket.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SectorAttributionEffect {
+    pub sector: String,
+    pub portfolio_weight: f64,
+    pub benchmark_weight: f64,
+    pub active_weight: f64,
+    pub portfolio_return: f64,
+    pub benchmark_return: f64,
+    pub allocation: f64,
+    pub selection: f64,
+    pub interaction: f64,
+    pub total_effect: f64,
+}
+
+/// Complete single-period Brinson-Fachler attribution report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrinsonResult {
+    pub period_label: String,
+    pub sectors: Vec<SectorAttributionEffect>,
+    pub portfolio_return: f64,
+    pub benchmark_return: f64,
+    pub active_return: f64,
+    pub allocation: f64,
+    pub selection: f64,
+    pub interaction: f64,
+    pub identity_residual: f64,
+}
+
+/// Carino-linked cumulative attribution effect for one sector across multiple periods.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkedSectorEffect {
+    pub sector: String,
+    pub allocation: f64,
+    pub selection: f64,
+    pub interaction: f64,
+    pub total_effect: f64,
+}
+
+/// Residual-free Carino multi-period linked Brinson-Fachler attribution.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkedAttribution {
+    pub periods_linked: usize,
+    pub sectors: Vec<LinkedSectorEffect>,
+    pub portfolio_return: f64,
+    pub benchmark_return: f64,
+    pub active_return: f64,
+    pub allocation: f64,
+    pub selection: f64,
+    pub interaction: f64,
+    pub identity_residual: f64,
+    pub scaling_factors: Vec<f64>,
+}
+
+/// Computes single-period Brinson-Fachler attribution separating excess return into
+/// Allocation, Selection, and Interaction effects.
+///
+/// Mirrors HKUDS/Vibe-Trading's strict validation contract:
+/// - Rejects empty sector sets, non-finite weights/returns, or negative/non-finite tolerances.
+/// - Rejects unequal portfolio vs benchmark total weights beyond `weight_sum_tolerance`.
+/// - Missing return for a zero-weight sector is inferred from the opposite side; missing
+///   return for a non-zero weight is explicitly rejected rather than returning `NaN`.
+pub fn brinson_fachler(
+    period_label: &str,
+    portfolio_weights: &BTreeMap<String, f64>,
+    benchmark_weights: &BTreeMap<String, f64>,
+    portfolio_returns: &BTreeMap<String, f64>,
+    benchmark_returns: &BTreeMap<String, f64>,
+    weight_sum_tolerance: f64,
+) -> Result<BrinsonResult, String> {
+    if !weight_sum_tolerance.is_finite() || weight_sum_tolerance < 0.0 {
+        return Err("weight_sum_tolerance must be finite and non-negative".to_string());
+    }
+
+    let mut ordered: Vec<String> = portfolio_weights.keys().cloned().collect();
+    for sector in benchmark_weights.keys() {
+        if !portfolio_weights.contains_key(sector) {
+            ordered.push(sector.clone());
+        }
+    }
+    if ordered.is_empty() {
+        return Err("brinson_fachler needs at least one sector".to_string());
+    }
+
+    for (sector, &w) in portfolio_weights {
+        if !w.is_finite() {
+            return Err(format!("sector '{sector}' has non-finite portfolio weight"));
+        }
+    }
+    for (sector, &w) in benchmark_weights {
+        if !w.is_finite() {
+            return Err(format!("sector '{sector}' has non-finite benchmark weight"));
+        }
+    }
+
+    let portfolio_total: f64 = portfolio_weights.values().copied().sum();
+    let benchmark_total: f64 = benchmark_weights.values().copied().sum();
+    if !portfolio_total.is_finite()
+        || !benchmark_total.is_finite()
+        || (portfolio_total - benchmark_total).abs() > weight_sum_tolerance
+    {
+        return Err(format!(
+            "portfolio ({portfolio_total:.6}) and benchmark ({benchmark_total:.6}) weights must sum within tolerance {weight_sum_tolerance}"
+        ));
+    }
+
+    let mut resolved: Vec<(String, f64, f64, f64, f64)> = Vec::with_capacity(ordered.len());
+    for sector in ordered {
+        let w_p = portfolio_weights.get(&sector).copied().unwrap_or(0.0);
+        let w_b = benchmark_weights.get(&sector).copied().unwrap_or(0.0);
+        let opt_rp = portfolio_returns.get(&sector).copied();
+        let opt_rb = benchmark_returns.get(&sector).copied();
+
+        let r_p = match opt_rp {
+            Some(v) => v,
+            None => {
+                if w_p != 0.0 {
+                    return Err(format!(
+                        "sector '{sector}' has portfolio weight {w_p} but no portfolio return"
+                    ));
+                }
+                opt_rb.ok_or_else(|| {
+                    format!("sector '{sector}' has neither portfolio nor benchmark return")
+                })?
+            }
+        };
+        let r_b = match opt_rb {
+            Some(v) => v,
+            None => {
+                if w_b != 0.0 {
+                    return Err(format!(
+                        "sector '{sector}' has benchmark weight {w_b} but no benchmark return"
+                    ));
+                }
+                r_p
+            }
+        };
+        if !r_p.is_finite() || !r_b.is_finite() {
+            return Err(format!("sector '{sector}' has non-finite return"));
+        }
+        resolved.push((sector, w_p, w_b, r_p, r_b));
+    }
+
+    let total_portfolio_return: f64 = resolved.iter().map(|(_, wp, _, rp, _)| wp * rp).sum();
+    let total_benchmark_return: f64 = resolved.iter().map(|(_, _, wb, _, rb)| wb * rb).sum();
+    if !total_portfolio_return.is_finite() || !total_benchmark_return.is_finite() {
+        return Err("total portfolio or benchmark return overflowed to non-finite".to_string());
+    }
+
+    let mut sectors = Vec::with_capacity(resolved.len());
+    let mut sum_alloc = 0.0_f64;
+    let mut sum_select = 0.0_f64;
+    let mut sum_inter = 0.0_f64;
+
+    for (sector, w_p, w_b, r_p, r_b) in resolved {
+        let active_weight = w_p - w_b;
+        let allocation = active_weight * (r_b - total_benchmark_return);
+        let selection = w_b * (r_p - r_b);
+        let interaction = active_weight * (r_p - r_b);
+        let total_effect = allocation + selection + interaction;
+        sum_alloc += allocation;
+        sum_select += selection;
+        sum_inter += interaction;
+        sectors.push(SectorAttributionEffect {
+            sector,
+            portfolio_weight: w_p,
+            benchmark_weight: w_b,
+            active_weight,
+            portfolio_return: r_p,
+            benchmark_return: r_b,
+            allocation,
+            selection,
+            interaction,
+            total_effect,
+        });
+    }
+
+    let active_return = total_portfolio_return - total_benchmark_return;
+    let identity_residual = (active_return - (sum_alloc + sum_select + sum_inter)).abs();
+
+    Ok(BrinsonResult {
+        period_label: period_label.to_string(),
+        sectors,
+        portfolio_return: total_portfolio_return,
+        benchmark_return: total_benchmark_return,
+        active_return,
+        allocation: sum_alloc,
+        selection: sum_select,
+        interaction: sum_inter,
+        identity_residual,
+    })
+}
+
+/// Computes the Carino logarithmic linking factor `(ln(1+Rp) - ln(1+Rb)) / (Rp - Rb)`,
+/// using the second-order symmetric limit `2 / ((1+Rp) + (1+Rb))` near coincidence.
+pub fn carino_factor(portfolio_return: f64, benchmark_return: f64) -> Result<f64, String> {
+    if !portfolio_return.is_finite() || !benchmark_return.is_finite() {
+        return Err("Carino linking needs finite portfolio and benchmark returns".to_string());
+    }
+    let portfolio_wealth = 1.0 + portfolio_return;
+    let benchmark_wealth = 1.0 + benchmark_return;
+    if portfolio_wealth <= 0.0 || benchmark_wealth <= 0.0 {
+        return Err(format!(
+            "Carino linking requires returns strictly above -100%; got portfolio={portfolio_return} benchmark={benchmark_return}"
+        ));
+    }
+    let min_wealth = portfolio_wealth.min(benchmark_wealth);
+    if (portfolio_return - benchmark_return).abs() < CARINO_LIMIT_EPS * min_wealth {
+        return Ok(2.0 / (portfolio_wealth + benchmark_wealth));
+    }
+    let val = (portfolio_wealth.ln() - benchmark_wealth.ln())
+        / (portfolio_return - benchmark_return);
+    if !val.is_finite() {
+        return Err("Carino factor produced non-finite output".to_string());
+    }
+    Ok(val)
+}
+
+/// Links chronological single-period [`BrinsonResult`] slices into a residual-free
+/// cumulative multi-period attribution using Carino logarithmic scaling.
+pub fn carino_link(periods: &[BrinsonResult]) -> Result<LinkedAttribution, String> {
+    if periods.is_empty() {
+        return Err("carino_link requires at least one period".to_string());
+    }
+
+    let mut portfolio_wealth = 1.0_f64;
+    let mut benchmark_wealth = 1.0_f64;
+    for p in periods {
+        if !p.portfolio_return.is_finite() || !p.benchmark_return.is_finite() {
+            return Err("carino_link encountered non-finite period return".to_string());
+        }
+        if 1.0 + p.portfolio_return <= 0.0 || 1.0 + p.benchmark_return <= 0.0 {
+            return Err("carino_link requires all period returns strictly above -100%".to_string());
+        }
+        portfolio_wealth *= 1.0 + p.portfolio_return;
+        benchmark_wealth *= 1.0 + p.benchmark_return;
+    }
+
+    let total_portfolio_return = portfolio_wealth - 1.0;
+    let total_benchmark_return = benchmark_wealth - 1.0;
+    let total_factor = carino_factor(total_portfolio_return, total_benchmark_return)?;
+    if total_factor == 0.0 || !total_factor.is_finite() {
+        return Err("Carino total scaling factor is degenerate".to_string());
+    }
+
+    let mut scaling_factors = Vec::with_capacity(periods.len());
+    for p in periods {
+        let f_t = carino_factor(p.portfolio_return, p.benchmark_return)?;
+        scaling_factors.push(f_t / total_factor);
+    }
+
+    let mut order: Vec<String> = Vec::new();
+    let mut accum: BTreeMap<String, [f64; 3]> = BTreeMap::new();
+    for (p, &scale) in periods.iter().zip(scaling_factors.iter()) {
+        for s in &p.sectors {
+            if !accum.contains_key(&s.sector) {
+                order.push(s.sector.clone());
+            }
+            let entry = accum.entry(s.sector.clone()).or_insert([0.0; 3]);
+            entry[0] += scale * s.allocation;
+            entry[1] += scale * s.selection;
+            entry[2] += scale * s.interaction;
+        }
+    }
+
+    let mut linked_sectors = Vec::with_capacity(order.len());
+    let mut sum_alloc = 0.0_f64;
+    let mut sum_select = 0.0_f64;
+    let mut sum_inter = 0.0_f64;
+    for sector in order {
+        let vals = accum.get(&sector).copied().unwrap_or([0.0; 3]);
+        sum_alloc += vals[0];
+        sum_select += vals[1];
+        sum_inter += vals[2];
+        linked_sectors.push(LinkedSectorEffect {
+            sector,
+            allocation: vals[0],
+            selection: vals[1],
+            interaction: vals[2],
+            total_effect: vals[0] + vals[1] + vals[2],
+        });
+    }
+
+    let active_return = total_portfolio_return - total_benchmark_return;
+    let identity_residual = (active_return - (sum_alloc + sum_select + sum_inter)).abs();
+
+    Ok(LinkedAttribution {
+        periods_linked: periods.len(),
+        sectors: linked_sectors,
+        portfolio_return: total_portfolio_return,
+        benchmark_return: total_benchmark_return,
+        active_return,
+        allocation: sum_alloc,
+        selection: sum_select,
+        interaction: sum_inter,
+        identity_residual,
+        scaling_factors,
+    })
+}
+
+// ============================================================================
+// 5. Deterministic Value-Only Portfolio Rebalance Planner (Zero Orders)
+// ============================================================================
+
+/// Value-only allocation delta for a single holding or CASH residual.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RebalanceProposalRow {
+    pub symbol: String,
+    pub current_weight: f64,
+    pub target_weight: f64,
+    pub drift_bps: f64,
+    pub current_value_usd: f64,
+    pub target_value_usd: f64,
+    pub delta_value_usd: f64,
+    pub action: String, // "INCREASE_ALLOCATION" | "REDUCE_ALLOCATION" | "HOLD"
+    pub estimated_cost_usd: f64,
+}
+
+/// Complete value-only portfolio rebalance proposal. Never submits or constructs broker orders.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RebalanceProposalReport {
+    pub value_only_proposal: bool,
+    pub executes_orders: bool,
+    pub provenance_note: String,
+    pub total_equity_usd: f64,
+    pub slippage_bps: f64,
+    pub current_gross_weight: f64,
+    pub target_gross_weight: f64,
+    pub one_way_turnover_pct: f64,
+    pub total_estimated_cost_usd: f64,
+    pub estimated_cost_bps: f64,
+    pub net_delta_check_usd: f64,
+    pub rows: Vec<RebalanceProposalRow>,
+}
+
+/// Computes a deterministic value-only allocation delta table between `current_weights` and
+/// `target_weights` over `total_equity_usd`, auto-reconciling residual `CASH` so net portfolio
+/// dollar deltas sum to `0.00` (when both sides have finite weights).
+///
+/// Structurally barred from order execution (`value_only_proposal = true`, `executes_orders = false`).
+pub fn propose_portfolio_rebalance(
+    total_equity_usd: f64,
+    current_weights: &BTreeMap<String, f64>,
+    target_weights: &BTreeMap<String, f64>,
+    slippage_bps: f64,
+) -> Result<RebalanceProposalReport, String> {
+    if !total_equity_usd.is_finite() || total_equity_usd <= 0.0 {
+        return Err("total_equity_usd must be finite and strictly positive".to_string());
+    }
+    if !slippage_bps.is_finite() || slippage_bps < 0.0 || slippage_bps > 500.0 {
+        return Err("slippage_bps must be finite and within [0, 500]".to_string());
+    }
+    if current_weights.is_empty() && target_weights.is_empty() {
+        return Err("rebalance requires at least one holding".to_string());
+    }
+
+    for (sym, &w) in current_weights {
+        if !w.is_finite() {
+            return Err(format!("current weight for '{sym}' is non-finite"));
+        }
+    }
+    for (sym, &w) in target_weights {
+        if !w.is_finite() {
+            return Err(format!("target weight for '{sym}' is non-finite"));
+        }
+    }
+
+    let mut cur = current_weights.clone();
+    let mut tgt = target_weights.clone();
+    let cur_sum: f64 = cur.values().copied().sum();
+    let tgt_sum: f64 = tgt.values().copied().sum();
+    if !cur.contains_key("CASH") && (1.0 - cur_sum).abs() > 1e-9 {
+        cur.insert("CASH".to_string(), 1.0 - cur_sum);
+    }
+    if !tgt.contains_key("CASH") && (1.0 - tgt_sum).abs() > 1e-9 {
+        tgt.insert("CASH".to_string(), 1.0 - tgt_sum);
+    }
+
+    let cur_final_sum: f64 = cur.values().copied().sum();
+    let tgt_final_sum: f64 = tgt.values().copied().sum();
+    if (cur_final_sum - 1.0).abs() > 1e-3 || (tgt_final_sum - 1.0).abs() > 1e-3 {
+        return Err(format!(
+            "weights including CASH must sum to 1.0 (got current={cur_final_sum:.4}, target={tgt_final_sum:.4})"
+        ));
+    }
+
+    let mut symbols: Vec<String> = cur.keys().cloned().collect();
+    for sym in tgt.keys() {
+        if !cur.contains_key(sym) {
+            symbols.push(sym.clone());
+        }
+    }
+    // Keep CASH at bottom for readability
+    symbols.sort_by(|a, b| match (a == "CASH", b == "CASH") {
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        _ => a.cmp(b),
+    });
+
+    let mut rows = Vec::with_capacity(symbols.len());
+    let mut abs_delta_sum = 0.0_f64;
+    let mut net_delta_sum = 0.0_f64;
+    let mut total_cost_usd = 0.0_f64;
+
+    for sym in symbols {
+        let w_c = cur.get(&sym).copied().unwrap_or(0.0);
+        let w_t = tgt.get(&sym).copied().unwrap_or(0.0);
+        let drift_bps = (w_t - w_c) * 10_000.0;
+        let v_c = w_c * total_equity_usd;
+        let v_t = w_t * total_equity_usd;
+        let delta = v_t - v_c;
+        let is_cash = sym == "CASH";
+        let action = if delta.abs() < 1e-2 {
+            "HOLD"
+        } else if delta > 0.0 {
+            "INCREASE_ALLOCATION"
+        } else {
+            "REDUCE_ALLOCATION"
+        };
+        let cost = if is_cash {
+            0.0
+        } else {
+            delta.abs() * (slippage_bps / 10_000.0)
+        };
+        abs_delta_sum += delta.abs();
+        net_delta_sum += delta;
+        total_cost_usd += cost;
+
+        rows.push(RebalanceProposalRow {
+            symbol: sym,
+            current_weight: w_c,
+            target_weight: w_t,
+            drift_bps,
+            current_value_usd: v_c,
+            target_value_usd: v_t,
+            delta_value_usd: delta,
+            action: action.to_string(),
+            estimated_cost_usd: cost,
+        });
+    }
+
+    let one_way_turnover_pct = (0.5 * abs_delta_sum / total_equity_usd) * 100.0;
+    let estimated_cost_bps = (total_cost_usd / total_equity_usd) * 10_000.0;
+    let current_gross_weight: f64 = cur
+        .iter()
+        .filter(|(k, _)| k.as_str() != "CASH")
+        .map(|(_, v)| v.abs())
+        .sum();
+    let target_gross_weight: f64 = tgt
+        .iter()
+        .filter(|(k, _)| k.as_str() != "CASH")
+        .map(|(_, v)| v.abs())
+        .sum();
+
+    Ok(RebalanceProposalReport {
+        value_only_proposal: true,
+        executes_orders: false,
+        provenance_note: REBALANCE_PROVENANCE_NOTE.to_string(),
+        total_equity_usd,
+        slippage_bps,
+        current_gross_weight,
+        target_gross_weight,
+        one_way_turnover_pct,
+        total_estimated_cost_usd: total_cost_usd,
+        estimated_cost_bps,
+        net_delta_check_usd: net_delta_sum,
+        rows,
+    })
+}
+
+// ============================================================================
 // Unit Tests
 // ============================================================================
 
@@ -2136,5 +2618,123 @@ mod tests {
             serde_json::from_str(&corr_json).expect("deserialize corr");
         assert_eq!(corr_decoded.symbols, corr.symbols);
         assert_eq!(corr_decoded.regime_label, corr.regime_label);
+    }
+
+    #[test]
+    fn brinson_fachler_exact_identity_and_zero_weight_inference() {
+        let mut pw = BTreeMap::new();
+        pw.insert("METALS".to_string(), 0.45);
+        pw.insert("INDICES".to_string(), 0.40);
+        pw.insert("FX".to_string(), 0.15);
+
+        let mut bw = BTreeMap::new();
+        bw.insert("METALS".to_string(), 0.30);
+        bw.insert("INDICES".to_string(), 0.45);
+        bw.insert("FX".to_string(), 0.25);
+        bw.insert("ZERO_ONLY".to_string(), 0.0);
+
+        let mut pr = BTreeMap::new();
+        pr.insert("METALS".to_string(), 0.06);
+        pr.insert("INDICES".to_string(), 0.03);
+        pr.insert("FX".to_string(), -0.01);
+
+        let mut br = BTreeMap::new();
+        br.insert("METALS".to_string(), 0.04);
+        br.insert("INDICES".to_string(), 0.035);
+        br.insert("FX".to_string(), -0.02);
+        br.insert("ZERO_ONLY".to_string(), 0.01);
+
+        let res = brinson_fachler("Q1", &pw, &bw, &pr, &br, 1e-6).expect("valid brinson");
+        assert!(res.identity_residual < 1e-12);
+        assert!(
+            ((res.allocation + res.selection + res.interaction) - res.active_return).abs() < 1e-12
+        );
+        // Zero-weight sector inferred cleanly without error or NaN
+        let zero_row = res.sectors.iter().find(|s| s.sector == "ZERO_ONLY").expect("zero row");
+        assert_eq!(zero_row.portfolio_return, 0.01);
+        assert_eq!(zero_row.total_effect, 0.0);
+
+        // Reject NaN and unbalanced weights explicitly
+        let mut bad_pr = pr.clone();
+        bad_pr.insert("METALS".to_string(), f64::NAN);
+        assert!(brinson_fachler("BAD", &pw, &bw, &bad_pr, &br, 1e-6).is_err());
+
+        let mut bad_pw = pw.clone();
+        bad_pw.insert("METALS".to_string(), 0.80);
+        assert!(brinson_fachler("UNBALANCED", &bad_pw, &bw, &pr, &br, 1e-6).is_err());
+    }
+
+    #[test]
+    fn carino_multi_period_linking_is_residual_free_and_handles_coincidence() {
+        // Exact coincidence limit
+        let f_eq = carino_factor(0.05, 0.05).expect("coincidence");
+        assert!((f_eq - (1.0 / 1.05)).abs() < 1e-12);
+        // Near-coincidence stability
+        let f_near = carino_factor(0.05 + 1e-12, 0.05).expect("near coincidence");
+        assert!((f_near - (1.0 / 1.05)).abs() < 1e-9);
+        // Wealth <= 0 rejected
+        assert!(carino_factor(-1.0, 0.02).is_err());
+        assert!(carino_factor(0.02, -1.05).is_err());
+
+        let make_period = |label: &str, rp_m: f64, rp_i: f64, rb_m: f64, rb_i: f64| {
+            let mut pw = BTreeMap::new();
+            pw.insert("METALS".to_string(), 0.60);
+            pw.insert("INDICES".to_string(), 0.40);
+            let mut bw = BTreeMap::new();
+            bw.insert("METALS".to_string(), 0.50);
+            bw.insert("INDICES".to_string(), 0.50);
+            let mut pr = BTreeMap::new();
+            pr.insert("METALS".to_string(), rp_m);
+            pr.insert("INDICES".to_string(), rp_i);
+            let mut br = BTreeMap::new();
+            br.insert("METALS".to_string(), rb_m);
+            br.insert("INDICES".to_string(), rb_i);
+            brinson_fachler(label, &pw, &bw, &pr, &br, 1e-6).expect("period")
+        };
+
+        let periods = vec![
+            make_period("P1", 0.04, 0.02, 0.03, 0.025),
+            make_period("P2", -0.02, 0.03, -0.015, 0.02),
+            make_period("P3", 0.03, 0.03, 0.03, 0.03),
+            make_period("P4", 0.05, -0.01, 0.02, -0.005),
+        ];
+        let linked = carino_link(&periods).expect("carino link");
+        assert_eq!(linked.periods_linked, 4);
+        assert!(linked.identity_residual < 1e-12);
+        assert!(
+            ((linked.allocation + linked.selection + linked.interaction) - linked.active_return)
+                .abs()
+                < 1e-12
+        );
+    }
+
+    #[test]
+    fn value_only_rebalance_conserves_dollars_and_never_executes_orders() {
+        let mut cur = BTreeMap::new();
+        cur.insert("XAUUSD".to_string(), 0.30);
+        cur.insert("US30".to_string(), 0.25);
+        cur.insert("MNQ".to_string(), 0.25);
+        cur.insert("USDJPY".to_string(), -0.15);
+
+        let mut tgt = BTreeMap::new();
+        tgt.insert("XAUUSD".to_string(), 0.40);
+        tgt.insert("US30".to_string(), 0.20);
+        tgt.insert("MNQ".to_string(), 0.20);
+        tgt.insert("USDJPY".to_string(), -0.10);
+
+        let rep = propose_portfolio_rebalance(100_000.0, &cur, &tgt, 5.0).expect("rebalance");
+        assert!(rep.value_only_proposal);
+        assert!(!rep.executes_orders);
+        assert_eq!(rep.provenance_note, REBALANCE_PROVENANCE_NOTE);
+        assert!(rep.net_delta_check_usd.abs() < 1e-6);
+        assert!(rep.one_way_turnover_pct > 0.0);
+        assert!(rep.total_estimated_cost_usd > 0.0);
+
+        // Invalid inputs rejected fail-closed
+        assert!(propose_portfolio_rebalance(0.0, &cur, &tgt, 5.0).is_err());
+        assert!(propose_portfolio_rebalance(100_000.0, &cur, &tgt, -1.0).is_err());
+        let mut bad_tgt = tgt.clone();
+        bad_tgt.insert("CASH".to_string(), 0.90);
+        assert!(propose_portfolio_rebalance(100_000.0, &cur, &bad_tgt, 5.0).is_err());
     }
 }

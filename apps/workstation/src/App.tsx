@@ -373,6 +373,7 @@ export const App: React.FC = () => {
         api.strategyCompare(symbol).catch(() => {});
       } else if (id === "risk-options") {
         api.riskXray(symbol, 0.95).catch(() => {});
+        api.riskAttribution(4).catch(() => {});
         api.optionsLab(symbol, "iron_condor", "").catch(() => {});
       } else if (id === "journal") {
         if (!backtest) api.backtest(symbol).then(setBacktest).catch(() => {});
@@ -445,6 +446,7 @@ export const App: React.FC = () => {
       api.orchestrator().then((d) => !cancelled && setOrchestrator(d)).catch(() => {});
       Promise.all([
         api.riskXray(symbol, 0.95),
+        api.riskAttribution(4),
         api.optionsLab(symbol, "iron_condor", ""),
         api.alphaZoo(symbol),
         api.strategyCompare(symbol),

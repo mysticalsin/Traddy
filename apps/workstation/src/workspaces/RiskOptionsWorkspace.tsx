@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, RefreshCw, ShieldAlert, Trash2, Zap } from "lucide-react";
+import { Download, Plus, RefreshCw, ShieldAlert, Trash2, Zap } from "lucide-react";
 import { api, vibePaths } from "../api";
 import { EditorialHeader, SegmentedControl } from "../components/AgentlyPrimitives";
+import { AttributionRebalancePanel } from "../components/AttributionRebalancePanel";
 import { WorkspaceStatusState } from "../components/WorkspaceStatusState";
+import { downloadSafeCsv, downloadSafeJson } from "../utils/export";
 import { formatPrice, formatUsdSigned, humanizeEnum } from "../utils/format";
 import type {
   AssetRiskContribution,
@@ -428,7 +430,7 @@ export const RiskOptionsWorkspace: React.FC<RiskOptionsWorkspaceProps> = ({
   symbol,
   onToast,
 }) => {
-  const [subView, setSubView] = useState<"all" | "xray" | "options">("all");
+  const [subView, setSubView] = useState<"all" | "xray" | "attribution" | "options">("all");
   const [confidence, setConfidence] = useState<number>(0.95);
   const [corrView, setCorrView] = useState<"recent" | "baseline" | "delta">("recent");
 
@@ -748,14 +750,45 @@ export const RiskOptionsWorkspace: React.FC<RiskOptionsWorkspaceProps> = ({
         : "ok";
 
   const showXray = subView === "all" || subView === "xray";
+  const showAttribution = subView === "all" || subView === "attribution";
   const showOptions = subView === "all" || subView === "options";
+
+  const exportRiskJson = () => {
+    if (!riskData) return;
+    downloadSafeJson(`traddy_risk_xray_${symbol}_${Math.round(confidence * 100)}.json`, riskData);
+    onToast?.("Exported Portfolio Risk X-Ray & VaR Backtest JSON", "ok");
+  };
+
+  const exportOptionsPayoffCsv = () => {
+    if (!payoffReport) return;
+    const headers = [
+      "spot",
+      "expiry_pnl",
+      "pre_expiry_pnl",
+      "alt_expiry_pnl",
+      "primary_strategy",
+      "alternative_strategy",
+    ];
+    const rows = (payoffReport.spot_grid || []).map((spotPx, idx) => [
+      Number(spotPx.toFixed(4)),
+      Number((payoffReport.expiry_payoff_curve?.[idx] ?? 0).toFixed(4)),
+      Number((payoffReport.pre_expiry_payoff_curve?.[idx] ?? 0).toFixed(4)),
+      payoffReport.alternative_expiry_payoff_curve
+        ? Number((payoffReport.alternative_expiry_payoff_curve[idx] ?? 0).toFixed(4))
+        : "",
+      payoffReport.primary_name,
+      payoffReport.alternative_name ?? "",
+    ]);
+    downloadSafeCsv(`traddy_options_payoff_${symbol}_${payoffReport.primary_name}.csv`, headers, rows);
+    onToast?.("Exported formula-safe Options Payoff Curve CSV", "ok");
+  };
 
   return (
     <div className="stack">
       <EditorialHeader
         title="Risk & Options"
-        mutedSubtitle={`Euler X-Ray · Basel VaR · BSM Payoff Lab (${symbol})`}
-        subtitle="Multi-asset Euler marginal risk decomposition, Kupiec/Christoffersen/Basel VaR backtesting, cross-asset correlation regimes, and European Black-Scholes-Merton multi-leg options & IV surface diagnostics."
+        mutedSubtitle={`Euler X-Ray · Brinson Attribution · Rebalance · BSM Lab (${symbol})`}
+        subtitle="Multi-asset Euler marginal risk decomposition, Brinson–Fachler & Carino performance attribution, deterministic value-only rebalance planning, Basel VaR backtesting, and European Black-Scholes-Merton multi-leg options & IV surface diagnostics."
         stats={[
           {
             label: "Basel Zone",
@@ -782,10 +815,19 @@ export const RiskOptionsWorkspace: React.FC<RiskOptionsWorkspaceProps> = ({
               onChange={setSubView}
               options={[
                 { value: "all", label: "All Views" },
-                { value: "xray", label: "Portfolio Risk X-Ray" },
-                { value: "options", label: "Options & IV Surface" },
+                { value: "xray", label: "Risk X-Ray" },
+                { value: "attribution", label: "Attribution & Rebalance" },
+                { value: "options", label: "Options & IV" },
               ]}
             />
+            <button
+              className="btn small"
+              disabled={!riskData}
+              onClick={exportRiskJson}
+              title="Download Portfolio Risk X-Ray & VaR Backtest JSON"
+            >
+              <Download size={12} /> Risk JSON
+            </button>
             <button
               className="btn small"
               onClick={() => {
@@ -1167,6 +1209,18 @@ export const RiskOptionsWorkspace: React.FC<RiskOptionsWorkspaceProps> = ({
         </div>
       )}
 
+      {/* ==================== SECTION 1B: BRINSON ATTRIBUTION & VALUE-ONLY REBALANCE ==================== */}
+      {showAttribution && (
+        <div className="stack" aria-label="Brinson Attribution and Rebalance Section">
+          <AttributionRebalancePanel
+            symbol={symbol}
+            symbols={riskData?.symbols || []}
+            activeWeights={riskData?.active_weights || {}}
+            onToast={onToast}
+          />
+        </div>
+      )}
+
       {/* ==================== SECTION 2: OPTIONS PAYOFF & IV SURFACE LAB ==================== */}
       {showOptions && (
         <div className="stack" aria-label="Options Payoff and IV Surface Section">
@@ -1196,6 +1250,13 @@ export const RiskOptionsWorkspace: React.FC<RiskOptionsWorkspaceProps> = ({
                     <span className="tag mono">EUROPEAN BSM · ZERO-LOOKAHEAD</span>
                   </div>
                   <div className="row" style={{ gap: 6 }}>
+                    <button
+                      className="btn small"
+                      onClick={exportOptionsPayoffCsv}
+                      title="Download formula-injection-safe Options Payoff Curve CSV"
+                    >
+                      <Download size={12} /> Payoff CSV
+                    </button>
                     <label className="mono text-muted" style={{ fontSize: 11 }} htmlFor="alt-strategy-select">
                       Compare Overlay:
                     </label>

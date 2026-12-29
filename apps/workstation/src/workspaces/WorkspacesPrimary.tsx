@@ -11,6 +11,7 @@ import { OverfitDiagnosticsPanel } from "../components/OverfitDiagnosticsPanel";
 import { MicrostructurePanel } from "../components/MicrostructurePanel";
 import { AlphaZooAndComparePanel } from "../components/VibeUpgradePanels";
 import type { ChartProfile, StrategyIr } from "../types";
+import { downloadSafeCsv } from "../utils/export";
 import {
   buildSampleTvOhlcvCsv,
   defaultRiskOffsetsForSymbol,
@@ -2583,6 +2584,8 @@ export const BacktestWorkspace: React.FC<{
   const [sweepTp1s, setSweepTp1s] = useState("1.25,1.5,1.75");
   const [sweepTp2s, setSweepTp2s] = useState("2.5,3.0,3.5");
   const [selectedSimTrade, setSelectedSimTrade] = useState<any>(null);
+  const [fillSideFilter, setFillSideFilter] = useState<"ALL" | "BUY" | "SELL">("ALL");
+  const [fillOutcomeFilter, setFillOutcomeFilter] = useState<"ALL" | "WIN" | "LOSS">("ALL");
 
   if (!backtest) {
     return (
@@ -3008,65 +3011,159 @@ export const BacktestWorkspace: React.FC<{
         </div>
       )}
 
-      {(p.trades || []).length > 0 && (
-        <div className="panel stack">
-          <div className="panel-header">
-            <h2 className="panel-title">Simulated Trade Drilldown ({(p.trades || []).length} Trades — Click Row to Inspect)</h2>
+      {(p.trades || []).length > 0 && (() => {
+        const allSimTrades: any[] = p.trades || [];
+        const filteredSimTrades = allSimTrades.filter((t: any) => {
+          const sideUp = String(t.side || "").toUpperCase();
+          if (fillSideFilter !== "ALL" && sideUp !== fillSideFilter) return false;
+          const isWin = Number(t.net_pnl_usd ?? t.r_multiple ?? 0) >= 0;
+          if (fillOutcomeFilter === "WIN" && !isWin) return false;
+          if (fillOutcomeFilter === "LOSS" && isWin) return false;
+          return true;
+        });
+        const exportFilteredFillsCsv = () => {
+          const headers = [
+            "trade_id",
+            "symbol",
+            "side",
+            "session",
+            "entry_price",
+            "exit_price",
+            "r_multiple",
+            "mae_r",
+            "mfe_r",
+            "commission_usd",
+            "net_pnl_usd",
+            "exit_reason",
+            "source_rule_ids",
+          ];
+          const rows = filteredSimTrades.map((t: any) => [
+            t.trade_id ?? "",
+            t.symbol ?? symbol,
+            t.side ?? "",
+            t.session ?? "",
+            Number(t.entry_price ?? 0),
+            Number(t.exit_price ?? 0),
+            Number(t.r_multiple ?? 0),
+            Number(t.mae_r ?? 0),
+            Number(t.mfe_r ?? 0),
+            Number(t.commission_usd ?? 0),
+            Number(t.net_pnl_usd ?? 0),
+            t.exit_reason ?? "FILLED",
+            (t.source_rule_ids || []).join("; "),
+          ]);
+          downloadSafeCsv(
+            `traddy_backtest_fills_${symbol}_${fillSideFilter.toLowerCase()}_${fillOutcomeFilter.toLowerCase()}.csv`,
+            headers,
+            rows,
+          );
+          setEvoMsg(
+            `Exported ${filteredSimTrades.length} filtered simulated fill(s) to formula-safe CSV.`,
+          );
+        };
+        return (
+          <div className="panel stack">
+            <div className="panel-header">
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <h2 className="panel-title">
+                  Simulated Trade Drilldown ({filteredSimTrades.length}/{allSimTrades.length} Fills)
+                </h2>
+                <div className="row" style={{ gap: 4 }}>
+                  {(["ALL", "BUY", "SELL"] as const).map((sideOpt) => (
+                    <button
+                      key={sideOpt}
+                      className={`btn small ${fillSideFilter === sideOpt ? "primary" : ""}`}
+                      onClick={() => setFillSideFilter(sideOpt)}
+                    >
+                      {sideOpt}
+                    </button>
+                  ))}
+                </div>
+                <div className="row" style={{ gap: 4 }}>
+                  {(["ALL", "WIN", "LOSS"] as const).map((outOpt) => (
+                    <button
+                      key={outOpt}
+                      className={`btn small ${fillOutcomeFilter === outOpt ? "primary" : ""}`}
+                      onClick={() => setFillOutcomeFilter(outOpt)}
+                    >
+                      {outOpt === "ALL" ? "All Outcomes" : outOpt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  className="btn small"
+                  disabled={filteredSimTrades.length === 0}
+                  onClick={exportFilteredFillsCsv}
+                  title="Download formula-injection-safe RFC-4180 CSV of filtered simulated fills"
+                >
+                  Export Fills CSV
+                </button>
+                {selectedSimTrade && (
+                  <button className="btn small" onClick={() => setSelectedSimTrade(null)}>
+                    Clear Selection
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="table-wrap" style={{ maxHeight: 190, overflowY: "auto" }}>
+              <table className="compact-table">
+                <thead>
+                  <tr>
+                    <th>Trade ID</th>
+                    <th>Side</th>
+                    <th>Session</th>
+                    <th>Entry → Exit</th>
+                    <th>R-Mult</th>
+                    <th>MAE / MFE</th>
+                    <th>Net P&L</th>
+                    <th>Inspect</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredSimTrades.slice(0, 25).map((t: any) => (
+                    <tr key={t.trade_id}>
+                      <td className="mono">{t.trade_id}</td>
+                      <td className="mono">{t.side}</td>
+                      <td className="mono">{t.session}</td>
+                      <td className="mono">{t.entry_price} → {t.exit_price}</td>
+                      <td className={`mono ${t.r_multiple >= 0 ? "text-pos" : "text-neg"}`}>{t.r_multiple}R</td>
+                      <td className="mono">{t.mae_r}R / {t.mfe_r}R</td>
+                      <td className="mono">{formatUsdSigned(t.net_pnl_usd)}</td>
+                      <td>
+                        <button
+                          className={`btn small ${selectedSimTrade?.trade_id === t.trade_id ? "primary" : ""}`}
+                          onClick={() => setSelectedSimTrade(t)}
+                        >
+                          Drilldown
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredSimTrades.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="text-muted mono" style={{ fontSize: 11.5 }}>
+                        No simulated fills match {fillSideFilter} / {fillOutcomeFilter}.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
             {selectedSimTrade && (
-              <button className="btn small" onClick={() => setSelectedSimTrade(null)}>
-                Clear Selection
-              </button>
+              <div className="panel mono" style={{ padding: 10, fontSize: 11.5, background: "var(--surface-subtle)" }}>
+                <strong>{selectedSimTrade.trade_id}</strong> ({selectedSimTrade.symbol} {selectedSimTrade.side} ·{" "}
+                {selectedSimTrade.session}) — Entry {selectedSimTrade.entry_price} · SL {selectedSimTrade.stop_loss} · TP1{" "}
+                {selectedSimTrade.tp1_price} {selectedSimTrade.tp1_hit ? "(HIT + BE)" : "(UNHIT)"} · TP2{" "}
+                {selectedSimTrade.tp2_price} · Exit {selectedSimTrade.exit_price} ({selectedSimTrade.exit_reason || "FILLED"}) ·{" "}
+                Comm {formatUsdSigned(selectedSimTrade.commission_usd ?? 0)} · Rules:{" "}
+                {(selectedSimTrade.source_rule_ids || []).join(", ")}
+              </div>
             )}
           </div>
-          <div className="table-wrap" style={{ maxHeight: 190, overflowY: "auto" }}>
-            <table className="compact-table">
-              <thead>
-                <tr>
-                  <th>Trade ID</th>
-                  <th>Side</th>
-                  <th>Session</th>
-                  <th>Entry → Exit</th>
-                  <th>R-Mult</th>
-                  <th>MAE / MFE</th>
-                  <th>Net P&L</th>
-                  <th>Inspect</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(p.trades || []).slice(0, 15).map((t: any) => (
-                  <tr key={t.trade_id}>
-                    <td className="mono">{t.trade_id}</td>
-                    <td className="mono">{t.side}</td>
-                    <td className="mono">{t.session}</td>
-                    <td className="mono">{t.entry_price} → {t.exit_price}</td>
-                    <td className={`mono ${t.r_multiple >= 0 ? "text-pos" : "text-neg"}`}>{t.r_multiple}R</td>
-                    <td className="mono">{t.mae_r}R / {t.mfe_r}R</td>
-                    <td className="mono">{formatUsdSigned(t.net_pnl_usd)}</td>
-                    <td>
-                      <button
-                        className={`btn small ${selectedSimTrade?.trade_id === t.trade_id ? "primary" : ""}`}
-                        onClick={() => setSelectedSimTrade(t)}
-                      >
-                        Drilldown
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {selectedSimTrade && (
-            <div className="panel mono" style={{ padding: 10, fontSize: 11.5, background: "var(--surface-subtle)" }}>
-              <strong>{selectedSimTrade.trade_id}</strong> ({selectedSimTrade.symbol} {selectedSimTrade.side} ·{" "}
-              {selectedSimTrade.session}) — Entry {selectedSimTrade.entry_price} · SL {selectedSimTrade.stop_loss} · TP1{" "}
-              {selectedSimTrade.tp1_price} {selectedSimTrade.tp1_hit ? "(HIT + BE)" : "(UNHIT)"} · TP2{" "}
-              {selectedSimTrade.tp2_price} · Exit {selectedSimTrade.exit_price} ({selectedSimTrade.exit_reason || "FILLED"}) ·{" "}
-              Comm {formatUsdSigned(selectedSimTrade.commission_usd ?? 0)} · Rules:{" "}
-              {(selectedSimTrade.source_rule_ids || []).join(", ")}
-            </div>
-          )}
-        </div>
-      )}
+        );
+      })()}
 
       {evoData && <OverfitDiagnosticsPanel evolution={evoData} />}
 

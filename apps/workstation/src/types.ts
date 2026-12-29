@@ -773,3 +773,86 @@ export interface McpManifestResponse {
   client_configs: Record<string, unknown>;
 }
 
+export interface SectorAttributionEffect {
+  sector: string;
+  portfolio_weight: number;
+  benchmark_weight: number;
+  active_weight: number;
+  portfolio_return: number;
+  benchmark_return: number;
+  allocation: number;
+  selection: number;
+  interaction: number;
+  total_effect: number;
+}
+
+export interface BrinsonResult {
+  period_label: string;
+  sectors: SectorAttributionEffect[];
+  portfolio_return: number;
+  benchmark_return: number;
+  active_return: number;
+  allocation: number;
+  selection: number;
+  interaction: number;
+  identity_residual: number;
+}
+
+export interface LinkedSectorEffect {
+  sector: string;
+  allocation: number;
+  selection: number;
+  interaction: number;
+  total_effect: number;
+}
+
+export interface LinkedAttribution {
+  periods_linked: number;
+  sectors: LinkedSectorEffect[];
+  portfolio_return: number;
+  benchmark_return: number;
+  active_return: number;
+  allocation: number;
+  selection: number;
+  interaction: number;
+  identity_residual: number;
+  scaling_factors: number[];
+}
+
+export interface BrinsonAttributionBundle {
+  periods: BrinsonResult[];
+  linked: LinkedAttribution;
+  portfolio_weights: Record<string, number>;
+  benchmark_weights: Record<string, number>;
+  symbols: string[];
+  provenance: string;
+}
+
+export interface RebalanceProposalRow {
+  symbol: string;
+  current_weight: number;
+  target_weight: number;
+  drift_bps: number;
+  current_value_usd: number;
+  target_value_usd: number;
+  delta_value_usd: number;
+  action: "INCREASE_ALLOCATION" | "REDUCE_ALLOCATION" | "HOLD" | string;
+  estimated_cost_usd: number;
+}
+
+export interface RebalanceProposalReport {
+  value_only_proposal: boolean;
+  executes_orders: boolean;
+  provenance_note: string;
+  total_equity_usd: number;
+  slippage_bps: number;
+  current_gross_weight: number;
+  target_gross_weight: number;
+  one_way_turnover_pct: number;
+  total_estimated_cost_usd: number;
+  estimated_cost_bps: number;
+  net_delta_check_usd: number;
+  rows: RebalanceProposalRow[];
+}
+
+

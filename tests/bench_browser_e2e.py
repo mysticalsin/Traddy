@@ -316,9 +316,9 @@ def main() -> int:
             copilot_opened and copilot_answered and page.locator('[aria-label="Traddy Copilot"]').count() == 0
         )
 
-        # Vibe-Trading Upgrade Checks (Risk & Options, Alpha Zoo, Shadow Account, Desk/Briefs/MCP)
+        # Vibe-Trading & Institutional Quant Upgrade Checks (Risk & Options, Brinson Attribution, Value-Only Rebalance, Alpha Zoo, Shadow Account, Desk/Briefs/MCP)
         page.keyboard.press("r")
-        page.wait_for_timeout(450)
+        page.wait_for_timeout(550)
         inj_btn = page.get_by_role("button", name="Test Arbitrage Injection")
         if inj_btn.count() > 0:
             inj_btn.first.scroll_into_view_if_needed()
@@ -328,6 +328,10 @@ def main() -> int:
         wave17_checks["risk_options_euler_and_arb"] = (
             "Euler Sum 100.0%" in ro_txt
             and "Basel VaR Traffic Light" in ro_txt
+            and "Brinson–Fachler & Carino Multi-Period Attribution" in ro_txt
+            and "Residual 0.0000%" in ro_txt
+            and "VALUE-ONLY PROPOSAL · ZERO ORDERS" in ro_txt
+            and "executes_orders=false" in ro_txt
             and "VIOLATION(S)" in ro_txt
             and "NaN" not in ro_txt
         )
@@ -338,6 +342,7 @@ def main() -> int:
         wave17_checks["alpha_zoo_and_compare"] = (
             "LOOKAHEAD BANNED" in bt_txt
             and "Shared-Date Strategy Comparison" in bt_txt
+            and "Export Fills CSV" in bt_txt
             and "NaN" not in bt_txt
         )
 
@@ -366,7 +371,7 @@ def main() -> int:
         wave17_checks["swarm_desk_briefs_and_mcp"] = (
             "Multi-Agent Institutional Desk Presets" in sw_txt
             and "DRY_RUN_OUTBOX" in sw_txt
-            and "24 Tools" in sw_txt
+            and "26 Tools" in sw_txt
             and "LIVE ORDERS BARRED OFF MCP" in sw_txt
         )
 

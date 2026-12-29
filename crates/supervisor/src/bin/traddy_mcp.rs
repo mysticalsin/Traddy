@@ -1,8 +1,8 @@
 //! Native Zero-API-Key Traddy MCP Server (`traddy-mcp`).
 //!
-//! Exposes 24 live pure-Rust quantitative, risk, options, shadow-journal, multi-agent committee,
-//! strategy IR, HindsightMemory, KnowledgeGraph, and local paper-simulation tools over MCP
-//! JSON-RPC 2.0 (`protocolVersion: "2024-11-05"`).
+//! Exposes 26 live pure-Rust quantitative, risk, Brinson attribution, value-only rebalance,
+//! options, shadow-journal, multi-agent committee, strategy IR, HindsightMemory, KnowledgeGraph,
+//! and local paper-simulation tools over MCP JSON-RPC 2.0 (`protocolVersion: "2024-11-05"`).
 //!
 //! Transports:
 //! - `--transport stdio` (default): line-delimited JSON-RPC 2.0 on stdin/stdout (logs on stderr)
@@ -44,8 +44,9 @@ struct CliArgs {
 }
 
 fn print_help() {
+    let tool_count = mcp_tool_catalog().len();
     println!(
-        "{SERVER_NAME} v{} — Zero-API-Key Native Rust MCP Server (24 tools; live orders barred)\n\n\
+        "{SERVER_NAME} v{} — Zero-API-Key Native Rust MCP Server ({tool_count} tools; live orders barred)\n\n\
          USAGE:\n\
            {SERVER_NAME} [--transport stdio|http] [--bind 127.0.0.1:9200] [--workspace-root .] [--data-dir PATH]\n\n\
          OPTIONS:\n\
@@ -293,8 +294,9 @@ async fn run_http(state: SharedSupervisor, bind: &str) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|e| format!("failed to bind {bind}: {e}"))?;
+    let tool_count = mcp_tool_catalog().len();
     eprintln!(
-        "{SERVER_NAME} v{} listening on http://{bind}/mcp (24 tools, $0.00 API, live orders barred)",
+        "{SERVER_NAME} v{} listening on http://{bind}/mcp ({tool_count} tools, $0.00 API, live orders barred)",
         env!("CARGO_PKG_VERSION")
     );
     axum::serve(listener, app)

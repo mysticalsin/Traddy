@@ -2,6 +2,7 @@ import { resolveSupervisorEndpoints } from "./utils/format";
 import type {
   AlertRule,
   AlphaZooReport,
+  BrinsonAttributionBundle,
   DeskPreset,
   DeskRunRecord,
   IvObservation,
@@ -11,6 +12,7 @@ import type {
   OptionsPayoffReport,
   OptionsStrategySpec,
   OutboxDelivery,
+  RebalanceProposalReport,
   RiskXrayApiResponse,
   ScheduleStateResponse,
   ShadowAccountApiResponse,
@@ -671,6 +673,28 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   mcpManifest: () => request<McpManifestResponse>("/api/mcp/manifest"),
+  riskAttribution: (periods = 4) =>
+    request<BrinsonAttributionBundle>(vibePaths.riskAttribution(periods)),
+  runRiskAttribution: (payload: {
+    portfolio_weights?: Record<string, number>;
+    benchmark_weights?: Record<string, number>;
+    periods?: number;
+  }) =>
+    request<BrinsonAttributionBundle>("/api/risk/attribution", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  proposeRebalance: (payload: {
+    total_equity_usd?: number;
+    current_weights?: Record<string, number>;
+    target_weights: Record<string, number>;
+    slippage_bps?: number;
+  }) =>
+    request<RebalanceProposalReport>("/api/portfolio/rebalance", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  openapiSpec: () => request<Record<string, unknown>>("/api/openapi.json"),
 };
 
 export function normalizeShadowStream(stream: string): "simulated" | "paper" | "actual" {
@@ -683,6 +707,8 @@ export function normalizeShadowStream(stream: string): "simulated" | "paper" | "
 export const vibePaths = {
   riskXray: (symbol: string, confidence = 0.95) =>
     `/api/risk/xray?symbol=${encodeURIComponent(symbol)}&confidence=${encodeURIComponent(String(confidence))}`,
+  riskAttribution: (periods = 4) =>
+    `/api/risk/attribution?periods=${encodeURIComponent(String(periods))}`,
   optionsLab: (symbol: string, preset = "iron_condor", altPreset = "") => {
     const qs = new URLSearchParams({ symbol, preset });
     qs.set("alt_preset", altPreset || "none");

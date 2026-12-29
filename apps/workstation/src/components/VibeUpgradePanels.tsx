@@ -1553,7 +1553,7 @@ export const DeskScheduleMcpPanel: React.FC<{ symbol: string }> = ({ symbol }) =
         </div>
 
         <div className="grid-2" style={{ marginBottom: 0 }}>
-          {/* Filterable 24-Tool Directory */}
+          {/* Filterable Native MCP Tool Directory */}
           <div className="stack" style={{ gap: 8 }}>
             <div className="row">
               <div className="row" style={{ flex: 1, position: "relative" }}>
@@ -1567,7 +1567,7 @@ export const DeskScheduleMcpPanel: React.FC<{ symbol: string }> = ({ symbol }) =
                   style={{ width: "100%", paddingLeft: 28 }}
                   value={mcpFilter}
                   onChange={(e) => setMcpFilter(e.target.value)}
-                  placeholder={`Filter ${mcp?.tool_count ?? 24} MCP tools by name or description...`}
+                  placeholder={`Filter ${mcp?.tool_count ?? 26} MCP tools by name or description...`}
                 />
               </div>
               <span className="mono text-muted" style={{ fontSize: 11 }}>

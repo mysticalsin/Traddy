@@ -1,15 +1,16 @@
 //! Wave 2A Verification Gate: Vibe-Trading Upgrade REST API + Multi-Tenant Isolation + Native `traddy-mcp`.
 //!
 //! Verifies:
-//! 1. All new Vibe-Trading REST API routes (`/api/risk/xray`, `/api/risk/correlations`,
+//! 1. All Vibe-Trading & institutional upgrade REST API routes (`/api/risk/xray`, `/api/risk/correlations`,
+//!    `/api/risk/attribution`, `/api/portfolio/rebalance`, `/api/openapi.json`,
 //!    `/api/options/lab`, `/api/options/payoff`, `/api/options/iv-diagnostics`,
 //!    `/api/alpha/zoo`, `/api/alpha/bench`, `/api/strategy/compare`, `/api/journal/shadow`,
 //!    `/api/desk/*`, `/api/schedule/*`, `/api/mcp/manifest`) over live HTTP.
 //! 2. Strict multi-tenant isolation between `tenant_alpha` and `tenant_beta` on `SaasPooled`
 //!    for Desk Runs, Alert Rules, and Scheduled Research Outbox deliveries.
 //! 3. Live process round-trip against `traddy-mcp --transport stdio` (`initialize`,
-//!    `notifications/initialized`, `ping`, `tools/list` [24 tools], `tools/call` across
-//!    quant/desk/paper-sim engines, and `-32601` hard rejection of live-order tools).
+//!    `notifications/initialized`, `ping`, `tools/list` [26 tools], `tools/call` across
+//!    quant/attribution/rebalance/desk/paper-sim engines, and `-32601` hard rejection of live-order tools).
 //! 4. Live HTTP transport check against `traddy-mcp --transport http` (`GET /health`, `POST /mcp`).
 
 use serde_json::{json, Value};
@@ -389,15 +390,113 @@ async fn vibe_upgrade_all_rest_endpoints_end_to_end() {
     assert!(!eval_json["triggered"].as_array().unwrap().is_empty());
     assert!(eval_json["outbox_count"].as_u64().unwrap() >= 2);
 
-    // 9. GET /api/mcp/manifest
+    // 9. GET /api/risk/attribution & POST /api/risk/attribution (Brinson-Fachler + Carino linking)
+    let (st, body) = send_http(addr, "GET", "/api/risk/attribution?periods=4", None, None).await;
+    assert_eq!(st, 200, "GET /api/risk/attribution failed: {body}");
+    let attr_json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(attr_json["provenance"], "SYNTHETIC_MULTI_ASSET_BASKET");
+    assert_eq!(attr_json["periods"].as_array().unwrap().len(), 4);
+    let linked_resid = attr_json["linked"]["identity_residual"]
+        .as_f64()
+        .unwrap()
+        .abs();
+    assert!(
+        linked_resid < 1e-10,
+        "Carino linked identity residual must be near 0, got {linked_resid}"
+    );
+    assert!(attr_json["linked"]["sectors"].as_array().unwrap().len() >= 5);
+
+    // Custom weights POST /api/risk/attribution (unbalanced weights MUST return 400)
+    let bad_attr_req = json!({
+        "portfolio_weights": { "XAUUSD": 0.90, "EURUSD": 0.90 },
+        "periods": 2
+    })
+    .to_string();
+    let (st, _) = send_http(
+        addr,
+        "POST",
+        "/api/risk/attribution",
+        Some(&bad_attr_req),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "unbalanced portfolio_weights must return 400");
+
+    // 10. POST /api/portfolio/rebalance (deterministic value-only proposal, zero orders)
+    let reb_req = json!({
+        "total_equity_usd": 250_000.0,
+        "current_weights": { "XAUUSD": 0.40, "EURUSD": 0.30, "US30": 0.30 },
+        "target_weights": { "XAUUSD": 0.25, "EURUSD": 0.25, "US30": 0.25 },
+        "slippage_bps": 6.0
+    })
+    .to_string();
+    let (st, body) = send_http(
+        addr,
+        "POST",
+        "/api/portfolio/rebalance",
+        Some(&reb_req),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "POST /api/portfolio/rebalance failed: {body}");
+    let reb_json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(reb_json["value_only_proposal"], true);
+    assert_eq!(reb_json["executes_orders"], false);
+    assert!(
+        reb_json["net_delta_check_usd"].as_f64().unwrap().abs() < 1e-6,
+        "rebalance USD deltas must conserve dollars"
+    );
+    assert!(reb_json["total_estimated_cost_usd"].as_f64().unwrap() > 0.0);
+    assert!(reb_json["one_way_turnover_pct"].as_f64().unwrap() > 0.0);
+    assert!(reb_json["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["symbol"] == "CASH"));
+
+    // Invalid non-positive equity rejected with 400
+    let bad_reb_req = json!({
+        "total_equity_usd": -1000.0,
+        "target_weights": { "XAUUSD": 1.0 }
+    })
+    .to_string();
+    let (st, _) = send_http(
+        addr,
+        "POST",
+        "/api/portfolio/rebalance",
+        Some(&bad_reb_req),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400);
+
+    // 11. GET /api/openapi.json (OpenAPI 3.1.0 machine-readable contract + checked-in parity)
+    let (st, body) = send_http(addr, "GET", "/api/openapi.json", None, None).await;
+    assert_eq!(st, 200, "GET /api/openapi.json failed: {body}");
+    let oapi: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(oapi["openapi"], "3.1.0");
+    assert_eq!(oapi["info"]["x-paper-only-default"], true);
+    assert_eq!(oapi["info"]["x-live-orders-barred-off-mcp"], true);
+    assert!(oapi["paths"]["/api/risk/attribution"].is_object());
+    assert!(oapi["paths"]["/api/portfolio/rebalance"].is_object());
+    assert!(oapi["paths"]["/api/openapi.json"].is_object());
+    let checked_in_oapi: Value =
+        serde_json::from_str(include_str!("../../../docs/openapi.json"))
+            .expect("valid checked-in docs/openapi.json");
+    assert_eq!(
+        oapi, checked_in_oapi,
+        "live GET /api/openapi.json must match checked-in docs/openapi.json"
+    );
+
+    // 12. GET /api/mcp/manifest (exact 26 tools)
     let (st, body) = send_http(addr, "GET", "/api/mcp/manifest", None, None).await;
     assert_eq!(st, 200, "GET /api/mcp/manifest failed: {body}");
     let manifest: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(manifest["server_name"], "traddy-mcp");
     assert_eq!(manifest["live_orders_barred_off_mcp"], true);
     assert_eq!(manifest["api_cost_usd"], 0.0);
-    assert_eq!(manifest["tool_count"], 24);
-    assert_eq!(manifest["tools"].as_array().unwrap().len(), 24);
+    assert_eq!(manifest["tool_count"], 26);
+    assert_eq!(manifest["tools"].as_array().unwrap().len(), 26);
     assert!(manifest["client_configs"]["claude_desktop"].is_string());
     assert!(manifest["client_configs"]["cursor_http"].is_string());
     assert!(manifest["client_configs"]["openclaw"].is_string());
@@ -606,7 +705,7 @@ fn traddy_mcp_stdio_roundtrip_and_live_order_prohibition() {
     assert_eq!(ping_resp["id"], 2);
     assert_eq!(ping_resp["result"], json!({}));
 
-    // 4. tools/list -> exact 24 live tools
+    // 4. tools/list -> exact 26 live tools
     let list_resp = send_and_read(
         &mut stdin,
         &mut reader,
@@ -617,10 +716,12 @@ fn traddy_mcp_stdio_roundtrip_and_live_order_prohibition() {
         }),
     );
     let tools = list_resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 24, "traddy-mcp must expose exact 24 tools");
+    assert_eq!(tools.len(), 26, "traddy-mcp must expose exact 26 tools");
     for expected in [
         "get_market_state",
         "portfolio_risk_xray",
+        "brinson_attribution",
+        "propose_portfolio_rebalance",
         "analyze_options_payoff",
         "run_alpha_bench",
         "run_desk",
@@ -654,6 +755,58 @@ fn traddy_mcp_stdio_roundtrip_and_live_order_prohibition() {
         "SYNTHETIC_MULTI_ASSET_BASKET"
     );
     assert!(xray_resp["result"]["content"][0]["text"].is_string());
+
+    // 5b. tools/call -> brinson_attribution (exact residual-free Carino linking)
+    let attr_resp = send_and_read(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 41,
+            "method": "tools/call",
+            "params": {
+                "name": "brinson_attribution",
+                "arguments": { "periods": 4 }
+            }
+        }),
+    );
+    assert_eq!(attr_resp["id"], 41);
+    assert_eq!(attr_resp["result"]["isError"], false);
+    assert!(
+        attr_resp["result"]["structuredContent"]["linked"]["identity_residual"]
+            .as_f64()
+            .unwrap()
+            .abs()
+            < 1e-10
+    );
+
+    // 5c. tools/call -> propose_portfolio_rebalance (strictly value-only, zero orders)
+    let reb_resp = send_and_read(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "tools/call",
+            "params": {
+                "name": "propose_portfolio_rebalance",
+                "arguments": {
+                    "total_equity_usd": 100000.0,
+                    "target_weights": { "XAUUSD": 0.40, "US30": 0.30, "EURUSD": 0.30 }
+                }
+            }
+        }),
+    );
+    assert_eq!(reb_resp["id"], 42);
+    assert_eq!(reb_resp["result"]["isError"], false);
+    assert_eq!(
+        reb_resp["result"]["structuredContent"]["value_only_proposal"],
+        true
+    );
+    assert_eq!(
+        reb_resp["result"]["structuredContent"]["executes_orders"],
+        false
+    );
 
     // 6. tools/call -> simulate_paper_order (local paper simulation ONLY)
     let sim_resp = send_and_read(
@@ -739,7 +892,7 @@ async fn traddy_mcp_http_transport_health_and_jsonrpc() {
     assert_eq!(st, 200, "GET /health failed: {body}");
     let health: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(health["server"], "traddy-mcp");
-    assert_eq!(health["tool_count"], 24);
+    assert_eq!(health["tool_count"], 26);
     assert_eq!(health["live_orders_barred_off_mcp"], true);
 
     // POST /mcp notifications/initialized -> 202 Accepted

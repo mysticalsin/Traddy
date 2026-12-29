@@ -42,9 +42,10 @@ use traddy_replay::{
     run_deterministic_backtest, run_research_ablation_matrix_excluding_holdout, SimulationCostModel,
 };
 use traddy_risk::portfolio_xray::{
-    compute_correlation_regime_matrix, compute_portfolio_risk_xray, parametric_var,
-    run_var_backtest, AssetReturnSeries, BaselZone, CorrelationRegimeReport, PortfolioRiskXray,
-    VarBacktestReport,
+    brinson_fachler, carino_link, compute_correlation_regime_matrix, compute_portfolio_risk_xray,
+    parametric_var, propose_portfolio_rebalance, run_var_backtest, AssetReturnSeries, BaselZone,
+    BrinsonResult, CorrelationRegimeReport, LinkedAttribution, PortfolioRiskXray,
+    RebalanceProposalReport, VarBacktestReport,
 };
 use traddy_risk::{evaluate_funded_account_health, RiskDecision, RiskGate, TradeIntent};
 use traddy_strategy::confluence::AblationMode;
@@ -73,6 +74,12 @@ pub fn routes() -> Router<Arc<EnterpriseRuntime>> {
     Router::new()
         .route("/api/risk/xray", get(get_risk_xray).post(post_risk_xray))
         .route("/api/risk/correlations", get(get_risk_correlations))
+        .route(
+            "/api/risk/attribution",
+            get(get_risk_attribution).post(post_risk_attribution),
+        )
+        .route("/api/portfolio/rebalance", post(post_portfolio_rebalance))
+        .route("/api/openapi.json", get(get_openapi_spec))
         .route("/api/options/lab", get(get_options_lab))
         .route("/api/options/payoff", post(post_options_payoff))
         .route(
@@ -934,6 +941,353 @@ async fn get_risk_correlations(TenantState(st): TenantState) -> impl IntoRespons
 }
 
 #[derive(Debug, Deserialize)]
+struct AttributionQuery {
+    periods: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AttributionPostReq {
+    portfolio_weights: Option<BTreeMap<String, f64>>,
+    benchmark_weights: Option<BTreeMap<String, f64>>,
+    periods: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BrinsonAttributionBundle {
+    pub periods: Vec<BrinsonResult>,
+    pub linked: LinkedAttribution,
+    pub portfolio_weights: BTreeMap<String, f64>,
+    pub benchmark_weights: BTreeMap<String, f64>,
+    pub symbols: Vec<String>,
+    pub provenance: String,
+}
+
+/// Computes chronological single-period Brinson-Fachler slices and exact Carino-linked
+/// cumulative attribution directly from causal multi-asset research bar returns.
+/// Portfolio sector returns reflect a deterministic causal 5-bar momentum timing overlay
+/// against passive buy-and-hold benchmark returns (zero fabricated numbers).
+pub fn compute_brinson_attribution_bundle(
+    series: &[(String, Vec<f64>)],
+    custom_portfolio_weights: Option<&BTreeMap<String, f64>>,
+    custom_benchmark_weights: Option<&BTreeMap<String, f64>>,
+    periods_requested: usize,
+) -> Result<BrinsonAttributionBundle, String> {
+    if series.is_empty() {
+        return Err("no multi-asset return series loaded for Brinson attribution".to_string());
+    }
+    let min_len = series.iter().map(|(_, r)| r.len()).min().unwrap_or(0);
+    if min_len < 8 {
+        return Err(format!(
+            "insufficient aligned bar returns ({min_len}) for multi-period attribution"
+        ));
+    }
+
+    let symbols: Vec<String> = series.iter().map(|(s, _)| s.clone()).collect();
+    let n_sym = symbols.len();
+
+    let benchmark_weights: BTreeMap<String, f64> = match custom_benchmark_weights {
+        Some(w) if !w.is_empty() => w
+            .iter()
+            .map(|(k, &v)| (k.trim().to_ascii_uppercase(), v))
+            .collect(),
+        _ => {
+            let eq = 1.0 / (n_sym as f64);
+            symbols.iter().map(|s| (s.clone(), eq)).collect()
+        }
+    };
+
+    let portfolio_weights: BTreeMap<String, f64> = match custom_portfolio_weights {
+        Some(w) if !w.is_empty() => w
+            .iter()
+            .map(|(k, &v)| (k.trim().to_ascii_uppercase(), v))
+            .collect(),
+        _ => {
+            // Normalize positive magnitudes of desk weights so total sums cleanly to 1.0
+            let raw: Vec<(String, f64)> = symbols
+                .iter()
+                .map(|s| {
+                    let w = default_desk_weight(s).abs().max(0.05);
+                    (s.clone(), w)
+                })
+                .collect();
+            let total: f64 = raw.iter().map(|(_, w)| *w).sum();
+            let denom = if total > 0.0 { total } else { 1.0 };
+            raw.into_iter().map(|(s, w)| (s, w / denom)).collect()
+        }
+    };
+
+    let num_periods = periods_requested.clamp(1, 8).min(min_len / 4).max(1);
+    let slice_len = min_len / num_periods;
+
+    let mut period_results = Vec::with_capacity(num_periods);
+    for p_idx in 0..num_periods {
+        let start = p_idx * slice_len;
+        let end = if p_idx + 1 == num_periods {
+            min_len
+        } else {
+            (p_idx + 1) * slice_len
+        };
+        let mut bench_rets = BTreeMap::new();
+        let mut port_rets = BTreeMap::new();
+        for (sym, rets) in series {
+            let mut b_wealth = 1.0_f64;
+            let mut p_wealth = 1.0_f64;
+            for t in start..end {
+                let r = rets[t];
+                b_wealth *= 1.0 + r;
+                // Strictly causal 5-bar trailing momentum selection filter (reads only < t)
+                let exposure = if t >= 5 {
+                    let trail: f64 = rets[t - 5..t].iter().copied().sum();
+                    if trail >= 0.0 {
+                        1.0
+                    } else {
+                        0.5
+                    }
+                } else {
+                    1.0
+                };
+                p_wealth *= 1.0 + r * exposure;
+            }
+            bench_rets.insert(sym.clone(), b_wealth - 1.0);
+            port_rets.insert(sym.clone(), p_wealth - 1.0);
+        }
+        let label = format!("P{} (bars {}..{})", p_idx + 1, start, end);
+        let br = brinson_fachler(
+            &label,
+            &portfolio_weights,
+            &benchmark_weights,
+            &port_rets,
+            &bench_rets,
+            1e-4,
+        )?;
+        period_results.push(br);
+    }
+
+    let linked = carino_link(&period_results)?;
+    Ok(BrinsonAttributionBundle {
+        periods: period_results,
+        linked,
+        portfolio_weights,
+        benchmark_weights,
+        symbols,
+        provenance: "SYNTHETIC_MULTI_ASSET_BASKET".to_string(),
+    })
+}
+
+async fn get_risk_attribution(
+    TenantState(st): TenantState,
+    Query(q): Query<AttributionQuery>,
+) -> impl IntoResponse {
+    let periods = q.periods.unwrap_or(4);
+    let series = {
+        let guard = lock_state(&st);
+        snapshot_multi_asset_returns(&guard)
+    };
+    match tokio::task::spawn_blocking(move || {
+        compute_brinson_attribution_bundle(&series, None, None, periods)
+    })
+    .await
+    {
+        Ok(Ok(bundle)) => Json(bundle).into_response(),
+        Ok(Err(msg)) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("attribution worker error: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+async fn post_risk_attribution(
+    TenantState(st): TenantState,
+    Json(req): Json<AttributionPostReq>,
+) -> impl IntoResponse {
+    let periods = req.periods.unwrap_or(4);
+    let pw = req.portfolio_weights;
+    let bw = req.benchmark_weights;
+    let series = {
+        let guard = lock_state(&st);
+        snapshot_multi_asset_returns(&guard)
+    };
+    match tokio::task::spawn_blocking(move || {
+        compute_brinson_attribution_bundle(&series, pw.as_ref(), bw.as_ref(), periods)
+    })
+    .await
+    {
+        Ok(Ok(bundle)) => Json(bundle).into_response(),
+        Ok(Err(msg)) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("attribution worker error: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct PortfolioRebalanceReq {
+    total_equity_usd: Option<f64>,
+    current_weights: Option<BTreeMap<String, f64>>,
+    target_weights: BTreeMap<String, f64>,
+    slippage_bps: Option<f64>,
+}
+
+async fn post_portfolio_rebalance(
+    TenantState(st): TenantState,
+    Json(req): Json<PortfolioRebalanceReq>,
+) -> impl IntoResponse {
+    let total_equity = req.total_equity_usd.unwrap_or(100_000.0);
+    let slippage = req.slippage_bps.unwrap_or(5.0);
+    let current = match req.current_weights {
+        Some(w) if !w.is_empty() => w
+            .into_iter()
+            .map(|(k, v)| (k.trim().to_ascii_uppercase(), v))
+            .collect(),
+        _ => {
+            let series = {
+                let guard = lock_state(&st);
+                snapshot_multi_asset_returns(&guard)
+            };
+            series
+                .iter()
+                .map(|(sym, _)| (sym.clone(), default_desk_weight(sym)))
+                .collect()
+        }
+    };
+    let target: BTreeMap<String, f64> = req
+        .target_weights
+        .into_iter()
+        .map(|(k, v)| (k.trim().to_ascii_uppercase(), v))
+        .collect();
+
+    match propose_portfolio_rebalance(total_equity, &current, &target, slippage) {
+        Ok(report) => Json(report).into_response(),
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
+/// Generates a machine-readable OpenAPI 3.1.0 specification covering Traddy's core,
+/// quant/risk, options, multi-agent desk, MCP manifest, and enterprise governance routes.
+pub fn build_openapi_3_1_spec() -> serde_json::Value {
+    let op = |summary: &str, tag: &str| {
+        serde_json::json!({
+            "summary": summary,
+            "tags": [tag],
+            "responses": {
+                "200": { "description": "JSON response" },
+                "400": { "description": "Validation error" },
+                "401": { "description": "Unauthorized" },
+                "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+            }
+        })
+    };
+
+    let mut paths = serde_json::Map::new();
+    let single_ops: &[(&str, &str, &str, &str)] = &[
+        ("/api/livez", "get", "Lock-free O(1) Kubernetes liveness probe", "SRE"),
+        ("/api/readyz", "get", "Lock-free O(1) Kubernetes readiness probe", "SRE"),
+        ("/api/health", "get", "Supervisor health, storage mode & paper-only execution guards", "SRE"),
+        ("/api/openapi.json", "get", "OpenAPI 3.1.0 specification document", "SRE"),
+        ("/.well-known/jwks.json", "get", "Ed25519 JWKS public signing key ring", "Identity"),
+        ("/api/overview", "get", "Command Center market, adversarial verdict & account overview", "Core"),
+        ("/api/market", "get", "Multi-timeframe OHLCV, key levels, FVGs & microstructure footprint", "Market"),
+        ("/api/market/import-csv", "post", "Import validated OHLCV CSV history", "Market"),
+        ("/api/market/export/arrow", "get", "Export Apache Arrow IPC columnar bars", "Market"),
+        ("/api/market/export/parquet", "get", "Export Apache Parquet Snappy columnar bars", "Market"),
+        ("/api/market/sql", "post", "Run sandboxed read-only SQL analytics over Parquet bars", "Market"),
+        ("/api/news", "get", "Point-in-time macro calendar vintages & matched-control event studies", "Research"),
+        ("/api/strategy-ide", "get", "Typed Strategy IR, Pine Script v6 & Rust parity compiler", "Research"),
+        ("/api/backtest", "get", "Causal ICC backtest with sealed 20% holdout exclusion", "Research"),
+        ("/api/backtest/sweep", "post", "Parallel Rayon parameter sweep", "Research"),
+        ("/api/evolution", "get", "Nested purged walk-forward evolution, DSR, CSCV PBO & MC cones", "Research"),
+        ("/api/alpha/zoo", "get", "16-factor lookahead-banned Alpha Zoo & lagged cost replay", "Quant"),
+        ("/api/alpha/bench", "post", "Custom cost scenario Alpha Zoo replay", "Quant"),
+        ("/api/strategy/compare", "get", "Shared-date strategy equity comparison & edge decay scanner", "Quant"),
+        ("/api/risk/correlations", "get", "Cross-asset full-sample vs recent correlation regime matrix", "Risk & Options"),
+        ("/api/portfolio/rebalance", "post", "Deterministic value-only portfolio rebalance proposal (zero orders)", "Risk & Options"),
+        ("/api/options/lab", "get", "European BSM multi-leg options payoff presets & IV surface diagnostics", "Risk & Options"),
+        ("/api/options/payoff", "post", "Evaluate custom multi-leg options strategy & Spot x IV heat grid", "Risk & Options"),
+        ("/api/options/iv-diagnostics", "post", "European call vertical-spread & butterfly no-arbitrage slice check", "Risk & Options"),
+        ("/api/journal/shadow", "get", "Shadow Account actual vs rule-gated ICC replay (segregated streams)", "Practice"),
+        ("/api/coach/report", "get", "AI Trading Coach behavioral taxonomy & targeted drills", "Practice"),
+        ("/api/funded-accounts", "get", "Funded account risk limits & mandatory Topstep V4 override status", "Governance"),
+        ("/api/desk/presets", "get", "List 6 institutional Multi-Agent Desk committee presets", "Intelligence"),
+        ("/api/desk/runs", "get", "List tenant-isolated Desk committee runs", "Intelligence"),
+        ("/api/desk/run", "post", "Execute deterministic $0.00 Desk committee run with SHA-256 checkpoint", "Intelligence"),
+        ("/api/schedule/state", "get", "List 5 research playbooks, alert rules & secret-masked DRY_RUN_OUTBOX", "Intelligence"),
+        ("/api/schedule/playbooks/run", "post", "Run research playbook into local-first DRY_RUN_OUTBOX", "Intelligence"),
+        ("/api/schedule/alerts", "post", "Upsert deterministic tenant alert rule", "Intelligence"),
+        ("/api/schedule/alerts/evaluate", "post", "Evaluate enabled tenant alert rules into DRY_RUN_OUTBOX", "Intelligence"),
+        ("/api/mcp/manifest", "get", "Native traddy-mcp 26-tool manifest & client setup configs", "Intelligence"),
+        ("/api/memory", "get", "Hindsight v2.0.0 episodic memory & 11-entity ACL Knowledge Graph", "Intelligence"),
+        ("/api/v1/copilot/ask", "post", "Read-only $0.00 DLP-redacted Traddy Copilot (executes_orders=false)", "Intelligence"),
+        ("/api/v1/governance/proposals", "get", "Four-Eyes Maker-Checker Separation of Duties queue", "Enterprise"),
+        ("/api/v1/governance/legal-holds", "get", "SEC 17a-4(f) WORM Legal Holds", "Enterprise"),
+        ("/api/v1/governance/attestation", "post", "Generate Ed25519 signed compliance attestation pack", "Enterprise"),
+        ("/api/v1/scim/v2/Users", "get", "RFC 7643/7644 SCIM 2.0 Users (tenant-scoped)", "Identity"),
+        ("/api/v1/tenants", "get", "Tenant Directory & lifecycle FSM", "Identity"),
+        ("/api/v1/telemetry/traces", "get", "Tenant-isolated W3C Request Traces waterfall", "SRE"),
+    ];
+    for &(path, method, summary, tag) in single_ops {
+        let mut item = serde_json::Map::new();
+        item.insert(method.to_string(), op(summary, tag));
+        paths.insert(path.to_string(), serde_json::Value::Object(item));
+    }
+    paths.insert(
+        "/api/risk/xray".to_string(),
+        serde_json::json!({
+            "get": op("Portfolio Risk X-Ray (Euler risk contributions, VaR/CVaR, Basel Traffic Light)", "Risk & Options"),
+            "post": op("Custom-weight Portfolio Risk X-Ray recalculation", "Risk & Options")
+        }),
+    );
+    paths.insert(
+        "/api/risk/attribution".to_string(),
+        serde_json::json!({
+            "get": op("Brinson-Fachler single-period & Carino multi-period linked attribution", "Risk & Options"),
+            "post": op("Custom-weight Brinson-Fachler & Carino multi-period attribution", "Risk & Options")
+        }),
+    );
+
+    serde_json::json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Traddy — Neon Swarm V8 Enterprise Supervisor API",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Multi-tenant quantitative research, paper-only simulation, Brinson/Carino attribution, options & IV surface diagnostics, adversarial swarm, and banking-grade governance API. Live order execution is structurally barred by default.",
+            "license": { "name": "MIT" },
+            "x-paper-only-default": true,
+            "x-live-orders-barred-off-mcp": true
+        },
+        "servers": [
+            { "url": "http://127.0.0.1:8787", "description": "Local Desktop Supervisor (loopback)" }
+        ],
+        "components": {
+            "securitySchemes": {
+                "BearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT or trd_ API Key" },
+                "ApiKeyHeader": { "type": "apiKey", "in": "header", "name": "x-api-key" }
+            }
+        },
+        "paths": serde_json::Value::Object(paths)
+    })
+}
+
+async fn get_openapi_spec() -> impl IntoResponse {
+    Json(build_openapi_3_1_spec())
+}
+
+#[derive(Debug, Deserialize)]
 struct OptionsLabQuery {
     symbol: Option<String>,
     preset: Option<String>,
@@ -1652,7 +2006,7 @@ async fn post_schedule_alerts_evaluate(
 }
 
 // ============================================================================
-// MCP Tool Catalog, Manifest & Live Local Engine Dispatch (24 Tools, $0.00 API)
+// MCP Tool Catalog, Manifest & Live Local Engine Dispatch (26 Tools, $0.00 API)
 // ============================================================================
 
 fn mcp_tool_def(name: &str, description: &str, input_schema: serde_json::Value) -> serde_json::Value {
@@ -1934,6 +2288,32 @@ pub fn mcp_tool_catalog() -> Vec<serde_json::Value> {
                     "risk_pct": { "type": "number", "default": 0.5 }
                 },
                 "required": ["symbol", "side"]
+            }),
+        ),
+        mcp_tool_def(
+            "brinson_attribution",
+            "Computes single-period Brinson-Fachler allocation/selection/interaction attribution and residual-free Carino multi-period linking across Traddy's multi-asset universe.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "periods": { "type": "integer", "minimum": 1, "maximum": 8, "default": 4 },
+                    "portfolio_weights": { "type": "object", "additionalProperties": { "type": "number" } },
+                    "benchmark_weights": { "type": "object", "additionalProperties": { "type": "number" } }
+                }
+            }),
+        ),
+        mcp_tool_def(
+            "propose_portfolio_rebalance",
+            "Computes a deterministic value-only allocation delta table and estimated turnover/cost between current and target weights (VALUE-ONLY PROPOSAL; never creates or submits broker orders).",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "total_equity_usd": { "type": "number", "default": 100000.0 },
+                    "current_weights": { "type": "object", "additionalProperties": { "type": "number" } },
+                    "target_weights": { "type": "object", "additionalProperties": { "type": "number" } },
+                    "slippage_bps": { "type": "number", "default": 5.0 }
+                },
+                "required": ["target_weights"]
             }),
         ),
     ]
@@ -2677,6 +3057,61 @@ pub fn execute_mcp_tool(
                 "side": side,
                 "detail": detail,
             }))
+        }
+        "brinson_attribution" => {
+            let periods = arg_usize("periods").unwrap_or(4);
+            let pw: Option<BTreeMap<String, f64>> = args
+                .get("portfolio_weights")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let bw: Option<BTreeMap<String, f64>> = args
+                .get("benchmark_weights")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let series = {
+                let guard = lock_state(st);
+                snapshot_multi_asset_returns(&guard)
+            };
+            let bundle = compute_brinson_attribution_bundle(&series, pw.as_ref(), bw.as_ref(), periods)
+                .map_err(McpToolError::InvalidParams)?;
+            serde_json::to_value(bundle)
+                .map_err(|e| McpToolError::InvalidParams(format!("serialize error: {e}")))
+        }
+        "propose_portfolio_rebalance" => {
+            let equity = arg_f64("total_equity_usd").unwrap_or(100_000.0);
+            let slippage = arg_f64("slippage_bps").unwrap_or(5.0);
+            let target: BTreeMap<String, f64> = args
+                .get("target_weights")
+                .ok_or_else(|| McpToolError::InvalidParams("target_weights is required".to_string()))
+                .and_then(|v| {
+                    serde_json::from_value::<BTreeMap<String, f64>>(v.clone())
+                        .map_err(|e| McpToolError::InvalidParams(format!("invalid target_weights: {e}")))
+                })?
+                .into_iter()
+                .map(|(k, v)| (k.trim().to_ascii_uppercase(), v))
+                .collect();
+            let current: BTreeMap<String, f64> = match args
+                .get("current_weights")
+                .and_then(|v| serde_json::from_value::<BTreeMap<String, f64>>(v.clone()).ok())
+            {
+                Some(m) if !m.is_empty() => m
+                    .into_iter()
+                    .map(|(k, v)| (k.trim().to_ascii_uppercase(), v))
+                    .collect(),
+                _ => {
+                    let series = {
+                        let guard = lock_state(st);
+                        snapshot_multi_asset_returns(&guard)
+                    };
+                    series
+                        .iter()
+                        .map(|(sym, _)| (sym.clone(), default_desk_weight(sym)))
+                        .collect()
+                }
+            };
+            let report: RebalanceProposalReport =
+                propose_portfolio_rebalance(equity, &current, &target, slippage)
+                    .map_err(McpToolError::InvalidParams)?;
+            serde_json::to_value(report)
+                .map_err(|e| McpToolError::InvalidParams(format!("serialize error: {e}")))
         }
         unknown => Err(McpToolError::MethodNotFound(format!(
             "unknown MCP tool '{unknown}'"

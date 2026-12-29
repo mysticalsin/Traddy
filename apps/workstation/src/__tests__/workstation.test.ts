@@ -23,6 +23,7 @@ import {
 } from "../components/KnowledgeGraphSvg";
 import { computeFibPriceLevels } from "../components/CanvasChart";
 import { vibePaths } from "../api";
+import { buildSafeCsv, buildSafeJson, sanitizeCsvCell } from "../utils/export";
 import {
   corrCellStyle,
   fmtFinite,
@@ -695,6 +696,66 @@ describe("Neon Swarm V8 Workstation Design, Layout & Behavioral Suite", () => {
     expect(String(heatCellStyle(15, 30).background)).toContain("rgba(124, 196, 154");
     expect(String(heatCellStyle(-15, 30).background)).toContain("rgba(238, 120, 103");
   });
+
+  it("neutralizes OWASP CSV formula injection and non-finite values in safe CSV/JSON exports", () => {
+    expect(sanitizeCsvCell("=SUM(A1:A10)")).toBe("'=SUM(A1:A10)");
+    expect(sanitizeCsvCell("+cmd|' /C calc'!A0")).toBe("'+cmd|' /C calc'!A0");
+    expect(sanitizeCsvCell("-2+3+cmd|' /C calc'!A0")).toBe("'-2+3+cmd|' /C calc'!A0");
+    expect(sanitizeCsvCell("@SUM(1+1)")).toBe("'@SUM(1+1)");
+    expect(sanitizeCsvCell("\t=1+1")).toBe("'\t=1+1");
+    expect(sanitizeCsvCell("\r=1+1")).toBe('"\'\r=1+1"');
+    expect(sanitizeCsvCell("  =HYPERLINK(\"http://evil\")")).toBe(
+      '"\'  =HYPERLINK(""http://evil"")"',
+    );
+    // Finite negative JS numbers remain numeric literals; NaN/Infinity become empty
+    expect(sanitizeCsvCell(-125.45)).toBe("-125.45");
+    expect(sanitizeCsvCell(-0)).toBe("0");
+    expect(sanitizeCsvCell(Number.NaN)).toBe("");
+    expect(sanitizeCsvCell(Number.POSITIVE_INFINITY)).toBe("");
+    expect(sanitizeCsvCell('quote, "comma"')).toBe('"quote, ""comma"""');
+
+    const csv = buildSafeCsv(
+      ["symbol", "delta_usd", "note"],
+      [
+        ["XAUUSD", -500.25, "=1+1"],
+        ["CASH", 500.25, "Clean, safe"],
+      ],
+    );
+    expect(csv).toBe('symbol,delta_usd,note\nXAUUSD,-500.25,\'=1+1\nCASH,500.25,"Clean, safe"\n');
+
+    const safeJson = buildSafeJson({ ok: 1.5, bad: Number.NaN, inf: Number.POSITIVE_INFINITY });
+    expect(JSON.parse(safeJson)).toEqual({ ok: 1.5, bad: null, inf: null });
+  });
+
+  it("wires Brinson-Fachler/Carino attribution, value-only rebalance planner, OpenAPI 3.1.0, and Backtest fill filters", () => {
+    const read = (p: string) => fs.readFileSync(path.resolve(__dirname, p), "utf8");
+    const apiSrc = read("../api.ts");
+    const appSrc = read("../App.tsx");
+    const riskOptSrc = read("../workspaces/RiskOptionsWorkspace.tsx");
+    const attrPanelSrc = read("../components/AttributionRebalancePanel.tsx");
+    const primSrc = read("../workspaces/WorkspacesPrimary.tsx");
+    const panelsSrc = read("../components/VibeUpgradePanels.tsx");
+
+    expect(apiSrc).toContain("/api/risk/attribution");
+    expect(apiSrc).toContain("/api/portfolio/rebalance");
+    expect(apiSrc).toContain("/api/openapi.json");
+    expect(vibePaths.riskAttribution(6)).toBe("/api/risk/attribution?periods=6");
+    expect(appSrc).toContain("api.riskAttribution(4)");
+
+    expect(riskOptSrc).toContain("<AttributionRebalancePanel");
+    expect(riskOptSrc).toContain("Risk JSON");
+    expect(riskOptSrc).toContain("Payoff CSV");
+    expect(attrPanelSrc).toContain("Brinson–Fachler & Carino Multi-Period Attribution");
+    expect(attrPanelSrc).toContain("VALUE-ONLY PROPOSAL · ZERO ORDERS");
+    expect(attrPanelSrc).toContain("downloadSafeCsv");
+
+    expect(primSrc).toContain("fillSideFilter");
+    expect(primSrc).toContain("fillOutcomeFilter");
+    expect(primSrc).toContain("Export Fills CSV");
+    expect(panelsSrc).not.toContain("mcp?.tool_count ?? 24");
+    expect(panelsSrc).toContain("mcp?.tool_count ?? 26");
+  });
 });
+
 
 

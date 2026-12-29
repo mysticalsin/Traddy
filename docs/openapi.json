@@ -1,0 +1,595 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Traddy — Neon Swarm V8 Enterprise Supervisor API",
+    "version": "0.8.0",
+    "description": "Multi-tenant quantitative research, paper-only simulation, Brinson/Carino attribution, options & IV surface diagnostics, adversarial swarm, and banking-grade governance API. Live order execution is structurally barred by default.",
+    "license": {
+      "name": "MIT"
+    },
+    "x-paper-only-default": true,
+    "x-live-orders-barred-off-mcp": true
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8787",
+      "description": "Local Desktop Supervisor (loopback)"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT or trd_ API Key"
+      },
+      "ApiKeyHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key"
+      }
+    }
+  },
+  "paths": {
+    "/.well-known/jwks.json": {
+      "get": {
+        "summary": "Ed25519 JWKS public signing key ring",
+        "tags": ["Identity"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/alpha/bench": {
+      "post": {
+        "summary": "Custom cost scenario Alpha Zoo replay",
+        "tags": ["Quant"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/alpha/zoo": {
+      "get": {
+        "summary": "16-factor lookahead-banned Alpha Zoo & lagged cost replay",
+        "tags": ["Quant"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/backtest": {
+      "get": {
+        "summary": "Causal ICC backtest with sealed 20% holdout exclusion",
+        "tags": ["Research"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/backtest/sweep": {
+      "post": {
+        "summary": "Parallel Rayon parameter sweep",
+        "tags": ["Research"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/coach/report": {
+      "get": {
+        "summary": "AI Trading Coach behavioral taxonomy & targeted drills",
+        "tags": ["Practice"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/desk/presets": {
+      "get": {
+        "summary": "List 6 institutional Multi-Agent Desk committee presets",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/desk/run": {
+      "post": {
+        "summary": "Execute deterministic $0.00 Desk committee run with SHA-256 checkpoint",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/desk/runs": {
+      "get": {
+        "summary": "List tenant-isolated Desk committee runs",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/evolution": {
+      "get": {
+        "summary": "Nested purged walk-forward evolution, DSR, CSCV PBO & MC cones",
+        "tags": ["Research"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/funded-accounts": {
+      "get": {
+        "summary": "Funded account risk limits & mandatory Topstep V4 override status",
+        "tags": ["Governance"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "Supervisor health, storage mode & paper-only execution guards",
+        "tags": ["SRE"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/journal/shadow": {
+      "get": {
+        "summary": "Shadow Account actual vs rule-gated ICC replay (segregated streams)",
+        "tags": ["Practice"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/livez": {
+      "get": {
+        "summary": "Lock-free O(1) Kubernetes liveness probe",
+        "tags": ["SRE"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/market": {
+      "get": {
+        "summary": "Multi-timeframe OHLCV, key levels, FVGs & microstructure footprint",
+        "tags": ["Market"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/market/export/arrow": {
+      "get": {
+        "summary": "Export Apache Arrow IPC columnar bars",
+        "tags": ["Market"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/market/export/parquet": {
+      "get": {
+        "summary": "Export Apache Parquet Snappy columnar bars",
+        "tags": ["Market"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/market/import-csv": {
+      "post": {
+        "summary": "Import validated OHLCV CSV history",
+        "tags": ["Market"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/market/sql": {
+      "post": {
+        "summary": "Run sandboxed read-only SQL analytics over Parquet bars",
+        "tags": ["Market"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/mcp/manifest": {
+      "get": {
+        "summary": "Native traddy-mcp 26-tool manifest & client setup configs",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/memory": {
+      "get": {
+        "summary": "Hindsight v2.0.0 episodic memory & 11-entity ACL Knowledge Graph",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/news": {
+      "get": {
+        "summary": "Point-in-time macro calendar vintages & matched-control event studies",
+        "tags": ["Research"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "summary": "OpenAPI 3.1.0 specification document",
+        "tags": ["SRE"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/options/iv-diagnostics": {
+      "post": {
+        "summary": "European call vertical-spread & butterfly no-arbitrage slice check",
+        "tags": ["Risk & Options"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/options/lab": {
+      "get": {
+        "summary": "European BSM multi-leg options payoff presets & IV surface diagnostics",
+        "tags": ["Risk & Options"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/options/payoff": {
+      "post": {
+        "summary": "Evaluate custom multi-leg options strategy & Spot x IV heat grid",
+        "tags": ["Risk & Options"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/overview": {
+      "get": {
+        "summary": "Command Center market, adversarial verdict & account overview",
+        "tags": ["Core"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/portfolio/rebalance": {
+      "post": {
+        "summary": "Deterministic value-only portfolio rebalance proposal (zero orders)",
+        "tags": ["Risk & Options"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/readyz": {
+      "get": {
+        "summary": "Lock-free O(1) Kubernetes readiness probe",
+        "tags": ["SRE"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/risk/attribution": {
+      "get": {
+        "summary": "Brinson-Fachler single-period & Carino multi-period linked attribution",
+        "tags": ["Risk & Options"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      },
+      "post": {
+        "summary": "Custom-weight Brinson-Fachler & Carino multi-period attribution",
+        "tags": ["Risk & Options"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/risk/correlations": {
+      "get": {
+        "summary": "Cross-asset full-sample vs recent correlation regime matrix",
+        "tags": ["Risk & Options"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/risk/xray": {
+      "get": {
+        "summary": "Portfolio Risk X-Ray (Euler risk contributions, VaR/CVaR, Basel Traffic Light)",
+        "tags": ["Risk & Options"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      },
+      "post": {
+        "summary": "Custom-weight Portfolio Risk X-Ray recalculation",
+        "tags": ["Risk & Options"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/schedule/alerts": {
+      "post": {
+        "summary": "Upsert deterministic tenant alert rule",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/schedule/alerts/evaluate": {
+      "post": {
+        "summary": "Evaluate enabled tenant alert rules into DRY_RUN_OUTBOX",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/schedule/playbooks/run": {
+      "post": {
+        "summary": "Run research playbook into local-first DRY_RUN_OUTBOX",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/schedule/state": {
+      "get": {
+        "summary": "List 5 research playbooks, alert rules & secret-masked DRY_RUN_OUTBOX",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/strategy-ide": {
+      "get": {
+        "summary": "Typed Strategy IR, Pine Script v6 & Rust parity compiler",
+        "tags": ["Research"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/strategy/compare": {
+      "get": {
+        "summary": "Shared-date strategy equity comparison & edge decay scanner",
+        "tags": ["Quant"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/v1/copilot/ask": {
+      "post": {
+        "summary": "Read-only $0.00 DLP-redacted Traddy Copilot (executes_orders=false)",
+        "tags": ["Intelligence"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/v1/governance/attestation": {
+      "post": {
+        "summary": "Generate Ed25519 signed compliance attestation pack",
+        "tags": ["Enterprise"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/v1/governance/legal-holds": {
+      "get": {
+        "summary": "SEC 17a-4(f) WORM Legal Holds",
+        "tags": ["Enterprise"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/v1/governance/proposals": {
+      "get": {
+        "summary": "Four-Eyes Maker-Checker Separation of Duties queue",
+        "tags": ["Enterprise"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/v1/scim/v2/Users": {
+      "get": {
+        "summary": "RFC 7643/7644 SCIM 2.0 Users (tenant-scoped)",
+        "tags": ["Identity"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/v1/telemetry/traces": {
+      "get": {
+        "summary": "Tenant-isolated W3C Request Traces waterfall",
+        "tags": ["SRE"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    },
+    "/api/v1/tenants": {
+      "get": {
+        "summary": "Tenant Directory & lifecycle FSM",
+        "tags": ["Identity"],
+        "responses": {
+          "200": { "description": "JSON response" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden (RBAC/tenant boundary)" }
+        }
+      }
+    }
+  }
+}

@@ -91,7 +91,8 @@ All embedded dependencies use permissive licenses (`MIT`, `Apache-2.0`, `BSD-*`,
 - **License**: `MIT`
 - **Adapted Concepts & Formulas (Clean-Room Rust Re-Engineering in Traddy)**:
   - **Options BSM/IV Surface Diagnostics**: Black-Scholes-Merton pricing/Greeks diagnostics and implied-volatility surface analytics.
-  - **Portfolio Risk X-Ray & VaR Backtests**: Portfolio concentration/correlation risk x-ray and Basel VaR traffic-light backtest evaluation.
+  - **Portfolio Risk X-Ray & VaR Backtests**: Portfolio concentration/correlation risk x-ray and Basel VaR traffic-light backtest evaluation (`crates/risk/src/portfolio_xray.rs`).
+  - **Brinson–Fachler Attribution, Carino Multi-Period Linking & Value-Only Rebalance Planner**: Exact single-period allocation/selection/interaction decomposition, second-order symmetric Carino coincidence limit linking, and zero-order dollar-conserving allocation delta proposals (`crates/risk/src/portfolio_xray.rs`).
   - **Lookahead-Banned Alpha Factor Zoo & Cost Replay**: Causal, lookahead-banned alpha factor screening with transaction-cost decay replay.
   - **Shadow Account Replay**: Behavioral shadow account replay and fee/rule-adherence drag attribution.
   - **Multi-Agent Desk Presets**: Institutional multi-agent committee presets, preset name validation, per-step attempt caps, and SHA-256 checkpoint digests (`crates/supervisor/src/vibe_desk.rs`).
