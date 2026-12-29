@@ -4,8 +4,8 @@
   "version": "0.8.0",
   "identifier": "com.vesper.workstation",
   "build": {
-    "beforeDevCommand": "pnpm --dir apps/workstation dev",
-    "beforeBuildCommand": "pnpm --dir apps/workstation build",
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../apps/workstation/dist"
   },
