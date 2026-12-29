@@ -136,3 +136,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## 6. File-Level MPL-2.0 Pine Script Attribution Notice
+
+### Order Flow Imbalance Finder By Turk (`strategies/pine/tony_suite/turk_orderflow_imbalance.pine`)
+
+- **File**: [`strategies/pine/tony_suite/turk_orderflow_imbalance.pine`](strategies/pine/tony_suite/turk_orderflow_imbalance.pine)
+- **Author / Copyright**: `© twalteur` (Tony Walteur)
+- **License**: Mozilla Public License Version 2.0 (`MPL-2.0`, file-level weak copyleft; applies solely to `strategies/pine/tony_suite/turk_orderflow_imbalance.pine`)
+- **Source Availability**: Full Pine Script v5 source code is distributed directly in this repository at `strategies/pine/tony_suite/turk_orderflow_imbalance.pine` with its `MPL-2.0` license header intact.
+
+```text
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+```
+

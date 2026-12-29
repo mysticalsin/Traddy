@@ -1,0 +1,177 @@
+//@version=6
+indicator("Tony VFI [Apex Predator 3%]", shorttitle="TONY APEX", format=format.price, precision=2, overlay=false)
+
+// =============================================================================
+// 1. VFI COLOR PALETTE
+// =============================================================================
+C_GreenRaw      = color.new(#00FF00, 0)
+C_GreenMed      = color.new(#00FF00, 50)
+C_GreenDark     = color.new(#00FF00, 75)
+C_RedRaw        = color.new(#FF0000, 0)
+C_RedMed        = color.new(#FF0000, 30)
+C_RedSemiDark   = color.new(#FF0000, 50)
+C_RedDark       = color.new(#FF0000, 75)
+C_Blue          = color.new(#4985E7, 0)
+C_OrangeRaw     = color.new(#FF9800, 0)
+C_OrangeMed     = color.new(#FF9800, 30)
+C_YellowRaw     = color.new(color.yellow, 0)
+
+// =============================================================================
+// 2. CONFIGURATION
+// =============================================================================
+grp_flow    = "🌊 WATERFALL (MULTI-TIMEFRAME)"
+tf_macro    = input.timeframe("240", "Macro Trend (e.g., 4H)", group=grp_flow)
+tf_mid      = input.timeframe("60", "Mid Trend (e.g., 1H)", group=grp_flow)
+
+grp_eng     = "⚙️ ENGINE FILTERS"
+use_ema     = input.bool(true, "Trend: Respect 200 EMA", group=grp_eng)
+use_adx     = input.bool(true, "Power: ADX > 20", group=grp_eng)
+use_adapt   = input.bool(true, "Diamonds: Adaptive Volatility?", group=grp_eng, tooltip="Calculates momentum relative to volatility instead of fixed numbers.")
+
+grp_sync    = "🔗 PRECISION SYNC"
+use_sync    = input.bool(true, "Require Stoch & Will %R Sync?", group=grp_sync)
+sync_thresh = input.int(3, "Max Difference (Tolerance)", group=grp_sync, tooltip="SURGICAL PRECISION: Indicators must be within 3 points of each other.")
+
+grp_stoch   = "📊 STOCH RSI (VFI STRUCTURE)"
+lenRSI      = input.int(14, "RSI Length", group=grp_stoch)
+lenStoch    = input.int(14, "Stoch Length", group=grp_stoch)
+smoothK     = input.int(3, "K Smooth", group=grp_stoch)
+smoothD     = input.int(3, "D Smooth", group=grp_stoch)
+lenWill     = input.int(14, "Williams %R Length", group=grp_stoch)
+
+grp_vis     = "👁️ VISUALS"
+show_histo  = input.bool(true, "Show Histogram", group=grp_vis)
+show_swings = input.bool(true, "Show Diamonds (Momentum)", group=grp_vis)
+show_bg     = input.bool(true, "Show Waterfall Background", group=grp_vis)
+
+// =============================================================================
+// 3. CALCULATION CORE
+// =============================================================================
+
+// --- A. STOCH RSI CALCULATOR (Centered -50 to +50) ---
+calc_centered_stoch(_src) =>
+    rsi_v = ta.rsi(_src, lenRSI)
+    stoch_v = ta.stoch(rsi_v, rsi_v, rsi_v, lenStoch)
+    k = ta.sma(stoch_v, smoothK)
+    d = ta.sma(k, smoothD)
+    [k - 50, d - 50]
+
+// 1. Current Timeframe (Execution)
+[ltf_k, ltf_d] = calc_centered_stoch(close)
+vfi_hist = ltf_k - ltf_d
+
+// 2. Mid Timeframe (1H)
+[mid_k, _] = request.security(syminfo.tickerid, tf_mid, calc_centered_stoch(close))
+
+// 3. Macro Timeframe (4H)
+[macro_k, _] = request.security(syminfo.tickerid, tf_macro, calc_centered_stoch(close))
+
+// --- B. WILLIAMS %R (Centered) ---
+calc_centered_will() =>
+    h = ta.highest(lenWill)
+    l = ta.lowest(lenWill)
+    raw = 100 * (close - h) / (h - l)
+    raw + 50 
+
+will_centered = calc_centered_will()
+
+// --- C. SYNC CHECK ---
+diff = math.abs(ltf_k - will_centered)
+// Must be within 3 points (Surgical)
+is_synced = not use_sync or (diff <= sync_thresh)
+
+// --- D. STANDARD FILTERS ---
+ema200 = ta.ema(close, 200)
+trend_bull = close > ema200
+trend_bear = close < ema200
+[_, _, adx] = ta.dmi(14, 14)
+pass_adx = not use_adx or adx > 20
+
+// =============================================================================
+// 4. WATERFALL LOGIC (THE "GATES")
+// =============================================================================
+
+// GATE 1: MACRO (4H)
+// Rule: 4H must generally agree AND not be exhausted.
+macro_ok_buy  = macro_k < 40  // Not overbought
+macro_ok_sell = macro_k > -40 // Not oversold
+macro_uptrend = macro_k > macro_k[1] // General upward flow
+macro_dntrend = macro_k < macro_k[1] // General downward flow
+
+// GATE 2: MID (1H)
+// Rule: 1H must not be opposing the trade violently.
+mid_ok_buy  = mid_k < 30
+mid_ok_sell = mid_k > -30
+
+// GATE 3: EXECUTION (LTF) EVENTS
+
+// Adaptive Diamond Logic
+ltf_mom     = ltf_k - ltf_k[1]
+mom_stdev   = ta.stdev(ltf_mom, 20)
+// If Adaptive: Use 1.5x StDev. If Static: Use 5.
+mom_thresh  = use_adapt ? (mom_stdev * 1.5) : 5
+
+big_swing_up = ltf_mom > mom_thresh and ltf_k < -20 // Adaptive Diamond
+big_swing_dn = ltf_mom < -mom_thresh and ltf_k > 20 // Adaptive Diamond
+
+cross_up = ta.crossover(ltf_k, ltf_d) // Circle
+cross_dn = ta.crossunder(ltf_k, ltf_d) // Circle
+
+// =============================================================================
+// 5. MASTER SIGNAL ASSEMBLY
+// =============================================================================
+
+// Zones
+in_buy_zone  = ltf_k < -20
+in_sell_zone = ltf_k > 20
+
+// WATERFALL CHECK
+// 4H says OK + 1H says OK + EMA says OK + ADX says OK + Sync says OK
+waterfall_buy  = macro_ok_buy and mid_ok_buy and (not use_ema or trend_bull) and pass_adx and is_synced
+waterfall_sell = macro_ok_sell and mid_ok_sell and (not use_ema or trend_bear) and pass_adx and is_synced
+
+// TONY SIGNALS
+// Buy = Diamond (Momentum) + Circle (Cross) + Waterfall
+has_diamond_recent = big_swing_up or big_swing_up[1] 
+tony_buy = cross_up and has_diamond_recent and in_buy_zone and waterfall_buy
+
+// Sell = Circle (Cross) + Waterfall
+tony_sell = cross_dn and in_sell_zone and waterfall_sell
+
+// =============================================================================
+// 6. VISUAL PLOTTING
+// =============================================================================
+
+// Background (Based on 4H Flow)
+bg_col = not show_bg ? na : macro_uptrend ? color.new(color.green, 92) : color.new(color.red, 92)
+bgcolor(bg_col, title="Waterfall Context")
+
+// Histogram
+col_hist = vfi_hist > 0 ? (vfi_hist > vfi_hist[1] ? C_GreenMed : C_GreenDark) : (vfi_hist <= vfi_hist[1] ? C_RedMed : C_RedDark)
+plot(show_histo ? vfi_hist : na, style=plot.style_histogram, color=col_hist, linewidth=3, title="Histogram")
+
+// VFI Lines
+col_vfi = ltf_k > 0 ? (ltf_k > ltf_k[1] ? C_GreenRaw : C_GreenMed) : (ltf_k <= ltf_k[1] ? C_RedSemiDark : C_RedRaw)
+plot(ltf_k, "VFI K", color=col_vfi, linewidth=2)
+plot(ltf_d, "VFI D (EMA)", color=C_Blue, linewidth=1)
+
+// Levels
+plot(0, color=C_OrangeMed, linewidth=2, title="Zero Line")
+plot(30, color=C_RedMed, style=plot.style_circles, linewidth=1, title="Sell Level")
+plot(-30, color=C_GreenMed, style=plot.style_circles, linewidth=1, title="Buy Level")
+
+// Cross Circles
+plot(cross_up ? ltf_d : na, color=C_GreenRaw, style=plot.style_circles, linewidth=3, title="Bull Cross")
+plot(cross_dn ? ltf_d : na, color=C_RedRaw, style=plot.style_circles, linewidth=3, title="Bear Cross")
+
+// Big Swings (Diamonds)
+plotshape(show_swings and big_swing_up, style=shape.diamond, location=location.bottom, color=C_GreenMed, size=size.tiny, title="Diamond Up")
+plotshape(show_swings and big_swing_dn, style=shape.diamond, location=location.top, color=C_RedMed, size=size.tiny, title="Diamond Down")
+
+// TONY SIGNALS (Triangles)
+plotshape(tony_buy, style=shape.triangleup, location=location.bottom, color=C_GreenRaw, size=size.small, title="Tony Buy")
+plotshape(tony_sell, style=shape.triangledown, location=location.top, color=C_RedRaw, size=size.small, title="Tony Sell")
+
+// Alerts
+alertcondition(tony_buy, "Apex Buy", "Diamond + Circle + Waterfall")
+alertcondition(tony_sell, "Apex Sell", "Circle + Waterfall")

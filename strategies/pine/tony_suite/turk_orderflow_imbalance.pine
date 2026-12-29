@@ -1,0 +1,73 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// © twalteur (Tony Walteur)
+//
+// Vesper Canonical Pine Artifact — Order Flow Imbalance Finder By Turk
+// Provenance: VESPER_CANONICAL_PINE_FROM_USER_SPEC (MPL-2.0 file-level license preserved; zero lookahead)
+//@version=5
+indicator("Order Flow Imbalance Finder By Turk", shorttitle="TURK OFI", overlay=true, max_boxes_count=500)
+
+// =============================================================================
+// 1. INPUT CONFIGURATION
+// =============================================================================
+grp_ofi         = "Order Flow Imbalance Settings"
+maxActiveBoxes  = input.int(50, "Max Active Extending Imbalances", minval=5, maxval=200, group=grp_ofi)
+mitigateOnTouch = input.bool(true, "Stop Extending on First Pierce Into Zone", group=grp_ofi)
+requireClosed   = input.bool(true, "Confirm Imbalances on Closed Bars Only", group=grp_ofi)
+topFillCol      = input.color(color.new(#EF5350, 78), "Top (Bearish) Imbalance Fill", group=grp_ofi)
+topBorderCol    = input.color(color.new(#EF5350, 25), "Top (Bearish) Imbalance Border", group=grp_ofi)
+botFillCol      = input.color(color.new(#26A69A, 78), "Bottom (Bullish) Imbalance Fill", group=grp_ofi)
+botBorderCol    = input.color(color.new(#26A69A, 25), "Bottom (Bullish) Imbalance Border", group=grp_ofi)
+
+// =============================================================================
+// 2. TURK BODY/WICK ORDER-FLOW IMBALANCE DETECTION
+// =============================================================================
+// Top (Downside) Imbalance: candle[-2] low overlaps candle[-1] open, current high overlaps candle[-1] close, leaving an unfilled gap [high, low[2]]
+// Bottom (Upside) Imbalance: candle[-2] high overlaps candle[-1] open, current low overlaps candle[-1] close, leaving an unfilled gap [high[2], low]
+gateOk          = not requireClosed or barstate.isconfirmed
+topImbalance    = gateOk and bar_index >= 2 and low[2] <= open[1] and high >= close[1] and low[2] > high
+bottomImbalance = gateOk and bar_index >= 2 and high[2] >= open[1] and low <= close[1] and low > high[2]
+
+var array<box>  activeBoxes   = array.new_box()
+var array<bool> activeIsTop   = array.new_bool()
+var array<int>  activeBornBar = array.new_int()
+
+// Extend existing unmitigated boxes right and cut at exact pierce bar
+if array.size(activeBoxes) > 0
+    for i = array.size(activeBoxes) - 1 to 0
+        b       = array.get(activeBoxes, i)
+        isTop   = array.get(activeIsTop, i)
+        bornBar = array.get(activeBornBar, i)
+        if bar_index > bornBar
+            box.set_right(b, bar_index)
+            boxTop  = box.get_top(b)
+            boxBot  = box.get_bottom(b)
+            pierced = isTop ? (mitigateOnTouch ? high > boxBot : high >= boxTop) : (mitigateOnTouch ? low < boxTop : low <= boxBot)
+            if pierced
+                array.remove(activeBoxes, i)
+                array.remove(activeIsTop, i)
+                array.remove(activeBornBar, i)
+
+// Spawn new Top Imbalance [high, low[2]]
+if topImbalance
+    bTop = box.new(bar_index - 2, low[2], bar_index + 1, high, border_color=topBorderCol, bgcolor=topFillCol)
+    array.push(activeBoxes, bTop)
+    array.push(activeIsTop, true)
+    array.push(activeBornBar, bar_index)
+
+// Spawn new Bottom Imbalance [high[2], low]
+if bottomImbalance
+    bBot = box.new(bar_index - 2, low, bar_index + 1, high[2], border_color=botBorderCol, bgcolor=botFillCol)
+    array.push(activeBoxes, bBot)
+    array.push(activeIsTop, false)
+    array.push(activeBornBar, bar_index)
+
+// Bound active extending queue to maxActiveBoxes (default 50)
+while array.size(activeBoxes) > maxActiveBoxes
+    array.shift(activeBoxes)
+    array.shift(activeIsTop)
+    array.shift(activeBornBar)
+
+alertcondition(bottomImbalance, "Turk Bullish Order-Flow Imbalance", "Confirmed Bottom (Bullish) Order-Flow Imbalance formed")
+alertcondition(topImbalance,    "Turk Bearish Order-Flow Imbalance", "Confirmed Top (Bearish) Order-Flow Imbalance formed")

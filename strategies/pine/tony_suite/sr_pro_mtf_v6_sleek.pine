@@ -1,0 +1,174 @@
+//@version=6
+// Vesper Canonical Pine Artifact — Support/Resistance Pro - Ultimate MTF V6 Sleek
+// Provenance: VESPER_CANONICAL_PINE_FROM_USER_SPEC (strictly causal barmerge.lookahead_off on 5m/15m/1H/4H EMA matrix)
+// Parity Target: crates/indicators/src/manipulation.rs (10/10 pivots up to 100, 284-bar 10% cluster tolerance, strength >= 2, zone_width = 2% of 300-bar range, top 20 S/R zones, 284-bar H/L rails, 5m/15m/1H/4H EMA 20/50 matrix)
+indicator("Support/Resistance Pro - Ultimate MTF V6 Sleek", shorttitle="SR PRO V6", overlay=true, max_boxes_count=100, max_lines_count=100, max_labels_count=100)
+
+// =============================================================================
+// 1. INPUT CONFIGURATION
+// =============================================================================
+grp_sr         = "1. Pivot Clustering & S/R Zones"
+pivotLeft      = input.int(10, "Pivot Left Bars", minval=2, maxval=30, group=grp_sr)
+pivotRight     = input.int(10, "Pivot Right Bars", minval=2, maxval=30, group=grp_sr)
+maxPivots      = input.int(100, "Max Stored Pivots", minval=20, maxval=200, group=grp_sr)
+channelPeriod  = input.int(284, "Cluster & Rail Range Lookback (Bars)", minval=50, maxval=1000, group=grp_sr)
+clusterPct     = input.float(10.0, "Cluster Tolerance (% of 284-Bar Range)", minval=1.0, maxval=25.0, group=grp_sr)
+minStrength    = input.int(2, "Minimum Cluster Touches (Strength)", minval=1, maxval=10, group=grp_sr)
+zoneWidthPct   = input.float(2.0, "Zone Thickness (% of 300-Bar Range)", minval=0.25, maxval=8.0, group=grp_sr)
+maxZones       = input.int(20, "Max Rendered S/R Zones", minval=2, maxval=30, group=grp_sr)
+showRails284   = input.bool(true, "Show 284-Bar High / Low Channel Rails", group=grp_sr)
+
+grp_mtf        = "2. Causal MTF EMA(20/50) Matrix"
+showMtfTable   = input.bool(true, "Show 5m / 15m / 1H / 4H EMA(20>50) Matrix", group=grp_mtf)
+
+// =============================================================================
+// 2. STRICTLY CAUSAL 5m / 15m / 1H / 4H EMA(20) > EMA(50) MATRIX
+// =============================================================================
+f_ema_stack_state(string _tf) =>
+    e20 = ta.ema(close, 20)
+    e50 = ta.ema(close, 50)
+    [e20Prev, e50Prev] = request.security(syminfo.tickerid, _tf, [e20[1], e50[1]], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+    not na(e20Prev) and not na(e50Prev) ? (e20Prev > e50Prev ? 1 : e20Prev < e50Prev ? -1 : 0) : 0
+
+st5m  = f_ema_stack_state("5")
+st15m = f_ema_stack_state("15")
+st1h  = f_ema_stack_state("60")
+st4h  = f_ema_stack_state("240")
+
+ema20Local = ta.ema(close, 20)
+ema50Local = ta.ema(close, 50)
+
+// =============================================================================
+// 3. CONFIRMED 10/10 PIVOT BUFFER & 284 / 300-BAR RANGES
+// =============================================================================
+hi284      = ta.highest(high, channelPeriod)
+lo284      = ta.lowest(low, channelPeriod)
+range284   = math.max(nz(hi284 - lo284, syminfo.mintick), syminfo.mintick)
+clusterTol = range284 * (clusterPct / 100.0)
+
+hi300      = ta.highest(high, 300)
+lo300      = ta.lowest(low, 300)
+range300   = math.max(nz(hi300 - lo300, syminfo.mintick), syminfo.mintick)
+halfWidth  = range300 * (zoneWidthPct / 100.0) * 0.5
+
+ph = ta.pivothigh(high, pivotLeft, pivotRight)
+pl = ta.pivotlow(low, pivotLeft, pivotRight)
+
+var array<float> pivotVals = array.new_float()
+var array<int>   pivotBars = array.new_int()
+
+if not na(ph)
+    array.unshift(pivotVals, ph)
+    array.unshift(pivotBars, bar_index - pivotRight)
+    if array.size(pivotVals) > maxPivots
+        array.pop(pivotVals)
+        array.pop(pivotBars)
+
+if not na(pl)
+    array.unshift(pivotVals, pl)
+    array.unshift(pivotBars, bar_index - pivotRight)
+    if array.size(pivotVals) > maxPivots
+        array.pop(pivotVals)
+        array.pop(pivotBars)
+
+// =============================================================================
+// 4. PIVOT CLUSTERING (STRENGTH >= 2) & TOP-20 SLEEK ZONE RENDERING
+// =============================================================================
+var array<box>   srBoxes  = array.new_box()
+var array<label> srLabels = array.new_label()
+var bool         nearZone = false
+nearZone := false
+
+if barstate.islast
+    while array.size(srBoxes) > 0
+        box.delete(array.pop(srBoxes))
+    while array.size(srLabels) > 0
+        label.delete(array.pop(srLabels))
+
+    pCount = array.size(pivotVals)
+    if pCount > 0
+        usedFlags = array.new_bool(pCount, false)
+        cCenters  = array.new_float()
+        cStrength = array.new_int()
+        cOldest   = array.new_int()
+
+        for i = 0 to pCount - 1
+            if not array.get(usedFlags, i)
+                seedPx     = array.get(pivotVals, i)
+                float sumP = seedPx
+                int hits   = 1
+                int minBar = array.get(pivotBars, i)
+                array.set(usedFlags, i, true)
+                if i + 1 < pCount
+                    for j = i + 1 to pCount - 1
+                        if not array.get(usedFlags, j)
+                            candPx = array.get(pivotVals, j)
+                            if math.abs(candPx - (sumP / float(hits))) <= clusterTol
+                                sumP   += candPx
+                                hits   += 1
+                                minBar := math.min(minBar, array.get(pivotBars, j))
+                                array.set(usedFlags, j, true)
+                if hits >= minStrength
+                    array.push(cCenters, sumP / float(hits))
+                    array.push(cStrength, hits)
+                    array.push(cOldest, minBar)
+
+        // Selection-render up to maxZones (20) ordered by descending cluster strength
+        zTotal   = array.size(cCenters)
+        rendered = array.new_bool(zTotal, false)
+        limitZ   = math.min(maxZones, zTotal)
+        if limitZ > 0
+            for _rank = 0 to limitZ - 1
+                int bestIdx = -1
+                int bestStr = -1
+                for k = 0 to zTotal - 1
+                    if not array.get(rendered, k)
+                        st = array.get(cStrength, k)
+                        if st > bestStr
+                            bestStr := st
+                            bestIdx := k
+                if bestIdx >= 0
+                    array.set(rendered, bestIdx, true)
+                    ctr   = array.get(cCenters, bestIdx)
+                    zTop  = ctr + halfWidth
+                    zBot  = ctr - halfWidth
+                    xLeft = math.max(0, math.max(bar_index - channelPeriod, array.get(cOldest, bestIdx)))
+                    isSup = close >= ctr
+                    zCol  = isSup ? #26A69A : #EF5350
+                    if low <= zTop and high >= zBot
+                        nearZone := true
+                    bx  = box.new(xLeft, zTop, bar_index + 6, zBot, border_color=color.new(zCol, 30), bgcolor=color.new(zCol, 86))
+                    lbl = label.new(bar_index + 6, ctr, (isSup ? "SUP " : "RES ") + "x" + str.tostring(bestStr), style=label.style_label_left, color=color.new(#131722, 15), textcolor=zCol, size=size.tiny)
+                    array.push(srBoxes, bx)
+                    array.push(srLabels, lbl)
+
+// =============================================================================
+// 5. 284-BAR HIGH/LOW RAILS, LOCAL EMAS & MTF MATRIX TABLE
+// =============================================================================
+plot(showRails284 ? hi284 : na, "284-Bar Channel High", color=color.new(#EF5350, 35), linewidth=1, style=plot.style_stepline)
+plot(showRails284 ? lo284 : na, "284-Bar Channel Low",  color=color.new(#26A69A, 35), linewidth=1, style=plot.style_stepline)
+plot(ema20Local, "EMA 20", color=color.new(#29B6F6, 30), linewidth=1)
+plot(ema50Local, "EMA 50", color=color.new(#FFB300, 30), linewidth=1)
+
+f_cell_txt(int s) =>
+    s > 0 ? "BULL ▲" : s < 0 ? "BEAR ▼" : "FLAT"
+
+f_cell_col(int s) =>
+    s > 0 ? #26A69A : s < 0 ? #EF5350 : #9598A1
+
+var table mtfTbl = table.new(position.top_right, 2, 5, bgcolor=color.new(#131722, 12), border_width=1, border_color=color.new(#363A45, 35))
+if showMtfTable and barstate.islast
+    table.cell(mtfTbl, 0, 0, "SR PRO V6 MTF", text_color=#FFD54F, text_size=size.tiny)
+    table.cell(mtfTbl, 1, 0, "EMA 20/50",     text_color=#D1D4DC, text_size=size.tiny)
+    table.cell(mtfTbl, 0, 1, "5m",            text_color=#9598A1, text_size=size.tiny)
+    table.cell(mtfTbl, 1, 1, f_cell_txt(st5m),  text_color=f_cell_col(st5m),  text_size=size.tiny)
+    table.cell(mtfTbl, 0, 2, "15m",           text_color=#9598A1, text_size=size.tiny)
+    table.cell(mtfTbl, 1, 2, f_cell_txt(st15m), text_color=f_cell_col(st15m), text_size=size.tiny)
+    table.cell(mtfTbl, 0, 3, "1H",            text_color=#9598A1, text_size=size.tiny)
+    table.cell(mtfTbl, 1, 3, f_cell_txt(st1h),  text_color=f_cell_col(st1h),  text_size=size.tiny)
+    table.cell(mtfTbl, 0, 4, "4H",            text_color=#9598A1, text_size=size.tiny)
+    table.cell(mtfTbl, 1, 4, f_cell_txt(st4h),  text_color=f_cell_col(st4h),  text_size=size.tiny)
+
+alertcondition(nearZone, "S/R Pro Cluster Zone Test", "Price is testing an active S/R Pro V6 cluster zone (strength >= 2)")
+alertcondition(st5m > 0 and st15m > 0 and st1h > 0 and st4h > 0, "S/R Pro 4-TF Bullish EMA Alignment", "5m, 15m, 1H, and 4H EMA(20) > EMA(50) aligned bullish")
+alertcondition(st5m < 0 and st15m < 0 and st1h < 0 and st4h < 0, "S/R Pro 4-TF Bearish EMA Alignment", "5m, 15m, 1H, and 4H EMA(20) < EMA(50) aligned bearish")

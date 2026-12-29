@@ -575,6 +575,143 @@ pub fn is_icc_volume_window(session: SessionKind) -> bool {
     )
 }
 
+/// Ghost Liquidity Session windows (`Sin NY Trading Plan [Gold Standard]`):
+/// - `Asia`: `18:00..02:00 ET`
+/// - `London`: `03:00..08:00 ET`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum GhostSessionKind {
+    Asia,
+    London,
+}
+
+/// Kill Zone session windows (`Sin ICC Sniper Concepts`):
+/// - `Asia`: `19:00..00:00 ET`
+/// - `London`: `02:00..05:00 ET`
+/// - `NewYork`: `07:00..10:00 ET`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SniperKillZone {
+    Asia,
+    London,
+    NewYork,
+}
+
+/// Full Session windows (`Tony Market Structure & Fibonacci Toolkit` / `Sin Crystal Ball`):
+/// - `Asia`: `18:00..03:00 ET`
+/// - `London`: `03:00..12:00 ET`
+/// - `NewYork`: `08:00..17:00 ET`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ToolkitSessionKind {
+    Asia,
+    London,
+    NewYork,
+}
+
+/// Point-in-time `America/New_York` (EST/EDT) session classification for Tony/Sin's script suite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SinSessionSnapshot {
+    pub ny_trading_day_key: i32,
+    pub ny_minutes_from_midnight: u16,
+    pub is_ny_open_box_window: bool,
+    pub is_ny_box_active_session: bool,
+    pub ghost_session: Option<GhostSessionKind>,
+    pub sniper_killzone: Option<SniperKillZone>,
+    pub toolkit_session: Option<ToolkitSessionKind>,
+}
+
+impl SinSessionSnapshot {
+    /// Returns true during the full Asia Toolkit window (`18:00..03:00 ET`).
+    pub fn is_in_toolkit_asia(self) -> bool {
+        (1080..1440).contains(&self.ny_minutes_from_midnight) || self.ny_minutes_from_midnight < 180
+    }
+
+    /// Returns true during the full London Toolkit window (`03:00..12:00 ET`, including `08:00..12:00 ET` overlap).
+    pub fn is_in_toolkit_london(self) -> bool {
+        (180..720).contains(&self.ny_minutes_from_midnight)
+    }
+
+    /// Returns true during the full New York Toolkit window (`08:00..17:00 ET`).
+    pub fn is_in_toolkit_new_york(self) -> bool {
+        (480..1020).contains(&self.ny_minutes_from_midnight)
+    }
+}
+
+/// Evaluates Tony/Sin `America/New_York` (US EST/EDT) session clocks and `17:00 ET` FX/CME trading-day rollover.
+pub fn classify_sin_sessions_et(timestamp_ms: i64) -> SinSessionSnapshot {
+    let secs = timestamp_ms.div_euclid(1000);
+    let dt = chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0)
+        .unwrap_or_else(|| chrono::DateTime::<chrono::Utc>::from_timestamp(0, 0).unwrap());
+    let et_offset_hours: i64 = if is_us_dst_utc(dt) { -4 } else { -5 };
+    let et_offset_ms = et_offset_hours * 3_600_000;
+    let ny_epoch_ms = timestamp_ms + et_offset_ms;
+
+    // 17:00 ET starts the next FX/CME trading session: shifting by +7h aligns 17:00 ET to 00:00 of the new trading day.
+    let ny_trading_day_key = (ny_epoch_ms + 7 * 3_600_000).div_euclid(86_400_000) as i32;
+    let ny_minutes = (ny_epoch_ms.rem_euclid(86_400_000) / 60_000) as u16;
+
+    let is_ny_open_box_window = (480..495).contains(&ny_minutes);
+    let is_ny_box_active_session = (495..1020).contains(&ny_minutes);
+
+    let ghost_session = if (1080..1440).contains(&ny_minutes) || ny_minutes < 120 {
+        Some(GhostSessionKind::Asia)
+    } else if (180..480).contains(&ny_minutes) {
+        Some(GhostSessionKind::London)
+    } else {
+        None
+    };
+
+    let sniper_killzone = if (1140..1440).contains(&ny_minutes) {
+        Some(SniperKillZone::Asia)
+    } else if (120..300).contains(&ny_minutes) {
+        Some(SniperKillZone::London)
+    } else if (420..600).contains(&ny_minutes) {
+        Some(SniperKillZone::NewYork)
+    } else {
+        None
+    };
+
+    let toolkit_session = if (480..1020).contains(&ny_minutes) {
+        Some(ToolkitSessionKind::NewYork)
+    } else if (180..720).contains(&ny_minutes) {
+        Some(ToolkitSessionKind::London)
+    } else if (1080..1440).contains(&ny_minutes) || ny_minutes < 180 {
+        Some(ToolkitSessionKind::Asia)
+    } else {
+        None
+    };
+
+    SinSessionSnapshot {
+        ny_trading_day_key,
+        ny_minutes_from_midnight: ny_minutes,
+        is_ny_open_box_window,
+        is_ny_box_active_session,
+        ghost_session,
+        sniper_killzone,
+        toolkit_session,
+    }
+}
+
+/// Returns the canonical pip (or index point) size used by Tony/Sin's structure, FVG proximity, and velocity calculators.
+pub fn instrument_pip_size(symbol: &str) -> Decimal {
+    let upper = symbol.trim().to_ascii_uppercase();
+    match upper.as_str() {
+        "EURUSD" | "GBPUSD" => dec!(0.0001),
+        "USDJPY" => dec!(0.01),
+        "6J" => dec!(0.000001),
+        "XAUUSD" | "GC" | "MGC" => dec!(0.10),
+        "XAGUSD" | "SI" => dec!(0.01),
+        "NQ" | "MNQ" | "NAS100" | "US30" | "YM" | "QQQ" => dec!(1.0),
+        other if other.ends_with("JPY") => dec!(0.01),
+        other if other.len() == 6 && other.bytes().all(|b| b.is_ascii_uppercase()) => dec!(0.0001),
+        _ => InstrumentRegistry::canonical()
+            .resolve(&upper)
+            .map(|spec| spec.tick_size)
+            .unwrap_or(dec!(0.01)),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstrumentSpec {
     pub symbol: String,
@@ -865,6 +1002,38 @@ impl InstrumentRegistry {
                 continuous_only: false,
                 contract_expiry: Some("2027-03".into()),
                 feed_provenance: "CME_SPEC".into(),
+            },
+            InstrumentSpec {
+                symbol: "EURUSD".into(),
+                display_name: "EUR/USD Spot FX".into(),
+                asset_class: AssetClass::Spot,
+                exchange: "OTC_FX".into(),
+                tick_size: dec!(0.00001),
+                tick_value_usd: dec!(1.00), // 100k EUR standard lot: 0.00001 pipette = $1.00 ($10/pip)
+                contract_multiplier: dec!(100000),
+                min_quantity: dec!(0.01),
+                quantity_step: dec!(0.01),
+                quote_currency: "USD".into(),
+                inverse_quote: false,
+                continuous_only: false,
+                contract_expiry: None,
+                feed_provenance: "CANONICAL_FX_SPEC".into(),
+            },
+            InstrumentSpec {
+                symbol: "GBPUSD".into(),
+                display_name: "GBP/USD Spot FX".into(),
+                asset_class: AssetClass::Spot,
+                exchange: "OTC_FX".into(),
+                tick_size: dec!(0.00001),
+                tick_value_usd: dec!(1.00), // 100k GBP standard lot: 0.00001 pipette = $1.00 ($10/pip)
+                contract_multiplier: dec!(100000),
+                min_quantity: dec!(0.01),
+                quantity_step: dec!(0.01),
+                quote_currency: "USD".into(),
+                inverse_quote: false,
+                continuous_only: false,
+                contract_expiry: None,
+                feed_provenance: "CANONICAL_FX_SPEC".into(),
             },
         ];
         for s in specs {
@@ -1160,6 +1329,8 @@ impl RiskLimitsConfig {
                 "YM".into(),
                 "USDJPY".into(),
                 "6J".into(),
+                "EURUSD".into(),
+                "GBPUSD".into(),
             ]),
         }
     }
@@ -1751,6 +1922,126 @@ provider = "local"
                 "Expected fail-closed rejection when replacing `{needle}` with `{repl}`"
             );
         }
+    }
+
+    #[test]
+    fn eurusd_and_gbpusd_resolve_in_canonical_registry_and_sandbox() {
+        let reg = InstrumentRegistry::canonical();
+        assert_eq!(reg.list().len(), 15);
+
+        for sym in ["EURUSD", "GBPUSD"] {
+            let spec = reg.resolve(sym).expect("FX major must resolve in canonical registry");
+            assert_eq!(spec.asset_class, AssetClass::Spot);
+            assert_eq!(spec.tick_size, dec!(0.00001));
+            assert_eq!(spec.tick_value_usd, dec!(1.00));
+            assert_eq!(spec.contract_multiplier, dec!(100000));
+            assert_eq!(spec.min_quantity, dec!(0.01));
+            assert_eq!(spec.quantity_step, dec!(0.01));
+            assert_eq!(spec.quote_currency, "USD");
+            assert!(!spec.inverse_quote);
+        }
+
+        let eur = reg.resolve("eurusd").unwrap();
+        let gbp = reg.resolve("gbpusd").unwrap();
+        assert_eq!(eur.price_delta_to_ticks(dec!(0.00200)), 200);
+        assert_eq!(eur.dollar_risk(dec!(1.08500), dec!(1.08300), dec!(1.00)), dec!(200.00));
+        assert_eq!(gbp.dollar_risk(dec!(1.27000), dec!(1.27250), dec!(0.10)), dec!(25.00));
+        assert_eq!(eur.notional_usd(dec!(1.08500), dec!(1.00)), dec!(108500.00));
+
+        let sandbox = RiskLimitsConfig::icc_paper_sandbox();
+        let allowed = sandbox.allowed_instruments.expect("sandbox allowed_instruments must exist");
+        assert!(allowed.contains(&"EURUSD".to_string()));
+        assert!(allowed.contains(&"GBPUSD".to_string()));
+        assert_eq!(allowed.len(), 15);
+
+        assert_eq!(instrument_pip_size("EURUSD"), dec!(0.0001));
+        assert_eq!(instrument_pip_size("GBPUSD"), dec!(0.0001));
+        assert_eq!(instrument_pip_size("USDJPY"), dec!(0.01));
+        assert_eq!(instrument_pip_size("XAUUSD"), dec!(0.10));
+        assert_eq!(instrument_pip_size("GC"), dec!(0.10));
+        assert_eq!(instrument_pip_size("MGC"), dec!(0.10));
+        assert_eq!(instrument_pip_size("XAGUSD"), dec!(0.01));
+        assert_eq!(instrument_pip_size("SI"), dec!(0.01));
+        for idx in ["NQ", "MNQ", "NAS100", "US30", "YM", "QQQ"] {
+            assert_eq!(instrument_pip_size(idx), dec!(1.0), "index pip/point size mismatch for {idx}");
+        }
+    }
+
+    #[test]
+    fn sin_sessions_et_tracks_est_and_edt_dst_boundaries() {
+        let ts = |rfc3339: &str| -> i64 {
+            chrono::DateTime::parse_from_rfc3339(rfc3339)
+                .unwrap()
+                .timestamp_millis()
+        };
+
+        // 1. January (EST = UTC-5): 08:05 EST == 13:05 UTC
+        let est_box: SinSessionSnapshot = classify_sin_sessions_et(ts("2026-01-15T13:05:00Z"));
+        assert_eq!(est_box.ny_minutes_from_midnight, 485);
+        assert!(est_box.is_ny_open_box_window);
+        assert!(!est_box.is_ny_box_active_session);
+        assert_eq!(est_box.ghost_session, None);
+        assert_eq!(est_box.sniper_killzone, Some(SniperKillZone::NewYork));
+        assert_eq!(est_box.toolkit_session, Some(ToolkitSessionKind::NewYork));
+
+        // 08:15 EST == 13:15 UTC transitions from open-box window [480..495) to active session [495..1020)
+        let est_active = classify_sin_sessions_et(ts("2026-01-15T13:15:00Z"));
+        assert_eq!(est_active.ny_minutes_from_midnight, 495);
+        assert!(!est_active.is_ny_open_box_window);
+        assert!(est_active.is_ny_box_active_session);
+
+        // 2. July (EDT = UTC-4): 08:05 EDT == 12:05 UTC (whereas 13:05 UTC is 09:05 EDT)
+        let edt_box = classify_sin_sessions_et(ts("2026-07-15T12:05:00Z"));
+        assert_eq!(edt_box.ny_minutes_from_midnight, 485);
+        assert!(edt_box.is_ny_open_box_window);
+        assert!(!edt_box.is_ny_box_active_session);
+        assert_eq!(edt_box.sniper_killzone, Some(SniperKillZone::NewYork));
+        assert_eq!(edt_box.toolkit_session, Some(ToolkitSessionKind::NewYork));
+
+        let edt_0905 = classify_sin_sessions_et(ts("2026-07-15T13:05:00Z"));
+        assert_eq!(edt_0905.ny_minutes_from_midnight, 545);
+        assert!(!edt_0905.is_ny_open_box_window);
+        assert!(edt_0905.is_ny_box_active_session);
+
+        // 3. Asia & London Ghost Liquidity, Sniper Kill Zones, and Toolkit Sessions
+        let asia_ev = classify_sin_sessions_et(ts("2026-01-15T01:30:00Z")); // 20:30 EST Jan 14
+        assert_eq!(asia_ev.ny_minutes_from_midnight, 1230);
+        assert_eq!(asia_ev.ghost_session, Some(GhostSessionKind::Asia));
+        assert_eq!(asia_ev.sniper_killzone, Some(SniperKillZone::Asia));
+        assert_eq!(asia_ev.toolkit_session, Some(ToolkitSessionKind::Asia));
+
+        let asia_late = classify_sin_sessions_et(ts("2026-01-15T06:30:00Z")); // 01:30 EST Jan 15
+        assert_eq!(asia_late.ghost_session, Some(GhostSessionKind::Asia));
+        assert_eq!(asia_late.sniper_killzone, None);
+        assert_eq!(asia_late.toolkit_session, Some(ToolkitSessionKind::Asia));
+
+        let ldn_kill_pre_ghost = classify_sin_sessions_et(ts("2026-01-15T07:30:00Z")); // 02:30 EST Jan 15
+        assert_eq!(ldn_kill_pre_ghost.ghost_session, None);
+        assert_eq!(ldn_kill_pre_ghost.sniper_killzone, Some(SniperKillZone::London));
+        assert_eq!(ldn_kill_pre_ghost.toolkit_session, Some(ToolkitSessionKind::Asia));
+
+        let ldn_core = classify_sin_sessions_et(ts("2026-01-15T09:00:00Z")); // 04:00 EST Jan 15
+        assert_eq!(ldn_core.ghost_session, Some(GhostSessionKind::London));
+        assert_eq!(ldn_core.sniper_killzone, Some(SniperKillZone::London));
+        assert_eq!(ldn_core.toolkit_session, Some(ToolkitSessionKind::London));
+
+        // 4. Exact 16:59 ET vs 17:00 ET FX/CME trading-day rollover boundary (EST & EDT)
+        let est_1800_prev = classify_sin_sessions_et(ts("2026-01-14T23:00:00Z")); // 18:00 EST Jan 14
+        let est_1659 = classify_sin_sessions_et(ts("2026-01-15T21:59:00Z")); // 16:59 EST Jan 15
+        let est_1700 = classify_sin_sessions_et(ts("2026-01-15T22:00:00Z")); // 17:00 EST Jan 15
+        assert!(est_1659.is_ny_box_active_session);
+        assert!(!est_1700.is_ny_box_active_session);
+        assert_eq!(est_1700.toolkit_session, None);
+        assert_eq!(est_1800_prev.ny_trading_day_key, est_box.ny_trading_day_key);
+        assert_eq!(ldn_core.ny_trading_day_key, est_box.ny_trading_day_key);
+        assert_eq!(est_1659.ny_trading_day_key, est_box.ny_trading_day_key);
+        assert_eq!(est_1700.ny_trading_day_key, est_1659.ny_trading_day_key + 1);
+
+        let edt_1659 = classify_sin_sessions_et(ts("2026-07-15T20:59:00Z")); // 16:59 EDT Jul 15
+        let edt_1700 = classify_sin_sessions_et(ts("2026-07-15T21:00:00Z")); // 17:00 EDT Jul 15
+        assert!(edt_1659.is_ny_box_active_session);
+        assert!(!edt_1700.is_ny_box_active_session);
+        assert_eq!(edt_1700.ny_trading_day_key, edt_1659.ny_trading_day_key + 1);
     }
 
     proptest! {

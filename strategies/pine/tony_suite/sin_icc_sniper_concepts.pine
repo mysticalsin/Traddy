@@ -1,0 +1,169 @@
+//@version=6
+// Vesper Canonical Pine Artifact — Sin ICC Sniper Concepts
+// Provenance: VESPER_CANONICAL_PINE_FROM_USER_SPEC (upgraded to strict causal barmerge.lookahead_off on all HTF calls)
+// Parity Target: crates/indicators/src/crystal_ball.rs (Kill Zones, EMA 50/100/200, ZLMA(15), StochRSI, Will%R, PPO(60,130), RVOL(20), ADX(14), Sniper/Balanced/Aggressive modes, Auto-OTE [62%-79%], OB+/OB-, 1:2.0 R:R)
+indicator("Sin ICC Sniper Concepts", shorttitle="SIN ICC SNIPER", overlay=true, max_boxes_count=150, max_lines_count=200, max_labels_count=150)
+
+// =============================================================================
+// 1. INPUT CONFIGURATION
+// =============================================================================
+grp_mode    = "1. Execution Mode & Risk Blueprint"
+execMode    = input.string("Balanced", "Sniper Mode", options=["Sniper", "Balanced", "Aggressive"], group=grp_mode)
+rrRatio     = input.float(2.0, "Target Reward : Risk Ratio", minval=1.0, maxval=6.0, step=0.5, group=grp_mode)
+slAtrBuffer = input.float(0.15, "Stop-Loss ATR(14) Buffer", minval=0.05, maxval=1.0, step=0.05, group=grp_mode)
+htfConfirm  = input.timeframe("60", "Causal HTF Trend Filter", group=grp_mode)
+useHtfGate  = input.bool(true, "Require Confirmed Closed-Bar HTF EMA(200) Trend", group=grp_mode)
+
+grp_kz      = "2. ICC Kill Zones (America/New_York)"
+enableAsia  = input.bool(true, "Asia Kill Zone (19:00-00:00 ET)", group=grp_kz)
+enableLdn   = input.bool(true, "London Kill Zone (02:00-05:00 ET)", group=grp_kz)
+enableNy    = input.bool(true, "New York Kill Zone (07:00-10:00 ET)", group=grp_kz)
+showKzBg    = input.bool(true, "Shade Active Kill Zones", group=grp_kz)
+
+grp_vis     = "3. Overlays (Auto-OTE [62%-79%] & Rejection OB)"
+showOte     = input.bool(true, "Show Auto-OTE [62%-79%] Retracement Zone", group=grp_vis)
+showOb      = input.bool(true, "Show Rejection Order Blocks (OB+ / OB-)", group=grp_vis)
+
+// =============================================================================
+// 2. KILL ZONES & STRICTLY CAUSAL HTF TREND (ZERO LOOKAHEAD)
+// =============================================================================
+kzAsia     = enableAsia and not na(time(timeframe.period, "1900-0000:1234567", "America/New_York"))
+kzLdn      = enableLdn  and not na(time(timeframe.period, "0200-0500:1234567", "America/New_York"))
+kzNy       = enableNy   and not na(time(timeframe.period, "0700-1000:1234567", "America/New_York"))
+inKillZone = kzAsia or kzLdn or kzNy
+
+get_mtf_trend(string _tf) =>
+    e200 = ta.ema(close, 200)
+    [cPrev, ePrev] = request.security(syminfo.tickerid, _tf, [close[1], e200[1]], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+    not na(cPrev) and not na(ePrev) ? (cPrev > ePrev ? 1 : cPrev < ePrev ? -1 : 0) : 0
+
+htfTrend = get_mtf_trend(htfConfirm)
+
+// =============================================================================
+// 3. CORE SNIPER OSCILLATORS, ZLMA(15), PPO(60,130), RVOL(20) & ADX(14)
+// =============================================================================
+ema50       = ta.ema(close, 50)
+ema100      = ta.ema(close, 100)
+ema200      = ta.ema(close, 200)
+
+ema15Inner  = ta.ema(close, 15)
+zlma15      = ta.ema(2.0 * close - ema15Inner, 15)
+
+rsi14       = ta.rsi(close, 14)
+stochRaw    = ta.stoch(rsi14, rsi14, rsi14, 14)
+stochRsiK   = ta.sma(stochRaw, 3)
+
+willR14     = ta.wpr(14)
+
+ema60       = ta.ema(close, 60)
+ema130      = ta.ema(close, 130)
+ppo         = 100.0 * (ema60 - ema130) / math.max(math.abs(ema130), syminfo.mintick)
+ppoSlopeUp  = ppo > nz(ppo[1], ppo)
+ppoSlopeDn  = ppo < nz(ppo[1], ppo)
+
+volAvg20    = ta.sma(volume, 20)
+rvol20      = not na(volAvg20) and volAvg20 > 0.0 ? volume / volAvg20 : 1.0
+rvolOk      = rvol20 > 0.8
+
+[_, _, adx14] = ta.dmi(14, 14)
+adxOk         = adx14 > 15.0
+atr14         = ta.atr(14)
+
+// =============================================================================
+// 4. SWEEP / 2X-WICK / ENGULFING REJECTION & AUTO-OTE [62%..79%]
+// =============================================================================
+priorLow5    = ta.lowest(low[1], 5)
+priorHigh5   = ta.highest(high[1], 5)
+bodySize     = math.max(math.abs(close - open), syminfo.mintick)
+lowerWick    = math.min(open, close) - low
+upperWick    = high - math.max(open, close)
+
+bullSweep    = not na(priorLow5)  and low < priorLow5   and close > open
+bearSweep    = not na(priorHigh5) and high > priorHigh5 and close < open
+bullPinWick  = lowerWick >= 2.0 * bodySize and close >= open
+bearPinWick  = upperWick >= 2.0 * bodySize and close <= open
+bullEngulf   = close > open and close[1] < open[1] and open <= close[1] and close >= open[1]
+bearEngulf   = close < open and close[1] > open[1] and open >= close[1] and close <= open[1]
+
+bullReject   = bullSweep or bullPinWick or bullEngulf
+bearReject   = bearSweep or bearPinWick or bearEngulf
+
+ph5 = ta.pivothigh(high, 5, 5)
+pl5 = ta.pivotlow(low, 5, 5)
+var float swingH = na
+var float swingL = na
+if not na(ph5)
+    swingH := ph5
+if not na(pl5)
+    swingL := pl5
+
+oteValid = not na(swingH) and not na(swingL) and swingH > swingL
+oteRange = oteValid ? swingH - swingL : 0.0
+bullOteTop = oteValid ? swingH - 0.62 * oteRange : na
+bullOteBot = oteValid ? swingH - 0.79 * oteRange : na
+bearOteBot = oteValid ? swingL + 0.62 * oteRange : na
+bearOteTop = oteValid ? swingL + 0.79 * oteRange : na
+
+// =============================================================================
+// 5. MODE-GATED SIGNAL ASSEMBLY (SNIPER / BALANCED / AGGRESSIVE)
+// =============================================================================
+htfBullOk = not useHtfGate or htfTrend >= 0
+htfBearOk = not useHtfGate or htfTrend <= 0
+
+sniperLong    = inKillZone and htfBullOk and close > ema200 and close > zlma15 and ema50 >= ema100 and bullReject and stochRsiK < 30.0 and willR14 < -70.0 and ppoSlopeUp and rvolOk and adxOk
+sniperShort   = inKillZone and htfBearOk and close < ema200 and close < zlma15 and ema50 <= ema100 and bearReject and stochRsiK > 70.0 and willR14 > -30.0 and ppoSlopeDn and rvolOk and adxOk
+
+balancedLong  = inKillZone and htfBullOk and close > ema200 and bullReject and (stochRsiK < 30.0 or willR14 < -70.0) and rvolOk and adxOk
+balancedShort = inKillZone and htfBearOk and close < ema200 and bearReject and (stochRsiK > 70.0 or willR14 > -30.0) and rvolOk and adxOk
+
+aggrLong      = htfBullOk and close > ema200 and bullReject and (close > zlma15 or ppoSlopeUp)
+aggrShort     = htfBearOk and close < ema200 and bearReject and (close < zlma15 or ppoSlopeDn)
+
+rawLong  = execMode == "Sniper" ? sniperLong  : execMode == "Balanced" ? balancedLong  : aggrLong
+rawShort = execMode == "Sniper" ? sniperShort : execMode == "Balanced" ? balancedShort : aggrShort
+
+longFire  = barstate.isconfirmed and rawLong  and not nz(rawLong[1], false)
+shortFire = barstate.isconfirmed and rawShort and not nz(rawShort[1], false)
+
+var float planEntry = na
+var float planSl    = na
+var float planTp    = na
+
+if longFire
+    planEntry := close
+    planSl    := math.min(low, nz(low[1], low)) - slAtrBuffer * nz(atr14, syminfo.mintick * 10.0)
+    planTp    := planEntry + rrRatio * math.max(planEntry - planSl, syminfo.mintick)
+    if showOb
+        box.new(bar_index - 1, math.max(open, close), bar_index + 8, low, border_color=color.new(#26A69A, 20), bgcolor=color.new(#26A69A, 85), text="OB+", text_color=#26A69A, text_size=size.tiny)
+
+if shortFire
+    planEntry := close
+    planSl    := math.max(high, nz(high[1], high)) + slAtrBuffer * nz(atr14, syminfo.mintick * 10.0)
+    planTp    := planEntry - rrRatio * math.max(planSl - planEntry, syminfo.mintick)
+    if showOb
+        box.new(bar_index - 1, high, bar_index + 8, math.min(open, close), border_color=color.new(#EF5350, 20), bgcolor=color.new(#EF5350, 85), text="OB-", text_color=#EF5350, text_size=size.tiny)
+
+// =============================================================================
+// 6. PLOTS & ALERTS
+// =============================================================================
+kzColor = not showKzBg ? na : kzNy ? color.new(#26A69A, 93) : kzLdn ? color.new(#29B6F6, 93) : kzAsia ? color.new(#AB47BC, 94) : na
+bgcolor(kzColor, title="Kill Zone Shading")
+
+plot(zlma15, "ZLMA (15)", color=color.new(#FFD54F, 10), linewidth=2)
+plot(ema50,  "EMA (50)",  color=color.new(#29B6F6, 30), linewidth=1)
+plot(ema100, "EMA (100)", color=color.new(#AB47BC, 35), linewidth=1)
+plot(ema200, "EMA (200)", color=color.new(#EF5350, 15), linewidth=2)
+
+oteTopPlot = plot(showOte and close >= ema200 ? bullOteTop : showOte ? bearOteTop : na, "Auto-OTE Top", color=color.new(#FFB300, 45))
+oteBotPlot = plot(showOte and close >= ema200 ? bullOteBot : showOte ? bearOteBot : na, "Auto-OTE Bottom", color=color.new(#FFB300, 45))
+fill(oteTopPlot, oteBotPlot, color=showOte and oteValid ? color.new(#FFB300, 88) : na, title="Auto-OTE [62%-79%]")
+
+plot(planEntry, "Sniper Plan Entry", color=color.new(#ECEFF1, 35), style=plot.style_linebr)
+plot(planSl,    "Sniper Plan SL",    color=color.new(#EF5350, 15), style=plot.style_linebr)
+plot(planTp,    "Sniper Plan TP",    color=color.new(#26A69A, 15), style=plot.style_linebr)
+
+plotshape(longFire,  "Sin ICC Long",  shape.triangleup,   location.belowbar, #26A69A, size=size.small, text="ICC▲")
+plotshape(shortFire, "Sin ICC Short", shape.triangledown, location.abovebar, #EF5350, size=size.small, text="ICC▼")
+
+alertcondition(longFire,  "Sin ICC Sniper Long",  "Confirmed Sin ICC Bullish Signal (1:2.0 R:R)")
+alertcondition(shortFire, "Sin ICC Sniper Short", "Confirmed Sin ICC Bearish Signal (1:2.0 R:R)")

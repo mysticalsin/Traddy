@@ -1,0 +1,352 @@
+//@version=6
+// Vesper Canonical Pine Artifact — Sin Market Structure Crystal Ball [V2.0 DYNAMIC]
+// Provenance: VESPER_CANONICAL_PINE_FROM_USER_SPEC (strictly causal barmerge.lookahead_off, zero future leakage)
+// Parity Target: crates/indicators/src/crystal_ball.rs (5/5 alternating ZigZag, 5-swing 40/25/20/15 similarity matcher, FVG Fill-% quality 0..100, causal Heikin-Ashi streak, normalized HL%/HH%/LL%/LH% + p25..p75 Target Zone)
+indicator("Sin - Market Structure Crystal Ball [V2.0 DYNAMIC]", shorttitle="SIN CRYSTAL BALL", overlay=true, max_boxes_count=150, max_lines_count=200, max_labels_count=150)
+
+// =============================================================================
+// 1. INPUT CONFIGURATION
+// =============================================================================
+grp_zz         = "1. ZigZag & 5-Swing Similarity Engine"
+pivotLen       = input.int(5, "ZigZag Pivot Length (L/R)", minval=2, maxval=20, group=grp_zz)
+visibleSwings  = input.int(20, "Displayed ZigZag Swings", minval=6, maxval=50, group=grp_zz)
+lookbackBars   = input.int(500, "Historical Similarity Lookback (Bars)", minval=100, maxval=2000, group=grp_zz)
+simThreshold   = input.float(40.0, "Similarity Match Threshold (0-100)", minval=20.0, maxval=85.0, group=grp_zz)
+
+grp_fvg        = "2. FVG Fill-% Quality & Target Zone"
+fvgProxPips    = input.float(20.0, "FVG Proximity Boost Radius (Pips/Pts)", minval=1.0, group=grp_fvg)
+showTargetZone = input.bool(true, "Project p25..p75 Target Zone Box", group=grp_fvg)
+showDashboard  = input.bool(true, "Show Crystal Ball Probability HUD", group=grp_fvg)
+
+// =============================================================================
+// 2. PIP SIZE & CAUSAL HEIKIN-ASHI STREAK
+// =============================================================================
+isFxPipette = syminfo.type == "forex" and (syminfo.mintick == 0.00001 or syminfo.mintick == 0.001)
+isGoldSpot  = str.contains(syminfo.ticker, "XAU") and syminfo.mintick == 0.01
+isSilverSp  = str.contains(syminfo.ticker, "XAG") and syminfo.mintick == 0.001
+pipSize     = isFxPipette or isGoldSpot or isSilverSp ? syminfo.mintick * 10.0 : syminfo.mintick
+
+haClose = (open + high + low + close) / 4.0
+var float haOpen = na
+haOpen := na(haOpen[1]) ? (open + close) / 2.0 : (haOpen[1] + nz(haClose[1], haClose)) / 2.0
+haBull  = haClose >= haOpen
+
+var int haStreak = 0
+if barstate.isconfirmed
+    haStreak := haBull ? (haStreak >= 0 ? haStreak + 1 : 1) : (haStreak <= 0 ? haStreak - 1 : -1)
+
+// =============================================================================
+// 3. FVG FILL-% QUALITY TRACKER (0..100: SIZE 30 + FRESHNESS 30 + RETESTS 20 + AGE 20)
+// =============================================================================
+atr14 = nz(ta.atr(14), pipSize * 10.0)
+
+var float bullFvgBot     = na
+var float bullFvgTop     = na
+var float bullFvgFillPct = 0.0
+var int   bullFvgBar     = na
+var int   bullFvgTouches = 0
+
+var float bearFvgBot     = na
+var float bearFvgTop     = na
+var float bearFvgFillPct = 0.0
+var int   bearFvgBar     = na
+var int   bearFvgTouches = 0
+
+if barstate.isconfirmed
+    if not na(bullFvgBot) and not na(bullFvgTop) and bullFvgTop > bullFvgBot
+        if low <= bullFvgTop
+            bullFvgTouches += 1
+            depth = math.min(100.0, math.max(0.0, (bullFvgTop - low) / (bullFvgTop - bullFvgBot) * 100.0))
+            bullFvgFillPct := math.max(bullFvgFillPct, depth)
+    if low > high[2]
+        bullFvgBot     := high[2]
+        bullFvgTop     := low
+        bullFvgFillPct := 0.0
+        bullFvgBar     := bar_index
+        bullFvgTouches := 0
+
+    if not na(bearFvgBot) and not na(bearFvgTop) and bearFvgTop > bearFvgBot
+        if high >= bearFvgBot
+            bearFvgTouches += 1
+            depth = math.min(100.0, math.max(0.0, (high - bearFvgBot) / (bearFvgTop - bearFvgBot) * 100.0))
+            bearFvgFillPct := math.max(bearFvgFillPct, depth)
+    if high < low[2]
+        bearFvgBot     := high
+        bearFvgTop     := low[2]
+        bearFvgFillPct := 0.0
+        bearFvgBar     := bar_index
+        bearFvgTouches := 0
+
+f_fvg_glyph(float fillPct) =>
+    fillPct <= 0.0 ? "FRESH ○" : fillPct < 90.0 ? "PARTIAL ◐" : fillPct < 100.0 ? "EFFECTIVELY_FILLED ◉" : "FILLED ●"
+
+f_fvg_quality(float bot, float top, float fillPct, int bornBar, int touches) =>
+    if na(bot) or na(top) or top <= bot or fillPct >= 100.0
+        0.0
+    else
+        sizeScore  = math.min(30.0, ((top - bot) / math.max(atr14, syminfo.mintick)) * 20.0)
+        freshScore = 30.0 * (1.0 - math.min(1.0, fillPct / 100.0))
+        touchScore = touches == 0 ? 20.0 : touches == 1 ? 14.0 : touches == 2 ? 8.0 : 3.0
+        ageBars    = math.max(0, bar_index - nz(bornBar, bar_index))
+        ageScore   = math.max(0.0, 20.0 * (1.0 - float(ageBars) / 120.0))
+        sizeScore + freshScore + touchScore + ageScore
+
+bullFvgScore = f_fvg_quality(bullFvgBot, bullFvgTop, bullFvgFillPct, bullFvgBar, bullFvgTouches)
+bearFvgScore = f_fvg_quality(bearFvgBot, bearFvgTop, bearFvgFillPct, bearFvgBar, bearFvgTouches)
+
+nearBullFvg = bullFvgScore > 0.0 and bullFvgFillPct < 90.0 and math.abs(close - bullFvgTop) <= fvgProxPips * pipSize
+nearBearFvg = bearFvgScore > 0.0 and bearFvgFillPct < 90.0 and math.abs(close - bearFvgBot) <= fvgProxPips * pipSize
+
+// =============================================================================
+// 4. ALTERNATING 5/5 ZIGZAG WITH VELOCITY, RETRACEMENT-% & BOS FLAGS
+// =============================================================================
+// Swing codes: 1 = HH, 2 = HL, -1 = LL, -2 = LH
+var array<float> swPrice = array.new_float()
+var array<int>   swBar   = array.new_int()
+var array<bool>  swHigh  = array.new_bool()
+var array<int>   swCode  = array.new_int()
+var array<float> swVel   = array.new_float()
+var array<float> swRet   = array.new_float()
+var array<bool>  swBos   = array.new_bool()
+var array<line>  zzLines = array.new_line()
+
+f_code_label(int c) =>
+    c == 1 ? "HH" : c == 2 ? "HL" : c == -1 ? "LL" : "LH"
+
+ph = ta.pivothigh(high, pivotLen, pivotLen)
+pl = ta.pivotlow(low, pivotLen, pivotLen)
+
+if not na(ph)
+    pBar = bar_index - pivotLen
+    cnt  = array.size(swPrice)
+    if cnt == 0
+        array.push(swPrice, ph)
+        array.push(swBar, pBar)
+        array.push(swHigh, true)
+        array.push(swCode, 1)
+        array.push(swVel, 1.0)
+        array.push(swRet, 100.0)
+        array.push(swBos, false)
+    else
+        lastIsHigh = array.get(swHigh, cnt - 1)
+        if lastIsHigh and ph > array.get(swPrice, cnt - 1)
+            prevHighPx = cnt >= 3 ? array.get(swPrice, cnt - 3) : ph
+            prevLowPx  = cnt >= 2 ? array.get(swPrice, cnt - 2) : ph
+            prevLowBar = cnt >= 2 ? array.get(swBar, cnt - 2)   : pBar - 1
+            priorLeg   = cnt >= 3 ? math.abs(prevHighPx - prevLowPx) : math.abs(ph - prevLowPx)
+            curLeg     = math.abs(ph - prevLowPx)
+            array.set(swPrice, cnt - 1, ph)
+            array.set(swBar, cnt - 1, pBar)
+            array.set(swCode, cnt - 1, ph >= prevHighPx ? 1 : -2)
+            array.set(swVel, cnt - 1, (curLeg / pipSize) / float(math.max(1, pBar - prevLowBar)))
+            array.set(swRet, cnt - 1, curLeg / math.max(priorLeg, syminfo.mintick) * 100.0)
+            array.set(swBos, cnt - 1, cnt >= 3 and ph > prevHighPx)
+            if array.size(zzLines) > 0
+                ln = array.get(zzLines, array.size(zzLines) - 1)
+                line.set_xy2(ln, pBar, ph)
+        else if not lastIsHigh
+            prevLowPx  = array.get(swPrice, cnt - 1)
+            prevLowBar = array.get(swBar, cnt - 1)
+            prevHighPx = cnt >= 2 ? array.get(swPrice, cnt - 2) : ph
+            priorLeg   = cnt >= 2 ? math.abs(prevHighPx - prevLowPx) : math.abs(ph - prevLowPx)
+            curLeg     = math.abs(ph - prevLowPx)
+            codeH      = cnt >= 2 ? (ph >= prevHighPx ? 1 : -2) : 1
+            array.push(swPrice, ph)
+            array.push(swBar, pBar)
+            array.push(swHigh, true)
+            array.push(swCode, codeH)
+            array.push(swVel, (curLeg / pipSize) / float(math.max(1, pBar - prevLowBar)))
+            array.push(swRet, curLeg / math.max(priorLeg, syminfo.mintick) * 100.0)
+            array.push(swBos, cnt >= 2 and ph > prevHighPx)
+            newLn = line.new(prevLowBar, prevLowPx, pBar, ph, color=color.new(#26A69A, 35), width=2)
+            array.push(zzLines, newLn)
+            if array.size(zzLines) > visibleSwings
+                oldLn = array.shift(zzLines)
+                line.delete(oldLn)
+
+if not na(pl)
+    pBar = bar_index - pivotLen
+    cnt  = array.size(swPrice)
+    if cnt == 0
+        array.push(swPrice, pl)
+        array.push(swBar, pBar)
+        array.push(swHigh, false)
+        array.push(swCode, -1)
+        array.push(swVel, 1.0)
+        array.push(swRet, 100.0)
+        array.push(swBos, false)
+    else
+        lastIsHigh = array.get(swHigh, cnt - 1)
+        if not lastIsHigh and pl < array.get(swPrice, cnt - 1)
+            prevLowPx   = cnt >= 3 ? array.get(swPrice, cnt - 3) : pl
+            prevHighPx  = cnt >= 2 ? array.get(swPrice, cnt - 2) : pl
+            prevHighBar = cnt >= 2 ? array.get(swBar, cnt - 2)   : pBar - 1
+            priorLeg    = cnt >= 3 ? math.abs(prevHighPx - prevLowPx) : math.abs(prevHighPx - pl)
+            curLeg      = math.abs(prevHighPx - pl)
+            array.set(swPrice, cnt - 1, pl)
+            array.set(swBar, cnt - 1, pBar)
+            array.set(swCode, cnt - 1, pl >= prevLowPx ? 2 : -1)
+            array.set(swVel, cnt - 1, (curLeg / pipSize) / float(math.max(1, pBar - prevHighBar)))
+            array.set(swRet, cnt - 1, curLeg / math.max(priorLeg, syminfo.mintick) * 100.0)
+            array.set(swBos, cnt - 1, cnt >= 3 and pl < prevLowPx)
+            if array.size(zzLines) > 0
+                ln = array.get(zzLines, array.size(zzLines) - 1)
+                line.set_xy2(ln, pBar, pl)
+        else if lastIsHigh
+            prevHighPx  = array.get(swPrice, cnt - 1)
+            prevHighBar = array.get(swBar, cnt - 1)
+            prevLowPx   = cnt >= 2 ? array.get(swPrice, cnt - 2) : pl
+            priorLeg    = cnt >= 2 ? math.abs(prevHighPx - prevLowPx) : math.abs(prevHighPx - pl)
+            curLeg      = math.abs(prevHighPx - pl)
+            codeL       = cnt >= 2 ? (pl >= prevLowPx ? 2 : -1) : -1
+            array.push(swPrice, pl)
+            array.push(swBar, pBar)
+            array.push(swHigh, false)
+            array.push(swCode, codeL)
+            array.push(swVel, (curLeg / pipSize) / float(math.max(1, pBar - prevHighBar)))
+            array.push(swRet, curLeg / math.max(priorLeg, syminfo.mintick) * 100.0)
+            array.push(swBos, cnt >= 2 and pl < prevLowPx)
+            newLn = line.new(prevHighBar, prevHighPx, pBar, pl, color=color.new(#EF5350, 35), width=2)
+            array.push(zzLines, newLn)
+            if array.size(zzLines) > visibleSwings
+                oldLn = array.shift(zzLines)
+                line.delete(oldLn)
+
+while array.size(swBar) > 30 and array.get(swBar, 0) < bar_index - lookbackBars
+    array.shift(swPrice)
+    array.shift(swBar)
+    array.shift(swHigh)
+    array.shift(swCode)
+    array.shift(swVel)
+    array.shift(swRet)
+    array.shift(swBos)
+
+// =============================================================================
+// 5. 5-SWING SIMILARITY MATCHER (40 SEQ + 25 VEL + 20 SIZE + 15 BOS) & PROJECTION
+// =============================================================================
+nSwings = array.size(swCode)
+float wHH = 1.0
+float wHL = 1.0
+float wLL = 1.0
+float wLH = 1.0
+var box targetBox = na
+
+var array<float> legMoves = array.new_float()
+array.clear(legMoves)
+
+if nSwings >= 7
+    baseIdx = nSwings - 5
+    for j = 4 to nSwings - 2
+        if j != nSwings - 1
+            float seqHits = 0.0
+            float velAcc  = 0.0
+            float szAcc   = 0.0
+            float bosHits = 0.0
+            for k = 0 to 4
+                hIdx = j - 4 + k
+                cIdx = baseIdx + k
+                if array.get(swCode, hIdx) == array.get(swCode, cIdx)
+                    seqHits += 1.0
+                vH = array.get(swVel, hIdx)
+                vC = array.get(swVel, cIdx)
+                velAcc += 1.0 - math.min(1.0, math.abs(vH - vC) / math.max(math.max(vH, vC), 1e-6))
+                rH = array.get(swRet, hIdx)
+                rC = array.get(swRet, cIdx)
+                szAcc += 1.0 - math.min(1.0, math.abs(rH - rC) / 100.0)
+                if array.get(swBos, hIdx) == array.get(swBos, cIdx)
+                    bosHits += 1.0
+            simScore = 40.0 * (seqHits / 5.0) + 25.0 * (velAcc / 5.0) + 20.0 * (szAcc / 5.0) + 15.0 * (bosHits / 5.0)
+            if simScore > simThreshold
+                relAge = float(j) / float(math.max(nSwings - 1, 1))
+                recW   = relAge >= 0.67 ? 1.0 : relAge >= 0.34 ? 0.85 : 0.70
+                w      = (simScore / 100.0) * recW * 10.0
+                nxt    = array.get(swCode, j + 1)
+                if nxt == 1
+                    wHH += w
+                else if nxt == 2
+                    wHL += w
+                else if nxt == -1
+                    wLL += w
+                else
+                    wLH += w
+                deltaPx = array.get(swPrice, j + 1) - array.get(swPrice, j)
+                array.push(legMoves, deltaPx)
+
+// Live Causal Adjustments: Structure Breach, <= 20-Pip Fresh FVG Proximity, and Heikin-Ashi >= 3 Streak
+if nSwings >= 2
+    lastPx   = array.get(swPrice, nSwings - 1)
+    prevPx   = array.get(swPrice, nSwings - 2)
+    lastIsHi = array.get(swHigh, nSwings - 1)
+    if not lastIsHi and close > prevPx
+        wHH += 6.0
+    if lastIsHi and close < prevPx
+        wLL += 6.0
+
+if nearBullFvg
+    wHL += 4.5
+    wHH += 3.0
+if nearBearFvg
+    wLH += 4.5
+    wLL += 3.0
+
+if haStreak >= 3
+    wHH += 3.5
+    wHL += 2.0
+else if haStreak <= -3
+    wLL += 3.5
+    wLH += 2.0
+
+wSum  = math.max(wHH + wHL + wLL + wLH, 1e-6)
+pctHL = (wHL / wSum) * 100.0
+pctHH = (wHH / wSum) * 100.0
+pctLL = (wLL / wSum) * 100.0
+pctLH = (wLH / wSum) * 100.0
+
+bullProb = pctHL + pctHH
+phaseTxt = bullProb >= 62.0 ? (haStreak >= 2 ? "BULL EXPANSION" : "BULL PULLBACK") : bullProb <= 38.0 ? (haStreak <= -2 ? "BEAR EXPANSION" : "BEAR PULLBACK") : "TRANSITION"
+
+// p25..p75 Target Zone Box from Matched Historical Legs (Fallback +/- ATR Band)
+var float zoneLow  = na
+var float zoneHigh = na
+if barstate.islast and nSwings >= 2
+    anchorPx = array.get(swPrice, nSwings - 1)
+    if array.size(legMoves) >= 4
+        array.sort(legMoves, order.ascending)
+        mCnt     = array.size(legMoves)
+        p25      = array.get(legMoves, int(math.floor(float(mCnt - 1) * 0.25)))
+        p75      = array.get(legMoves, int(math.floor(float(mCnt - 1) * 0.75)))
+        zoneLow  := math.min(anchorPx + p25, anchorPx + p75)
+        zoneHigh := math.max(anchorPx + p25, anchorPx + p75)
+    else
+        projSign = bullProb >= 50.0 ? 1.0 : -1.0
+        zoneLow  := math.min(close + projSign * 0.75 * atr14, close + projSign * 1.65 * atr14)
+        zoneHigh := math.max(close + projSign * 0.75 * atr14, close + projSign * 1.65 * atr14)
+
+    if showTargetZone and not na(zoneLow) and not na(zoneHigh)
+        if not na(targetBox)
+            box.delete(targetBox)
+        zCol      = bullProb >= 50.0 ? #26A69A : #EF5350
+        targetBox := box.new(bar_index, zoneHigh, bar_index + 12, zoneLow, border_color=color.new(zCol, 20), bgcolor=color.new(zCol, 85), text="CB TARGET", text_color=zCol, text_size=size.tiny)
+
+// =============================================================================
+// 6. CRYSTAL BALL PROBABILITY DASHBOARD
+// =============================================================================
+var table cbTable = table.new(position.bottom_right, 2, 6, bgcolor=color.new(#131722, 12), border_width=1, border_color=color.new(#363A45, 35))
+if showDashboard and barstate.islast
+    trailTxt = nSwings >= 3 ? f_code_label(array.get(swCode, nSwings - 3)) + " -> " + f_code_label(array.get(swCode, nSwings - 2)) + " -> " + f_code_label(array.get(swCode, nSwings - 1)) : "WARMING UP"
+    fvgStat  = bullFvgScore >= bearFvgScore and not na(bullFvgTop) ? "BULL " + f_fvg_glyph(bullFvgFillPct) : not na(bearFvgTop) ? "BEAR " + f_fvg_glyph(bearFvgFillPct) : "NONE"
+    table.cell(cbTable, 0, 0, "SIN CRYSTAL BALL V2", text_color=#FFD54F, text_size=size.tiny)
+    table.cell(cbTable, 1, 0, phaseTxt, text_color=bullProb >= 50.0 ? #26A69A : #EF5350, text_size=size.tiny)
+    table.cell(cbTable, 0, 1, "Swing Trail", text_color=#9598A1, text_size=size.tiny)
+    table.cell(cbTable, 1, 1, trailTxt, text_color=#D1D4DC, text_size=size.tiny)
+    table.cell(cbTable, 0, 2, "HL% / HH%", text_color=#9598A1, text_size=size.tiny)
+    table.cell(cbTable, 1, 2, str.tostring(pctHL, "#.1") + "% / " + str.tostring(pctHH, "#.1") + "%", text_color=#26A69A, text_size=size.tiny)
+    table.cell(cbTable, 0, 3, "LH% / LL%", text_color=#9598A1, text_size=size.tiny)
+    table.cell(cbTable, 1, 3, str.tostring(pctLH, "#.1") + "% / " + str.tostring(pctLL, "#.1") + "%", text_color=#EF5350, text_size=size.tiny)
+    table.cell(cbTable, 0, 4, "FVG Quality", text_color=#9598A1, text_size=size.tiny)
+    table.cell(cbTable, 1, 4, fvgStat, text_color=#D1D4DC, text_size=size.tiny)
+    table.cell(cbTable, 0, 5, "HA Streak", text_color=#9598A1, text_size=size.tiny)
+    table.cell(cbTable, 1, 5, str.tostring(haStreak), text_color=haStreak >= 0 ? #26A69A : #EF5350, text_size=size.tiny)
+
+alertcondition(barstate.isconfirmed and bullProb >= 70.0, "Crystal Ball High Bullish Probability (>=70%)", "Sin Crystal Ball projects >=70% HL/HH continuation")
+alertcondition(barstate.isconfirmed and bullProb <= 30.0, "Crystal Ball High Bearish Probability (>=70%)", "Sin Crystal Ball projects >=70% LH/LL continuation")

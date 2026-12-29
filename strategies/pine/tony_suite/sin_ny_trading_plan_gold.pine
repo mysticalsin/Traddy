@@ -1,0 +1,220 @@
+//@version=5
+// Vesper Canonical Pine Artifact — Sin NY Trading Plan [Gold Standard]
+// Provenance: VESPER_CANONICAL_PINE_FROM_USER_SPEC (strictly causal barmerge.lookahead_off)
+// Parity Target: crates/indicators/src/manipulation.rs & crystal_ball.rs (Asia/London Ghost Liquidity cut on sweep, 08:00-08:15 ET NY Open Box, 1H EMA50 + 17:00 ET Daily VWAP, 1-trade/session chop lock, 1:3.0 R:R)
+indicator("Sin NY Trading Plan [Gold Standard]", shorttitle="SIN PLAN GOLD", overlay=true, max_boxes_count=150, max_lines_count=300, max_labels_count=150)
+
+// =============================================================================
+// 1. CONFIGURATION
+// =============================================================================
+grp_plan      = "1. NY 08:00-08:15 ET Open Box & Risk"
+rrTarget      = input.float(3.0, "Target Reward : Risk Ratio", minval=1.0, maxval=10.0, step=0.5, group=grp_plan)
+useHtfEma     = input.bool(true, "Require 1H EMA(50) Alignment", group=grp_plan)
+useDailyVwap  = input.bool(true, "Require 17:00 ET Daily VWAP Alignment", group=grp_plan)
+showBlocked   = input.bool(true, "Show BLOCKED (Trend/VWAP) Filter-Save Warnings", group=grp_plan)
+
+grp_ghost     = "2. Asia & London Ghost Liquidity Lines"
+showAsiaGhost = input.bool(true, "Asia Ghost Liquidity (18:00-02:00 ET, Cut on Sweep)", group=grp_ghost)
+showLdnGhost  = input.bool(true, "London Ghost Liquidity (03:00-08:00 ET, Cut on Sweep)", group=grp_ghost)
+
+// =============================================================================
+// 2. CAUSAL 1H EMA(50) & 17:00 ET ANCHORED DAILY VWAP
+// =============================================================================
+ema50_1h = request.security(syminfo.tickerid, "60", ta.ema(close, 50)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+
+// Shift by +7h in America/New_York so 17:00 ET rolls over cleanly to the new FX/CME trading day
+shiftedEtTime = time + 7 * 3600000
+nyTradingDay  = year(shiftedEtTime, "America/New_York") * 10000 + month(shiftedEtTime, "America/New_York") * 100 + dayofmonth(shiftedEtTime, "America/New_York")
+isNewNyDay    = na(nyTradingDay[1]) or nyTradingDay != nyTradingDay[1]
+
+var float cumPv  = 0.0
+var float cumVol = 0.0
+volSafe          = nz(volume, 1.0) <= 0.0 ? 1.0 : volume
+if isNewNyDay
+    cumPv  := hlc3 * volSafe
+    cumVol := volSafe
+else
+    cumPv  += hlc3 * volSafe
+    cumVol += volSafe
+
+dailyVwap = cumVol > 0.0 ? cumPv / cumVol : hlc3
+
+// =============================================================================
+// 3. GHOST LIQUIDITY SESSIONS (ASIA 18:00-02:00 ET & LONDON 03:00-08:00 ET)
+// =============================================================================
+inAsiaGhost = not na(time(timeframe.period, "1800-0200:1234567", "America/New_York"))
+inLdnGhost  = not na(time(timeframe.period, "0300-0800:1234567", "America/New_York"))
+
+var float asiaGhostH     = na
+var float asiaGhostL     = na
+var bool  asiaHighUnswept = false
+var bool  asiaLowUnswept  = false
+var line  asiaHighLine   = na
+var line  asiaLowLine    = na
+
+if inAsiaGhost
+    if not inAsiaGhost[1]
+        asiaGhostH      := high
+        asiaGhostL      := low
+        asiaHighUnswept := false
+        asiaLowUnswept  := false
+    else
+        asiaGhostH := math.max(nz(asiaGhostH, high), high)
+        asiaGhostL := math.min(nz(asiaGhostL, low), low)
+else if inAsiaGhost[1] and not na(asiaGhostH) and not na(asiaGhostL)
+    asiaHighUnswept := true
+    asiaLowUnswept  := true
+    if showAsiaGhost
+        asiaHighLine := line.new(bar_index - 1, asiaGhostH, bar_index, asiaGhostH, color=color.new(#AB47BC, 15), style=line.style_dotted, width=2)
+        asiaLowLine  := line.new(bar_index - 1, asiaGhostL, bar_index, asiaGhostL, color=color.new(#AB47BC, 15), style=line.style_dotted, width=2)
+
+if not inAsiaGhost
+    if asiaHighUnswept
+        if not na(asiaHighLine)
+            line.set_x2(asiaHighLine, bar_index)
+        if high > asiaGhostH
+            asiaHighUnswept := false
+    if asiaLowUnswept
+        if not na(asiaLowLine)
+            line.set_x2(asiaLowLine, bar_index)
+        if low < asiaGhostL
+            asiaLowUnswept := false
+
+var float ldnGhostH      = na
+var float ldnGhostL      = na
+var bool  ldnHighUnswept = false
+var bool  ldnLowUnswept  = false
+var line  ldnHighLine    = na
+var line  ldnLowLine     = na
+
+if inLdnGhost
+    if not inLdnGhost[1]
+        ldnGhostH      := high
+        ldnGhostL      := low
+        ldnHighUnswept := false
+        ldnLowUnswept  := false
+    else
+        ldnGhostH := math.max(nz(ldnGhostH, high), high)
+        ldnGhostL := math.min(nz(ldnGhostL, low), low)
+else if inLdnGhost[1] and not na(ldnGhostH) and not na(ldnGhostL)
+    ldnHighUnswept := true
+    ldnLowUnswept  := true
+    if showLdnGhost
+        ldnHighLine := line.new(bar_index - 1, ldnGhostH, bar_index, ldnGhostH, color=color.new(#29B6F6, 10), style=line.style_dashed, width=2)
+        ldnLowLine  := line.new(bar_index - 1, ldnGhostL, bar_index, ldnGhostL, color=color.new(#29B6F6, 10), style=line.style_dashed, width=2)
+
+if not inLdnGhost
+    if ldnHighUnswept
+        if not na(ldnHighLine)
+            line.set_x2(ldnHighLine, bar_index)
+        if high > ldnGhostH
+            ldnHighUnswept := false
+    if ldnLowUnswept
+        if not na(ldnLowLine)
+            line.set_x2(ldnLowLine, bar_index)
+        if low < ldnGhostL
+            ldnLowUnswept := false
+
+// =============================================================================
+// 4. 08:00-08:15 ET NY OPEN BOX & 1-TRADE/SESSION EXECUTION BLUEPRINT
+// =============================================================================
+inNyOpenBox = not na(time(timeframe.period, "0800-0815:1234567", "America/New_York"))
+inNyActive  = not na(time(timeframe.period, "0815-1700:1234567", "America/New_York"))
+
+var float nyH               = na
+var float nyL               = na
+var float nyMid             = na
+var int   nyBoxStartBar     = na
+var box   nyBoxVisual       = na
+var bool  sessionTradeTaken = false
+var bool  bullWarned        = false
+var bool  bearWarned        = false
+
+var float activeEntry       = na
+var float activeSl          = na
+var float activeTp          = na
+
+if isNewNyDay
+    nyH               := na
+    nyL               := na
+    nyMid             := na
+    sessionTradeTaken := false
+    bullWarned        := false
+    bearWarned        := false
+    activeEntry       := na
+    activeSl          := na
+    activeTp          := na
+
+if inNyOpenBox
+    if not inNyOpenBox[1]
+        nyH               := high
+        nyL               := low
+        nyMid             := 0.5 * (high + low)
+        nyBoxStartBar     := bar_index
+        sessionTradeTaken := false
+        bullWarned        := false
+        bearWarned        := false
+        activeEntry       := na
+        activeSl          := na
+        activeTp          := na
+        nyBoxVisual       := box.new(bar_index, nyH, bar_index + 1, nyL, border_color=color.new(#FFD54F, 15), bgcolor=color.new(#FFD54F, 88))
+    else
+        nyH   := math.max(nz(nyH, high), high)
+        nyL   := math.min(nz(nyL, low), low)
+        nyMid := 0.5 * (nyH + nyL)
+        if not na(nyBoxVisual)
+            box.set_top(nyBoxVisual, nyH)
+            box.set_bottom(nyBoxVisual, nyL)
+            box.set_right(nyBoxVisual, bar_index + 1)
+
+if inNyActive and not na(nyBoxVisual)
+    box.set_right(nyBoxVisual, bar_index)
+
+bullTrendOk = (not useHtfEma or (not na(ema50_1h) and close > ema50_1h)) and (not useDailyVwap or close > dailyVwap)
+bearTrendOk = (not useHtfEma or (not na(ema50_1h) and close < ema50_1h)) and (not useDailyVwap or close < dailyVwap)
+
+boxReady      = barstate.isconfirmed and inNyActive and not na(nyH) and not na(nyL) and nyH > nyL
+bullBreakBody = boxReady and not sessionTradeTaken and close > nyH and nz(close[1], nyH) <= nyH
+bearBreakBody = boxReady and not sessionTradeTaken and close < nyL and nz(close[1], nyL) >= nyL
+
+longPlanFired    = bullBreakBody and bullTrendOk
+longBlockedWarn  = bullBreakBody and not bullTrendOk
+shortPlanFired   = bearBreakBody and bearTrendOk
+shortBlockedWarn = bearBreakBody and not bearTrendOk
+
+if longPlanFired
+    sessionTradeTaken := true
+    activeEntry       := close
+    activeSl          := nyL
+    activeTp          := activeEntry + rrTarget * (activeEntry - activeSl)
+    label.new(bar_index, low, "NY GOLD LONG\n1:" + str.tostring(rrTarget, "#.0") + "R", style=label.style_label_up, color=#26A69A, textcolor=#FFFFFF, size=size.tiny)
+
+if shortPlanFired
+    sessionTradeTaken := true
+    activeEntry       := close
+    activeSl          := nyH
+    activeTp          := activeEntry - rrTarget * (activeSl - activeEntry)
+    label.new(bar_index, high, "NY GOLD SHORT\n1:" + str.tostring(rrTarget, "#.0") + "R", style=label.style_label_down, color=#EF5350, textcolor=#FFFFFF, size=size.tiny)
+
+if showBlocked and longBlockedWarn and not bullWarned
+    bullWarned := true
+    label.new(bar_index, high, "BLOCKED (Trend/VWAP)", style=label.style_label_down, color=color.new(#FF9800, 15), textcolor=#111318, size=size.tiny)
+
+if showBlocked and shortBlockedWarn and not bearWarned
+    bearWarned := true
+    label.new(bar_index, low, "BLOCKED (Trend/VWAP)", style=label.style_label_up, color=color.new(#FF9800, 15), textcolor=#111318, size=size.tiny)
+
+// =============================================================================
+// 5. PLOTS & ALERTS
+// =============================================================================
+plot(ema50_1h,  "1H EMA(50) [Confirmed]", color=color.new(#42A5F5, 20), linewidth=2)
+plot(dailyVwap, "17:00 ET Daily VWAP",    color=color.new(#FFD54F, 20), linewidth=2)
+plot(inNyActive ? nyMid : na, "NY Box Equilibrium (50%)", color=color.new(#FFD54F, 50), style=plot.style_linebr)
+
+plot(inNyActive and sessionTradeTaken ? activeEntry : na, "Plan Entry", color=color.new(#ECEFF1, 20), style=plot.style_linebr)
+plot(inNyActive and sessionTradeTaken ? activeSl    : na, "Plan SL",    color=color.new(#EF5350, 10), style=plot.style_linebr, linewidth=2)
+plot(inNyActive and sessionTradeTaken ? activeTp    : na, "Plan TP",    color=color.new(#26A69A, 10), style=plot.style_linebr, linewidth=2)
+
+alertcondition(longPlanFired,    "Sin NY Gold Long Breakout",  "Closed body broke above 08:00-08:15 ET NY Box aligned with 1H EMA50 & Daily VWAP")
+alertcondition(shortPlanFired,   "Sin NY Gold Short Breakout", "Closed body broke below 08:00-08:15 ET NY Box aligned with 1H EMA50 & Daily VWAP")
+alertcondition(longBlockedWarn or shortBlockedWarn, "Sin NY Filter-Save Block", "NY Box breakout blocked by opposing 1H EMA50 or Daily VWAP")

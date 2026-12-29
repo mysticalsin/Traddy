@@ -121,6 +121,92 @@
         "CUEFXNAKED.tpl": "2389d42a7d66f6899bf8fb391c07fa15ec214cab172ba9570b6dc7d8263930b4"
       },
       "status": "RECOVERED_VERIFIED"
+    },
+    {
+      "id": "TONY_SIN_VFI_APEX_PREDATOR",
+      "namespace": "TONY_SIN",
+      "title": "Tony VFI [Apex Predator 3%] (TONY APEX)",
+      "repo_path": "strategies/pine/tony_suite/tony_vfi_apex_predator.pine",
+      "pine_version": 6,
+      "sha256": "0453282b9404e043f646811e25e3291aa5feec9fda9e114935f930c79aad4937",
+      "bytes": 7640,
+      "provenance": "USER_VERBATIM_PINE",
+      "status": "RECOVERED_VERIFIED",
+      "notes": "User-supplied Pine v6 sub-pane oscillator: centered StochRSI (-50..+50, 14/14/3/3), centered Williams %R(14) surgical <=3-pt sync, EMA(200), Wilder ADX(14)>20, 1.5x StDev(20) Adaptive Momentum Diamonds, and 1H/4H Waterfall gates."
+    },
+    {
+      "id": "TONY_SIN_MS_FIBONACCI_TOOLKIT",
+      "namespace": "TONY_SIN",
+      "title": "Tony - Market Structure & Fibonacci Toolkit (TONY MS FIB)",
+      "repo_path": "strategies/pine/tony_suite/tony_ms_fibonacci_toolkit.pine",
+      "pine_version": 6,
+      "sha256": "7d6b71b1b25e7a318d0447011d1b532ba48291536175b106e3bb369af1ca87de",
+      "bytes": 14658,
+      "provenance": "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+      "status": "RECOVERED_VERIFIED",
+      "notes": "Canonical Pine v6 implementation from user spec: confirmed 5/5 pivots + developing Fib anchors (min 30 pips), Golden Zone [61.8%-70.5%], FVG+GZ high-confluence detector, causal lookahead_off 5-TF Trend Conviction Score, and America/New_York ASIA/LDN/NY H/L/Mid rails."
+    },
+    {
+      "id": "TONY_SIN_NY_TRADING_PLAN_GOLD",
+      "namespace": "TONY_SIN",
+      "title": "Sin NY Trading Plan [Gold Standard] (SIN PLAN GOLD)",
+      "repo_path": "strategies/pine/tony_suite/sin_ny_trading_plan_gold.pine",
+      "pine_version": 5,
+      "sha256": "c26c20f13da1c95bd279673c6a3ffc7e043268facca75acfbcc9d668090800f7",
+      "bytes": 10553,
+      "provenance": "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+      "status": "RECOVERED_VERIFIED",
+      "notes": "Canonical Pine v5 implementation from user spec: Asia (18:00-02:00 ET) & London (03:00-08:00 ET) Ghost Liquidity lines cut on sweep, 08:00-08:15 ET NY Open Box, causal lookahead_off 1H EMA(50) + 17:00 ET Daily VWAP gates, 1-trade/session chop lock, 1:3.0 R:R plan, and BLOCKED (Trend/VWAP) warnings."
+    },
+    {
+      "id": "TONY_SIN_ICC_SNIPER_CONCEPTS",
+      "namespace": "TONY_SIN",
+      "title": "Sin ICC Sniper Concepts (SIN ICC SNIPER)",
+      "repo_path": "strategies/pine/tony_suite/sin_icc_sniper_concepts.pine",
+      "pine_version": 6,
+      "sha256": "c3e538a94215f1c386bd3fdf439e373a739edd652cf1134809c438283704b30d",
+      "bytes": 9534,
+      "provenance": "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+      "status": "RECOVERED_VERIFIED",
+      "notes": "Canonical Pine v6 implementation from user spec with causal lookahead_off HTF upgrade: America/New_York Kill Zones (19:00-00:00, 02:00-05:00, 07:00-10:00 ET), ZLMA(15), EMA 50/100/200, StochRSI, Will%R, PPO(60,130), RVOL(20)>0.8, ADX(14)>15, Sniper/Balanced/Aggressive modes, Auto-OTE [62%-79%], OB+/OB-, and 1:2.0 R:R plan."
+    },
+    {
+      "id": "TONY_SIN_MS_CRYSTAL_BALL",
+      "namespace": "TONY_SIN",
+      "title": "Sin - Market Structure Crystal Ball [V2.0 DYNAMIC] (SIN CRYSTAL BALL)",
+      "repo_path": "strategies/pine/tony_suite/sin_ms_crystal_ball.pine",
+      "pine_version": 6,
+      "sha256": "97dfeb853fcdede1af55f3902abc1e5eb23febad51e0d24e5c14665ae45a248d",
+      "bytes": 17719,
+      "provenance": "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+      "status": "RECOVERED_VERIFIED",
+      "notes": "Canonical Pine v6 implementation from user spec: alternating 5/5 ZigZag (500-bar lookback), 5-swing 40/25/20/15 historical similarity matcher, FVG Fill-% quality tracker (0..100), causal Heikin-Ashi streak, normalized HL%/HH%/LL%/LH% probabilities, and p25..p75 Target Zone."
+    },
+    {
+      "id": "TONY_SIN_TURK_ORDERFLOW_IMBALANCE",
+      "namespace": "TONY_SIN",
+      "title": "Order Flow Imbalance Finder By Turk (TURK OFI)",
+      "repo_path": "strategies/pine/tony_suite/turk_orderflow_imbalance.pine",
+      "pine_version": 5,
+      "license": "MPL-2.0",
+      "copyright": "\u00a9 twalteur (Tony Walteur)",
+      "sha256": "c13150a24a163b5b850eace24f4405abec95d366be9996451789446f0fe2af15",
+      "bytes": 4147,
+      "provenance": "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+      "status": "RECOVERED_VERIFIED",
+      "notes": "Canonical Pine v5 implementation preserving MPL-2.0 \u00a9 twalteur file-level weak copyleft header (attributed in THIRD_PARTY_NOTICES.md): body/wick top & bottom order-flow imbalance boxes extending right (max 50) until pierced."
+    },
+    {
+      "id": "TONY_SIN_SR_PRO_MTF_V6_SLEEK",
+      "namespace": "TONY_SIN",
+      "title": "Support/Resistance Pro - Ultimate MTF V6 Sleek (SR PRO V6)",
+      "repo_path": "strategies/pine/tony_suite/sr_pro_mtf_v6_sleek.pine",
+      "pine_version": 6,
+      "sha256": "8e43546f5f2ca785212c480bc587d1e31717df9c5caf87f260d63bdf5be16d43",
+      "bytes": 9480,
+      "provenance": "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+      "status": "RECOVERED_VERIFIED",
+      "notes": "Canonical Pine v6 implementation from user spec: 10/10 pivots (up to 100), 284-bar 10% cluster tolerance (strength >= 2), 2% of 300-bar zone width, top-20 S/R zones, 284-bar channel rails, and causal lookahead_off 5m/15m/1H/4H EMA(20/50) matrix."
     }
   ],
   "missing_sources_blockers": [
