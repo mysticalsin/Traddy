@@ -34,7 +34,7 @@ use thiserror::Error;
 use tokio::sync::Semaphore;
 use traddy_domain::{Candle, DeploymentMode, InstrumentRegistry, Timeframe};
 
-/// Strict public HTTPS host allowlist for Vesper live intelligence feeds.
+/// Strict public HTTPS host allowlist for Vesper live intelligence feeds (official documented APIs/RSS only; zero unauthorized scraping).
 pub const ALLOWED_PUBLIC_FEED_HOSTS: &[&str] = &[
     "nfs.faireconomy.media",
     "www.myfxbook.com",
@@ -45,6 +45,17 @@ pub const ALLOWED_PUBLIC_FEED_HOSTS: &[&str] = &[
     "investinglive.com",
     "www.federalreserve.gov",
     "www.ecb.europa.eu",
+    "www.bankofengland.co.uk",
+    "bankofengland.co.uk",
+    "www.boj.or.jp",
+    "boj.or.jp",
+    "www.whitehouse.gov",
+    "whitehouse.gov",
+    "www.federalregister.gov",
+    "federalregister.gov",
+    "search.cnbc.com",
+    "api.x.com",
+    "api.twitter.com",
     "query1.finance.yahoo.com",
 ];
 
@@ -60,8 +71,8 @@ pub const FEED_CONNECT_TIMEOUT_SECS: u64 = 3;
 /// Per-request total response timeout (`6s`).
 pub const FEED_TOTAL_TIMEOUT_SECS: u64 = 6;
 
-/// Bounded upstream fan-out concurrency for live news/calendar refreshes.
-const MAX_CONCURRENT_NEWS_FETCHES: usize = 4;
+/// Bounded upstream fan-out concurrency for fast-edge multi-platform polling.
+const MAX_CONCURRENT_NEWS_FETCHES: usize = 8;
 
 /// Futures rollover price-jump warning threshold (`> 8.0%` bar-to-bar gap).
 const ROLLOVER_JUMP_WARNING_PCT: f64 = 8.0;
@@ -82,7 +93,7 @@ pub const LIVE_PUBLIC_YAHOO_SYMBOLS: &[(&str, &str)] = &[
     ("NAS100", "^NDX"),
 ];
 
-/// Canonical upstream Google Drive 5-source + Federal Reserve + ECB feed endpoints.
+/// Canonical upstream Google Drive 5-source + Presidential (White House & Federal Register) + G4 Central Bank + CNBC endpoints.
 pub const PUBLIC_DRIVE_NEWS_ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "forexfactory_calendar",
@@ -98,6 +109,11 @@ pub const PUBLIC_DRIVE_NEWS_ENDPOINTS: &[(&str, &str, &str)] = &[
         "myfxbook_news",
         "FOREX_NEWS",
         "https://www.myfxbook.com/rss/latest-forex-news",
+    ),
+    (
+        "investinglive_breaking",
+        "BREAKING_WIRE",
+        "https://investinglive.com/feed",
     ),
     (
         "forexlive_orders",
@@ -120,6 +136,16 @@ pub const PUBLIC_DRIVE_NEWS_ENDPOINTS: &[(&str, &str, &str)] = &[
         "https://www.forexlive.com/feed/centralbank",
     ),
     (
+        "whitehouse_presidential",
+        "PRESIDENTIAL",
+        "https://www.whitehouse.gov/news/feed/",
+    ),
+    (
+        "federal_register_presidential",
+        "PRESIDENTIAL_JSON",
+        "https://www.federalregister.gov/api/v1/documents.json?per_page=10&order=newest&conditions%5Btype%5D%5B%5D=PRESDOCU",
+    ),
+    (
         "fed_press_monetary",
         "CENTRAL_BANK",
         "https://www.federalreserve.gov/feeds/press_monetary.xml",
@@ -128,6 +154,21 @@ pub const PUBLIC_DRIVE_NEWS_ENDPOINTS: &[(&str, &str, &str)] = &[
         "ecb_press",
         "CENTRAL_BANK",
         "https://www.ecb.europa.eu/rss/press.html",
+    ),
+    (
+        "boe_news",
+        "CENTRAL_BANK",
+        "https://www.bankofengland.co.uk/rss/news",
+    ),
+    (
+        "boj_whatsnew",
+        "CENTRAL_BANK",
+        "https://www.boj.or.jp/en/rss/whatsnew.xml",
+    ),
+    (
+        "cnbc_markets",
+        "MARKETS_WIRE",
+        "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664",
     ),
 ];
 
@@ -256,7 +297,7 @@ impl RawCalendarItem {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveNewsHeadline {
     pub headline_id: String,
     pub source_id: String,
@@ -266,6 +307,171 @@ pub struct LiveNewsHeadline {
     pub link: String,
     pub published_at_ms: i64,
     pub fetched_at_ms: i64,
+    #[serde(default)]
+    pub platform_brand: String,
+    #[serde(default)]
+    pub shock_tier: String,
+    #[serde(default)]
+    pub affected_symbols: Vec<String>,
+    #[serde(default)]
+    pub fast_edge_priority: u8,
+}
+
+/// Maps an internal `source_id` to its canonical UI logo brand identifier.
+pub fn platform_brand_for_source(source_id: &str) -> &'static str {
+    let lower = source_id.to_ascii_lowercase();
+    if lower.starts_with("forexfactory") {
+        "FOREXFACTORY"
+    } else if lower.starts_with("myfxbook") {
+        "MYFXBOOK"
+    } else if lower.starts_with("forexlive") || lower.starts_with("investinglive") {
+        "FOREXLIVE"
+    } else if lower.starts_with("whitehouse") {
+        "WHITE_HOUSE"
+    } else if lower.starts_with("federal_register") {
+        "FEDERAL_REGISTER"
+    } else if lower.starts_with("x_") || lower == "x_official" {
+        "X_OFFICIAL"
+    } else if lower.starts_with("fed_") {
+        "FED"
+    } else if lower.starts_with("ecb_") {
+        "ECB"
+    } else if lower.starts_with("boe_") {
+        "BOE"
+    } else if lower.starts_with("boj_") {
+        "BOJ"
+    } else if lower.starts_with("cnbc") {
+        "CNBC"
+    } else {
+        "WIRE"
+    }
+}
+
+/// Classifies a headline's institutional shock tier, affected trading symbols, and `0..=100` fast-edge urgency score.
+pub fn classify_headline_fast_edge(
+    source_id: &str,
+    category: &str,
+    title: &str,
+    summary: &str,
+) -> (String, Vec<String>, u8) {
+    let brand = platform_brand_for_source(source_id);
+    let text = format!("{title} {summary}").to_ascii_lowercase();
+    let is_exec_tariff = text.contains("tariff")
+        || text.contains("executive order")
+        || text.contains("sanction")
+        || text.contains("trade war")
+        || text.contains("import duty")
+        || text.contains("reciprocal")
+        || text.contains("embargo")
+        || ((brand == "WHITE_HOUSE" || brand == "FEDERAL_REGISTER" || brand == "X_OFFICIAL")
+            && (text.contains("trade")
+                || text.contains("china")
+                || text.contains("dollar")
+                || text.contains("gold")
+                || text.contains("tax")
+                || text.contains("fed")));
+
+    let is_cb_shock = category == "CENTRAL_BANK"
+        || matches!(brand, "FED" | "ECB" | "BOE" | "BOJ")
+        || text.contains("rate decision")
+        || text.contains("fomc")
+        || text.contains("powell")
+        || text.contains("lagarde")
+        || text.contains("rate cut")
+        || text.contains("rate hike")
+        || text.contains("emergency");
+
+    let is_orderflow = category == "ORDERS"
+        || text.contains("resting bid")
+        || text.contains("resting offer")
+        || text.contains("option expir")
+        || text.contains("ny cut")
+        || text.contains("stop cluster");
+
+    let (shock_tier, mut priority) = if is_exec_tariff {
+        ("EXECUTIVE_TARIFF_SHOCK".to_string(), 96u8)
+    } else if is_cb_shock {
+        ("CENTRAL_BANK_SHOCK".to_string(), 92u8)
+    } else if is_orderflow {
+        ("INSTITUTIONAL_FLOW".to_string(), 85u8)
+    } else if text.contains("cpi")
+        || text.contains("nfp")
+        || text.contains("non-farm")
+        || text.contains("payroll")
+        || text.contains("pmi")
+        || text.contains("gdp")
+        || text.contains("pce")
+    {
+        ("MACRO_DATA_WIRE".to_string(), 82u8)
+    } else {
+        ("MARKET_COMMENTARY".to_string(), 55u8)
+    };
+
+    if matches!(brand, "WHITE_HOUSE" | "FEDERAL_REGISTER" | "X_OFFICIAL") {
+        priority = priority.max(88);
+    }
+
+    let mut syms: Vec<String> = Vec::new();
+    let mut push_sym = |s: &str| {
+        if !syms.iter().any(|x| x == s) {
+            syms.push(s.to_string());
+        }
+    };
+
+    if text.contains("gold") || text.contains("xau") || text.contains("bullion") || is_exec_tariff {
+        push_sym("XAUUSD");
+        push_sym("GC");
+    }
+    if text.contains("silver") || text.contains("xag") {
+        push_sym("XAGUSD");
+        push_sym("SI");
+    }
+    if text.contains("eur/usd")
+        || text.contains("eurusd")
+        || text.contains("ecb")
+        || text.contains("euro")
+        || brand == "ECB"
+    {
+        push_sym("EURUSD");
+    }
+    if text.contains("gbp/usd")
+        || text.contains("gbpusd")
+        || text.contains("boe")
+        || text.contains("sterling")
+        || brand == "BOE"
+    {
+        push_sym("GBPUSD");
+    }
+    if text.contains("usd/jpy")
+        || text.contains("usdjpy")
+        || text.contains("boj")
+        || text.contains("yen")
+        || brand == "BOJ"
+    {
+        push_sym("USDJPY");
+    }
+    if text.contains("nasdaq")
+        || text.contains("nq")
+        || text.contains("semiconductor")
+        || text.contains("tech")
+        || is_exec_tariff
+        || brand == "FED"
+    {
+        push_sym("NAS100");
+        push_sym("NQ");
+    }
+    if text.contains("dow")
+        || text.contains("us30")
+        || text.contains("equit")
+        || text.contains("steel")
+        || is_exec_tariff
+        || brand == "FED"
+    {
+        push_sym("US30");
+        push_sym("YM");
+    }
+
+    (shock_tier, syms, priority)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -303,14 +509,18 @@ pub struct InstitutionalOrderLevel {
     pub published_at_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeedSourceHealth {
     pub source_id: String,
+    #[serde(default)]
+    pub platform_brand: String,
     pub url: String,
     pub ok: bool,
     pub http_status: Option<u16>,
     pub items_parsed: usize,
     pub latency_ms: u64,
+    #[serde(default)]
+    pub cache_hit_304: bool,
     pub error: Option<String>,
 }
 
@@ -590,6 +800,26 @@ fn html_to_plain_text(raw_html: &str, preserve_newlines: bool) -> String {
     }
 }
 
+fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, ascii_prefix: &str) -> Option<&'a str> {
+    if s.len() >= ascii_prefix.len()
+        && s.as_bytes()[..ascii_prefix.len()].eq_ignore_ascii_case(ascii_prefix.as_bytes())
+    {
+        Some(&s[ascii_prefix.len()..])
+    } else {
+        None
+    }
+}
+
+fn strip_ascii_suffix_ignore_case<'a>(s: &'a str, ascii_suffix: &str) -> Option<&'a str> {
+    if s.len() >= ascii_suffix.len() {
+        let split_at = s.len() - ascii_suffix.len();
+        if s.as_bytes()[split_at..].eq_ignore_ascii_case(ascii_suffix.as_bytes()) {
+            return Some(&s[..split_at]);
+        }
+    }
+    None
+}
+
 /// Parses a macro numeric value and trailing unit (`%`, `K`, `M`, `B`, `T`, `bps`).
 ///
 /// Empty or unreleased tokens (`""`, `"&nbsp;"`, `"-"`, `"N/A"`, `"Tentative"`) ALWAYS return
@@ -610,9 +840,14 @@ pub fn parse_macro_number_with_unit(raw: &str) -> (Option<f64>, String) {
 
     let mut working = trimmed.to_string();
     let mut is_paren_neg = false;
-    if working.starts_with('(') && working.ends_with(')') && working.len() > 2 {
+    if let Some(inner) = working
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         is_paren_neg = true;
-        working = working[1..working.len() - 1].trim().to_string();
+        working = inner.to_string();
     }
 
     // Strip currency symbols, thousands separators, spaces, and explicit leading '+'
@@ -625,8 +860,10 @@ pub fn parse_macro_number_with_unit(raw: &str) -> (Option<f64>, String) {
         }
     }
     for prefix in ["USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "NZD"] {
-        if cleaned.len() > prefix.len() && cleaned[..prefix.len()].eq_ignore_ascii_case(prefix) {
-            cleaned = cleaned[prefix.len()..].to_string();
+        if let Some(rest) =
+            strip_ascii_prefix_ignore_case(&cleaned, prefix).filter(|r| !r.is_empty())
+        {
+            cleaned = rest.to_string();
             break;
         }
     }
@@ -635,36 +872,39 @@ pub fn parse_macro_number_with_unit(raw: &str) -> (Option<f64>, String) {
         return (None, String::new());
     }
 
-    let (num_slice, canonical_unit) =
-        if cleaned.len() > 3 && cleaned[cleaned.len() - 3..].eq_ignore_ascii_case("bps") {
-            (&cleaned[..cleaned.len() - 3], "bps")
-        } else if cleaned.len() > 2 && cleaned[cleaned.len() - 2..].eq_ignore_ascii_case("bp") {
-            (&cleaned[..cleaned.len() - 2], "bps")
-        } else if let Some(stripped) = cleaned.strip_suffix('%') {
-            (stripped, "%")
-        } else if let Some(stripped) = cleaned
-            .strip_suffix('K')
-            .or_else(|| cleaned.strip_suffix('k'))
-        {
-            (stripped, "K")
-        } else if let Some(stripped) = cleaned
-            .strip_suffix('M')
-            .or_else(|| cleaned.strip_suffix('m'))
-        {
-            (stripped, "M")
-        } else if let Some(stripped) = cleaned
-            .strip_suffix('B')
-            .or_else(|| cleaned.strip_suffix('b'))
-        {
-            (stripped, "B")
-        } else if let Some(stripped) = cleaned
-            .strip_suffix('T')
-            .or_else(|| cleaned.strip_suffix('t'))
-        {
-            (stripped, "T")
-        } else {
-            (cleaned.as_str(), "")
-        };
+    let (num_slice, canonical_unit) = if let Some(stripped) =
+        strip_ascii_suffix_ignore_case(&cleaned, "bps").filter(|r| !r.is_empty())
+    {
+        (stripped, "bps")
+    } else if let Some(stripped) =
+        strip_ascii_suffix_ignore_case(&cleaned, "bp").filter(|r| !r.is_empty())
+    {
+        (stripped, "bps")
+    } else if let Some(stripped) = cleaned.strip_suffix('%') {
+        (stripped, "%")
+    } else if let Some(stripped) = cleaned
+        .strip_suffix('K')
+        .or_else(|| cleaned.strip_suffix('k'))
+    {
+        (stripped, "K")
+    } else if let Some(stripped) = cleaned
+        .strip_suffix('M')
+        .or_else(|| cleaned.strip_suffix('m'))
+    {
+        (stripped, "M")
+    } else if let Some(stripped) = cleaned
+        .strip_suffix('B')
+        .or_else(|| cleaned.strip_suffix('b'))
+    {
+        (stripped, "B")
+    } else if let Some(stripped) = cleaned
+        .strip_suffix('T')
+        .or_else(|| cleaned.strip_suffix('t'))
+    {
+        (stripped, "T")
+    } else {
+        (cleaned.as_str(), "")
+    };
 
     match num_slice.trim().parse::<f64>() {
         Ok(mut val) if val.is_finite() => {
@@ -764,7 +1004,7 @@ fn parse_feed_datetime_ms(raw: &str) -> Option<i64> {
             return Some(dt.timestamp_millis());
         }
     }
-    for naive_fmt in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"] {
+    for naive_fmt in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"] {
         if let Ok(ndt) = NaiveDateTime::parse_from_str(trimmed, naive_fmt) {
             return Some(ndt.and_utc().timestamp_millis());
         }
@@ -801,7 +1041,7 @@ fn deterministic_short_hash(parts: &[&str]) -> String {
         hasher.update(part.as_bytes());
     }
     let hex_full = hex::encode(hasher.finalize());
-    hex_full[..20].to_string()
+    hex_full.get(..20).unwrap_or(&hex_full).to_string()
 }
 
 #[derive(Debug, Deserialize)]
@@ -937,13 +1177,34 @@ fn pick_primary_unit(actual_u: &str, forecast_u: &str, previous_u: &str) -> Stri
 #[derive(Default)]
 struct RawXmlFeedEntry {
     title: String,
+    title_locked: bool,
     link: String,
+    link_locked: bool,
     alt_link: String,
     guid: String,
+    guid_locked: bool,
     pub_date: String,
+    pub_date_locked: bool,
+    updated_date: String,
+    updated_date_locked: bool,
     description: String,
+    description_locked: bool,
     content_encoded: String,
+    content_locked: bool,
     category: String,
+}
+
+fn has_ignored_xml_prefix(e: &BytesStart<'_>) -> bool {
+    let qname = e.name();
+    let bytes = qname.as_ref();
+    if let Some(colon_pos) = bytes.iter().position(|&b| b == b':') {
+        let prefix = &bytes[..colon_pos];
+        prefix.eq_ignore_ascii_case(b"media")
+            || prefix.eq_ignore_ascii_case(b"itunes")
+            || prefix.eq_ignore_ascii_case(b"slash")
+    } else {
+        false
+    }
 }
 
 fn extract_attr_value(e: &BytesStart<'_>, target_local_name: &[u8]) -> Option<String> {
@@ -965,7 +1226,9 @@ fn extract_attr_value(e: &BytesStart<'_>, target_local_name: &[u8]) -> Option<St
 }
 
 /// Streaming RSS 2.0 / Atom 1.0 / RDF 1.0 XML entry extractor handling `quick-xml` 0.37
-/// `Event::Text` (with XML/HTML entity decoding) and `Event::CData` blocks uniformly.
+/// `Event::Text` (with XML/HTML entity decoding) and `Event::CData` blocks uniformly,
+/// tracking `entry_depth == 1` so nested `<source><title>` and `media:*` tags never collide,
+/// and preferring `<published>`/`<pubDate>`/`<dc:date>` over `<updated>` without concatenating dates.
 fn parse_xml_feed_entries(
     xml: &str,
     source_id: &str,
@@ -983,6 +1246,7 @@ fn parse_xml_feed_entries(
 
     let mut saw_feed_root = false;
     let mut in_entry = false;
+    let mut entry_depth: usize = 0;
     let mut current_field: Option<&'static str> = None;
     let mut current_entry = RawXmlFeedEntry::default();
     let mut entries = Vec::new();
@@ -1005,56 +1269,85 @@ fn parse_xml_feed_entries(
                         || local_bytes.eq_ignore_ascii_case(b"entry"))
                 {
                     in_entry = true;
+                    entry_depth = 0;
                     current_entry = RawXmlFeedEntry::default();
                     if let Some(about) = extract_attr_value(&e, b"about") {
-                        current_entry.guid = about;
+                        if !about.is_empty() {
+                            current_entry.guid = about;
+                            current_entry.guid_locked = true;
+                        }
                     }
                     current_field = None;
                 } else if in_entry {
-                    if local_bytes.eq_ignore_ascii_case(b"title") {
-                        current_field = Some("title");
-                    } else if local_bytes.eq_ignore_ascii_case(b"link") {
-                        if let Some(href) = extract_attr_value(&e, b"href") {
-                            let rel = extract_attr_value(&e, b"rel").unwrap_or_default();
-                            if rel.is_empty() || rel.eq_ignore_ascii_case("alternate") {
-                                current_entry.link = href;
-                            } else if current_entry.alt_link.is_empty() {
-                                current_entry.alt_link = href;
+                    entry_depth += 1;
+                    if entry_depth == 1 && !has_ignored_xml_prefix(&e) {
+                        if local_bytes.eq_ignore_ascii_case(b"title")
+                            && !current_entry.title_locked
+                        {
+                            current_field = Some("title");
+                        } else if local_bytes.eq_ignore_ascii_case(b"link") {
+                            if let Some(href) = extract_attr_value(&e, b"href") {
+                                let rel = extract_attr_value(&e, b"rel").unwrap_or_default();
+                                if rel.is_empty() || rel.eq_ignore_ascii_case("alternate") {
+                                    current_entry.link = href;
+                                    current_entry.link_locked = true;
+                                } else if current_entry.alt_link.is_empty() {
+                                    current_entry.alt_link = href;
+                                }
+                            } else if !current_entry.link_locked {
+                                current_field = Some("link");
                             }
-                        }
-                        current_field = Some("link");
-                    } else if local_bytes.eq_ignore_ascii_case(b"id")
-                        || local_bytes.eq_ignore_ascii_case(b"guid")
-                    {
-                        current_field = Some("guid");
-                    } else if local_bytes.eq_ignore_ascii_case(b"pubDate")
-                        || local_bytes.eq_ignore_ascii_case(b"date")
-                        || local_bytes.eq_ignore_ascii_case(b"published")
-                        || local_bytes.eq_ignore_ascii_case(b"updated")
-                    {
-                        current_field = Some("date");
-                    } else if local_bytes.eq_ignore_ascii_case(b"description")
-                        || local_bytes.eq_ignore_ascii_case(b"summary")
-                    {
-                        current_field = Some("description");
-                    } else if local_bytes.eq_ignore_ascii_case(b"encoded")
-                        || local_bytes.eq_ignore_ascii_case(b"content")
-                    {
-                        current_field = Some("content");
-                    } else if local_bytes.eq_ignore_ascii_case(b"category") {
-                        if let Some(term) = extract_attr_value(&e, b"term") {
-                            if current_entry.category.is_empty() {
-                                current_entry.category = term;
+                        } else if (local_bytes.eq_ignore_ascii_case(b"id")
+                            || local_bytes.eq_ignore_ascii_case(b"guid"))
+                            && !current_entry.guid_locked
+                        {
+                            current_field = Some("guid");
+                        } else if (local_bytes.eq_ignore_ascii_case(b"pubDate")
+                            || local_bytes.eq_ignore_ascii_case(b"date")
+                            || local_bytes.eq_ignore_ascii_case(b"published"))
+                            && !current_entry.pub_date_locked
+                        {
+                            current_field = Some("pub_date");
+                        } else if local_bytes.eq_ignore_ascii_case(b"updated")
+                            && !current_entry.updated_date_locked
+                        {
+                            current_field = Some("updated_date");
+                        } else if (local_bytes.eq_ignore_ascii_case(b"description")
+                            || local_bytes.eq_ignore_ascii_case(b"summary"))
+                            && !current_entry.description_locked
+                        {
+                            current_field = Some("description");
+                        } else if (local_bytes.eq_ignore_ascii_case(b"encoded")
+                            || local_bytes.eq_ignore_ascii_case(b"content"))
+                            && !current_entry.content_locked
+                        {
+                            current_field = Some("content");
+                        } else if local_bytes.eq_ignore_ascii_case(b"category") {
+                            if let Some(term) = extract_attr_value(&e, b"term") {
+                                if current_entry.category.is_empty() {
+                                    current_entry.category = term;
+                                }
                             }
+                            current_field = Some("category");
+                        } else {
+                            current_field = None;
                         }
-                        current_field = Some("category");
+                    } else if entry_depth > 1 {
+                        // Ignore nested elements (such as <source><title> or inline HTML inside unescaped content) unless collecting rich content
+                        if !matches!(current_field, Some("description") | Some("content")) {
+                            current_field = None;
+                        }
                     }
                 }
             }
             Ok(Event::Empty(e)) => {
                 let local = e.local_name();
                 let local_bytes = local.as_ref();
-                if in_entry && local_bytes.eq_ignore_ascii_case(b"link") {
+                if in_entry
+                    && entry_depth == 0
+                    && !has_ignored_xml_prefix(&e)
+                    && local_bytes.eq_ignore_ascii_case(b"link")
+                {
                     if let Some(href) = extract_attr_value(&e, b"href") {
                         let rel = extract_attr_value(&e, b"rel").unwrap_or_default();
                         if rel.is_empty()
@@ -1062,11 +1355,16 @@ fn parse_xml_feed_entries(
                             || current_entry.link.is_empty()
                         {
                             current_entry.link = href;
+                            current_entry.link_locked = true;
                         } else if current_entry.alt_link.is_empty() {
                             current_entry.alt_link = href;
                         }
                     }
-                } else if in_entry && local_bytes.eq_ignore_ascii_case(b"category") {
+                } else if in_entry
+                    && entry_depth == 0
+                    && !has_ignored_xml_prefix(&e)
+                    && local_bytes.eq_ignore_ascii_case(b"category")
+                {
                     if let Some(term) = extract_attr_value(&e, b"term") {
                         if current_entry.category.is_empty() {
                             current_entry.category = term;
@@ -1075,7 +1373,7 @@ fn parse_xml_feed_entries(
                 }
             }
             Ok(Event::Text(t)) => {
-                if in_entry {
+                if in_entry && entry_depth >= 1 {
                     if let Some(field) = current_field {
                         let raw = String::from_utf8_lossy(t.as_ref());
                         let decoded = decode_html_entities(&raw);
@@ -1084,7 +1382,7 @@ fn parse_xml_feed_entries(
                 }
             }
             Ok(Event::CData(c)) => {
-                if in_entry {
+                if in_entry && entry_depth >= 1 {
                     if let Some(field) = current_field {
                         let s = String::from_utf8_lossy(c.as_ref());
                         append_entry_field(&mut current_entry, field, &s);
@@ -1095,9 +1393,15 @@ fn parse_xml_feed_entries(
                 let local = e.local_name();
                 let local_bytes = local.as_ref();
                 if in_entry
+                    && entry_depth == 0
                     && (local_bytes.eq_ignore_ascii_case(b"item")
                         || local_bytes.eq_ignore_ascii_case(b"entry"))
                 {
+                    if current_entry.pub_date.trim().is_empty()
+                        && !current_entry.updated_date.trim().is_empty()
+                    {
+                        current_entry.pub_date = current_entry.updated_date.trim().to_string();
+                    }
                     if current_entry.link.trim().is_empty() {
                         if !current_entry.alt_link.trim().is_empty() {
                             current_entry.link = current_entry.alt_link.trim().to_string();
@@ -1109,7 +1413,31 @@ fn parse_xml_feed_entries(
                     in_entry = false;
                     current_field = None;
                 } else if in_entry {
-                    current_field = None;
+                    if entry_depth == 1 {
+                        if !current_entry.title.trim().is_empty() {
+                            current_entry.title_locked = true;
+                        }
+                        if !current_entry.link.trim().is_empty() {
+                            current_entry.link_locked = true;
+                        }
+                        if !current_entry.guid.trim().is_empty() {
+                            current_entry.guid_locked = true;
+                        }
+                        if !current_entry.pub_date.trim().is_empty() {
+                            current_entry.pub_date_locked = true;
+                        }
+                        if !current_entry.updated_date.trim().is_empty() {
+                            current_entry.updated_date_locked = true;
+                        }
+                        if !current_entry.description.trim().is_empty() {
+                            current_entry.description_locked = true;
+                        }
+                        if !current_entry.content_encoded.trim().is_empty() {
+                            current_entry.content_locked = true;
+                        }
+                        current_field = None;
+                    }
+                    entry_depth = entry_depth.saturating_sub(1);
                 }
             }
             Ok(Event::Eof) => break,
@@ -1135,14 +1463,13 @@ fn parse_xml_feed_entries(
 
 fn append_entry_field(entry: &mut RawXmlFeedEntry, field: &str, text: &str) {
     match field {
-        "title" => entry.title.push_str(text),
-        "link" => entry.link.push_str(text),
-        "guid" => entry.guid.push_str(text),
-        "date" if entry.pub_date.trim().is_empty() || !text.trim().is_empty() => {
-            entry.pub_date.push_str(text);
-        }
-        "description" => entry.description.push_str(text),
-        "content" => entry.content_encoded.push_str(text),
+        "title" if !entry.title_locked => entry.title.push_str(text),
+        "link" if !entry.link_locked => entry.link.push_str(text),
+        "guid" if !entry.guid_locked => entry.guid.push_str(text),
+        "pub_date" if !entry.pub_date_locked => entry.pub_date.push_str(text),
+        "updated_date" if !entry.updated_date_locked => entry.updated_date.push_str(text),
+        "description" if !entry.description_locked => entry.description.push_str(text),
+        "content" if !entry.content_locked => entry.content_encoded.push_str(text),
         "category" if entry.category.is_empty() => {
             entry.category.push_str(text);
         }
@@ -1177,14 +1504,15 @@ fn extract_myfxbook_title_and_country(
         }
     }
 
-    // 2. Leading "[USD] " or "USD - " or "USD: "
+    // 2. Leading "[USD] " or "USD - " or "USD: " (strictly UTF-8 boundary safe via ASCII byte prefix matching)
     if detected_ccy.is_none() {
         for &ccy in KNOWN_CURRENCY_CODES {
             for prefix in [format!("[{ccy}]"), format!("{ccy} -"), format!("{ccy}:")] {
-                if title.len() > prefix.len() && title[..prefix.len()].eq_ignore_ascii_case(&prefix)
+                if let Some(rest) =
+                    strip_ascii_prefix_ignore_case(&title, &prefix).map(str::trim).filter(|r| !r.is_empty())
                 {
                     detected_ccy = Some(ccy.to_string());
-                    title = title[prefix.len()..].trim().to_string();
+                    title = rest.to_string();
                     break;
                 }
             }
@@ -1431,8 +1759,38 @@ pub fn parse_myfxbook_calendar_rss(
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_enriched_headline(
+    headline_id: String,
+    source_id: &str,
+    category: &str,
+    title: String,
+    summary: String,
+    link: String,
+    published_at_ms: i64,
+    fetched_at_ms: i64,
+) -> LiveNewsHeadline {
+    let platform_brand = platform_brand_for_source(source_id).to_string();
+    let (shock_tier, affected_symbols, fast_edge_priority) =
+        classify_headline_fast_edge(source_id, category, &title, &summary);
+    LiveNewsHeadline {
+        headline_id,
+        source_id: source_id.to_string(),
+        category: category.to_string(),
+        title,
+        summary,
+        link,
+        published_at_ms,
+        fetched_at_ms,
+        platform_brand,
+        shock_tier,
+        affected_symbols,
+        fast_edge_priority,
+    }
+}
+
 /// Parses RSS 2.0 (`<item>`), RDF 1.0 (`<rdf:RDF><item><dc:date>`), and Atom 1.0 (`<feed><entry>`)
-/// news & central-bank feeds into canonical `LiveNewsHeadline` rows.
+/// news, White House Presidential, and central-bank feeds into canonical `LiveNewsHeadline` rows.
 pub fn parse_rss_headlines(
     xml: &str,
     source_id: &str,
@@ -1474,18 +1832,169 @@ pub fn parse_rss_headlines(
             deterministic_short_hash(&[source_id, id_anchor, &title, &ts_str])
         );
 
-        out.push(LiveNewsHeadline {
+        out.push(build_enriched_headline(
             headline_id,
-            source_id: source_id.to_string(),
-            category: category.to_string(),
+            source_id,
+            category,
             title,
             summary,
             link,
             published_at_ms,
             fetched_at_ms,
-        });
+        ));
     }
 
+    Ok(out)
+}
+
+#[derive(Debug, Deserialize)]
+struct FederalRegisterEnvelope {
+    #[serde(default)]
+    results: Vec<FederalRegisterDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FederalRegisterDoc {
+    #[serde(default)]
+    title: String,
+    #[serde(default, rename = "type")]
+    doc_type: String,
+    #[serde(default, rename = "abstract")]
+    abstract_text: Option<String>,
+    #[serde(default)]
+    document_number: String,
+    #[serde(default)]
+    html_url: String,
+    #[serde(default)]
+    public_inspection_pdf_url: Option<String>,
+    #[serde(default)]
+    publication_date: String,
+}
+
+/// Parses the official US Federal Register JSON API (`conditions[type][]=PRESDOCU`) for Presidential
+/// Executive Orders, Proclamations, Tariff Schedules, and Determinations (`HTTP 200`, zero auth required).
+pub fn parse_federal_register_presidential_json(
+    body: &str,
+    fetched_at_ms: i64,
+) -> Result<Vec<LiveNewsHeadline>, FeedError> {
+    let env: FederalRegisterEnvelope =
+        serde_json::from_str(body).map_err(|e| FeedError::Parse {
+            source_id: "federal_register_presidential".into(),
+            reason: format!("invalid Federal Register JSON: {e}"),
+        })?;
+    let mut out = Vec::with_capacity(env.results.len());
+    for doc in env.results {
+        let title = doc.title.trim().to_string();
+        if title.is_empty() {
+            continue;
+        }
+        // Extract exact Unix epoch seconds from `public_inspection_pdf_url` query (`?...1797437708`) when available,
+        // otherwise parse `publication_date` (`YYYY-MM-DD`).
+        let inspection_ms = doc
+            .public_inspection_pdf_url
+            .as_deref()
+            .and_then(|u| u.rsplit_once('?').map(|(_, q)| q))
+            .and_then(|q| q.parse::<i64>().ok())
+            .filter(|&secs| secs > 1_000_000_000)
+            .map(|secs| secs.saturating_mul(1000));
+        let date_ms = chrono::NaiveDate::parse_from_str(doc.publication_date.trim(), "%Y-%m-%d")
+            .ok()
+            .and_then(|d| d.and_hms_opt(13, 30, 0))
+            .map(|dt| dt.and_utc().timestamp_millis());
+        let published_at_ms = inspection_ms.or(date_ms).unwrap_or(fetched_at_ms);
+
+        let summary = doc
+            .abstract_text
+            .unwrap_or_else(|| format!("{} ({})", doc.doc_type, doc.document_number))
+            .trim()
+            .to_string();
+        let link = doc.html_url.trim().to_string();
+        let anchor = if !doc.document_number.trim().is_empty() {
+            doc.document_number.trim()
+        } else {
+            title.as_str()
+        };
+        let ts_str = published_at_ms.to_string();
+        let headline_id = format!(
+            "hl:federal_register_presidential:{}",
+            deterministic_short_hash(&["federal_register_presidential", anchor, &ts_str])
+        );
+        out.push(build_enriched_headline(
+            headline_id,
+            "federal_register_presidential",
+            "PRESIDENTIAL",
+            title,
+            summary,
+            link,
+            published_at_ms,
+            fetched_at_ms,
+        ));
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Deserialize)]
+struct OfficialXV2Envelope {
+    #[serde(default)]
+    data: Vec<OfficialXV2Tweet>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OfficialXV2Tweet {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    created_at: Option<String>,
+}
+
+/// Parses Official X API v2 (`https://api.x.com/2/...`) JSON responses for Presidential / Central Bank
+/// accounts (`@POTUS`, `@WhiteHouse`, `@realDonaldTrump`, `@federalreserve`) when authenticated with an
+/// official `X_BEARER_TOKEN` (strictly sanctioned API only; zero web scraping or auth-wall bypass).
+pub fn parse_official_x_v2_tweets_json(
+    body: &str,
+    default_handle: &str,
+    fetched_at_ms: i64,
+) -> Result<Vec<LiveNewsHeadline>, FeedError> {
+    let env: OfficialXV2Envelope = serde_json::from_str(body).map_err(|e| FeedError::Parse {
+        source_id: "x_official_presidential".into(),
+        reason: format!("invalid Official X API v2 JSON: {e}"),
+    })?;
+    let mut out = Vec::with_capacity(env.data.len());
+    for tw in env.data {
+        let clean_text = html_to_plain_text(&tw.text, false);
+        if clean_text.is_empty() {
+            continue;
+        }
+        let published_at_ms = tw
+            .created_at
+            .as_deref()
+            .and_then(parse_feed_datetime_ms)
+            .unwrap_or(fetched_at_ms);
+        let title_chars: String = clean_text.chars().take(140).collect();
+        let title = format!("@{default_handle}: {title_chars}");
+        let link = if tw.id.trim().is_empty() {
+            String::new()
+        } else {
+            format!("https://x.com/{default_handle}/status/{}", tw.id.trim())
+        };
+        let ts_str = published_at_ms.to_string();
+        let headline_id = format!(
+            "hl:x_official:{}",
+            deterministic_short_hash(&["x_official", tw.id.trim(), &clean_text, &ts_str])
+        );
+        out.push(build_enriched_headline(
+            headline_id,
+            "x_official_presidential",
+            "PRESIDENTIAL_X",
+            title,
+            clean_text,
+            link,
+            published_at_ms,
+            fetched_at_ms,
+        ));
+    }
     Ok(out)
 }
 
@@ -1511,15 +2020,15 @@ fn orderflow_patterns() -> Option<&'static OrderFlowPatterns> {
         )
         .ok()?;
         let paren_size_re = Regex::new(
-            r"(?i)\(\s*((?:(?:EUR|USD|GBP|JPY|AUD|CAD|CHF|NZD)\s*|\$|€|£|¥)?\d+(?:[.,]\d+)?\s*(?:bn|bln|billion|m|mln|mm|million|k|yard|yards))\s*\)",
+            r"(?i)\(\s*((?:(?:EUR|USD|GBP|JPY|AUD|CAD|CHF|NZD)\s*|\$|€|£|¥)?\d{1,3}(?:,\d{3})*(?:[.,]\d+)?\s*(?:bn|bln|billion|m|mln|mm|million|k|yard|yards)|(?:(?:EUR|USD|GBP|JPY|AUD|CAD|CHF|NZD)\s*|\$|€|£|¥)?\d+(?:[.,]\d+)?\s*(?:bn|bln|billion|m|mln|mm|million|k|yard|yards))\s*\)",
         )
         .ok()?;
         let inline_size_re = Regex::new(
-            r"(?i)(?:^|[\s(])((?:(?:EUR|USD|GBP|JPY|AUD|CAD|CHF|NZD)\s+|\$|€|£|¥)\d+(?:[.,]\d+)?\s*(?:bn|bln|billion|m|mln|mm|million|k)|\d+(?:[.,]\d+)?\s*(?:bn|bln|billion|mln|million|yards?))\b",
+            r"(?i)(?:^|[\s(])((?:(?:EUR|USD|GBP|JPY|AUD|CAD|CHF|NZD)\s+|\$|€|£|¥)\d+(?:,\d{3})*(?:[.,]\d+)?\s*(?:bn|bln|billion|m|mln|mm|million|k)|\d+(?:,\d{3})*(?:[.,]\d+)?\s*(?:bn|bln|billion|mln|million|yards?))\b",
         )
         .ok()?;
         let non_price_mask_re = Regex::new(
-            r"(?i)(?:\(\s*(?:(?:EUR|USD|GBP|JPY|AUD|CAD|CHF|NZD)\s*|\$|€|£|¥)?\d+(?:[.,]\d+)?\s*(?:bn|bln|billion|m|mln|mm|million|k|yard|yards)\s*\)|(?:(?:EUR|USD|GBP|JPY|AUD|CAD|CHF|NZD)\s*|\$|€|£|¥)?\d+(?:[.,]\d+)?\s*(?:bn|bln|billion|m|mln|mm|million|k|%|bps|pips?|pts?)\b|\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b)",
+            r"(?i)(?:\(\s*(?:(?:EUR|USD|GBP|JPY|AUD|CAD|CHF|NZD)\s*|\$|€|£|¥)?\d+(?:,\d{3})*(?:[.,]\d+)?\s*(?:bn|bln|billion|m|mln|mm|million|k|yard|yards)\s*\)|(?:(?:EUR|USD|GBP|JPY|AUD|CAD|CHF|NZD)\s*|\$|€|£|¥)?\d+(?:,\d{3})*(?:[.,]\d+)?\s*(?:bn|bln|billion|m|mln|mm|million|k|%|bps|pips?|pts?)\b|\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b)",
         )
         .ok()?;
         let price_re = Regex::new(r"\b(\d{1,6}(?:,\d{3})*(?:\.\d{1,6})?)\b").ok()?;
@@ -1587,35 +2096,67 @@ fn is_plausible_price_for_symbol(symbol: &str, price: f64) -> bool {
     }
 }
 
-fn extract_size_and_price_from_subspan(
-    pats: &OrderFlowPatterns,
-    symbol: &str,
-    subspan: &str,
-) -> Option<(f64, Option<String>)> {
-    let size_text = pats
-        .paren_size_re
-        .captures(subspan)
+fn extract_size_from_slice(pats: &OrderFlowPatterns, slice: &str) -> Option<String> {
+    pats.paren_size_re
+        .captures(slice)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().trim().to_string())
         .or_else(|| {
             pats.inline_size_re
-                .captures(subspan)
+                .captures(slice)
                 .and_then(|c| c.get(1))
                 .map(|m| m.as_str().trim().to_string())
-        });
+        })
+}
 
-    let masked = pats.non_price_mask_re.replace_all(subspan, " ");
-    for cap in pats.price_re.captures_iter(&masked) {
+/// Extracts all plausible price levels (including thousands-comma prices like `2,635.50` and `21,450.00`,
+/// as well as comma/slash/`and`-separated price lists like `1.0480 (EUR 500m), 1.0450 and 1.0420/1.0400`)
+/// directly from `subspan` without splitting on raw `','`.
+fn extract_all_prices_and_sizes_from_subspan(
+    pats: &OrderFlowPatterns,
+    symbol: &str,
+    subspan: &str,
+) -> Vec<(f64, Option<String>)> {
+    // Mask non-price tokens (sizes, percentages, clock times) with length-preserving ASCII spaces
+    // so byte indices in `masked_str` correspond 1:1 to `subspan`.
+    let mut masked_bytes = subspan.as_bytes().to_vec();
+    for m in pats.non_price_mask_re.find_iter(subspan) {
+        for b in &mut masked_bytes[m.start()..m.end()] {
+            *b = b' ';
+        }
+    }
+    let masked_str = match std::str::from_utf8(&masked_bytes) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut raw_prices: Vec<(f64, usize, usize)> = Vec::new();
+    for cap in pats.price_re.captures_iter(masked_str) {
         if let Some(m) = cap.get(1) {
             let clean_num = m.as_str().replace(',', "");
             if let Ok(price) = clean_num.parse::<f64>() {
                 if is_plausible_price_for_symbol(symbol, price) {
-                    return Some((price, size_text));
+                    raw_prices.push((price, m.start(), m.end()));
                 }
             }
         }
     }
-    None
+
+    let mut results = Vec::with_capacity(raw_prices.len());
+    for (idx, &(price, p_start, p_end)) in raw_prices.iter().enumerate() {
+        let next_start = raw_prices
+            .get(idx + 1)
+            .map(|n| n.1)
+            .unwrap_or(subspan.len());
+        let trailing_slice = subspan.get(p_end..next_start).unwrap_or("");
+        let mut size_text = extract_size_from_slice(pats, trailing_slice);
+        if size_text.is_none() && idx == 0 {
+            let leading_slice = subspan.get(..p_start).unwrap_or("");
+            size_text = extract_size_from_slice(pats, leading_slice);
+        }
+        results.push((price, size_text));
+    }
+    results
 }
 
 fn split_orderflow_clauses(text: &str) -> Vec<String> {
@@ -1633,7 +2174,7 @@ fn split_orderflow_clauses(text: &str) -> Vec<String> {
 
 /// Extracts institutional `RestingBid`, `RestingOffer`, `StopCluster`, and `NyCutOptionExpiry`
 /// price levels from live news/orderboard headlines while enforcing strict symbol boundaries
-/// (`NQ ≠ NAS100`, `GC ≠ XAUUSD`, `YM ≠ US30`).
+/// (`NQ ≠ NAS100`, `GC ≠ XAUUSD`, `YM ≠ US30`) and preserving thousands-comma prices.
 pub fn extract_institutional_orderflow_levels(
     headlines: &[LiveNewsHeadline],
 ) -> Vec<InstitutionalOrderLevel> {
@@ -1653,8 +2194,6 @@ pub fn extract_institutional_orderflow_levels(
             || lower_all.contains("10am cut");
 
         for clause in split_orderflow_clauses(&combined) {
-            // Collect all canonical symbol mentions in character order, coalescing adjacent identical symbols
-            // (e.g. "GC gold futures" -> single "GC" span; "Nasdaq 100 (NAS100)" -> single "NAS100" span).
             let mut raw_mentions: Vec<(&'static str, usize, usize)> = Vec::new();
             for m in pats.symbol_re.find_iter(&clause) {
                 if let Some(sym) = map_canonical_orderflow_symbol(m.as_str()) {
@@ -1683,7 +2222,6 @@ pub fn extract_institutional_orderflow_levels(
                     .get(idx + 1)
                     .map(|n| n.1)
                     .unwrap_or(clause.len());
-                // Include a small prefix before the first symbol in case keyword precedes symbol ("Resting bids in EUR/USD at 1.0480")
                 let prefix_slice = if idx == 0 && sym_start > 0 {
                     &clause[..sym_start]
                 } else {
@@ -1709,40 +2247,35 @@ pub fn extract_institutional_orderflow_levels(
                             .map(|n| n.1)
                             .unwrap_or(span.len());
                         let subspan = &span[kw_pos..sub_end];
-                        // Support comma-separated multiple levels under one keyword ("bids at 1.0480, 1.0450")
-                        for piece in subspan.split(',') {
-                            if let Some((price, size_text)) =
-                                extract_size_and_price_from_subspan(pats, symbol, piece)
-                            {
-                                push_orderflow_level(
-                                    &mut out,
-                                    &mut seen_keys,
-                                    h,
-                                    symbol,
-                                    kind,
-                                    price,
-                                    size_text,
-                                    piece.trim(),
-                                );
-                            }
-                        }
-                    }
-                } else if is_option_expiry_post {
-                    for piece in span.split(',') {
-                        if let Some((price, size_text)) =
-                            extract_size_and_price_from_subspan(pats, symbol, piece)
+                        for (price, size_text) in
+                            extract_all_prices_and_sizes_from_subspan(pats, symbol, subspan)
                         {
                             push_orderflow_level(
                                 &mut out,
                                 &mut seen_keys,
                                 h,
                                 symbol,
-                                OrderFlowLevelKind::NyCutOptionExpiry,
+                                kind,
                                 price,
                                 size_text,
-                                piece.trim(),
+                                subspan.trim(),
                             );
                         }
+                    }
+                } else if is_option_expiry_post {
+                    for (price, size_text) in
+                        extract_all_prices_and_sizes_from_subspan(pats, symbol, &span)
+                    {
+                        push_orderflow_level(
+                            &mut out,
+                            &mut seen_keys,
+                            h,
+                            symbol,
+                            OrderFlowLevelKind::NyCutOptionExpiry,
+                            price,
+                            size_text,
+                            span.trim(),
+                        );
                     }
                 }
             }
@@ -2186,11 +2719,20 @@ fn extract_embedded_feed_error(err: &reqwest::Error) -> Option<FeedError> {
     None
 }
 
+#[derive(Debug, Clone)]
+struct ConditionalCacheEntry {
+    etag: Option<String>,
+    last_modified: Option<String>,
+    body: String,
+}
+
 /// SSRF-hardened, `rustls-tls` HTTPS public feed client with per-redirect-hop allowlist validation,
+/// RFC 9110 `ETag` / `Last-Modified` (`304 Not Modified`) fast-edge conditional caching,
 /// `3s` connect / `6s` total timeouts, and `2 MiB` streaming body ceiling.
 #[derive(Clone)]
 pub struct LivePublicFeedClient {
     http: reqwest::Client,
+    conditional_cache: Arc<std::sync::Mutex<BTreeMap<String, ConditionalCacheEntry>>>,
 }
 
 impl LivePublicFeedClient {
@@ -2215,15 +2757,41 @@ impl LivePublicFeedClient {
                 reason: e.to_string(),
             })?;
 
-        Ok(Self { http })
+        Ok(Self {
+            http,
+            conditional_cache: Arc::new(std::sync::Mutex::new(BTreeMap::new())),
+        })
     }
 
-    async fn fetch_validated_utf8(&self, raw_url: String) -> Result<(u16, String), FeedError> {
+    async fn fetch_validated_utf8_with_optional_bearer(
+        &self,
+        raw_url: String,
+        bearer_token: Option<String>,
+    ) -> Result<(u16, String), FeedError> {
         let parsed =
             url::Url::parse(&raw_url).map_err(|_| FeedError::InvalidUrl(raw_url.clone()))?;
         validate_public_feed_url(&parsed)?;
 
-        let mut resp = self.http.get(parsed).send().await.map_err(|e| {
+        let cached_validators = self
+            .conditional_cache
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&raw_url).cloned());
+
+        let mut req = self.http.get(parsed);
+        if let Some(tok) = bearer_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            req = req.bearer_auth(tok);
+        }
+        if let Some(entry) = &cached_validators {
+            if let Some(etag) = &entry.etag {
+                req = req.header(reqwest::header::IF_NONE_MATCH, etag);
+            }
+            if let Some(lm) = &entry.last_modified {
+                req = req.header(reqwest::header::IF_MODIFIED_SINCE, lm);
+            }
+        }
+
+        let mut resp = req.send().await.map_err(|e| {
             if let Some(inner) = extract_embedded_feed_error(&e) {
                 inner
             } else {
@@ -2238,12 +2806,28 @@ impl LivePublicFeedClient {
         validate_public_feed_url(resp.url())?;
 
         let status = resp.status().as_u16();
+        if status == 304 {
+            if let Some(entry) = cached_validators {
+                return Ok((304, entry.body));
+            }
+        }
         if !resp.status().is_success() {
             return Err(FeedError::HttpStatus {
                 url: raw_url,
                 status,
             });
         }
+
+        let new_etag = resp
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let new_last_mod = resp
+            .headers()
+            .get(reqwest::header::LAST_MODIFIED)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
 
         let content_len = resp.content_length();
         if let Some(len) = content_len {
@@ -2272,16 +2856,39 @@ impl LivePublicFeedClient {
         }
 
         let text = String::from_utf8(buf).map_err(|e| FeedError::Parse {
-            source_id: raw_url,
+            source_id: raw_url.clone(),
             reason: format!("invalid UTF-8 response body: {e}"),
         })?;
+
+        if (new_etag.is_some() || new_last_mod.is_some()) && text.len() <= 768 * 1024 {
+            if let Ok(mut guard) = self.conditional_cache.lock() {
+                if guard.len() >= 64 && !guard.contains_key(&raw_url) {
+                    guard.clear();
+                }
+                guard.insert(
+                    raw_url,
+                    ConditionalCacheEntry {
+                        etag: new_etag,
+                        last_modified: new_last_mod,
+                        body: text.clone(),
+                    },
+                );
+            }
+        }
+
         Ok((status, text))
     }
 
-    /// Concurrently polls all 5 Google Drive news/calendar sources (`ForexFactory`, `Myfxbook Calendar`,
-    /// `Myfxbook News`, `ForexLive / InvestingLive` `/orders`, `/sessionwraps`, `/technicalanalysis`,
-    /// `/centralbank`) plus official Federal Reserve & ECB policy feeds with bounded concurrency and
-    /// graceful partial-source resilience.
+    async fn fetch_validated_utf8(&self, raw_url: String) -> Result<(u16, String), FeedError> {
+        self.fetch_validated_utf8_with_optional_bearer(raw_url, None)
+            .await
+    }
+
+    /// Concurrently polls all Google Drive news/calendar sources (`ForexFactory`, `Myfxbook Calendar`,
+    /// `Myfxbook News`, `ForexLive / InvestingLive` breaking, `/orders`, `/sessionwraps`,
+    /// `/technicalanalysis`, `/centralbank`), White House & US Federal Register Presidential feeds,
+    /// G4 Central Banks (`Fed`, `ECB`, `BoE`, `BoJ`), `CNBC Markets`, and optional Official X API v2
+    /// (`@POTUS` / `@WhiteHouse` / `@realDonaldTrump` / `@federalreserve` via `X_BEARER_TOKEN`).
     pub async fn fetch_all_drive_news(
         &self,
         mode: DeploymentMode,
@@ -2289,11 +2896,97 @@ impl LivePublicFeedClient {
     ) -> Result<DriveNewsBundle, FeedError> {
         let now_ms = Utc::now().timestamp_millis();
         let this = self.clone();
-        self.fetch_all_drive_news_with_transport(mode, egress_opt_in, now_ms, move |url| {
-            let client = this.clone();
-            async move { client.fetch_validated_utf8(url).await }
-        })
-        .await
+        let mut bundle = self
+            .fetch_all_drive_news_with_transport(mode, egress_opt_in, now_ms, move |url| {
+                let client = this.clone();
+                async move { client.fetch_validated_utf8(url).await }
+            })
+            .await?;
+
+        let x_token = std::env::var("TRADDY_X_BEARER_TOKEN")
+            .ok()
+            .or_else(|| std::env::var("X_BEARER_TOKEN").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let x_api_url = "https://api.x.com/2/tweets/search/recent?query=(from%3APOTUS%20OR%20from%3AWhiteHouse%20OR%20from%3ArealDonaldTrump%20OR%20from%3Afederalreserve)%20-is%3Aretweet&max_results=10&tweet.fields=created_at,text".to_string();
+        if let Some(token) = x_token {
+            let t0 = Instant::now();
+            match self
+                .fetch_validated_utf8_with_optional_bearer(x_api_url.clone(), Some(token))
+                .await
+            {
+                Ok((status, body)) => match parse_official_x_v2_tweets_json(&body, "POTUS", now_ms)
+                {
+                    Ok(items) => {
+                        let count = items.len();
+                        bundle.headlines.extend(items);
+                        bundle.headlines.sort_by(|a, b| {
+                            b.published_at_ms
+                                .cmp(&a.published_at_ms)
+                                .then_with(|| a.headline_id.cmp(&b.headline_id))
+                        });
+                        bundle.source_health.push(FeedSourceHealth {
+                            source_id: "x_official_presidential".into(),
+                            platform_brand: "X_OFFICIAL".into(),
+                            url: "https://api.x.com/2/tweets/search/recent".into(),
+                            ok: true,
+                            http_status: Some(status),
+                            items_parsed: count,
+                            latency_ms: t0.elapsed().as_millis() as u64,
+                            cache_hit_304: status == 304,
+                            error: None,
+                        });
+                    }
+                    Err(err) => {
+                        bundle.source_health.push(FeedSourceHealth {
+                            source_id: "x_official_presidential".into(),
+                            platform_brand: "X_OFFICIAL".into(),
+                            url: "https://api.x.com/2/tweets/search/recent".into(),
+                            ok: false,
+                            http_status: Some(status),
+                            items_parsed: 0,
+                            latency_ms: t0.elapsed().as_millis() as u64,
+                            cache_hit_304: false,
+                            error: Some(err.to_string()),
+                        });
+                    }
+                },
+                Err(err) => {
+                    let http_status = match &err {
+                        FeedError::HttpStatus { status, .. } => Some(*status),
+                        _ => None,
+                    };
+                    bundle.source_health.push(FeedSourceHealth {
+                        source_id: "x_official_presidential".into(),
+                        platform_brand: "X_OFFICIAL".into(),
+                        url: "https://api.x.com/2/tweets/search/recent".into(),
+                        ok: false,
+                        http_status,
+                        items_parsed: 0,
+                        latency_ms: t0.elapsed().as_millis() as u64,
+                        cache_hit_304: false,
+                        error: Some(err.to_string()),
+                    });
+                }
+            }
+        } else {
+            bundle.source_health.push(FeedSourceHealth {
+                source_id: "x_official_presidential".into(),
+                platform_brand: "X_OFFICIAL".into(),
+                url: "https://api.x.com/2/tweets/search/recent".into(),
+                ok: true,
+                http_status: None,
+                items_parsed: 0,
+                latency_ms: 0,
+                cache_hit_304: false,
+                error: Some(
+                    "OPTIONAL_OFFICIAL_X_TOKEN_UNSET: Set X_BEARER_TOKEN for Official X API v2; White House & Federal Register Presidential feeds active live".into(),
+                ),
+            });
+        }
+
+        Ok(bundle)
     }
 
     pub(crate) async fn fetch_all_drive_news_with_transport<F, Fut>(
@@ -2317,7 +3010,7 @@ impl LivePublicFeedClient {
             .map(|&(source_id, category, url_str)| {
                 let sem = Arc::clone(&sem);
                 async move {
-                    let t0 = Instant::now();
+                    let brand = platform_brand_for_source(source_id).to_string();
                     let url_owned = url_str.to_string();
                     let parsed_url = match url::Url::parse(url_str) {
                         Ok(u) => u,
@@ -2328,11 +3021,13 @@ impl LivePublicFeedClient {
                                 Err(FeedError::InvalidUrl(url_owned.clone())),
                                 FeedSourceHealth {
                                     source_id: source_id.into(),
+                                    platform_brand: brand,
                                     url: url_owned,
                                     ok: false,
                                     http_status: None,
                                     items_parsed: 0,
-                                    latency_ms: t0.elapsed().as_millis() as u64,
+                                    latency_ms: 0,
+                                    cache_hit_304: false,
                                     error: Some("invalid static endpoint URL".into()),
                                 },
                             );
@@ -2345,17 +3040,20 @@ impl LivePublicFeedClient {
                             Err(err.clone()),
                             FeedSourceHealth {
                                 source_id: source_id.into(),
+                                platform_brand: brand,
                                 url: url_owned,
                                 ok: false,
                                 http_status: None,
                                 items_parsed: 0,
-                                latency_ms: t0.elapsed().as_millis() as u64,
+                                latency_ms: 0,
+                                cache_hit_304: false,
                                 error: Some(err.to_string()),
                             },
                         );
                     }
 
                     let _permit = sem.acquire().await.ok();
+                    let t0 = Instant::now();
                     let res = transport_ref(url_owned.clone()).await;
                     let latency_ms = t0.elapsed().as_millis() as u64;
                     match res {
@@ -2365,11 +3063,13 @@ impl LivePublicFeedClient {
                             Ok((status, body)),
                             FeedSourceHealth {
                                 source_id: source_id.into(),
+                                platform_brand: brand,
                                 url: url_owned,
                                 ok: true,
                                 http_status: Some(status),
                                 items_parsed: 0,
                                 latency_ms,
+                                cache_hit_304: status == 304,
                                 error: None,
                             },
                         ),
@@ -2384,11 +3084,13 @@ impl LivePublicFeedClient {
                                 Err(err.clone()),
                                 FeedSourceHealth {
                                     source_id: source_id.into(),
+                                    platform_brand: brand,
                                     url: url_owned,
                                     ok: false,
                                     http_status,
                                     items_parsed: 0,
                                     latency_ms,
+                                    cache_hit_304: false,
                                     error: Some(err.to_string()),
                                 },
                             )
@@ -2402,7 +3104,7 @@ impl LivePublicFeedClient {
         let mut forexfactory_items = Vec::new();
         let mut myfxbook_items = Vec::new();
         let mut headlines = Vec::new();
-        let mut source_health = Vec::with_capacity(outcomes.len());
+        let mut source_health = Vec::with_capacity(outcomes.len() + 1);
 
         for (source_id, category, res, mut health) in outcomes {
             if let Ok((_status, body)) = res {
@@ -2429,6 +3131,18 @@ impl LivePublicFeedClient {
                             health.error = Some(parse_err.to_string());
                         }
                     },
+                    "PRESIDENTIAL_JSON" => {
+                        match parse_federal_register_presidential_json(&body, fetched_at_ms) {
+                            Ok(items) => {
+                                health.items_parsed = items.len();
+                                headlines.extend(items);
+                            }
+                            Err(parse_err) => {
+                                health.ok = false;
+                                health.error = Some(parse_err.to_string());
+                            }
+                        }
+                    }
                     _ => match parse_rss_headlines(&body, source_id, category, fetched_at_ms) {
                         Ok(items) => {
                             health.items_parsed = items.len();
@@ -2923,6 +3637,7 @@ mod tests {
                 link: "https://www.investinglive.com/orders/1".into(),
                 published_at_ms: 1_798_540_000_000,
                 fetched_at_ms: 1_798_540_100_000,
+                ..Default::default()
             },
             LiveNewsHeadline {
                 headline_id: "h2".into(),
@@ -2933,6 +3648,7 @@ mod tests {
                 link: "https://www.investinglive.com/orders/2".into(),
                 published_at_ms: 1_798_541_000_000,
                 fetched_at_ms: 1_798_541_100_000,
+                ..Default::default()
             },
             LiveNewsHeadline {
                 headline_id: "h3".into(),
@@ -2943,6 +3659,7 @@ mod tests {
                 link: "https://www.investinglive.com/technicalanalysis/3".into(),
                 published_at_ms: 1_798_542_000_000,
                 fetched_at_ms: 1_798_542_100_000,
+                ..Default::default()
             },
         ];
 
@@ -3225,6 +3942,8 @@ mod tests {
                         Ok((200, FF_WEEKLY_FIXTURE.to_string()))
                     } else if url.contains("forex-economic-calendar-events") {
                         Ok((200, MYFXBOOK_CALENDAR_FIXTURE.to_string()))
+                    } else if url.contains("federalregister.gov") {
+                        Ok((200, r#"{"count":0,"results":[]}"#.to_string()))
                     } else if url.contains("ecb.europa.eu") {
                         Err(FeedError::HttpStatus {
                             url,
@@ -3256,7 +3975,7 @@ mod tests {
             .expect("ecb source health entry");
         assert!(!ecb_health.ok);
         assert_eq!(ecb_health.http_status, Some(503));
-        assert!(bundle.source_health.iter().filter(|h| h.ok).count() >= 6);
+        assert!(bundle.source_health.iter().filter(|h| h.ok).count() >= 10);
     }
 
     #[test]
@@ -3294,5 +4013,253 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn fix_round1_utf8_char_boundaries_never_panic_in_macro_numbers_or_myfxbook_titles() {
+        // Multi-byte UTF-8 straddling byte index 3, 4, or 5 must never panic!
+        assert_eq!(parse_macro_number_with_unit("Prév."), (None, String::new()));
+        assert_eq!(parse_macro_number_with_unit("1.5‰"), (None, String::new()));
+        assert_eq!(parse_macro_number_with_unit("€"), (None, String::new()));
+        assert_eq!(
+            parse_macro_number_with_unit("€250K"),
+            (Some(250.0), "K".to_string())
+        );
+        assert_eq!(
+            parse_macro_number_with_unit("USD 45.2M"),
+            (Some(45.2), "M".to_string())
+        );
+        assert_eq!(
+            parse_macro_number_with_unit("+25bps"),
+            (Some(25.0), "bps".to_string())
+        );
+        assert_eq!(
+            parse_macro_number_with_unit("-50BP"),
+            (Some(-50.0), "bps".to_string())
+        );
+
+        let multibyte_mfx_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0">
+          <channel>
+            <item>
+              <title>10€ Bond Auction</title>
+              <link>https://www.myfxbook.com/forex-economic-calendar/euro-area/bond-auction</link>
+              <pubDate>Thu, 17 Dec 2026 10:00:00 GMT</pubDate>
+              <description><![CDATA[
+                <table>
+                  <tr><td>Time left</td><td>Impact</td><td>Previous</td><td>Consensus</td><td>Actual</td></tr>
+                  <tr><td>0m</td><td>Low</td><td>Prév.</td><td>1.5‰</td><td>2.45%</td></tr>
+                </table>
+              ]]></description>
+            </item>
+            <item>
+              <title>日本銀行 Policy Rate</title>
+              <link>https://www.myfxbook.com/forex-economic-calendar/japan/boj-policy-rate</link>
+              <pubDate>Fri, 18 Dec 2026 03:00:00 GMT</pubDate>
+              <description><![CDATA[
+                <table>
+                  <tr><td>Time left</td><td>Impact</td><td>Previous</td><td>Consensus</td><td>Actual</td></tr>
+                  <tr><td>1h</td><td>High</td><td>0.25%</td><td>0.50%</td><td></td></tr>
+                </table>
+              ]]></description>
+            </item>
+          </channel>
+        </rss>"#;
+
+        let items = parse_myfxbook_calendar_rss(multibyte_mfx_xml, 1_798_546_000_000).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "10€ Bond Auction");
+        assert_eq!(items[0].country, "EUR");
+        assert_eq!(items[0].previous_value, None);
+        assert_eq!(items[0].forecast_value, None);
+        assert_eq!(items[0].actual_value, Some(2.45));
+        assert_eq!(items[1].title, "日本銀行 Policy Rate");
+        assert_eq!(items[1].country, "JPY");
+        assert_eq!(items[1].actual_value, None);
+    }
+
+    #[test]
+    fn fix_round1_orderflow_extractor_preserves_thousands_commas_and_multi_level_lists() {
+        let headlines = vec![
+            LiveNewsHeadline {
+                headline_id: "comma_1".into(),
+                source_id: "forexlive_orders".into(),
+                category: "ORDERS".into(),
+                title: "Spot gold bids at 2,635.50 vs GC gold futures offers at 2,750.00".into(),
+                summary: "NQ resting bids at 21,450.00 (USD 1,500m) with stops below 21,380.00; US30 offers at 43,400".into(),
+                link: "https://www.investinglive.com/orders/comma-1".into(),
+                published_at_ms: 1_798_543_000_000,
+                fetched_at_ms: 1_798_543_100_000,
+                ..Default::default()
+            },
+            LiveNewsHeadline {
+                headline_id: "comma_2".into(),
+                source_id: "forexlive_orders".into(),
+                category: "ORDERS".into(),
+                title: "EUR/USD resting bids at 1.0480 (EUR 500m), 1.0450 and 1.0420/1.0400".into(),
+                summary: "FX option expiries for 10am NY cut: EUR/USD 1.0500 (EUR 1,250m), 1.0550 (EUR 850m)".into(),
+                link: "https://www.investinglive.com/orders/comma-2".into(),
+                published_at_ms: 1_798_544_000_000,
+                fetched_at_ms: 1_798_544_100_000,
+                ..Default::default()
+            },
+        ];
+
+        let levels = extract_institutional_orderflow_levels(&headlines);
+        let find = |sym: &str, kind: OrderFlowLevelKind, price: f64| {
+            levels
+                .iter()
+                .find(|l| l.symbol == sym && l.kind == kind && (l.price - price).abs() < 1e-4)
+        };
+
+        // Must preserve 2,635.50 and 2,750.00 (NEVER corrupt to 635.50 or 750.00!)
+        assert!(find("XAUUSD", OrderFlowLevelKind::RestingBid, 2635.50).is_some());
+        assert!(find("XAUUSD", OrderFlowLevelKind::RestingBid, 635.50).is_none());
+        assert!(find("GC", OrderFlowLevelKind::RestingOffer, 2750.00).is_some());
+        assert!(find("GC", OrderFlowLevelKind::RestingOffer, 750.00).is_none());
+
+        // Must preserve 21,450.00 (with comma-grouped size "USD 1,500m"), 21,380.00, and 43,400
+        let nq_bid = find("NQ", OrderFlowLevelKind::RestingBid, 21450.00)
+            .expect("NQ resting bid 21,450.00");
+        assert_eq!(nq_bid.size_text.as_deref(), Some("USD 1,500m"));
+        assert!(find("NQ", OrderFlowLevelKind::StopCluster, 21380.00).is_some());
+        assert!(find("US30", OrderFlowLevelKind::RestingOffer, 43400.0).is_some());
+
+        // Multi-level comma/and/slash lists extract every level with accurate per-level size attribution
+        let eur_10480 = find("EURUSD", OrderFlowLevelKind::RestingBid, 1.0480)
+            .expect("EURUSD bid 1.0480");
+        assert_eq!(eur_10480.size_text.as_deref(), Some("EUR 500m"));
+        let eur_10450 = find("EURUSD", OrderFlowLevelKind::RestingBid, 1.0450)
+            .expect("EURUSD bid 1.0450");
+        assert_eq!(eur_10450.size_text, None);
+        assert!(find("EURUSD", OrderFlowLevelKind::RestingBid, 1.0420).is_some());
+        assert!(find("EURUSD", OrderFlowLevelKind::RestingBid, 1.0400).is_some());
+
+        let opt_10500 = find("EURUSD", OrderFlowLevelKind::NyCutOptionExpiry, 1.0500)
+            .expect("EURUSD expiry 1.0500");
+        assert_eq!(opt_10500.size_text.as_deref(), Some("EUR 1,250m"));
+        let opt_10550 = find("EURUSD", OrderFlowLevelKind::NyCutOptionExpiry, 1.0550)
+            .expect("EURUSD expiry 1.0550");
+        assert_eq!(opt_10550.size_text.as_deref(), Some("EUR 850m"));
+    }
+
+    #[test]
+    fn fix_round1_xml_multi_date_nested_source_and_media_namespace_do_not_collide() {
+        let fetched_at_ms = 1_799_000_000_000i64;
+
+        let atom_with_source_and_dual_dates = r#"<?xml version="1.0" encoding="utf-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <title>Federal Reserve Press</title>
+          <entry>
+            <source>
+              <id>https://www.federalreserve.gov/feeds/source</id>
+              <title>Nested Source Title Should Be Ignored</title>
+              <updated>2020-01-01T00:00:00Z</updated>
+            </source>
+            <id>https://www.federalreserve.gov/newsevents/pressreleases/monetary20261216a.htm</id>
+            <updated>2026-12-20T18:00:00Z</updated>
+            <published>2026-12-16T19:00:00Z</published>
+            <title>FOMC December Statement</title>
+            <link rel="alternate" href="https://www.federalreserve.gov/newsevents/pressreleases/monetary20261216a.htm"/>
+            <summary>Target range maintained.</summary>
+          </entry>
+        </feed>"#;
+
+        let atom_items = parse_rss_headlines(
+            atom_with_source_and_dual_dates,
+            "fed_press_monetary",
+            "CENTRAL_BANK",
+            fetched_at_ms,
+        )
+        .unwrap();
+        assert_eq!(atom_items.len(), 1);
+        assert_eq!(atom_items[0].title, "FOMC December Statement");
+        // Must equal <published> 2026-12-16T19:00:00Z (1_797_447_600_000), NOT <updated> and NOT fetched_at_ms!
+        assert_eq!(atom_items[0].published_at_ms, 1_797_447_600_000);
+
+        let rss_with_media_and_dc_date = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/">
+          <channel>
+            <item>
+              <media:title>Thumbnail Chart Caption</media:title>
+              <media:description>Thumbnail Alt Description</media:description>
+              <title>ForexLive Orders Wrap</title>
+              <link>https://www.investinglive.com/orders/wrap-1229/</link>
+              <pubDate>Tue, 29 Dec 2026 12:00:00 GMT</pubDate>
+              <dc:date>2026-12-29T12:05:00Z</dc:date>
+              <description>Clean institutional orderboard body.</description>
+            </item>
+          </channel>
+        </rss>"#;
+
+        let rss_items = parse_rss_headlines(
+            rss_with_media_and_dc_date,
+            "forexlive_orders",
+            "ORDERS",
+            fetched_at_ms,
+        )
+        .unwrap();
+        assert_eq!(rss_items.len(), 1);
+        assert_eq!(rss_items[0].title, "ForexLive Orders Wrap");
+        assert_eq!(rss_items[0].summary, "Clean institutional orderboard body.");
+        // Must equal <pubDate> Tue, 29 Dec 2026 12:00:00 GMT (1_798_545_600_000), NOT concatenated -> fetched_at_ms!
+        assert_eq!(rss_items[0].published_at_ms, 1_798_545_600_000);
+    }
+
+    #[test]
+    fn presidential_federal_register_x_official_and_platform_fast_edge_classification_work() {
+        let fetched_at_ms = 1_798_550_000_000i64;
+        let fed_reg_json = r#"{
+            "count": 2,
+            "results": [
+                {
+                    "title": "Imposing Reciprocal Tariffs on Steel and Semiconductor Imports",
+                    "type": "Presidential Document",
+                    "abstract": "Executive Order modifying tariff schedules affecting US equities and bullion.",
+                    "document_number": "2026-25999",
+                    "html_url": "https://www.federalregister.gov/documents/2026/12/29/2026-25999/reciprocal-tariffs",
+                    "publication_date": "2026-12-29"
+                }
+            ]
+        }"#;
+        let pres_items =
+            parse_federal_register_presidential_json(fed_reg_json, fetched_at_ms).unwrap();
+        assert_eq!(pres_items.len(), 1);
+        assert_eq!(pres_items[0].platform_brand, "FEDERAL_REGISTER");
+        assert_eq!(pres_items[0].shock_tier, "EXECUTIVE_TARIFF_SHOCK");
+        assert!(pres_items[0].fast_edge_priority >= 90);
+        assert!(pres_items[0].affected_symbols.contains(&"XAUUSD".to_string()));
+        assert!(pres_items[0].affected_symbols.contains(&"US30".to_string()));
+
+        let x_v2_json = r#"{
+            "data": [
+                {
+                    "id": "1873456789012345678",
+                    "created_at": "2026-12-29T14:00:00Z",
+                    "text": "Major tariff and trade announcement coming at 2PM ET! Strong Dollar and Gold reserves."
+                }
+            ]
+        }"#;
+        let x_items = parse_official_x_v2_tweets_json(x_v2_json, "POTUS", fetched_at_ms).unwrap();
+        assert_eq!(x_items.len(), 1);
+        assert_eq!(x_items[0].platform_brand, "X_OFFICIAL");
+        assert_eq!(x_items[0].shock_tier, "EXECUTIVE_TARIFF_SHOCK");
+        assert!(x_items[0].link.contains("1873456789012345678"));
+
+        // Verify all new official public hosts pass SSRF allowlist while x.com web scraping remains blocked
+        assert!(validate_public_feed_url(
+            &url::Url::parse("https://www.whitehouse.gov/news/feed/").unwrap()
+        )
+        .is_ok());
+        assert!(validate_public_feed_url(
+            &url::Url::parse("https://www.federalregister.gov/api/v1/documents.json").unwrap()
+        )
+        .is_ok());
+        assert!(validate_public_feed_url(
+            &url::Url::parse("https://api.x.com/2/tweets/search/recent").unwrap()
+        )
+        .is_ok());
+        assert!(validate_public_feed_url(&url::Url::parse("https://x.com/POTUS").unwrap()).is_err());
+    }
 }
+
 
