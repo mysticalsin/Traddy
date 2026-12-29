@@ -1,9 +1,9 @@
 {
   "schema_version": "2.0.0",
-  "generated_at_utc": "2026-12-27T10:40:30Z",
+  "generated_at_utc": "2026-12-29T04:49:00Z",
   "platform": "Traddy \u2014 Neon Swarm V8 Enterprise Edition",
   "release_candidate_status": "ENTERPRISE_SECTION_14_PASS_5_INDEPENDENTLY_VERIFIED_PASS",
-  "audited_commit": "773c775",
+  "audited_commit": "f8c9c25",
   "independent_audits": {
     "v8_baseline_pass5": {
       "verdict": "PASS",
@@ -52,11 +52,11 @@
     }
   },
   "automated_verification_suites": {
-    "total_tests_passed": 236,
+    "total_tests_passed": 241,
     "total_tests_failed": 0,
     "rust_workspace_tests": {
       "command": "cargo test --workspace",
-      "passed": 203,
+      "passed": 206,
       "failed": 0,
       "crates": 18,
       "includes_enterprise_security_e2e": 5,
@@ -69,7 +69,7 @@
       "includes_perf_and_concurrency_gate": 1,
       "includes_vibe_upgrade_gate": 4,
       "includes_vibe_quant_unit": 7,
-      "includes_portfolio_xray_unit": 11,
+      "includes_portfolio_xray_unit": 14,
       "includes_vibe_desk_unit": 8
     },
     "rust_strict_clippy": {
@@ -91,9 +91,9 @@
     },
     "workstation_ui_tests_and_build": {
       "command": "pnpm --dir apps/workstation test && pnpm --dir apps/workstation exec tsc --noEmit && pnpm --dir apps/workstation build",
-      "passed": 25,
+      "passed": 27,
       "failed": 0,
-      "bundle_gzip_kb": 166.62
+      "bundle_gzip_kb": 171.01
     },
     "formal_verification_suite": {
       "tla_tlc_specs_passed": "4/4",
@@ -127,7 +127,7 @@
       "report_path": "evidence/mutation_report.json",
       "includes_mcp_live_order_bar": true,
       "includes_xray_zero_weight_exclusion": true,
-      "verified_code_commit": "773c775"
+      "verified_code_commit": "f8c9c25"
     },
     "database_query_plan_gate": {
       "queries_audited": 31,
@@ -172,16 +172,16 @@
         "1440x900 (dark)",
         "1024x768 (light)"
       ],
-      "cold_boot_to_kpis_ms": 1046.37,
-      "workspace_nav_p50_ms": 86.44,
+      "cold_boot_to_kpis_ms": 1246.58,
+      "workspace_nav_p50_ms": 85.69,
       "horizontal_overflow_count_dark": 0,
       "horizontal_overflow_count_light_1024": 0,
       "console_errors": 0,
       "page_errors": 0,
-      "chromium_js_heap_used_mb": 14.16,
+      "chromium_js_heap_used_mb": 13.63,
       "report_path": "evidence/browser_bench_exp019.json",
       "interactive_checks_passed": "14/14",
-      "terminal_canvas_draw_hud": "Draw 0.3ms \u00b7 p50 0.5 \u00b7 p95 2.0ms",
+      "terminal_canvas_draw_hud": "Draw 0.4ms \u00b7 p50 0.4 \u00b7 p95 2.1ms",
       "terminal_pan_zoom_raf_p99_ms": 16.8,
       "spot_iv_heat_table_internal_overflow_px": 0
     },
@@ -205,14 +205,14 @@
         "stdio",
         "http (/mcp)"
       ],
-      "tools_advertised": 24,
+      "tools_advertised": 26,
       "live_orders_barred_off_mcp": true,
       "live_order_rejection_code": -32601,
       "api_cost_usd": 0.0
     },
     "self_sufficient_checkpoint_gate": {
-      "command": "python3 scripts/traddy_checkpoint_gate.py --mode quick --verify-claims --check-live-daemon",
-      "verified_code_commit": "773c775",
+      "command": "python3 scripts/traddy_checkpoint_gate.py --mode full --verify-claims --check-live-daemon --write-receipt",
+      "verified_code_commit": "f8c9c25",
       "report_path": "evidence/checkpoint_receipt.json"
     }
   },
@@ -234,6 +234,7 @@
   ],
   "reproducible_artifacts": {
     "enterprise_master_plan": "docs/ENTERPRISE_MASTER_PLAN.md",
+    "openapi_3_1_contract": "docs/openapi.json",
     "qa_audit_report": "evidence/QA_AUDIT_REPORT.md",
     "source_manifest": "evidence/SOURCE_MANIFEST.json",
     "course_coverage_report": "evidence/COURSE_COVERAGE_REPORT.md",
@@ -271,7 +272,6 @@
     "tauri_macos_config": "src-tauri/tauri.conf.json",
     "tauri_macos_entrypoint": "src-tauri/src/main.rs",
     "pg16_live_rls_worm_report": "evidence/pg16_live_rls_report.json",
-    "compiled_cyclonedx_sbom_363_components": "evidence/SBOM.cdx.json",
     "perf_1000x_benchmark_report": "evidence/perf_1000x_after.json",
     "self_sufficient_checkpoint_gate": "scripts/traddy_checkpoint_gate.py",
     "checkpoint_receipt": "evidence/checkpoint_receipt.json",
@@ -282,6 +282,8 @@
     "allow_live_proposals_default": false,
     "topstep_remote_mcp_orders_hard_denied": true,
     "topstep_live_funded_projectx_api_denied": true,
+    "value_only_rebalance_executes_orders_false": true,
+    "owasp_csv_formula_injection_neutralized": true,
     "default_incremental_api_budget_usd": 0.0,
     "audited_crypto_only_zero_hand_rolled": true,
     "fail_closed_enterprise_and_silo_boot": true,
@@ -301,5 +303,5 @@
     "copilot_dlp_redacted_and_executes_orders_false": true,
     "microstructure_footprint_stamped_research_hypothesis": true
   },
-  "verified_code_commit": "773c775"
+  "verified_code_commit": "f8c9c25"
 }

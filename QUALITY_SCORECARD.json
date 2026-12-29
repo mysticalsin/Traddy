@@ -1,7 +1,7 @@
 {
   "schema_version": "2.1.0",
-  "evaluated_at_utc": "2026-12-27T10:40:30Z",
-  "audited_commit": "773c775",
+  "evaluated_at_utc": "2026-12-29T04:49:00Z",
+  "audited_commit": "f8c9c25",
   "overall_release_gate": "PASS_ENTERPRISE_READY_RELEASE_CANDIDATE",
   "host_environment": "Linux x86_64 DevBox (4 vCPU, 15 GiB RAM, rustc 1.100.0, Node v22.23.5, PostgreSQL 16.16 Docker, Docker BuildKit, Java TLC 1.8+, Python Z3, Google Chrome Playwright)",
   "enterprise_acceptance_gates_passed": "10/10",
@@ -10,13 +10,13 @@
       "dimension": "Multi-Tenancy, Identity (JWKS/SCIM 2.0) & Regulated Banking Governance",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "EnterpriseRuntime supports DesktopLocal, SaasPooled, SaasSilo (fail-closed startup & runtime 403 SILO_TENANT_UNCONFIGURED/SILO_TENANT_MISMATCH), and OnPremAirGapped (egress fail-closed). HS256 + Ed25519 kid-aware JWKS rotation (/.well-known/jwks.json; SuperAdmin required in SaasPooled, grace window, retired kid 401) + RFC 7643/7644 SCIM 2.0 Users/Groups (/api/v1/scim/v2/*; active=false immediately revokes JWT, API keys & live WS 4401) + Tenant Directory/Lifecycle FSM (self-lockout 409) + W3C tenant-isolated Request Traces + $0.00 DLP-redacted read-only Copilot (/api/v1/copilot/ask, executes_orders=false) + 4 KiB RBAC-checked WS control frames + GCRA 429 + AES-256-GCM AAD envelope KMS + Four-Eyes Maker-Checker TOCTOU/SoD + SEC 17a-4(f) Legal Holds + Ed25519 Attestation Pack + SIEM CEF/ECS + Cloudflare MCP."
+      "evidence": "EnterpriseRuntime supports DesktopLocal, SaasPooled, SaasSilo (fail-closed startup & runtime 403 SILO_TENANT_UNCONFIGURED/SILO_TENANT_MISMATCH), and OnPremAirGapped (egress fail-closed). HS256 + Ed25519 kid-aware JWKS rotation (/.well-known/jwks.json; SuperAdmin required in SaasPooled, grace window, retired kid 401) + RFC 7643/7644 SCIM 2.0 Users/Groups (/api/v1/scim/v2/*; active=false immediately revokes JWT, API keys & live WS 4401) + Tenant Directory/Lifecycle FSM (self-lockout 409) + W3C tenant-isolated Request Traces + $0.00 DLP-redacted read-only Copilot (/api/v1/copilot/ask, executes_orders=false) + OpenAPI 3.1.0 contract (GET /api/openapi.json == docs/openapi.json, 45 paths) + 4 KiB RBAC-checked WS control frames + GCRA 429 + AES-256-GCM AAD envelope KMS + Four-Eyes Maker-Checker TOCTOU/SoD + SEC 17a-4(f) Legal Holds + Ed25519 Attestation Pack + SIEM CEF/ECS + Cloudflare MCP."
     },
     {
       "dimension": "Correctness, Formal Proofs, Chaos DST & Mutation Testing",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "Verified at exact code commit 773c775: 236/236 automated tests passed (203 Rust across 18 crates incl. vibe_upgrade_gate 4/4, perf_and_concurrency_gate, pg16_live_rls_worm_gate & enterprise_identity_wave2; 25 Vitest; 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds; 1,000/1,000 degenerate stress; 4/4 TLA+ TLC specs; 6/6 Z3 SMT PROVED_UNSAT; 28+ proptest! suites; 20/20 (100%) Tier-1 safety mutations killed (incl. M19_MCP_LIVE_ORDER_BAR & M20_XRAY_ZERO_WEIGHT_EXCLUSION); fail-closed revision-bound checkpoint gate (scripts/traddy_checkpoint_gate.py)."
+      "evidence": "Verified at exact code commit f8c9c25: 241/241 automated tests passed (206 Rust across 18 crates incl. vibe_upgrade_gate 4/4 with live OpenAPI parity, perf_and_concurrency_gate, pg16_live_rls_worm_gate & enterprise_identity_wave2; 27 Vitest incl. OWASP CSV formula-injection neutralization; 8 Cloudflare MCP); 0 strict Clippy warnings; 0 tsc errors; 18-crate acyclic DAG (0 violations); 10,000/10,000 DST chaos seeds; 1,000/1,000 degenerate stress; 4/4 TLA+ TLC specs; 6/6 Z3 SMT PROVED_UNSAT; 28+ proptest! suites; 20/20 (100%) Tier-1 safety mutations killed (incl. M19_MCP_LIVE_ORDER_BAR & M20_XRAY_ZERO_WEIGHT_EXCLUSION); fail-closed revision-bound checkpoint gate (scripts/traddy_checkpoint_gate.py 10/10 PASS)."
     },
     {
       "dimension": "Database Indexing, Live PostgreSQL 16 FORCE RLS & SEC 17a-4 WORM",
@@ -28,25 +28,25 @@
       "dimension": "Container Layer Caching, Helm & Air-Gap Packaging",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "5-stage BuildKit distroless non-root Dockerfile (traddy-enterprise:0.8.0, 64.48 MB) + Dockerfile.mcp; verified 3.78x layer-cache rebuild speedup (cold 269.95s vs 1-line Rust+UI edit 71.36s, ui-deps & rust-deps 100% cached); fail-closed container smoke tests; hardened PVC-backed Helm StatefulSet chart with NetworkPolicy & ServiceMonitor; air-gap bundle pack/verify scripts passed."
+      "evidence": "5-stage BuildKit distroless non-root Dockerfile (traddy-enterprise:0.8.0, 64.48 MB, bundling both traddy-supervisor & traddy-mcp) + Dockerfile.mcp; verified 3.78x layer-cache rebuild speedup (cold 269.95s vs 1-line Rust+UI edit 71.36s, ui-deps & rust-deps 100% cached); fail-closed container smoke tests; hardened PVC-backed Helm StatefulSet chart with NetworkPolicy & ServiceMonitor; air-gap bundle pack/verify scripts passed; 5/5 Linux + native Apple Silicon macOS CI workflow."
     },
     {
       "dimension": "Performance, WebGL2 Rendering & 240 FPS Readiness",
       "status": "PASS_WITH_MAC_HARDWARE_GATE",
       "score_100": 99,
-      "evidence": "EXP-028 + EXP-029 verified: warm /api/evolution 1.27ms (116x), contention /api/overview p95 8.06ms (37x), Brotli/Gzip API payload -82.7%, pooled WebGL2 candlesticks (Draw 0.3ms, p50 0.5ms, p95 2.0ms), 63-sample pan/zoom rAF p99 16.8ms (0 dropped frames), 14-workspace dual-theme Playwright E2E (14/14 interactive checks PASS, boot 1046.37ms, nav p50 86.44ms, JS heap 14.16 MB, 0px dark/light overflow, 0px Spot x IV internal heat-grid overflow, 0 errors). Apple Metal 240 Hz display-to-glass remains hardware-gated."
+      "evidence": "EXP-028..EXP-031 verified: warm /api/evolution 1.27ms (116x), contention /api/overview p95 8.06ms (37x), Brotli/Gzip API payload -82.7%, pooled WebGL2 candlesticks (Draw 0.4ms, p50 0.4ms, p95 2.1ms), 61-sample pan/zoom rAF p99 16.8ms (0 dropped frames), 14-workspace dual-theme Playwright E2E (14/14 interactive checks PASS, boot 1246.58ms, nav p50 85.69ms, JS heap 13.63 MB, 0px dark/light overflow, 0 errors). Apple Metal 240 Hz display-to-glass remains hardware-gated."
     },
     {
       "dimension": "Institutional Quant, Trading Provenance & Supply Chain",
       "status": "PASS_WITH_EXTERNAL_SOURCE_BLOCKERS",
       "score_100": 99,
-      "evidence": "Verified at 773c775: DSR/CSCV PBO/Politis-Romano MC cones/WFE/Causal Microstructure Footprint + MIT-adapted HKUDS/Vibe-Trading pure-Rust engines (Euler signed marginal risk contributions & hedge detection, Kupiec/Christoffersen/Basel VaR backtesting, Cross-Asset Correlation Regimes, BSM Multi-Leg Options & No-Arb IV Surface Diagnostics, 16 lookahead-banned causal Alpha Zoo factors + cost replay, Shared-Date Strategy Compare & Decay Scanner, Shadow Account ICC replay, 6 Desk Committees, 5 Scheduled Briefs, and 24-tool traddy-mcp with live orders structurally barred -32601). 6 ICC rules SHA-256 verified; 0 fabricated SCI/CueBanks rules; CycloneDX 1.5 SBOM v11 (363 components: 353 Cargo + 10 npm)."
+      "evidence": "Verified at f8c9c25: DSR/CSCV PBO/Politis-Romano MC cones/WFE/Causal Microstructure Footprint + MIT-adapted HKUDS/Vibe-Trading pure-Rust engines (Euler signed marginal risk contributions & hedge detection, Kupiec/Christoffersen/Basel VaR backtesting, Cross-Asset Correlation Regimes, Brinson-Fachler single-period & Carino residual-free multi-period attribution [residual 2.22e-16], Deterministic Value-Only Portfolio Rebalance Planner [value_only_proposal=true, executes_orders=false], BSM Multi-Leg Options & No-Arb IV Surface Diagnostics, 16 lookahead-banned causal Alpha Zoo factors + cost replay, Shared-Date Strategy Compare & Decay Scanner, Shadow Account ICC replay, 6 Desk Committees, 5 Scheduled Briefs, and 26-tool traddy-mcp with live orders structurally barred -32601). 6 ICC rules SHA-256 verified; 0 fabricated SCI/CueBanks rules; CycloneDX 1.5 SBOM v11 (363 components: 353 Cargo + 10 npm)."
     },
     {
       "dimension": "Product Craft & Agently Luxury Monochrome UX",
       "status": "PASS",
       "score_100": 100,
-      "evidence": "14 Agently tactile monochrome workspaces (incl. Risk & Options shortcut R) + DecisionNotch + Cmd/Ctrl+J TraddyCopilotDrawer ($0.00 read-only) + VibeUpgradePanels (Alpha Zoo, Shadow Account, Desk Presets, Scheduled Briefs, Local MCP Hub) verified in Dark 1440x900 and Light 1024x768 (14/14 interactive E2E checks PASS, 0 console/page errors, 0px page & Spot x IV heat-grid overflow)."
+      "evidence": "14 Agently tactile monochrome workspaces (incl. Risk & Options shortcut R with Brinson-Fachler/Carino Attribution & Value-Only Rebalance Planner) + Backtest fill filters + OWASP formula-injection-safe CSV/JSON exports + DecisionNotch + Cmd/Ctrl+J TraddyCopilotDrawer ($0.00 read-only) + VibeUpgradePanels (26-tool Local MCP Hub) verified in Dark 1440x900 and Light 1024x768 (14/14 interactive E2E checks PASS, 0 console/page errors, 0px overflow)."
     }
   ],
   "explicit_external_blockers": [
@@ -58,5 +58,5 @@
     "Licensed live historical & real-time market data feeds",
     "Explicit user authorization for git push, production deployment, paid API spend, or real-money execution"
   ],
-  "verified_code_commit": "773c775"
+  "verified_code_commit": "f8c9c25"
 }

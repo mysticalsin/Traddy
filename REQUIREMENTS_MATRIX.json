@@ -259,7 +259,7 @@
       "id": "ENT-G03",
       "spec": "ENTERPRISE_MASTER_PLAN.md Gate 3",
       "area": "Audited Cryptography, KMS GDPR Split, Four-Eyes & SEC 17a-4 Compliance",
-      "requirement": "Zero hand-rolled crypto (RustCrypto audited crates only), AES-256-GCM AAD envelope KMS (TENANT_DATA vs REGULATORY_AUDIT split), Four-Eyes Maker-Checker canonical SHA-256 TOCTOU + SoD + single-use execution, atomic Legal Holds blocking audit prune, Ed25519 Attestation Pack, SIEM CEF/ECS, CycloneDX 1.5 SBOM (334 components)",
+      "requirement": "Zero hand-rolled crypto (RustCrypto audited crates only), AES-256-GCM AAD envelope KMS (TENANT_DATA vs REGULATORY_AUDIT split), Four-Eyes Maker-Checker canonical SHA-256 TOCTOU + SoD + single-use execution, atomic Legal Holds blocking audit prune, Ed25519 Attestation Pack, SIEM CEF/ECS, CycloneDX 1.5 SBOM (363 components)",
       "status": "VERIFIED_PASS",
       "evidence": [
         "crates/tenancy/src/kms.rs",
@@ -324,7 +324,7 @@
       "id": "ENT-G08",
       "spec": "ENTERPRISE_MASTER_PLAN.md Gate 8",
       "area": "Targeted Tier-1 Safety Mutation Testing",
-      "requirement": "Automated mutation gate >=90% overall and 100% Tier-1 safety kill rate across risk, tenancy, governance, and broker invariants (18/18 killed = 100.0%)",
+      "requirement": "Automated mutation gate >=90% overall and 100% Tier-1 safety kill rate across risk, tenancy, governance, MCP live-order prohibition, and broker invariants (20/20 killed = 100.0%)",
       "status": "VERIFIED_PASS",
       "evidence": [
         "scripts/run_mutation_gate.py",
@@ -418,9 +418,9 @@
     },
     {
       "id": "ENT-G15",
-      "spec": "Vibe-Trading (MIT) Upgrade Pack, Native traddy-mcp & Self-Sufficient Checkpoint Gate",
-      "area": "Euler Risk X-Ray, Basel VaR, BSM Options/IV Surface, Causal Alpha Zoo, Shadow Account, Desk/Briefs, 24-Tool traddy-mcp & Fail-Closed Recovery Harness",
-      "requirement": "Pure-Rust MIT-adapted Portfolio Risk X-Ray + Basel VaR + Correlation Regimes, BSM Multi-Leg Options & No-Arbitrage IV Surface Diagnostics, 16-Factor Causal Alpha Zoo + Cost Replay + Shared-Date Compare/Decay, Shadow Account ICC Replay, 6 Institutional Desk Committees + 5 Scheduled Playbooks + Secret-Masked DRY_RUN_OUTBOX, Native 24-Tool traddy-mcp (stdio & HTTP /mcp, live orders structurally barred -32601), 14th Risk & Options Workspace (0px overflow), 20/20 Tier-1 Mutation Gate, and Fail-Closed Revision-Bound Checkpoint Gate",
+      "spec": "Vibe-Trading (MIT) Institutional Upgrade Pack, Brinson/Carino Attribution, Value-Only Rebalance, OpenAPI 3.1.0, 26-Tool traddy-mcp & Self-Sufficient Checkpoint Gate",
+      "area": "Euler Risk X-Ray, Brinson/Carino Attribution, Value-Only Rebalance Planner, Basel VaR, BSM Options/IV Surface, Causal Alpha Zoo, Shadow Account, Desk/Briefs, OpenAPI 3.1.0, 26-Tool traddy-mcp & Safe Exports",
+      "requirement": "Pure-Rust MIT-adapted Portfolio Risk X-Ray + Basel VaR + Correlation Regimes + Brinson-Fachler/Carino Attribution (residual 2.22e-16) + Deterministic Value-Only Portfolio Rebalance Planner (value_only_proposal=true, executes_orders=false), BSM Multi-Leg Options & No-Arbitrage IV Surface Diagnostics, 16-Factor Causal Alpha Zoo + Cost Replay + Shared-Date Compare/Decay, Shadow Account ICC Replay, 6 Institutional Desk Committees + 5 Scheduled Playbooks + Secret-Masked DRY_RUN_OUTBOX, OpenAPI 3.1.0 contract (GET /api/openapi.json == docs/openapi.json), Native 26-Tool traddy-mcp (stdio & HTTP /mcp, live orders structurally barred -32601), 14th Risk & Options Workspace (0px overflow) with OWASP CSV formula-safe exports & Backtest fill filters, 20/20 Tier-1 Mutation Gate, and Fail-Closed Revision-Bound Checkpoint Gate",
       "status": "VERIFIED_PASS",
       "evidence": [
         "crates/risk/src/portfolio_xray.rs",
@@ -429,7 +429,10 @@
         "crates/supervisor/src/vibe_api.rs",
         "crates/supervisor/src/bin/traddy_mcp.rs",
         "crates/supervisor/tests/vibe_upgrade_gate.rs",
+        "docs/openapi.json",
         "apps/workstation/src/workspaces/RiskOptionsWorkspace.tsx",
+        "apps/workstation/src/components/AttributionRebalancePanel.tsx",
+        "apps/workstation/src/utils/export.ts",
         "apps/workstation/src/components/VibeUpgradePanels.tsx",
         "scripts/traddy_checkpoint_gate.py",
         "scripts/run_mutation_gate.py",
@@ -439,5 +442,5 @@
       ]
     }
   ],
-  "verified_code_commit": "773c775"
+  "verified_code_commit": "f8c9c25"
 }

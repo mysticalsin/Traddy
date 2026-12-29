@@ -1,33 +1,32 @@
 {
   "schema_version": "1.0.0",
-  "generated_at_utc": "2026-12-27T16:05:43.540794+00:00",
-  "mode": "quick",
+  "generated_at_utc": "2026-12-29T04:52:50.924121+00:00",
+  "mode": "full",
   "max_retries": 1,
   "git": {
-    "git_commit_full": "773c7756ee947839c4f67f5f2ba903e933012278",
-    "git_commit_short": "773c775",
+    "git_commit_full": "f8c9c25989e013ce223c439f83391a194cabfec4",
+    "git_commit_short": "f8c9c25",
     "git_branch": "main",
     "worktree_clean": false,
-    "dirty_file_count": 7,
+    "dirty_file_count": 6,
     "dirty_files": [
-      "MM EVIDENCE_MANIFEST.json",
-      "MM EXPERIMENTS.jsonl",
-      "MM NEXT_ITERATION.md",
-      "MM QUALITY_SCORECARD.json",
-      "MM REQUIREMENTS_MATRIX.json",
-      "M  evidence/SBOM.cdx.json",
-      "MM evidence/mutation_report.json"
+      " M EVIDENCE_MANIFEST.json",
+      " M EXPERIMENTS.jsonl",
+      " M NEXT_ITERATION.md",
+      " M PROGRESS.md",
+      " M QUALITY_SCORECARD.json",
+      " M REQUIREMENTS_MATRIX.json"
     ],
     "worktree_count": 1,
-    "code_tree_sha256": "2221537a1c42e68ce0b1f72b6fcbf26cd72cd7e3cc58e2b34ef10ca697341e89"
+    "code_tree_sha256": "bbec71b0a4831d158efcc2d973a8135abaa86fbc2e1bfe03b347957cf51ca2bd"
   },
-  "verified_code_commit": "773c775",
-  "code_tree_sha256": "2221537a1c42e68ce0b1f72b6fcbf26cd72cd7e3cc58e2b34ef10ca697341e89",
+  "verified_code_commit": "f8c9c25",
+  "code_tree_sha256": "bbec71b0a4831d158efcc2d973a8135abaa86fbc2e1bfe03b347957cf51ca2bd",
   "live_order_prohibition_verified": true,
   "overall_status": "PASS",
   "stop_condition": "HALT_CLEAN_EXTERNAL_HUMAN_BLOCKERS_ONLY",
   "failed_gates": [],
-  "total_elapsed_s": 30.54,
+  "total_elapsed_s": 111.47,
   "gates": [
     {
       "gate": "traddy_mcp_live_order_prohibition",
@@ -35,11 +34,11 @@
       "status": "PASS",
       "exit_code": 0,
       "attempts": 1,
-      "elapsed_s": 0.07,
-      "tools_count": 24,
+      "elapsed_s": 0.04,
+      "tools_count": 26,
       "place_live_order_code": -32601,
       "execute_live_trade_code": -32601,
-      "summary_tail": "tools=24, place_live_order=-32601, execute_live_trade=-32601"
+      "summary_tail": "tools=26, place_live_order=-32601, execute_live_trade=-32601"
     },
     {
       "gate": "live_daemon_paper_only_guard",
@@ -54,10 +53,10 @@
       "status": "PASS",
       "exit_code": 0,
       "attempts": 1,
-      "elapsed_s": 0.04,
+      "elapsed_s": 0.02,
       "durable_files_present": 14,
       "durable_files_total": 14,
-      "experiments_logged": 32,
+      "experiments_logged": 33,
       "missing": [],
       "parse_errors": [],
       "claim_violations": [],
@@ -70,7 +69,7 @@
         "Licensed live historical & real-time market data feeds",
         "Explicit user authorization for git push, production deployment, paid API spend, or real-money execution"
       ],
-      "summary_tail": "files=14/14, experiments=32, parse_errors=0, claim_violations=0"
+      "summary_tail": "files=14/14, experiments=33, parse_errors=0, claim_violations=0"
     },
     {
       "gate": "architecture_dag_boundaries",
@@ -78,7 +77,7 @@
       "status": "PASS",
       "exit_code": 0,
       "attempts": 1,
-      "elapsed_s": 0.47,
+      "elapsed_s": 0.54,
       "summary_tail": "    \"traddy-inference\",\n    \"traddy-dst-harness\",\n    \"traddy-render-bench\",\n    \"traddy-supervisor\"\n  ],\n  \"violations_count\": 0,\n  \"violations\": []\n}"
     },
     {
@@ -88,7 +87,7 @@
       "exit_code": 0,
       "attempts": 1,
       "elapsed_s": 0.24,
-      "summary_tail": "      \"description\": \"Audit retention prune cannot delete rows under active legal hold or younger than statutory retention floor\",\n      \"status\": \"PROVED_UNSAT\",\n      \"result\": \"unsat\",\n      \"counterexample\": null,\n      \"elapsed_ms\": 5.161\n    }\n  ]\n}"
+      "summary_tail": "      \"description\": \"Audit retention prune cannot delete rows under active legal hold or younger than statutory retention floor\",\n      \"status\": \"PROVED_UNSAT\",\n      \"result\": \"unsat\",\n      \"counterexample\": null,\n      \"elapsed_ms\": 5.142\n    }\n  ]\n}"
     },
     {
       "gate": "vibe_upgrade_and_mcp_gate",
@@ -96,8 +95,8 @@
       "status": "PASS",
       "exit_code": 0,
       "attempts": 1,
-      "elapsed_s": 16.21,
-      "summary_tail": "test vibe_upgrade_all_rest_endpoints_end_to_end ... ok\n\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s\n\n\n   Compiling traddy-supervisor v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/supervisor)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.12s\n     Running tests/vibe_upgrade_gate.rs (target/debug/build/traddy-supervisor/13081672d349fd08/out/vibe_upgrade_gate-13081672d349fd08)"
+      "elapsed_s": 16.15,
+      "summary_tail": "\n\n   Compiling traddy-risk v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/risk)\n   Compiling traddy-replay v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/replay)\n   Compiling traddy-render-bench v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/render-bench)\n   Compiling traddy-supervisor v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/supervisor)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.94s\n     Running tests/vibe_upgrade_gate.rs (target/debug/build/traddy-supervisor/13081672d349fd08/out/vibe_upgrade_gate-13081672d349fd08)"
     },
     {
       "gate": "workstation_vitest_and_typecheck",
@@ -105,8 +104,8 @@
       "status": "PASS",
       "exit_code": 0,
       "attempts": 1,
-      "elapsed_s": 12.27,
-      "summary_tail": "   Start at  16:05:40\n   Duration  1.38s (transform 684ms, setup 0ms, collect 898ms, tests 66ms, environment 0ms, prepare 98ms)\n\n\nnpm notice run traddy-workstation@0.8.0 npx\nnpm notice run 'tsc' --noEmit\nnpm notice run traddy-workstation@0.8.0 test\nnpm notice run vitest run"
+      "elapsed_s": 13.09,
+      "summary_tail": "   Start at  04:51:28\n   Duration  1.47s (transform 711ms, setup 0ms, collect 975ms, tests 77ms, environment 1ms, prepare 92ms)\n\n\nnpm notice run traddy-workstation@0.8.0 npx\nnpm notice run 'tsc' --noEmit\nnpm notice run traddy-workstation@0.8.0 test\nnpm notice run vitest run"
     },
     {
       "gate": "cloudflare_mcp_worker_tests",
@@ -114,8 +113,26 @@
       "status": "PASS",
       "exit_code": 0,
       "attempts": 1,
-      "elapsed_s": 1.15,
-      "summary_tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 869.29048\n\nnpm notice run traddy-neon-swarm-mcp@0.8.0 test\nnpm notice run node --experimental-strip-types --test test/mcp.test.ts"
+      "elapsed_s": 1.17,
+      "summary_tail": "# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 881.307014\n\nnpm notice run traddy-neon-swarm-mcp@0.8.0 test\nnpm notice run node --experimental-strip-types --test test/mcp.test.ts"
+    },
+    {
+      "gate": "rust_strict_clippy",
+      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 5.77,
+      "summary_tail": "    Checking traddy-paper-broker v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/paper-broker)\n    Checking traddy-memory v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/memory)\n    Checking traddy-governance v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/governance)\n    Checking traddy-inference v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/inference)\n    Checking traddy-render-bench v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/render-bench)\n    Checking traddy-dst-harness v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/dst-harness)\n    Checking traddy-supervisor v0.8.0 (/home/antigravity/mysticalsin/Traddy/crates/supervisor)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.64s"
+    },
+    {
+      "gate": "rust_workspace_tests",
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "exit_code": 0,
+      "attempts": 1,
+      "elapsed_s": 74.37,
+      "summary_tail": "   Doc-tests traddy_observation\n   Doc-tests traddy_paper_broker\n   Doc-tests traddy_render_bench\n   Doc-tests traddy_replay\n   Doc-tests traddy_risk\n   Doc-tests traddy_strategy\n   Doc-tests traddy_supervisor\n   Doc-tests traddy_tenancy"
     }
   ],
   "external_human_blockers": [
