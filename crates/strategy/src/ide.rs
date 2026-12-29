@@ -1365,3 +1365,132 @@ pub fn draft_ir_from_natural_language(prompt: &str, base: &StrategyIr) -> Natura
         pine_v6_indicator_preview,
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PineScriptPreset {
+    pub id: String,
+    pub title: String,
+    pub short_title: String,
+    pub filename: String,
+    pub sha256: String,
+    pub provenance: String,
+    pub pine_version: u8,
+    pub overlay: bool,
+    pub source_code: String,
+}
+
+/// Loads all 7 checked-in Tony/Sin/`twalteur` TradingView Pine scripts from `strategies/pine/tony_suite/`
+/// (falling back seamlessly to compile-time embedded sources when running inside a standalone `.dmg` bundle)
+/// and computes each script's cryptographic SHA-256 digest.
+pub fn load_tony_suite_presets(workspace_root: &std::path::Path) -> Vec<PineScriptPreset> {
+    struct PresetDef {
+        id: &'static str,
+        title: &'static str,
+        short_title: &'static str,
+        filename: &'static str,
+        provenance: &'static str,
+        pine_version: u8,
+        overlay: bool,
+        embedded: &'static str,
+    }
+
+    const DEFINITIONS: &[PresetDef] = &[
+        PresetDef {
+            id: "TONY-S01-APEX-VFI",
+            title: "Tony VFI [Apex Predator 3%]",
+            short_title: "TONY APEX",
+            filename: "tony_vfi_apex_predator.pine",
+            provenance: "USER_VERBATIM_PINE",
+            pine_version: 6,
+            overlay: false,
+            embedded: include_str!("../../../strategies/pine/tony_suite/tony_vfi_apex_predator.pine"),
+        },
+        PresetDef {
+            id: "TONY-S02-MS-FIB-TOOLKIT",
+            title: "Tony - Market Structure & Fibonacci Toolkit",
+            short_title: "TONY MS FIB",
+            filename: "tony_ms_fibonacci_toolkit.pine",
+            provenance: "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+            pine_version: 6,
+            overlay: true,
+            embedded: include_str!("../../../strategies/pine/tony_suite/tony_ms_fibonacci_toolkit.pine"),
+        },
+        PresetDef {
+            id: "TONY-S03-SIN-NY-PLAN-GOLD",
+            title: "Sin NY Trading Plan [Gold Standard]",
+            short_title: "SIN PLAN GOLD",
+            filename: "sin_ny_trading_plan_gold.pine",
+            provenance: "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+            pine_version: 5,
+            overlay: true,
+            embedded: include_str!("../../../strategies/pine/tony_suite/sin_ny_trading_plan_gold.pine"),
+        },
+        PresetDef {
+            id: "TONY-S04-SIN-ICC-SNIPER",
+            title: "Sin ICC Sniper Concepts",
+            short_title: "SIN ICC SNIPER",
+            filename: "sin_icc_sniper_concepts.pine",
+            provenance: "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+            pine_version: 6,
+            overlay: true,
+            embedded: include_str!("../../../strategies/pine/tony_suite/sin_icc_sniper_concepts.pine"),
+        },
+        PresetDef {
+            id: "TONY-S05-SIN-CRYSTAL-BALL",
+            title: "Sin - Market Structure Crystal Ball [V2.0 DYNAMIC]",
+            short_title: "SIN CRYSTAL BALL",
+            filename: "sin_ms_crystal_ball.pine",
+            provenance: "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+            pine_version: 6,
+            overlay: true,
+            embedded: include_str!("../../../strategies/pine/tony_suite/sin_ms_crystal_ball.pine"),
+        },
+        PresetDef {
+            id: "TONY-S06-TURK-IMBALANCE",
+            title: "Order Flow Imbalance Finder By Turk",
+            short_title: "TURK OFI",
+            filename: "turk_orderflow_imbalance.pine",
+            provenance: "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+            pine_version: 5,
+            overlay: true,
+            embedded: include_str!("../../../strategies/pine/tony_suite/turk_orderflow_imbalance.pine"),
+        },
+        PresetDef {
+            id: "TONY-S07-SR-PRO-V6",
+            title: "Support/Resistance Pro - Ultimate MTF V6 Sleek",
+            short_title: "SR PRO V6",
+            filename: "sr_pro_mtf_v6_sleek.pine",
+            provenance: "VESPER_CANONICAL_PINE_FROM_USER_SPEC",
+            pine_version: 6,
+            overlay: true,
+            embedded: include_str!("../../../strategies/pine/tony_suite/sr_pro_mtf_v6_sleek.pine"),
+        },
+    ];
+
+    let suite_dir = workspace_root.join("strategies").join("pine").join("tony_suite");
+    DEFINITIONS
+        .iter()
+        .map(|def| {
+            let path = suite_dir.join(def.filename);
+            let source_code = std::fs::read_to_string(&path)
+                .ok()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| def.embedded.to_string());
+            let mut hasher = Sha256::new();
+            hasher.update(source_code.as_bytes());
+            let sha256 = hex::encode(hasher.finalize());
+            PineScriptPreset {
+                id: def.id.to_string(),
+                title: def.title.to_string(),
+                short_title: def.short_title.to_string(),
+                filename: def.filename.to_string(),
+                sha256,
+                provenance: def.provenance.to_string(),
+                pine_version: def.pine_version,
+                overlay: def.overlay,
+                source_code,
+            }
+        })
+        .collect()
+}
+

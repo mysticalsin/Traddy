@@ -12,6 +12,7 @@ pub mod confluence;
 pub mod evolution;
 pub mod ide;
 pub mod news;
+pub mod radar;
 pub mod rules;
 pub mod vibe_quant;
 pub mod wave;
