@@ -655,7 +655,7 @@ fn ralph_loop_orchestrator_persists_wal_checkpoints_and_triggers_anti_stagnation
         assert_eq!(rec1.iteration_num, 1);
         assert!(rec1.meaningful_progress);
         assert_eq!(rec1.phase_outcome, "MEANINGFUL_EXPERIMENT_COMPLETED");
-        assert_eq!(rec1.cross_asset_results.len(), 5);
+        assert_eq!(rec1.cross_asset_results.len(), 12);
         assert!(rec1
             .cross_asset_results
             .iter()

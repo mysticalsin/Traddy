@@ -9,7 +9,7 @@ Designed so any resumed session or autonomous worker can deterministically:
   2. Enforce bounded retries (`--max-retries`, default 1) and explicit per-step
      timeouts (zero infinite retry loops or silent recovery assumptions).
   3. Structurally verify live-order prohibition:
-     - `traddy-mcp --transport stdio` advertises 26 tools and hard-rejects
+     - `traddy-mcp --transport stdio` advertises 32 tools and hard-rejects
        `place_live_order` / `execute_live_trade` with JSON-RPC `-32601`.
      - If `--check-live-daemon` is passed, probes `/api/livez`, `/api/readyz`,
        and `/api/health` verifying `HEALTHY_PAPER_ONLY`,
@@ -63,6 +63,7 @@ CODE_TREE_PATHS = [
     "src-tauri",
     "apps",
     "services",
+    "strategies",
     "docs/openapi.json",
     "formal",
     "deploy",
@@ -201,7 +202,7 @@ def verify_traddy_mcp_live_order_bar(timeout: int = 30) -> dict[str, Any]:
     err4 = lines[3].get("error", {})
     ok = (
         proc.returncode == 0
-        and len(tools) == 26
+        and len(tools) == 32
         and err3.get("code") == -32601
         and "structurally barred" in str(err3.get("message", "")).lower()
         and err4.get("code") == -32601

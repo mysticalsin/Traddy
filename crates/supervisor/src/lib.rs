@@ -1632,13 +1632,18 @@ impl SupervisorEngine {
         let funded_accounts_config = platform_cfg.funded_accounts;
         let upstream_hindsight_url = memory_config.upstream_url.clone();
 
-        // Build deterministic multi-symbol Digital Twins (explicitly synthetic)
+        // Build deterministic multi-symbol Digital Twins across all 12 selectable Topbar instruments
         let mut twins = HashMap::new();
         for (sym, base_px, seed) in [
             ("XAUUSD", dec!(2650.00), 42u64),
+            ("GC", dec!(2655.00), 43u64),
             ("XAGUSD", dec!(31.40), 77u64),
+            ("SI", dec!(31.55), 78u64),
             ("MNQ", dec!(21150.00), 108u64),
+            ("NQ", dec!(21155.00), 109u64),
+            ("NAS100", dec!(21140.00), 110u64),
             ("US30", dec!(43850.00), 204u64),
+            ("YM", dec!(43880.00), 205u64),
             ("USDJPY", dec!(153.40), 309u64),
             ("EURUSD", dec!(1.0840), 411u64),
             ("GBPUSD", dec!(1.2680), 419u64),

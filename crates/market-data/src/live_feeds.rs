@@ -369,7 +369,9 @@ pub fn classify_headline_fast_edge(
                 || text.contains("dollar")
                 || text.contains("gold")
                 || text.contains("tax")
-                || text.contains("fed")));
+                || text.contains("federal reserve")
+                || text.contains(" fed ")
+                || text.contains("fomc")));
 
     let is_cb_shock = category == "CENTRAL_BANK"
         || matches!(brand, "FED" | "ECB" | "BOE" | "BOJ")
@@ -1759,6 +1761,17 @@ pub fn parse_myfxbook_calendar_rss(
     Ok(out)
 }
 
+fn strip_feed_nav_boilerplate(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(idx) = s.find("Search Select Category") {
+        s = s[..idx].trim();
+    }
+    if let Some(idx) = s.find("All News Briefings & Statements") {
+        s = s[..idx].trim();
+    }
+    s.to_string()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_enriched_headline(
     headline_id: String,
@@ -1770,15 +1783,16 @@ fn build_enriched_headline(
     published_at_ms: i64,
     fetched_at_ms: i64,
 ) -> LiveNewsHeadline {
+    let clean_summary = strip_feed_nav_boilerplate(&summary);
     let platform_brand = platform_brand_for_source(source_id).to_string();
     let (shock_tier, affected_symbols, fast_edge_priority) =
-        classify_headline_fast_edge(source_id, category, &title, &summary);
+        classify_headline_fast_edge(source_id, category, &title, &clean_summary);
     LiveNewsHeadline {
         headline_id,
         source_id: source_id.to_string(),
         category: category.to_string(),
         title,
-        summary,
+        summary: clean_summary,
         link,
         published_at_ms,
         fetched_at_ms,
@@ -4259,6 +4273,21 @@ mod tests {
         )
         .is_ok());
         assert!(validate_public_feed_url(&url::Url::parse("https://x.com/POTUS").unwrap()).is_err());
+
+        // Regression test: White House WordPress nav boilerplate ("All Presidential Actions Executive Orders")
+        // on ceremonial articles must be stripped and NEVER trigger false-positive EXECUTIVE_TARIFF_SHOCK
+        let ceremonial_xml = r#"<?xml version="1.0"?><rss version="2.0"><channel><item>
+            <title>White House Christmas 2026: Volunteer Decorators and Performers</title>
+            <link>https://www.whitehouse.gov/briefings-statements/2026/12/christmas/</link>
+            <pubDate>Tue, 29 Dec 2026 22:41:00 GMT</pubDate>
+            <description>Office of the First Lady White House Christmas 2026 Search Select Category All News Briefings &amp; Statements All Presidential Actions Executive Orders</description>
+        </item></channel></rss>"#;
+        let cer_items =
+            parse_rss_headlines(ceremonial_xml, "whitehouse_presidential", "PRESIDENTIAL", fetched_at_ms)
+                .unwrap();
+        assert_eq!(cer_items.len(), 1);
+        assert_eq!(cer_items[0].shock_tier, "MARKET_COMMENTARY");
+        assert!(!cer_items[0].summary.contains("Search Select Category"));
     }
 }
 
